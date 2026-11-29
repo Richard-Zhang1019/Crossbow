@@ -1032,6 +1032,7 @@ pub fn run() {
             core_binary_info_for,
             core_install,
             set_engine,
+            engine_preflight,
             set_tun,
             tun_status,
             set_linux_wireguard_coexist,

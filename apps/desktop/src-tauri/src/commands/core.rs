@@ -162,6 +162,41 @@ pub(crate) async fn core_start(
     start_core_checked(&state).and_then(|()| wait_core_running(&state).map_err(Into::into))
 }
 /// 节点旗帜补全开关。
+/// 只读预检：与 `set_engine` 同一套兼容性校验（#664）。
+/// 在副本上跑 `select_engine`，不写存储、不发通知、不触碰内核。
+#[tauri::command]
+pub(crate) fn engine_preflight(state: State<'_, AppState>, engine: String) -> Result<(), String> {
+    let target = engine_target(&engine)?;
+    let data = state
+        .store
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .data()
+        .clone();
+    preflight_engine(
+        &data,
+        target,
+        !state.safe_mode.load(std::sync::atomic::Ordering::SeqCst),
+    )
+}
+
+fn engine_target(engine: &str) -> Result<crossbow_core::Engine, String> {
+    match engine {
+        "mihomo" => Ok(crossbow_core::Engine::Mihomo),
+        "singbox" => Ok(crossbow_core::Engine::SingBox),
+        _ => Err(format!("unknown engine: {engine}")),
+    }
+}
+
+fn preflight_engine(
+    data: &crossbow_core::StoreSchema,
+    target: crossbow_core::Engine,
+    use_overrides: bool,
+) -> Result<(), String> {
+    let mut candidate = data.clone();
+    select_engine(&mut candidate, target, use_overrides)
+}
+
 /// 切换内核引擎（mihomo / singbox）。运行中则热重启；切换目标未安装则报错。
 #[tauri::command]
 pub(crate) async fn set_engine(
@@ -169,11 +204,7 @@ pub(crate) async fn set_engine(
     state: State<'_, AppState>,
     engine: String,
 ) -> Result<(), String> {
-    let target = match engine.as_str() {
-        "mihomo" => crossbow_core::Engine::Mihomo,
-        "singbox" => crossbow_core::Engine::SingBox,
-        _ => return Err(format!("unknown engine: {engine}")),
-    };
+    let target = engine_target(&engine)?;
     let need_bin = match target {
         crossbow_core::Engine::SingBox => "sing-box",
         crossbow_core::Engine::Mihomo => "mihomo",
@@ -244,6 +275,34 @@ mod engine_selection_tests {
         assert_eq!(serde_json::to_value(&data).unwrap(), before);
         select_engine(&mut data, crossbow_core::Engine::SingBox, true).unwrap();
     }
+    #[test]
+    fn preflight_reports_incompatibility_without_touching_the_store() {
+        let mut data = crossbow_core::StoreSchema {
+            active_profile: Some("clash".into()),
+            ..Default::default()
+        };
+        data.profiles.push(crossbow_core::Profile {
+            id: "clash".into(),
+            name: "clash".into(),
+            kind: crossbow_core::ProfileKind::Local,
+            url: None,
+            content: "dns: {nameserver: [10.0.0.1]}
+proxies: []
+"
+            .into(),
+            update_interval_min: 0,
+            override_ids: Vec::new(),
+            last_updated: None,
+            traffic: None,
+            last_update: None,
+        });
+        let before = serde_json::to_value(&data).unwrap();
+        let error = preflight_engine(&data, crossbow_core::Engine::SingBox, true).unwrap_err();
+        assert!(error.contains("dns"), "{error}");
+        assert_eq!(serde_json::to_value(&data).unwrap(), before);
+        assert!(preflight_engine(&data, crossbow_core::Engine::Mihomo, true).is_ok());
+    }
+
     #[test]
     fn incompatible_dns_rejects_selection_before_engine_changes() {
         let mut data = crossbow_core::StoreSchema {

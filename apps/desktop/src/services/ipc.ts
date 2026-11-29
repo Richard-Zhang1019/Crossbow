@@ -466,6 +466,8 @@ export const ipc = {
   openFeedbackPage: () => invoke<void>("open_feedback_page"),
   setUnifiedDelay: (enabled: boolean) => invoke<void>("set_unified_delay", { enabled }),
   setEngine: (engine: "mihomo" | "singbox") => invoke<void>("set_engine", { engine }),
+  enginePreflight: (engine: "mihomo" | "singbox") =>
+    invoke<void>("engine_preflight", { engine }),
   coreInstall: (engine: "mihomo" | "singbox") =>
     invoke<CoreBinaryInfo>("core_install", { engine }),
   coreBinaryInfoFor: (engine: "mihomo" | "singbox") =>
