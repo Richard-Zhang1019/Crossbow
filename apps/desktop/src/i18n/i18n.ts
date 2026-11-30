@@ -385,6 +385,7 @@ const dict: Record<Lang, Record<string, string>> = {
     "proxies.results": "个结果",
 
     "proxies.onlyAlive": "仅看可用",
+    "proxies.alive": "可用",
     "proxies.sortLatency": "延迟排序",
     "proxies.noMatch": "没有匹配的节点",
     "proxies.region.hk": "香港",
@@ -1612,6 +1613,7 @@ const dict: Record<Lang, Record<string, string>> = {
     "proxies.results": "results",
 
     "proxies.onlyAlive": "Reachable only",
+    "proxies.alive": "Online",
     "proxies.sortLatency": "By latency",
     "proxies.noMatch": "No matching nodes",
     "proxies.region.hk": "Hong Kong",

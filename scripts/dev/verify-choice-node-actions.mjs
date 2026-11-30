@@ -15,12 +15,17 @@ try{
  });
  const p=await c.newPage(),errors=[];p.on('pageerror',e=>errors.push(e.message));await p.goto(vite.url);await p.locator('.cb-system-foot').waitFor();await p.locator('.cb-primary-nav button',{hasText:'节点'}).click();await p.locator('.cb-node-card').first().waitFor();
  const shot=async n=>{await p.screenshot({path:`${out}/${n}.png`,animations:'disabled'});};
- const chip=p.locator('.cb-node-filters .cb-filter-chip'),card=p.locator('.cb-node-card').first();
- await p.mouse.move(0,0);await shot('light-off');const chipWidth=(await chip.boundingBox()).width;
- await chip.click();await p.mouse.move(0,0);await shot('light-on');
+ const seg=p.locator('.cb-node-filters .cb-node-availability'),search=p.locator('.cb-node-filters .cb-node-search'),card=p.locator('.cb-node-card').first();
+ const aliveRadio=seg.getByRole('radio',{name:'可用',exact:true}),allRadio=seg.getByRole('radio',{name:'全部',exact:true});
+ await p.mouse.move(0,0);await shot('light-off');const segBox=await seg.boundingBox(),searchBox=await search.boundingBox();
+ await aliveRadio.click();await p.mouse.move(0,0);await shot('light-on');
  await card.hover();await shot('light-hover');
  if(!before){
-  assert.equal(await chip.getAttribute('aria-pressed'),'true');assert.equal((await chip.boundingBox()).width,chipWidth,'filter selection must not change toolbar width');
+  assert.equal(await aliveRadio.getAttribute('aria-checked'),'true');
+  assert.equal(Math.round(segBox.height),Math.round(searchBox.height),'availability segment must match toolbar search height (32px)');
+  assert.equal((await seg.boundingBox()).width,segBox.width,'filter selection must not change toolbar width');
+  await aliveRadio.focus();await p.keyboard.press('ArrowLeft');assert.equal(await allRadio.getAttribute('aria-checked'),'true','keyboard arrow switches back to all');
+  await p.keyboard.press('ArrowRight');assert.equal(await aliveRadio.getAttribute('aria-checked'),'true','keyboard arrow switches to reachable');
   await card.locator('.cb-node-selected').waitFor({state:'visible'});
   await p.mouse.move(0,0);assert(await card.locator('.cb-node-test').evaluate(b=>Number(getComputedStyle(b).opacity)>0),'test is discoverable without hover');
   assert(await card.evaluate(c=>{const mark=c.querySelector('.cb-node-selected').getBoundingClientRect(),r=c.getBoundingClientRect();return r.right-mark.right<mark.width;}),'selected marker must sit at the normal card edge, without an empty action slot');
@@ -34,7 +39,7 @@ try{
   const next=p.locator('.cb-node-card').nth(1);await next.focus();await p.keyboard.press('Enter');await p.waitForFunction(()=>window.__cb.calls.select_proxy===1);await next.locator('.cb-node-selected').waitFor({state:'visible'});
   assert.equal(await next.getAttribute('aria-pressed'),'true');
  }
- await p.evaluate(()=>{window.__cb.emit('ui://theme','dark');window.__cb.emit('ui://lang','en');});await p.setViewportSize({width:880,height:560});await p.getByRole('button',{name:'Reachable only',exact:true}).waitFor();await p.mouse.move(0,0);await shot('small-dark-en');
+ await p.evaluate(()=>{window.__cb.emit('ui://theme','dark');window.__cb.emit('ui://lang','en');});await p.setViewportSize({width:880,height:560});await p.getByRole('radiogroup',{name:'Reachable only',exact:true}).waitFor();await p.getByRole('radio',{name:'Online',exact:true}).waitFor();await p.mouse.move(0,0);await shot('small-dark-en');
  if(!before){
   assert(await p.locator('.cb-node-filters').evaluate(e=>e.scrollWidth<=e.clientWidth));
   const test=p.locator('.cb-node-card').first().locator('.cb-node-test');await test.focus();await shot('small-keyboard');

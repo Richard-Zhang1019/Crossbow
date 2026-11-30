@@ -146,6 +146,7 @@ jobs:
           node scripts/dev/verify-core-restart-hint.mjs
           node scripts/dev/verify-engine-preflight.mjs
           node scripts/dev/verify-validation-notices.mjs
+          node scripts/dev/verify-choice-node-actions.mjs
           node scripts/dev/verify-node-probes.mjs
       - uses: actions/upload-artifact@v7
         if: failure() && steps.desktop-scenarios.outcome == 'failure'
@@ -225,6 +226,7 @@ jobs:
           node scripts/dev/verify-core-restart-hint.mjs
           node scripts/dev/verify-engine-preflight.mjs
           node scripts/dev/verify-validation-notices.mjs
+          node scripts/dev/verify-choice-node-actions.mjs
           node scripts/dev/verify-node-probes.mjs
       - uses: actions/upload-artifact@v7
         if: failure() && steps.desktop-scenarios.outcome == 'failure'
