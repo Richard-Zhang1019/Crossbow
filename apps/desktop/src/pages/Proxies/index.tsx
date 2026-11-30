@@ -211,6 +211,7 @@ export default function ProxiesPage() {
     activeTest.current = task;
     setTesting(name);
     setTestingNodes(new Set(nodeNames.map(node => nodeTestKey(name, node))));
+    void notify.resolve("proxies-test");
     const contextMatches = () => testContext.current?.revision === context.revision
       && testContext.current?.pid === context.pid;
     const current = () => activeTest.current === task && !task.cancelled && contextMatches();
@@ -226,7 +227,7 @@ export default function ProxiesPage() {
         return next;
       });
       if (!isMember(node)) return;
-      if (result.class === "controller" || result.class === "failed") errors++;
+      if (result.class === "controller" || result.class === "failed" || result.class === "skipped") errors++;
       if (target) return; // Quality probes must not replace the primary-target card/sort value.
       setResults(old => !task.cancelled && contextMatches() && isMember(node)
         ? new Map(old).set(key, { ...result, previousMs: task.previous.get(node) })
@@ -252,7 +253,18 @@ export default function ProxiesPage() {
         void load(true);
       } else if (current()) {
         for (const node of task.pending) apply(node, testOutcome("skipped"));
-        if (errors) notify.error(t("proxies.testIncomplete", { n: errors }), "proxies-test");
+        // #667：部分节点测速未完成属于测速结果信息，视为已完成且不进入待处理。
+        if (errors) {
+          void notify.publish({
+            kind: "info",
+            titleKey: "proxies.testAll",
+            description: t("proxies.testIncomplete", { n: errors }),
+            source: "proxies-test",
+            operationId: "proxies-test",
+          });
+        } else {
+          void notify.resolve("proxies-test");
+        }
       }
     } catch (error) {
       if (current()) notify.error(error, "proxies-test");
@@ -480,6 +492,26 @@ function GroupCard({
     return list;
   }, [realNodes, region, query, onlyAlive, sortByLatency, results, group.name]);
 
+  const incompleteCount = useMemo(() => {
+    if (busy) return 0;
+    let count = 0;
+    for (const n of realNodes) {
+      const key = nodeTestKey(group.name, n.name);
+      if (testingNodes.has(key)) continue;
+      const result = results.get(key);
+      if (
+        result &&
+        (result.class === "timeout" ||
+          result.class === "failed" ||
+          result.class === "controller" ||
+          result.class === "skipped")
+      ) {
+        count++;
+      }
+    }
+    return count;
+  }, [busy, group.name, realNodes, results, testingNodes]);
+
   const regionLabel = (key: string) =>
     key === OTHER_REGION
       ? t("proxies.regionOther")
@@ -529,7 +561,17 @@ function GroupCard({
         <Select className="cb-node-filter-select" size="compact" label={t("proxies.sortOrder")} value={sortByLatency ? "latency" : "default"} onChange={(value) => setSortByLatency(value === "latency")}
           options={[{ value: "default", label: t("proxies.defaultOrder") }, { value: "latency", label: t("proxies.latencyOrder") }]} />
         <ChoiceChip selected={onlyAlive} onClick={()=>setOnlyAlive(v=>!v)}>{t("proxies.onlyAlive")}</ChoiceChip>
-        <span className="cb-node-result" aria-live="polite">{visible.length} {t("proxies.results")}</span>
+        <span className="cb-node-result" aria-live="polite">
+          {incompleteCount > 0 && (
+            <>
+              <span className="cb-node-incomplete">
+                {t("proxies.incompleteCount", { n: incompleteCount })}
+              </span>
+              {" · "}
+            </>
+          )}
+          {visible.length} {t("proxies.results")}
+        </span>
       </div>}
       {visible.length === 0 ? <div className="cb-node-filter-empty" role="status"><p>{t("proxies.noMatch")}</p>
         <Button size="small" onClick={() => { setQuery(""); setRegion("all"); setOnlyAlive(false); setSortByLatency(false); }}>{t("proxies.resetFilters")}</Button></div> :

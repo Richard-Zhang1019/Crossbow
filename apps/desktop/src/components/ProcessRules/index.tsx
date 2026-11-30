@@ -20,6 +20,7 @@ export default function ProcessRules({
   const [status, setStatus] = useState<ProcessRuleStatus | null>(null);
   const [readError, setReadError] = useState(false);
   const [editing, setEditing] = useState<Draft | null>(null);
+  const [processInvalid, setProcessInvalid] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const alive = useRef(false),
     sequence = useRef(0),
@@ -53,8 +54,10 @@ export default function ProcessRules({
     };
   }, [load]);
   useEffect(() => {
-    if (presetProcess)
+    if (presetProcess) {
+      setProcessInvalid(false);
       setEditing({ id: null, process: presetProcess, target: "DIRECT" });
+    }
   }, [presetProcess]);
   const policy = (value: string) =>
     value === "DIRECT"
@@ -67,9 +70,10 @@ export default function ProcessRules({
     const draft = editing,
       process = draft.process.trim();
     if (!process) {
-      notify.error(t("pr.processRequired"), "process-rule-save");
+      setProcessInvalid(true);
       return;
     }
+    setProcessInvalid(false);
     pending.current = true;
     setBusy("save");
     try {
@@ -115,9 +119,10 @@ export default function ProcessRules({
         <Button
           variant="primary"
           disabled={!status || busy !== null || readError}
-          onClick={() =>
-            setEditing({ id: null, process: "", target: "DIRECT" })
-          }
+          onClick={() => {
+            setProcessInvalid(false);
+            setEditing({ id: null, process: "", target: "DIRECT" });
+          }}
         >
           <span aria-hidden="true">＋</span>
           {t("pr.add")}
@@ -176,13 +181,14 @@ export default function ProcessRules({
                   <IconAction icon="edit" label={t("pr.edit")}
                     size="small"
                     disabled={busy !== null}
-                    onClick={() =>
+                    onClick={() => {
+                      setProcessInvalid(false);
                       setEditing({
                         id: rule.id,
                         process: rule.process,
                         target: rule.target,
-                      })
-                    }
+                      });
+                    }}
                    />
                   <Button
                     size="small"
@@ -202,7 +208,7 @@ export default function ProcessRules({
       <p className="cb-process-footnote">{t("pr.footnote")}</p>
       {editing && (
         <Modal open footer={<div className="cb-process-form-actions">
-              <Button disabled={busy !== null} onClick={() => setEditing(null)}>
+              <Button disabled={busy !== null} onClick={() => { setProcessInvalid(false); setEditing(null); }}>
                 {t("pr.cancel")}
               </Button>
               <Button
@@ -220,7 +226,10 @@ export default function ProcessRules({
             </div>}
           closeDisabled={busy !== null} title={t(editing.id ? "pr.editTitle" : "pr.add")}
           onCancel={() => {
-            if (!pending.current) setEditing(null);
+            if (!pending.current) {
+              setProcessInvalid(false);
+              setEditing(null);
+            }
           }}
         >
           <form id="cb-form-processrules"
@@ -237,12 +246,20 @@ export default function ProcessRules({
                 maxLength={128}
                 disabled={busy !== null}
                 value={editing.process}
-                onChange={(e) =>
-                  setEditing({ ...editing, process: e.target.value })
-                }
+                aria-invalid={processInvalid}
+                aria-describedby={processInvalid ? "process-rule-error" : undefined}
+                onChange={(e) => {
+                  setProcessInvalid(false);
+                  setEditing({ ...editing, process: e.target.value });
+                }}
                 placeholder={t("pr.processPlaceholder")}
               />
             </label>
+            {processInvalid && (
+              <p id="process-rule-error" role="alert" className="cb-control-note cb-field-error">
+                {t("pr.processRequired")}
+              </p>
+            )}
             <label>
               {t("pr.targetLabel")}
               <Select

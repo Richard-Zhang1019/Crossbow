@@ -1,0 +1,194 @@
+// #667: DNS form validation must stay inline without creating pending error
+// notifications, and incomplete node delay batches must be info-level + visible on page.
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { startVite, stubSource, launchBrowser } from "./verify-lib.mjs";
+
+const out = process.env.CB_VALIDATION_EVIDENCE;
+if (out) mkdirSync(out, { recursive: true });
+
+const vite = await startVite();
+const browser = await launchBrowser(true);
+
+try {
+  // 1. DNS inline validation: never creates pending error notifications or writes IPC.
+  {
+    const context = await browser.newContext({ viewport: { width: 1120, height: 734 } });
+    await context.route("**/*", (r) =>
+      new URL(r.request().url()).origin === new URL(vite.url).origin ? r.continue() : r.abort(),
+    );
+    await context.addInitScript(stubSource());
+    await context.addInitScript(() => {
+      window.__cb.dnsStored = {
+        mode: "inherit",
+        proxy_nameservers: [],
+        direct_nameservers: [],
+        bootstrap_nameservers: [],
+      };
+      window.__cb.setCommands({
+        get_dns_settings: () => structuredClone(window.__cb.dnsStored),
+        set_dns_settings: ({ settings }) => {
+          window.__cb.dnsStored = structuredClone(settings);
+          return null;
+        },
+      });
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(vite.url);
+    await page.locator(".cb-system-foot").waitFor();
+    await page.locator(".cb-global-nav button", { hasText: "设置" }).click();
+    const card = page.locator(".cb-dns-card");
+    await card.scrollIntoViewIfNeeded();
+
+    await card.getByRole("radio", { name: "自定义", exact: true }).click();
+    await card.getByRole("button", { name: "保存并应用", exact: true }).click();
+    const inlineError = card.locator("#dns-validation-error");
+    await inlineError.waitFor();
+    assert((await inlineError.innerText()).includes("自定义 DNS 至少需要一个上游"));
+    assert.equal(await page.evaluate(() => window.__cb.calls.set_dns_settings ?? 0), 0);
+    assert.equal(
+      await page.evaluate(
+        () =>
+          (window.__cb.payloadLog.notification_publish ?? []).filter(
+            (p) => p?.notice?.kind === "error" || p?.notice?.kind === "warning",
+          ).length,
+      ),
+      0,
+      "输入校验失败不应产生待处理通知",
+    );
+    if (out) {
+      await card.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(out, "after-dns-empty.png"), animations: "disabled" });
+    }
+
+    const proxyInput = card.getByRole("textbox", { name: "代理业务上游", exact: true });
+    const directInput = card.getByRole("textbox", { name: "直连业务上游", exact: true });
+    await proxyInput.fill("https://resolver.example/dns-query");
+    assert.equal(await inlineError.count(), 0, "修改输入后应立即清除行内错误");
+
+    await card.getByRole("button", { name: "保存并应用", exact: true }).click();
+    await inlineError.waitFor();
+    assert((await inlineError.innerText()).includes("直连或节点引导上游"));
+    assert.equal(await page.evaluate(() => window.__cb.calls.set_dns_settings ?? 0), 0);
+
+    await directInput.fill("223.5.5.5");
+    await card.getByRole("button", { name: "保存并应用", exact: true }).click();
+    await page.waitForFunction(() => window.__cb.calls.set_dns_settings === 1);
+    assert.equal(await inlineError.count(), 0);
+    assert.equal(
+      await page.evaluate(
+        () =>
+          (window.__cb.payloadLog.notification_publish ?? []).filter(
+            (p) => p?.notice?.kind === "error" || p?.notice?.kind === "warning",
+          ).length,
+      ),
+      0,
+    );
+    assert.deepEqual(await page.evaluate(() => window.__cb.unknown), []);
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
+  // 2. Proxies partial incomplete: info-only notice (never pending) + visible incomplete count on page.
+  {
+    const context = await browser.newContext({ viewport: { width: 1120, height: 734 } });
+    await context.route("**/*", (r) =>
+      new URL(r.request().url()).origin === new URL(vite.url).origin ? r.continue() : r.abort(),
+    );
+    await context.addInitScript(stubSource());
+    await context.addInitScript(() => {
+      window.__cb.failUs = true;
+      const nodes = [
+        { name: "🇭🇰 香港 01", kind: "trojan", alive: true, delay_ms: 42 },
+        { name: "🇸🇬 新加坡 01", kind: "vmess", alive: true, delay_ms: 68 },
+        { name: "🇺🇸 美国 01", kind: "vless", alive: true, delay_ms: 145 },
+      ];
+      window.__cb.setCommands({
+        proxies_test_snapshot: () => ({
+          context: { revision: 1, pid: 4242 },
+          groups: [{ name: "节点选择", kind: "Selector", now: nodes[0].name, nodes }],
+        }),
+        begin_node_delay_test: () => ({ id: "task-1", budgetMs: 30000 }),
+        test_node_delay_structured: ({ node }) => {
+          const failed = window.__cb.failUs && node.includes("美国");
+          return {
+            class: failed ? "failed" : "ok",
+            delayMs: failed ? null : 45,
+            reviewed: false,
+            target: "https://www.gstatic.com/generate_204",
+            testedAtMs: Date.now(),
+            sampleCount: 1,
+            detail: "",
+          };
+        },
+        end_node_delay_test: null,
+      });
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(vite.url);
+    await page.locator(".cb-system-foot").waitFor();
+    await page.locator(".cb-global-nav button", { hasText: "节点" }).click();
+    await page.locator(".cb-node-card").first().waitFor();
+    await page.getByRole("button", { name: "延迟测试", exact: true }).click();
+
+    await page.locator(".cb-node-incomplete").waitFor();
+    assert.equal(await page.locator(".cb-node-incomplete").innerText(), "1 未完成");
+    const published = await page.evaluate(() =>
+      (window.__cb.payloadLog.notification_publish ?? []).map((p) => p.notice),
+    );
+    assert.equal(
+      published.filter((n) => n.kind === "error" || n.kind === "warning").length,
+      0,
+      "部分测速未完成不得产生 error/warning 待处理通知",
+    );
+    assert(
+      published.some(
+        (n) =>
+          n.kind === "info" &&
+          n.source === "proxies-test" &&
+          String(n.description).includes("1"),
+      ),
+      "应发一条已完成的 info 通知",
+    );
+    if (out) {
+      await page.screenshot({
+        path: path.join(out, "after-proxies-incomplete.png"),
+        animations: "disabled",
+      });
+    }
+
+    // Re-test the failed node cleanly -> incomplete indicator disappears.
+    await page.evaluate(() => {
+      window.__cb.failUs = false;
+    });
+    await page.locator('.cb-node-card', { hasText: '美国 01' }).locator('.cb-node-test').click();
+    await page.waitForFunction(() => document.querySelectorAll(".cb-node-incomplete").length === 0);
+
+    // Narrow dark English view check (no horizontal overflow).
+    await page.evaluate(() => {
+      window.__cb.emit("ui://theme", "dark");
+      window.__cb.emit("ui://lang", "en");
+    });
+    await page.setViewportSize({ width: 880, height: 560 });
+    await page.getByRole("button", { name: "Test latency", exact: true }).waitFor();
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      true,
+      "Narrow viewport must not overflow horizontally",
+    );
+
+    assert.deepEqual(await page.evaluate(() => window.__cb.unknown), []);
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
+  console.log("verify-validation-notices 通过：DNS 行内校验不进待处理、测速部分未完成降为 info 并展示页面计数");
+} finally {
+  await browser.close();
+  await vite.close();
+}

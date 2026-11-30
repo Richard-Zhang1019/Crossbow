@@ -5,6 +5,7 @@ import { ControlRow, Input } from "@/components/Controls";
 import { notify } from "@/notifications/service";
 import { ipc, type DnsMode, type DnsSettings } from "@/services/ipc";
 import { useT } from "@/i18n/i18n";
+import { validateDnsDraft, type DnsValidationIssue } from "./dnsValidation";
 
 const toList = (value: string) => value.split(/[\n,，]/).map(item => item.trim()).filter(Boolean);
 const join = (list: string[]) => list.join(", ");
@@ -28,6 +29,7 @@ export function DnsSettingsCard({
   const [saved, setSaved] = useState<DnsSettings | null>(null);
   const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [validation, setValidation] = useState<DnsValidationIssue | null>(null);
   const mounted = useRef(false);
   const busy = useRef(false);
   const generation = useRef(0);
@@ -42,6 +44,7 @@ export function DnsSettingsCard({
       setDirect(join(dns.direct_nameservers));
       setBootstrap(join(dns.bootstrap_nameservers));
       setSaved(dns);
+      setValidation(null);
       void notify.resolve("dns-settings-load");
     } catch (error) {
       if (!mounted.current || generation.current !== request) return;
@@ -54,6 +57,9 @@ export function DnsSettingsCard({
     void load();
     return () => { mounted.current = false; generation.current++; };
   }, [load]);
+  useEffect(() => {
+    setValidation(null);
+  }, [mode, proxy, direct, bootstrap, engine]);
 
   const draft: DnsSettings = {
     mode,
@@ -64,6 +70,13 @@ export function DnsSettingsCard({
   const dirty = saved !== null && !equal(saved, draft);
   const save = async () => {
     if (busy.current || !dirty) return;
+    // #667：表单输入校验就地即时提示，不把非法输入记成通知中心待处理故障。
+    const issue = validateDnsDraft(draft, engine);
+    if (issue) {
+      setValidation(issue);
+      return;
+    }
+    setValidation(null);
     busy.current = true;
     setSaving(true);
     try {
@@ -73,6 +86,7 @@ export function DnsSettingsCard({
         setSaved(draft);
         onSaved?.();
       }
+      void notify.resolve("dns-settings");
       notify.success(t("dns.saved"), "dns-settings");
     } catch (error) {
       // The committed settings remain unchanged; keep this draft available to correct/retry.
@@ -93,17 +107,44 @@ export function DnsSettingsCard({
       </ControlRow>
       {mode === "custom" && <>
         <ControlRow label={t("dns.proxy")} hint={t("dns.proxyHint")}>
-          <Input value={proxy} onChange={e => setProxy(e.target.value)} placeholder={t("dns.upstreamPlaceholder")} spellCheck={false} />
+          <Input
+            value={proxy}
+            onChange={e => setProxy(e.target.value)}
+            placeholder={t("dns.upstreamPlaceholder")}
+            aria-invalid={validation?.field === "proxy" || validation?.field === "form"}
+            aria-describedby={validation ? "dns-validation-error" : undefined}
+            spellCheck={false}
+          />
         </ControlRow>
         <ControlRow label={t("dns.direct")} hint={t(engine === "singbox" ? "dns.directSingboxHint" : "dns.directHint")}>
-          <Input value={direct} onChange={e => setDirect(e.target.value)} placeholder={t("dns.upstreamPlaceholder")} spellCheck={false} />
+          <Input
+            value={direct}
+            onChange={e => setDirect(e.target.value)}
+            placeholder={t("dns.upstreamPlaceholder")}
+            aria-invalid={validation?.field === "direct" || validation?.field === "form"}
+            aria-describedby={validation ? "dns-validation-error" : undefined}
+            spellCheck={false}
+          />
         </ControlRow>
         <ControlRow label={t("dns.bootstrap")} hint={t(engine === "singbox" ? "dns.bootstrapSingboxHint" : "dns.bootstrapHint")}>
-          <Input value={bootstrap} onChange={e => setBootstrap(e.target.value)} placeholder={t("dns.upstreamPlaceholder")} disabled={engine === "singbox"} spellCheck={false} />
+          <Input
+            value={bootstrap}
+            onChange={e => setBootstrap(e.target.value)}
+            placeholder={t("dns.upstreamPlaceholder")}
+            disabled={engine === "singbox"}
+            aria-invalid={validation?.field === "bootstrap"}
+            aria-describedby={validation?.field === "bootstrap" ? "dns-validation-error" : undefined}
+            spellCheck={false}
+          />
         </ControlRow>
         <p className="cb-setting-hint">{t(engine === "singbox" ? "dns.noteSingbox" : "dns.noteMihomo")}</p>
         <p className="cb-setting-hint">{t("dns.noteIpv6")}</p>
       </>}
+      {validation && (
+        <p id="dns-validation-error" className="cb-field-error" role="alert">
+          {t(validation.key)}
+        </p>
+      )}
       {saved && <div className="cb-dns-actions">
         <Button size="small" variant="primary" loading={saving} disabled={!dirty} onClick={() => void save()}>{t("dns.save")}</Button>
       </div>}
