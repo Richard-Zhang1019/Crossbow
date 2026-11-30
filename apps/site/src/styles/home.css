@@ -1,7 +1,7 @@
 /* ==========================================================================
-   Crossbow Homepage v04 — Apple / macOS Studio Flagship Design (#684)
-   - Centered high-craft Hero + Matte Slate-Blue Studio Showcase Mat
-   - Zero white-on-white flatness, zero stacked multi-navbars, zero text walls
+   Crossbow Homepage v05 — Apple / macOS Frameless Flagship Design (#684)
+   - Centered high-craft Hero + Frameless macOS Window Showcase (zero wide mat)
+   - Crisp 1px hairline rim + neutral slate window elevation on real UI windows
    - Shares the exact 1320px shell, 68px header, and 4-column footer across site
    ========================================================================== */
 
@@ -9,9 +9,11 @@
   --v4-bg: #ffffff;
   --v4-surface: #f5f7fb;
   --v4-surface-2: #eaedf5;
-  --v4-mat: #dce4f2;
-  --v4-mat-dock: rgba(255, 255, 255, 0.72);
+  --v4-mat-dock: #f1f3f8;
   --v4-mat-active: #ffffff;
+  --v4-win-ring: rgba(15, 23, 42, 0.1);
+  --v4-win-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 14px 34px -10px rgba(15, 23, 42, 0.11), 0 28px 60px -24px rgba(15, 23, 42, 0.08);
+  --v4-card-win-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 26px -10px rgba(15, 23, 42, 0.09);
   --v4-ink: #171d29;
   --v4-ink-2: #424e61;
   --v4-accent: #394eb0;
@@ -36,9 +38,11 @@
   --v4-bg: #1a1c21;
   --v4-surface: #22262f;
   --v4-surface-2: #2d3340;
-  --v4-mat: #10141e;
-  --v4-mat-dock: rgba(255, 255, 255, 0.08);
-  --v4-mat-active: #262d3d;
+  --v4-mat-dock: #232732;
+  --v4-mat-active: #323848;
+  --v4-win-ring: rgba(255, 255, 255, 0.12);
+  --v4-win-shadow: 0 1px 2px rgba(0, 0, 0, 0.24), 0 18px 44px -12px rgba(0, 0, 0, 0.48);
+  --v4-card-win-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), 0 12px 28px -10px rgba(0, 0, 0, 0.36);
   --v4-ink: #eef1f7;
   --v4-ink-2: #b9c2d2;
   --v4-accent: #b7b4ed;
@@ -170,29 +174,20 @@ body.home-page .site-footer {
   color: var(--v4-ink-2);
 }
 
-/* Matte Studio Product Stage — Centered, Proportioned, Distinct Figure-Ground */
+/* Frameless macOS Product Window — Centered, Proportioned, Crisp Hairline + Elevation */
 .v4-stage {
   margin: 44px auto 0;
-  max-width: 1040px;
-}
-
-.v4-studio-mat {
-  border-radius: 22px;
-  background: var(--v4-mat);
-  padding: 32px 36px 26px;
+  max-width: 980px;
 }
 
 .v4-window {
   position: relative;
-  border-radius: 12px;
+  border-radius: 14px;
   overflow: hidden;
   background: var(--v4-bg);
   aspect-ratio: 2332 / 1440;
-  outline: 1px solid rgba(23, 29, 41, 0.08);
-}
-
-:root[data-theme="dark"] .v4-window {
-  outline-color: rgba(255, 255, 255, 0.1);
+  outline: 1px solid var(--v4-win-ring);
+  box-shadow: var(--v4-win-shadow); /* taste-skill-ignore: real desktop window elevation (data-ui) */
 }
 
 .v4-window-panel {
@@ -408,16 +403,17 @@ body.home-page .site-footer {
   margin-top: 20px;
 }
 
-.v4-bento-mat {
-  padding: 20px;
-  border-radius: 14px;
-  background: var(--v4-mat);
+.v4-bento-frame {
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--v4-bg);
+  outline: 1px solid var(--v4-win-ring);
+  box-shadow: var(--v4-card-win-shadow); /* taste-skill-ignore: real desktop window elevation (data-ui) */
 }
 
-.v4-bento-mat img {
+.v4-bento-frame img {
   width: 100%;
   height: auto;
-  border-radius: 8px;
   display: block;
 }
 
@@ -846,7 +842,6 @@ body.home-page .site-footer {
     --t-heading: 30px;
   }
   .v4-hero { padding-block: 56px 72px; }
-  .v4-studio-mat { padding: 24px 24px 20px; }
   .v4-bento-wide,
   .v4-bento-pair,
   .v4-details,
@@ -872,7 +867,6 @@ body.home-page .site-footer {
   .v4-hero { padding-block: 44px 60px; }
   .v4-bento-wide { padding: 28px 24px; }
   .v4-bento-card { padding: 28px 24px 22px; }
-  .v4-bento-mat { padding: 14px; }
   .v4-sim-pipeline { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .v4-dl-primary { padding: 28px 24px; }
 }
@@ -884,7 +878,8 @@ body.home-page .site-footer {
   }
   .v4-hero { padding-block: 36px 52px; }
   .v4-stage { margin-top: 36px; }
-  .v4-studio-mat { padding: 14px 14px 18px; border-radius: 16px; }
+  .v4-window { border-radius: 10px; }
+  .v4-bento-frame { border-radius: 10px; }
   .v4-pill-tab { padding: 6px 14px; }
   .v4-hops { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .v4-hop { align-items: flex-start; text-align: left; }

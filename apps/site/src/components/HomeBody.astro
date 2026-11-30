@@ -192,57 +192,55 @@ const FAQS = [
     </header>
 
     <div class="v4-stage" data-home-stage>
-      <div class="v4-studio-mat">
-        <div class="v4-window">
+      <div class="v4-window" data-ui>
+        {STAGE_VIEWS.map((view, idx) => (
+          <div
+            class={`v4-window-panel${idx === 0 ? " is-active" : ""}`}
+            id={`stage-panel-${view.id}`}
+            role="tabpanel"
+            aria-labelledby={`stage-tab-${view.id}`}
+            data-stage-panel={view.id}
+          >
+            <img
+              class="h-shot-light"
+              src={view.light}
+              alt={view.alt}
+              width="2332"
+              height="1440"
+              loading={idx === 0 ? "eager" : "lazy"}
+            />
+            <img
+              class="h-shot-dark"
+              src={view.dark}
+              alt=""
+              width="2332"
+              height="1440"
+              loading={idx === 0 ? "eager" : "lazy"}
+            />
+          </div>
+        ))}
+      </div>
+
+      <div class="v4-stage-dock">
+        <div class="v4-pill-tabs" role="tablist" aria-label={lang === "zh" ? "界面视角切换" : "Interface views"}>
           {STAGE_VIEWS.map((view, idx) => (
-            <div
-              class={`v4-window-panel${idx === 0 ? " is-active" : ""}`}
-              id={`stage-panel-${view.id}`}
-              role="tabpanel"
-              aria-labelledby={`stage-tab-${view.id}`}
-              data-stage-panel={view.id}
+            <button
+              type="button"
+              role="tab"
+              class="v4-pill-tab"
+              id={`stage-tab-${view.id}`}
+              aria-selected={idx === 0 ? "true" : "false"}
+              aria-controls={`stage-panel-${view.id}`}
+              tabindex={idx === 0 ? 0 : -1}
+              data-stage-tab={view.id}
+              data-stage-status={view.status}
+              data-stage-caption={view.caption}
             >
-              <img
-                class="h-shot-light"
-                src={view.light}
-                alt={view.alt}
-                width="2332"
-                height="1440"
-                loading={idx === 0 ? "eager" : "lazy"}
-              />
-              <img
-                class="h-shot-dark"
-                src={view.dark}
-                alt=""
-                width="2332"
-                height="1440"
-                loading={idx === 0 ? "eager" : "lazy"}
-              />
-            </div>
+              {view.tab}
+            </button>
           ))}
         </div>
-
-        <div class="v4-stage-dock">
-          <div class="v4-pill-tabs" role="tablist" aria-label={lang === "zh" ? "界面视角切换" : "Interface views"}>
-            {STAGE_VIEWS.map((view, idx) => (
-              <button
-                type="button"
-                role="tab"
-                class="v4-pill-tab"
-                id={`stage-tab-${view.id}`}
-                aria-selected={idx === 0 ? "true" : "false"}
-                aria-controls={`stage-panel-${view.id}`}
-                tabindex={idx === 0 ? 0 : -1}
-                data-stage-tab={view.id}
-                data-stage-status={view.status}
-                data-stage-caption={view.caption}
-              >
-                {view.tab}
-              </button>
-            ))}
-          </div>
-          <p class="v4-stage-caption" data-stage-caption-text aria-live="polite">{STAGE_VIEWS[0].caption}</p>
-        </div>
+        <p class="v4-stage-caption" data-stage-caption-text aria-live="polite">{STAGE_VIEWS[0].caption}</p>
       </div>
     </div>
   </div>
@@ -315,7 +313,7 @@ const FAQS = [
         <a class="v4-link" href={route("/features/diagnostics")}>{i18n("home2.diagLink")}</a>
       </div>
 
-      <figure class="v4-bento-mat">
+      <figure class="v4-bento-frame" data-ui>
         <img
           class="h-shot-light"
           src={`${base}/app-diagnostics-${lang}-light.png`}
@@ -345,7 +343,7 @@ const FAQS = [
             <a class="v4-link" href={route("/features/support-matrix")}>{i18n("home2.darkLink")}</a>
           </div>
         </div>
-        <figure class="v4-bento-mat">
+        <figure class="v4-bento-frame" data-ui>
           <img
             class="h-shot-light"
             src={`${base}/app-nodes-${lang}-light.png`}
@@ -382,7 +380,7 @@ const FAQS = [
             <a class="v4-link" href={route("/guide/override")}>{i18n("home4.overrideGuideLink")}</a>
           </div>
         </div>
-        <figure class="v4-bento-mat">
+        <figure class="v4-bento-frame" data-ui>
           <img
             class="h-shot-light"
             src={`${base}/app-override-${lang}-light.png`}
