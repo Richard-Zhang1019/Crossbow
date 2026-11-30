@@ -728,7 +728,8 @@ impl CoreManager {
             }
             let _ = std::fs::remove_file(Shared::descriptor_path(&self.shared.work_dir));
         }
-        std::fs::create_dir_all(&self.shared.work_dir).map_err(|e| e.to_string())?;
+        crossbow_core::secure_write::ensure_private_dir(&self.shared.work_dir)
+            .map_err(|e| e.to_string())?;
 
         // Port handover is part of startup too. A privileged macOS listener can
         // leave cross-UID TIME_WAIT sockets for ~60s after confirmed process exit.

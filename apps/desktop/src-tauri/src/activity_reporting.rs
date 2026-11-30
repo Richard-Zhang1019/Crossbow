@@ -92,9 +92,9 @@ impl Reporter {
     }
 
     fn save(&self, state: &DailyState) -> io::Result<()> {
-        let tmp = self.path.with_extension("tmp");
-        fs::write(&tmp, serde_json::to_vec(state)?)?;
-        fs::rename(tmp, &self.path)
+        // #665：数据目录里的活动统计状态必须与其他私有文件一致（0600），
+        // 不能依赖进程 umask。
+        crate::platform::fs_perms::write_private(&self.path, &serde_json::to_vec(state)?)
     }
 
     fn reserve(&self, now: u64, proxy_port: impl FnOnce() -> Option<u16>) -> Option<Attempt> {
@@ -228,6 +228,21 @@ pub(crate) fn spawn(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn reporting_state_is_written_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let reporter = Reporter::open(dir.path());
+        reporter.set_enabled(false).unwrap();
+        let meta = dir
+            .path()
+            .join("activity-reporting.json")
+            .metadata()
+            .unwrap();
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+    }
 
     #[test]
     fn reporting_defaults_on_and_an_explicit_opt_out_survives_restart() {

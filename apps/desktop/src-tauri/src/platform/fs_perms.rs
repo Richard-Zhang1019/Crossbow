@@ -49,10 +49,43 @@ pub(crate) fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
 
 /// Tighten legacy files without following symlinks. Startup treats failure as best effort.
 pub(crate) fn ensure_private(path: &Path) {
+    let _ = tighten_private(path);
+}
+
+/// Tighten an existing regular file to 0600 and report the previous mode when
+/// it changed. Unlike `open_private`, this must not chmod before reading the
+/// current mode, so the startup sweep can log what it actually fixed (#665).
+pub(crate) fn tighten_private(path: &Path) -> io::Result<Option<u32>> {
     #[cfg(unix)]
-    let _ = open_private(path, OpenOptions::new().read(true));
+    {
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected a regular file",
+            ));
+        }
+        let mode = metadata.permissions().mode() & 0o7777;
+        if mode == 0o600 {
+            return Ok(None);
+        }
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        Ok(Some(mode))
+    }
     #[cfg(not(unix))]
-    let _ = path;
+    {
+        if !path.symlink_metadata()?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected a regular file",
+            ));
+        }
+        Ok(None)
+    }
 }
 
 /// Call only when no process can be writing the log.
@@ -94,6 +127,18 @@ mod tests {
         write_private(&path, b"[1]").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"[1]");
         assert_eq!(mode(&path), 0o600);
+    }
+
+    #[test]
+    fn tighten_private_reports_only_actual_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("activity-reporting.json");
+        std::fs::write(&path, b"{}").unwrap();
+        std::fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+
+        assert_eq!(tighten_private(&path).unwrap(), Some(0o644));
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(tighten_private(&path).unwrap(), None);
     }
 
     #[test]

@@ -94,7 +94,7 @@ impl DailyWriter {
         let (y, m, d, time) = today_ymd();
         let day = format!("{y:04}-{m:02}-{d:02}");
         if self.file.is_none() || self.day != day {
-            if std::fs::create_dir_all(&self.dir).is_err() {
+            if crossbow_core::secure_write::ensure_private_dir(&self.dir).is_err() {
                 return;
             }
             let path = self.dir.join(format!("{day}.log"));
@@ -153,14 +153,21 @@ mod tests {
     #[test]
     fn writer_creates_daily_file_and_writes_lines() {
         let dir = tempfile::tempdir().unwrap();
-        let mut w = DailyWriter::new(dir.path().to_path_buf());
+        let logs = dir.path().join("logs");
+        let mut w = DailyWriter::new(logs.clone());
         w.write("info", "hello");
         w.write("warning", "world");
         let (y, m, d, _) = today_ymd();
-        let file = dir.path().join(format!("{y:04}-{m:02}-{d:02}.log"));
+        let file = logs.join(format!("{y:04}-{m:02}-{d:02}.log"));
         let content = std::fs::read_to_string(&file).unwrap();
         assert!(content.contains("[info] hello"));
         assert!(content.contains("[warning] world"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(logs.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+            assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        }
     }
 
     #[test]

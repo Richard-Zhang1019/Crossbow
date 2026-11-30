@@ -711,6 +711,14 @@ pub(crate) fn install_panic_hook() {
 /// Run once after taking the desktop instance lock and before starting log writers.
 pub(crate) fn tidy_runtime_files(dir: &std::path::Path) {
     use crate::platform::fs_perms::{ensure_private, trim_private_log};
+    // 先收紧数据目录本身，再处理其中文件，缩短升级后旧文件的暴露窗口。
+    let _ = crossbow_core::secure_write::ensure_private_dir(dir);
+    // #665：旧版本按进程 umask 写下的数据文件（activity-reporting.json、
+    // runtime/config-notun.yaml、store.json.bak-*、store.json.corrupt-*）
+    // 以及核心配置文件/历史日志统一收敛并留痕。
+    // 只处理本应用的数据文件扩展名，绝不进入 tun-binaries 等可执行目录、
+    // 不跟随符号链接，避免把可执行位收紧成 0600。
+    harden_data_files(dir);
     for name in [
         "sysproxy-journal.json",
         "tun-proxy-journal.json",
@@ -724,6 +732,75 @@ pub(crate) fn tidy_runtime_files(dir: &std::path::Path) {
     }
     let _ = trim_private_log(&dir.join("webview.log"));
 }
+
+#[cfg(unix)]
+fn harden_data_files(dir: &std::path::Path) {
+    use crate::platform::fs_perms::tighten_private;
+    use std::path::{Path, PathBuf};
+
+    fn is_data_file(name: &str) -> bool {
+        let lower = name.to_ascii_lowercase();
+        lower.ends_with(".json")
+            || lower.ends_with(".yaml")
+            || lower.ends_with(".yml")
+            || lower.ends_with(".log")
+            || lower.ends_with(".json.bak")
+            || lower.contains(".json.bak-")
+            || lower.ends_with(".yaml.bak")
+            || lower.contains(".yaml.bak-")
+            || lower.ends_with(".json.corrupt")
+            || lower.contains(".json.corrupt-")
+    }
+
+    fn scan(base: &Path, changed: &mut Vec<(PathBuf, u32)>) {
+        let Ok(entries) = std::fs::read_dir(base) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let path = base.join(&name);
+            let Ok(meta) = path.symlink_metadata() else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                continue;
+            }
+            if is_data_file(&name.to_string_lossy()) {
+                if let Ok(Some(mode)) = tighten_private(&path) {
+                    changed.push((path, mode));
+                }
+            }
+        }
+    }
+
+    let mut changed = Vec::new();
+    scan(dir, &mut changed);
+    // 只扫已知数据子目录的直接文件：不进入 tun-binaries 等可执行目录，
+    // 也不钻进 update-backups 内的应用包。
+    for sub in ["runtime", "snapshots", "logs", "update-backups"] {
+        let subdir = dir.join(sub);
+        if subdir.is_dir() {
+            let _ = crossbow_core::secure_write::ensure_private_dir(&subdir);
+        }
+        scan(&subdir, &mut changed);
+    }
+    if changed.is_empty() {
+        return;
+    }
+    changed.sort_by(|a, b| a.0.cmp(&b.0));
+    let log_dir = dir.join("runtime");
+    let _ = crossbow_core::secure_write::ensure_private_dir(&log_dir);
+    for (path, mode) in changed {
+        let rel = path.strip_prefix(dir).unwrap_or(&path);
+        crate::engine::manager::append_decision(
+            &log_dir,
+            &format!("permissions: tightened {} {mode:#o} -> 0600", rel.display()),
+        );
+    }
+}
+
+#[cfg(not(unix))]
+fn harden_data_files(_dir: &std::path::Path) {}
 
 /// 启动最前部的残留系统代理自愈：上一实例崩溃（如 did_finish_launching
 /// panic，早于 setup 内的 recover_stale）会把系统代理留在死端口上，走代理
@@ -863,6 +940,79 @@ mod tidy_tests {
             let meta = dir.path().join(name).metadata().unwrap();
             assert_eq!(meta.permissions().mode() & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn tidy_runtime_files_tightens_data_and_legacy_files_without_touching_binaries() {
+        let dir = tempfile::tempdir().unwrap();
+        for (rel, mode) in [
+            ("activity-reporting.json", 0o644),
+            ("runtime/config.yaml", 0o644),
+            ("runtime/config-notun.yaml", 0o644),
+            ("store.json.bak-155010", 0o444),
+            ("store.json.corrupt-1730000000", 0o644),
+            ("logs/app.log", 0o644),
+        ] {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"x").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let binary = dir.path().join("tun-binaries/v1/mihomo");
+        std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        std::fs::write(&binary, b"bin").unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let outside = tempfile::tempdir().unwrap();
+        let outside_file = outside.path().join("outside.json");
+        std::fs::write(&outside_file, b"keep").unwrap();
+        std::fs::set_permissions(&outside_file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::os::unix::fs::symlink(&outside_file, dir.path().join("logs/link.json")).unwrap();
+
+        tidy_runtime_files(dir.path());
+
+        for rel in [
+            "activity-reporting.json",
+            "runtime/config.yaml",
+            "runtime/config-notun.yaml",
+            "store.json.bak-155010",
+            "store.json.corrupt-1730000000",
+            "logs/app.log",
+        ] {
+            let meta = dir.path().join(rel).metadata().unwrap();
+            assert_eq!(meta.permissions().mode() & 0o777, 0o600, "{rel}");
+        }
+        assert_eq!(
+            binary.metadata().unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+        for sub in ["runtime", "logs"] {
+            assert_eq!(
+                dir.path()
+                    .join(sub)
+                    .metadata()
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700,
+                "{sub}"
+            );
+        }
+        assert_eq!(
+            outside_file.metadata().unwrap().permissions().mode() & 0o777,
+            0o644
+        );
+
+        let log = std::fs::read_to_string(dir.path().join("runtime/core-decision.log")).unwrap();
+        assert!(
+            log.contains("permissions: tightened activity-reporting.json 0o644 -> 0600"),
+            "{log}"
+        );
+        assert!(log.contains("runtime/config.yaml"), "{log}");
+        assert!(log.contains("store.json.bak-155010"), "{log}");
+        assert!(log.contains("store.json.corrupt-1730000000"), "{log}");
     }
 
     #[test]

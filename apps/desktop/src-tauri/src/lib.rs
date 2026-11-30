@@ -628,7 +628,7 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             // First launch has no legacy directory. Create it before app.pid;
             // Store::open happens later and cannot prepare the pidfile parent.
-            std::fs::create_dir_all(&data_dir)?;
+            crossbow_core::secure_write::ensure_private_dir(&data_dir)?;
 
             // Keep ownership until the exit event (or process termination).
             let instance_lock = acquire_app_instance(&data_dir)?;

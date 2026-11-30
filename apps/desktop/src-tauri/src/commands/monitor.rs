@@ -52,7 +52,7 @@ pub(crate) fn traffic_stats_clear(state: State<AppState>) -> Result<(), String> 
 #[tauri::command]
 pub(crate) fn open_logs_dir(state: State<AppState>) -> Result<(), String> {
     let dir = crate::diagnostics::log_files::logs_dir(&state.data_dir);
-    let _ = std::fs::create_dir_all(&dir);
+    let _ = crossbow_core::secure_write::ensure_private_dir(&dir);
     #[cfg(target_os = "macos")]
     {
         crate::process::command("open")
