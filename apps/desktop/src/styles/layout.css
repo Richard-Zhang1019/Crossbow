@@ -2698,6 +2698,8 @@ textarea:focus-visible,
 .cb-dns-card .cb-control-row .cb-input { width: 340px; max-width: 340px; flex: 0 1 340px; }
 .cb-dns-card > .cb-dns-fields > .cb-setting-hint { display: block; margin: var(--cb-space-10) 0; overflow: visible; -webkit-line-clamp: unset; }
 .cb-dns-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--cb-space-12); padding: var(--cb-space-12) 0; }
+.cb-field-error { margin: var(--cb-space-8) 0 0; font-size: var(--cb-type-secondary); line-height: var(--cb-leading-20-px); color: var(--cb-bad); overflow-wrap: anywhere; }
+.cb-input[aria-invalid="true"] { border-color: var(--cb-bad); }
 @media (max-width: 960px) {
   .cb-dns-card .cb-control-row:has(.cb-text-input) { display: grid; grid-template-columns: 1fr; gap: var(--cb-space-8); }
   .cb-dns-card .cb-control-row .cb-input { width: 100%; max-width: none; }
