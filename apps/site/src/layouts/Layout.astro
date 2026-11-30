@@ -116,13 +116,36 @@ const nav = [
       <slot />
     </main>
     <footer class="site-footer">
-      <div class="shell footer-main">
-        <a href={withBase(pathFor(lang, "/"))} class="brand"><Logo size={28} />Crossbow</a>
-        <div class="footer-links">
-          <a href={withBase(pathFor(lang, "/features"))}>{i18n("layout.14")}</a>
-          <a href={withBase(pathFor(lang, "/guide"))}>{i18n("layout.15")}</a>
-          <a href={RELEASES} target="_blank" rel="noopener noreferrer">{i18n("layout.16")}</a>
-          <a href={`${REPO}/issues`} target="_blank" rel="noopener noreferrer">{i18n("layout.17")}</a>
+      <div class="shell footer-grid">
+        <div class="footer-brand">
+          <a href={withBase(pathFor(lang, "/"))} class="brand"><Logo size={28} /><span>Crossbow</span></a>
+          <p class="footer-tagline">{i18n("footer.tagline")}</p>
+        </div>
+        <div class="footer-col">
+          <p class="footer-col-title">{i18n("footer.colProduct")}</p>
+          <ul>
+            <li><a href={withBase(pathFor(lang, "/features"))}>{i18n("layout.14")}</a></li>
+            <li><a href={withBase(pathFor(lang, "/download"))}>{i18n("footer.download")}</a></li>
+            <li><a href={withBase(pathFor(lang, "/features/support-matrix"))}>{i18n("footer.matrix")}</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <p class="footer-col-title">{i18n("footer.colDocs")}</p>
+          <ul>
+            <li><a href={withBase(pathFor(lang, "/guide/quick-start"))}>{i18n("footer.quickStart")}</a></li>
+            <li><a href={withBase(pathFor(lang, "/guide/override"))}>{i18n("footer.override")}</a></li>
+            <li><a href={withBase(pathFor(lang, "/guide/troubleshooting"))}>{i18n("footer.troubleshooting")}</a></li>
+            <li><a href={withBase(pathFor(lang, "/guide/linux"))}>{i18n("footer.linux")}</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <p class="footer-col-title">{i18n("footer.colCommunity")}</p>
+          <ul>
+            <li><a href={REPO} target="_blank" rel="noopener noreferrer">{i18n("footer.github")}</a></li>
+            <li><a href={RELEASES} target="_blank" rel="noopener noreferrer">{i18n("layout.16")}</a></li>
+            <li><a href={`${REPO}/issues`} target="_blank" rel="noopener noreferrer">{i18n("layout.17")}</a></li>
+            <li><a href={`${REPO}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer">{i18n("footer.license")}</a></li>
+          </ul>
         </div>
       </div>
       <div class="shell footer-bottom">

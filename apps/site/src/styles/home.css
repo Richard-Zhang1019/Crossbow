@@ -1,14 +1,17 @@
 /* ==========================================================================
-   Crossbow Homepage — Swiss Minimalist Grid × Dark Technical Band (#684)
-   Disciplined 5-step type scale: 14 / 16 / 18 / 34 / 58px (mobile: 14 / 16 / 18 / 28 / 36px)
-   Scoped strictly to body.home-page so /guide, /features, and /download
-   retain their verified layouts and contracts.
+   Crossbow Homepage — Unified Swiss Minimalist System (#684)
+   - Shares the exact 1320px shell and 68px header with /features, /guide,
+     and /download so cross-page navigation has zero layout jump.
+   - Disciplined 5-step type scale: 14 / 16 / 18 / 34 / 58px
+     (mobile: 14 / 16 / 18 / 24 / 36px).
    ========================================================================== */
 
 :root {
   --h-bg: #ffffff;
   --h-surface: #f4f6fa;
   --h-surface-strong: #e8ecf5;
+  --h-tint-bg: #eef2f9;
+  --h-tint-card: #ffffff;
   --h-ink: #19202c;
   --h-ink-2: #3d4859;
   --h-accent: #3d52b0;
@@ -16,16 +19,10 @@
   --h-btn: #232c3d;
   --h-btn-hover: #354259;
   --h-btn-ink: #ffffff;
-  --h-dark-bg: #151922;
-  --h-dark-surface: #1e2432;
-  --h-dark-ink: #f0f3f9;
-  --h-dark-ink-2: #b8c2d2;
-  --h-dark-accent: #a6b2ff;
   --h-ok: #1b7247;
   --h-ok-bg: #e6f4ec;
   --h-err: #b42318;
   --h-err-bg: #fdecec;
-  --h-gutter: 40px;
 
   /* 5-step Swiss type scale */
   --t-sm: 14px;
@@ -36,21 +33,18 @@
 }
 
 :root[data-theme="dark"] {
-  --h-bg: #14171d;
-  --h-surface: #1c2029;
-  --h-surface-strong: #272d39;
+  --h-bg: #1a1c21;
+  --h-surface: #22262e;
+  --h-surface-strong: #2d323d;
+  --h-tint-bg: #1e232d;
+  --h-tint-card: #262c38;
   --h-ink: #eef1f7;
   --h-ink-2: #bac3d2;
-  --h-accent: #a6b2ff;
-  --h-accent-ink: #bac4ff;
+  --h-accent: #b7b4ed;
+  --h-accent-ink: #c6c4f5;
   --h-btn: #edf0f7;
   --h-btn-hover: #ffffff;
   --h-btn-ink: #161a22;
-  --h-dark-bg: #0f1218;
-  --h-dark-surface: #181d27;
-  --h-dark-ink: #f0f3f9;
-  --h-dark-ink-2: #b8c2d2;
-  --h-dark-accent: #a6b2ff;
   --h-ok: #5cd69a;
   --h-ok-bg: #163024;
   --h-err: #f88585;
@@ -64,55 +58,12 @@ body.home-page {
   line-height: 1.65;
 }
 
-body.home-page .site-header {
-  background: var(--h-bg);
-  transition: background 180ms ease;
-}
-
-body.home-page.scrolled-past-hero .site-header {
-  background: var(--h-surface);
-}
-
-body.home-page .nav-shell,
-body.home-page .site-footer .shell {
-  width: min(1240px, calc(100% - 2 * var(--h-gutter)));
-}
-
-/* Keep brand & nav within the 5-step scale on homepage */
-body.home-page .site-header .brand,
-body.home-page .site-footer .brand {
-  font-size: var(--t-lead);
-}
-
-body.home-page .nav-download {
-  font-size: var(--t-sm);
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-4px);
-  transition: opacity 200ms var(--ease), transform 200ms var(--ease), background 150ms ease;
-}
-
-body.home-page.scrolled-past-hero .nav-download,
-body.home-page .nav-download:focus-visible {
-  opacity: 1;
-  pointer-events: auto;
-  transform: none;
-}
-
 body.home-page .site-footer {
   margin-top: 0;
-  background: var(--h-surface);
-  padding-block: 44px 36px;
-}
-
-body.home-page .footer-links,
-body.home-page .footer-bottom {
-  color: var(--h-ink-2);
-  font-size: var(--t-sm);
 }
 
 .h-shell {
-  width: min(1240px, calc(100% - 2 * var(--h-gutter)));
+  width: min(1320px, calc(100% - 2 * var(--gutter)));
   margin-inline: auto;
 }
 
@@ -135,20 +86,20 @@ body.home-page .footer-bottom {
    Band 1: Editorial Hero + Interactive Product Stage
    -------------------------------------------------------------------------- */
 .h-hero {
-  padding-block: 24px 80px;
+  padding-block: 76px 96px;
 }
 
 .h-hero-top {
   display: grid;
   grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-  gap: 20px 48px;
+  gap: 28px 56px;
   align-items: end;
 }
 
 .h-hero-copy h1 {
   font-size: var(--t-display);
   font-weight: 600;
-  line-height: 1.12;
+  line-height: 1.14;
   letter-spacing: -0.035em;
   color: var(--h-ink);
   max-width: 16ch;
@@ -160,9 +111,9 @@ body.home-page .footer-bottom {
 }
 
 .h-hero-copy p {
-  margin-top: 14px;
+  margin-top: 22px;
   font-size: var(--t-lead);
-  line-height: 1.6;
+  line-height: 1.65;
   color: var(--h-ink);
   max-width: 50ch;
 }
@@ -171,7 +122,7 @@ body.home-page .footer-bottom {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 12px;
+  gap: 14px;
 }
 
 .h-cta-row {
@@ -187,8 +138,8 @@ body.home-page .footer-bottom {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  min-height: 48px;
-  padding: 12px 24px;
+  min-height: 50px;
+  padding: 12px 26px;
   border-radius: 8px;
   background: var(--h-btn);
   color: var(--h-btn-ink);
@@ -221,10 +172,10 @@ body.home-page .footer-bottom {
 
 /* Interactive Desktop Stage — The One Live Thing */
 .h-stage {
-  margin-top: 28px;
+  margin-top: 56px;
   border-radius: 14px;
   background: var(--h-surface);
-  padding: 14px;
+  padding: 16px;
 }
 
 .h-stage-bar {
@@ -233,7 +184,7 @@ body.home-page .footer-bottom {
   align-items: center;
   justify-content: space-between;
   gap: 10px 24px;
-  padding-bottom: 12px;
+  padding-bottom: 14px;
 }
 
 .h-stage-tabs {
@@ -316,7 +267,7 @@ body.home-page .footer-bottom {
 [data-theme="dark"] .h-shot-light { display: none; }
 
 .h-stage-caption {
-  margin-top: 12px;
+  margin-top: 14px;
   font-size: var(--t-sm);
   line-height: 1.6;
   color: var(--h-ink-2);
@@ -503,45 +454,41 @@ body.home-page .footer-bottom {
 }
 
 /* --------------------------------------------------------------------------
-   Band 3B: Full-Bleed Dark Slate Technical Showcase (Secondary Style)
+   Band 3B: Theme-Consistent Soft Cool-Slate Technical Showcase
    -------------------------------------------------------------------------- */
-.h-dark-band {
-  background: var(--h-dark-bg);
-  color: var(--h-dark-ink);
+.h-tint-band {
+  background: var(--h-tint-bg);
+  color: var(--h-ink);
   padding-block: 104px;
 }
 
-.h-dark-head {
+.h-tint-head {
   display: grid;
   grid-template-columns: minmax(0, 6fr) minmax(0, 6fr);
   gap: 24px 64px;
   align-items: end;
 }
 
-.h-dark-band .h-section-title {
-  color: var(--h-dark-ink);
-}
-
-.h-dark-band .h-section-lead {
+.h-tint-band .h-section-lead {
   margin-top: 0;
-  color: var(--h-dark-ink-2);
+  color: var(--h-ink-2);
 }
 
-.h-dark-grid {
+.h-tint-grid {
   margin-top: 48px;
   display: grid;
   grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
   gap: 40px 64px;
-  align-items: start;
+  align-items: center;
 }
 
-.h-dark-rows {
+.h-tint-rows {
   list-style: none;
   display: grid;
   gap: 26px;
 }
 
-.h-dark-row-head {
+.h-tint-row-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -549,43 +496,33 @@ body.home-page .footer-bottom {
   gap: 8px 16px;
 }
 
-.h-dark-rows h3 {
+.h-tint-rows h3 {
   font-size: var(--t-lead);
   font-weight: 600;
-  color: var(--h-dark-ink);
+  color: var(--h-ink);
 }
 
-.h-dark-token {
+.h-tint-token {
   font-size: var(--t-sm);
-  font-weight: 500;
-  color: var(--h-dark-accent);
+  font-weight: 600;
+  color: var(--h-accent-ink);
 }
 
-.h-dark-rows p {
+.h-tint-rows p {
   margin-top: 6px;
   font-size: var(--t-body);
   line-height: 1.65;
-  color: var(--h-dark-ink-2);
+  color: var(--h-ink-2);
   max-width: 48ch;
 }
 
-.h-dark-link {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  margin-top: 26px;
-  font-size: var(--t-body);
-  font-weight: 500;
-  color: var(--h-dark-accent);
-}
-
-.h-dark-media {
+.h-tint-media {
   padding: 12px;
   border-radius: 12px;
-  background: var(--h-dark-surface);
+  background: var(--h-tint-card);
 }
 
-.h-dark-media img {
+.h-tint-media img {
   width: 100%;
   height: auto;
   border-radius: 8px;
@@ -593,28 +530,25 @@ body.home-page .footer-bottom {
 }
 
 /* --------------------------------------------------------------------------
-   Band 3C: Asymmetric 7:5 — JS Override Sandbox + Craftsmanship Details
+   Band 3C: Balanced 7:5 — JS Override Sandbox + Daily Craftsmanship
    -------------------------------------------------------------------------- */
 .h-split-craft {
   display: grid;
   grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
   gap: 48px 64px;
-  align-items: start;
+  align-items: center;
 }
 
-.h-code-panel {
-  margin-top: 20px;
-  border-radius: 12px;
+.h-code-bar {
+  margin-top: 16px;
+  padding: 14px 18px;
+  border-radius: 10px;
   background: var(--h-surface);
-  padding: 20px 24px;
-}
-
-.h-code-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding-bottom: 12px;
+  gap: 12px 16px;
 }
 
 .h-code-caption {
@@ -630,15 +564,9 @@ body.home-page .footer-bottom {
   background: var(--h-bg);
   color: var(--h-ink);
   font-size: var(--t-sm);
-  font-weight: 500;
+  font-weight: 600;
   white-space: nowrap;
-}
-
-.h-code-pre {
-  margin-top: 6px;
-  overflow-x: auto;
-  font: 14px/1.68 var(--mono); /* taste-skill-ignore: literal JS override script example only. */
-  color: var(--h-ink);
+  transition: background 150ms ease, color 150ms ease;
 }
 
 /* --------------------------------------------------------------------------
@@ -893,40 +821,10 @@ body.home-page .footer-bottom {
   text-underline-offset: 3px;
 }
 
-/* --------------------------------------------------------------------------
-   Band 6: Editorial Close Signature Strip
-   -------------------------------------------------------------------------- */
-.h-close {
-  background: var(--h-surface);
-  padding-block: 108px 44px;
-}
-
-.h-close-inner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px 32px;
-}
-
-.h-close-wordmark {
-  font-size: var(--t-display);
-  font-weight: 600;
-  letter-spacing: -0.04em;
-  line-height: 1;
-  color: var(--h-ink);
-}
-
-.h-close-copy {
-  font-size: var(--t-body);
-  color: var(--h-ink-2);
-}
-
 /* Hover states strictly for fine pointers */
 @media (hover: hover) and (pointer: fine) {
   .h-btn-primary:hover { background: var(--h-btn-hover); color: var(--h-btn-ink); }
   .h-inline-link:hover { color: var(--h-ink); }
-  .h-dark-link:hover { color: var(--h-dark-ink); }
   .h-stage-tab:hover:not([aria-selected="true"]) { color: var(--h-ink); background: var(--h-surface-strong); }
   .h-sim-btn:hover:not([aria-pressed="true"]) { background: var(--h-surface-strong); color: var(--h-ink); }
   .h-code-copy:hover { background: var(--h-surface-strong); color: var(--h-ink); }
@@ -938,19 +836,23 @@ body.home-page .footer-bottom {
    -------------------------------------------------------------------------- */
 @media (max-width: 1024px) {
   :root {
-    --h-gutter: 32px;
     --t-display: 44px;
     --t-heading: 30px;
   }
+  .h-hero { padding-block: 56px 76px; }
+  .h-stage { margin-top: 40px; }
   .h-hero-top,
   .h-split-diag,
-  .h-dark-head,
-  .h-dark-grid,
+  .h-tint-head,
+  .h-tint-grid,
   .h-split-craft,
   .h-dl-grid,
   .h-faq-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 32px;
+  }
+  .h-split-craft > div:last-child {
+    order: -1;
   }
   .h-hero-cta {
     align-items: flex-start;
@@ -966,15 +868,14 @@ body.home-page .footer-bottom {
   }
   .h-band,
   .h-manifesto,
-  .h-dark-band,
+  .h-tint-band,
   .h-get {
     padding-block: 76px;
   }
 }
 
 @media (max-width: 768px) {
-  :root { --h-gutter: 24px; }
-  .h-hero { padding-block: 24px 56px; }
+  .h-hero { padding-block: 44px 64px; }
   .h-flow-strip {
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;
@@ -989,14 +890,14 @@ body.home-page .footer-bottom {
 
 @media (max-width: 560px) {
   :root {
-    --h-gutter: 20px;
     --t-display: 36px;
     --t-heading: 24px;
   }
+  .h-hero { padding-block: 36px 56px; }
+  .h-stage { margin-top: 32px; padding: 12px; }
   .h-manifesto-text {
     font-size: 22px;
   }
-  .h-stage { padding: 12px; }
   .h-stage-tabs {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1012,12 +913,12 @@ body.home-page .footer-bottom {
   }
   .h-band,
   .h-manifesto,
-  .h-dark-band,
+  .h-tint-band,
   .h-get {
     padding-block: 60px;
   }
   .h-faq-band {
-    padding-bottom: 104px;
+    padding-bottom: 84px;
   }
   .h-faq-list details { padding-inline: 18px; }
   .h-faq-list summary {

@@ -346,46 +346,55 @@ const FAQS = [
   </div>
 </section>
 
-<!-- Band 3B: Full-Bleed Dark Technical Band (Dual Core + System Proxy / TUN + Nodes) -->
-<section class="h-dark-band" aria-labelledby="engine-heading">
+<!-- Band 3B: Theme-Consistent Soft Slate Band (Dual Core + System Proxy / TUN + Nodes) -->
+<section class="h-tint-band" aria-labelledby="engine-heading">
   <div class="h-shell">
-    <div class="h-dark-head" data-reveal>
+    <div class="h-tint-head" data-reveal>
       <h2 id="engine-heading" class="h-section-title">{i18n("home2.darkTitle")}</h2>
       <p class="h-section-lead">{i18n("home2.darkLead")}</p>
     </div>
 
-    <div class="h-dark-grid">
+    <div class="h-tint-grid">
       <div>
-        <ul class="h-dark-rows">
+        <ul class="h-tint-rows">
           <li data-reveal>
-            <div class="h-dark-row-head">
+            <div class="h-tint-row-head">
               <h3>{i18n("home2.darkRow1Name")}</h3>
-              <span class="h-dark-token">{i18n("home2.darkRow1Spec")}</span>
+              <span class="h-tint-token">{i18n("home2.darkRow1Spec")}</span>
             </div>
             <p>{i18n("home2.darkRow1Desc")}</p>
           </li>
           <li data-reveal>
-            <div class="h-dark-row-head">
+            <div class="h-tint-row-head">
               <h3>{i18n("home2.darkRow2Name")}</h3>
-              <span class="h-dark-token">{i18n("home2.darkRow2Spec")}</span>
+              <span class="h-tint-token">{i18n("home2.darkRow2Spec")}</span>
             </div>
             <p>{i18n("home2.darkRow2Desc")}</p>
           </li>
           <li data-reveal>
-            <div class="h-dark-row-head">
+            <div class="h-tint-row-head">
               <h3>{i18n("home2.darkRow3Name")}</h3>
-              <span class="h-dark-token">{i18n("home2.darkRow3Spec")}</span>
+              <span class="h-tint-token">{i18n("home2.darkRow3Spec")}</span>
             </div>
             <p>{i18n("home2.darkRow3Desc")}</p>
           </li>
         </ul>
-        <a class="h-dark-link" href={route("/features/support-matrix")}>{i18n("home2.darkLink")}</a>
+        <a class="h-inline-link h-section-action" href={route("/features/support-matrix")}>{i18n("home2.darkLink")}</a>
       </div>
 
-      <figure class="h-dark-media" data-reveal>
+      <figure class="h-tint-media" data-reveal>
         <img
-          src={`${base}/app-nodes-${lang}-dark.png`}
+          class="h-shot-light"
+          src={`${base}/app-nodes-${lang}-light.png`}
           alt={i18n("home2.stageAltNodes")}
+          width="2332"
+          height="1440"
+          loading="lazy"
+        />
+        <img
+          class="h-shot-dark"
+          src={`${base}/app-nodes-${lang}-dark.png`}
+          alt=""
           width="2332"
           height="1440"
           loading="lazy"
@@ -395,7 +404,7 @@ const FAQS = [
   </div>
 </section>
 
-<!-- Band 3C: Asymmetric 7:5 — JS Override Sandbox + Daily Craftsmanship -->
+<!-- Band 3C: Balanced 7:5 — JS Override Sandbox + Daily Craftsmanship -->
 <section class="h-band" aria-labelledby="craft-heading">
   <div class="h-shell h-split-craft">
     <div>
@@ -418,19 +427,17 @@ const FAQS = [
         />
       </figure>
 
-      <div class="h-code-panel code-wrap" data-reveal>
-        <div class="h-code-top">
-          <span class="h-code-caption">{i18n("home2.codeCaption")}</span>
-          <button
-            type="button"
-            class="h-code-copy"
-            data-copy-code
-            aria-label={i18n("home2.codeCopy")}
-          >
-            {i18n("home2.codeCopy")}
-          </button>
-        </div>
-        <pre class="h-code-pre"><code>{OVERRIDE_SNIPPET}</code></pre>
+      <div class="h-code-bar" data-reveal>
+        <span class="h-code-caption">{i18n("home2.codeCaption")}</span>
+        <button
+          type="button"
+          class="h-code-copy"
+          data-copy-text={OVERRIDE_SNIPPET}
+          data-copied-label={i18n("home2.codeCopied")}
+          aria-label={i18n("home2.codeCopy")}
+        >
+          {i18n("home2.codeCopy")}
+        </button>
       </div>
     </div>
 
@@ -579,13 +586,5 @@ const FAQS = [
         </details>
       ))}
     </div>
-  </div>
-</section>
-
-<!-- Band 6: Editorial Close Signature -->
-<section class="h-close" aria-label="Crossbow">
-  <div class="h-shell h-close-inner" data-reveal>
-    <p class="h-close-wordmark" aria-hidden="true">Crossbow</p>
-    <p class="h-close-copy">{i18n("home2.closeTagline")}</p>
   </div>
 </section>

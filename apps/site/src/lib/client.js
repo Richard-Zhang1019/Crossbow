@@ -125,6 +125,19 @@ function initHeader() {
       }, () => {});
     };
   });
+  document.querySelectorAll("[data-copy-text]").forEach((button) => {
+    button.onclick = () => {
+      const payload = button.dataset.copyText ?? "";
+      if (!payload) return;
+      navigator.clipboard?.writeText(payload).then(() => {
+        const previous = button.textContent;
+        button.textContent = button.dataset.copiedLabel || "✓";
+        setTimeout(() => {
+          button.textContent = previous;
+        }, 1500);
+      }, () => {});
+    };
+  });
 
   matchMedia("(min-width: 1001px)").onchange = (e) => {
     if (e.matches) setMenu(false);
@@ -242,7 +255,6 @@ function initHeroDownload() {
 }
 
 /* Homepage interactive stage, diagnostic simulator, manifesto reveal, and OS download workbench (#684). */
-let homeScrollObserver = null;
 let homeRevealObserver = null;
 let manifestoListener = null;
 
@@ -266,10 +278,6 @@ function versionNewer(next, current) {
 }
 
 function initHomePage() {
-  if (homeScrollObserver) {
-    homeScrollObserver.disconnect();
-    homeScrollObserver = null;
-  }
   if (homeRevealObserver) {
     homeRevealObserver.disconnect();
     homeRevealObserver = null;
@@ -278,7 +286,6 @@ function initHomePage() {
     window.removeEventListener("scroll", manifestoListener);
     manifestoListener = null;
   }
-  document.body.classList.remove("scrolled-past-hero");
 
   const hero = document.querySelector("[data-home-hero]");
   if (!hero) return;
@@ -306,19 +313,6 @@ function initHomePage() {
     revealNodes.forEach((node) => {
       if (node.classList.contains("is-pending")) homeRevealObserver.observe(node);
     });
-  }
-
-  // 1. Reveal header download button only after scrolling past the hero top CTA
-  const heroCta = hero.querySelector(".h-hero-top");
-  if (heroCta && "IntersectionObserver" in window) {
-    homeScrollObserver = new IntersectionObserver(
-      (entries) => {
-        const visible = entries[0]?.isIntersecting ?? true;
-        document.body.classList.toggle("scrolled-past-hero", !visible);
-      },
-      { threshold: 0.05 }
-    );
-    homeScrollObserver.observe(heroCta);
   }
 
   // 2. Interactive desktop product stage tabs (click + Left/Right keyboard arrows)
