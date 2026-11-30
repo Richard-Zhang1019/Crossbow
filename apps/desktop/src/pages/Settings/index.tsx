@@ -45,7 +45,19 @@ export default function SettingsPage({
   const [appVersion, setAppVersion] = useState<string>("…");
   const [version, setVersion] = useState<string>("…");
   const [lang, setLangState] = useState<"zh" | "en">("zh");
-  const [engineBin, setEngineBin] = useState<CoreBinaryInfo | null>(null);
+  const [engineBin, setEngineBin] = useState<
+    { engine: "mihomo" | "singbox"; info: CoreBinaryInfo } | null
+  >(null);
+  const [engineBinFailed, setEngineBinFailed] = useState(false);
+  const engineBinReq = useRef(0);
+  // 实际落盘的引擎与只读预检结果：版本行只显示实际内核；预检不通过时
+  // 不再出现「已就绪」（#664）。
+  const [actualBin, setActualBin] = useState<CoreBinaryInfo | null>(null);
+  const [engineCheck, setEngineCheck] = useState<
+    { state: "idle" | "checking" | "ok" | "error"; message?: string }
+  >({ state: "idle" });
+  const [preflightNonce, setPreflightNonce] = useState(0);
+  const engineRef = useRef<EngineConfigView | null>(null);
   // 下拉框的本地选择（与持久化 engine 解耦：未安装的引擎也可选中）；
   // touched 前重挂载一律回显持久化引擎，避免切页后假显示另一引擎
   const [selectedEngine, setSelectedEngine] = useState<"mihomo" | "singbox">(
@@ -125,7 +137,7 @@ export default function SettingsPage({
     };
     await Promise.all([
       read("engine", ipc.getEngineConfig, e => {
-        setEngine(e); setFlags(e.flag_emoji); setUnified(e.unified_delay);
+        setEngine(e); engineRef.current = e; setFlags(e.flag_emoji); setUnified(e.unified_delay);
         if (!dirtyPort.current) setPortDraft(String(e.mixed_port));
         if (!engineTouched.current) { setSelectedEngine(e.engine); selectedEngineRef.current = e.engine; }
       }),
@@ -136,12 +148,49 @@ export default function SettingsPage({
       read("logs", ipc.logsSettings, lg => { setLogsSave(lg.save_enabled); setLogsRetention(lg.retention_days); }),
       read("updates", ipc.updateSettingsGet, u => { setAutoCheck(u.auto_check); setAutoDownload(u.auto_download); }),
     ]);
-    await read("binary", () => ipc.coreBinaryInfoFor(selectedEngineRef.current), info => { setEngineBin(info); setVersion(info.version || t("settings.notInstalled")); });
+    const targetSelected = selectedEngineRef.current;
+    const actualEngine = engineRef.current?.engine;
+    const binReq = ++engineBinReq.current;
+    await read("binary", () => ipc.coreBinaryInfoFor(targetSelected), info => {
+      if (engineBinReq.current === binReq) {
+        setEngineBin({ engine: targetSelected, info });
+        setEngineBinFailed(false);
+      }
+      if (actualEngine === targetSelected) {
+        setActualBin(info);
+        setVersion(info.version || t("settings.notInstalled"));
+      }
+    });
+    if (actualEngine && actualEngine !== targetSelected) {
+      await read("actual-binary", () => ipc.coreBinaryInfoFor(actualEngine), info => {
+        setActualBin(info);
+        setVersion(info.version || t("settings.notInstalled"));
+      });
+    }
     if (!settingsGate.current.current("load", revision)) return;
     if (failed) notify.error(t("settings.readFailed"), "settings-read");
     else void notify.resolve("settings-read");
     void ipc.updateStateGet().then(setUpdateState).catch(e => notify.error(e, "update-state-read"));
   };
+
+  const actualEngine = engine?.engine ?? "mihomo";
+  const selectedBin = engineBin?.engine === selectedEngine ? engineBin.info : null;
+  const selectedMissing = selectedBin?.source === "missing";
+  const selectedInstalled = selectedBin !== null && selectedBin.source !== "missing";
+  const engineLabel = selectedEngine === "singbox" ? "sing-box" : "mihomo";
+  useEffect(() => {
+    if (section !== "network" || !settingsReady || !selectedInstalled || selectedEngine === actualEngine) {
+      setEngineCheck({ state: "idle" });
+      return;
+    }
+    let active = true;
+    setEngineCheck({ state: "checking" });
+    ipc.enginePreflight(selectedEngine).then(
+      () => { if (active) setEngineCheck({ state: "ok" }); },
+      (error) => { if (active) setEngineCheck({ state: "error", message: String(error) }); },
+    );
+    return () => { active = false; };
+  }, [section, settingsReady, selectedInstalled, selectedEngine, actualEngine, preflightNonce]);
 
   useEffect(() => {
     load();
@@ -313,13 +362,19 @@ export default function SettingsPage({
                 const val = v as "mihomo" | "singbox";
                 engineTouched.current = true;
                 setSelectedEngine(val);
+                setEngineBinFailed(false);
+                const req = ++engineBinReq.current;
                 void ipc
                   .coreBinaryInfoFor(val)
                   .then((info) => {
-                    setEngineBin(info);
-                    setVersion(info?.version || t("settings.notInstalled"));
+                    if (engineBinReq.current !== req) return;
+                    setEngineBin({ engine: val, info });
                   })
-                  .catch((e) => notify.error(e, "engine-info"));
+                  .catch((e) => {
+                    if (engineBinReq.current !== req) return;
+                    setEngineBinFailed(true);
+                    notify.error(e, "engine-info");
+                  });
               }}
               options={[
                 { value: "mihomo", label: "mihomo (Clash Meta)" },
@@ -327,7 +382,7 @@ export default function SettingsPage({
               ]}
             />
           </Row>
-          {engineBin?.source === "missing" || installBusy ? (
+          {selectedMissing || installBusy ? (
             <Row
               id="cb-core-download"
               label={installBusy ? notificationText("core.install") : t("settings.coreMissingEngine", {
@@ -341,16 +396,20 @@ export default function SettingsPage({
                   setInstalling("downloading");
                   try {
                     const info = await ipc.coreInstall(selectedEngine);
-                    setEngineBin(info);
-                    setVersion(info.version || t("settings.coreReady"));
+                    setEngineBin({ engine: selectedEngine, info });
+                    setEngineBinFailed(false);
                     setInstalling("activating");
                     // Activation has its own lifecycle after the download completes.
                     await saveSetting(
                       "engine",
                       t("settings.engine"),
-                      () => ipc.setEngine(selectedEngine),
-                      () => {
-                        void load();
+                      () => ipc.setEngine(selectedEngine).catch((error) => {
+                        engineTouched.current = false;
+                        throw error;
+                      }),
+                      async () => {
+                        engineTouched.current = false;
+                        await load();
                       },
                     );
                   } catch {
@@ -365,19 +424,34 @@ export default function SettingsPage({
                 <span role="status">{installBusy ? downloadStage : t("settings.downloadCore")}</span>
               </Button>
             </Row>
-          ) : (
-            selectedEngine !== (engine?.engine ?? "mihomo") && (
+          ) : selectedEngine !== actualEngine ? (
+            engineBinFailed ? null : engineCheck.state === "error" ? (
               <Row
-                label={t("settings.engineApply", { engine: selectedEngine === "singbox" ? "sing-box" : "mihomo" })} hint={t("layout.engineImpact")}
+                label={t("settings.engineIncompatible", { engine: engineLabel })}
+                hint={engineCheck.message}
+              >
+                <span className="cb-legacy-text-xs" style={{ color: "var(--cb-text-dim)" }}>
+                  {t("settings.engineUnavailable")}
+                </span>
+              </Row>
+            ) : engineCheck.state === "ok" ? (
+              <Row
+                label={t("settings.engineApply", { engine: engineLabel })}
+                hint={t("layout.engineImpact")}
               >
                 <Button variant="primary"
                   onClick={async () => {
                     await saveSetting(
                       "engine",
                       t("settings.engine"),
-                      () => ipc.setEngine(selectedEngine),
-                      () => {
-                        void load();
+                      () => ipc.setEngine(selectedEngine).catch((error) => {
+                        // #664：被拒后回到实际运行的引擎，版本行也随实际内核。
+                        engineTouched.current = false;
+                        throw error;
+                      }),
+                      async () => {
+                        engineTouched.current = false;
+                        await load();
                       },
                     );
                   }}
@@ -385,14 +459,20 @@ export default function SettingsPage({
                   {t("settings.activateEngine")}
                 </Button>
               </Row>
+            ) : (
+              <Row label={t("settings.engineChecking")} hint={t("settings.engineHint")}>
+                <span role="status" className="cb-legacy-text-xs" style={{ color: "var(--cb-text-dim)" }}>
+                  …
+                </span>
+              </Row>
             )
-          )}
-          <Row label={t("settings.version")} hint={selectedEngine === "singbox" ? "sing-box" : "mihomo"}>
+          ) : null}
+          <Row label={t("settings.version")} hint={actualEngine === "singbox" ? "sing-box" : "mihomo"}>
             <span
               className="cb-selectable cb-legacy-text-xs"
               style={{ color: "var(--cb-text-dim)" }}
             >
-              {engineBin?.source === "missing"
+              {actualBin?.source === "missing"
                 ? t("settings.notInstalled")
                 : version}
             </span>
@@ -539,7 +619,10 @@ export default function SettingsPage({
               )
             }
           />
-          <DnsSettingsCard engine={engine?.engine} />
+          <DnsSettingsCard
+            engine={engine?.engine}
+            onSaved={() => setPreflightNonce((n) => n + 1)}
+          />
         </Group><Group title={t("settings.scenes.title")}>
           <SceneRules />
         </Group></>
