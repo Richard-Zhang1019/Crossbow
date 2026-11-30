@@ -198,8 +198,8 @@ const FAQS = [
     </div>
 
     <div class="h-stage" data-home-stage>
-      <div class="h-stage-bar">
-        <div class="h-stage-tabs" role="tablist" aria-label={lang === "zh" ? "界面视角切换" : "Interface views"}>
+      <div class="h-stage-rail">
+        <div class="h-stage-tabs" role="tablist" aria-orientation="vertical" aria-label={lang === "zh" ? "界面视角切换" : "Interface views"}>
           {STAGE_VIEWS.map((view, idx) => (
             <button
               type="button"
@@ -213,46 +213,51 @@ const FAQS = [
               data-stage-status={view.status}
               data-stage-caption={view.caption}
             >
-              {view.tab}
+              <span class="h-stage-tab-title">{view.tab}</span>
+              <span class="h-stage-tab-desc">{view.caption}</span>
             </button>
           ))}
         </div>
-        <div class="h-stage-status" aria-live="polite">
-          <span class="h-stage-dot" aria-hidden="true"></span>
-          <span data-stage-status-text>{STAGE_VIEWS[0].status}</span>
+      </div>
+
+      <div class="h-stage-canvas">
+        <div class="h-stage-viewport">
+          {STAGE_VIEWS.map((view, idx) => (
+            <div
+              class={`h-stage-panel${idx === 0 ? " is-active" : ""}`}
+              id={`stage-panel-${view.id}`}
+              role="tabpanel"
+              aria-labelledby={`stage-tab-${view.id}`}
+              data-stage-panel={view.id}
+            >
+              <img
+                class="h-shot-light"
+                src={view.light}
+                alt={view.alt}
+                width="2332"
+                height="1440"
+                loading={idx === 0 ? "eager" : "lazy"}
+              />
+              <img
+                class="h-shot-dark"
+                src={view.dark}
+                alt=""
+                width="2332"
+                height="1440"
+                loading={idx === 0 ? "eager" : "lazy"}
+              />
+            </div>
+          ))}
+        </div>
+
+        <div class="h-stage-foot">
+          <div class="h-stage-status" aria-live="polite">
+            <span class="h-stage-dot" aria-hidden="true"></span>
+            <span data-stage-status-text>{STAGE_VIEWS[0].status}</span>
+          </div>
+          <p class="h-stage-mobile-caption" data-stage-caption-text>{STAGE_VIEWS[0].caption}</p>
         </div>
       </div>
-
-      <div class="h-stage-viewport">
-        {STAGE_VIEWS.map((view, idx) => (
-          <div
-            class={`h-stage-panel${idx === 0 ? " is-active" : ""}`}
-            id={`stage-panel-${view.id}`}
-            role="tabpanel"
-            aria-labelledby={`stage-tab-${view.id}`}
-            data-stage-panel={view.id}
-          >
-            <img
-              class="h-shot-light"
-              src={view.light}
-              alt={view.alt}
-              width="2332"
-              height="1440"
-              loading={idx === 0 ? "eager" : "lazy"}
-            />
-            <img
-              class="h-shot-dark"
-              src={view.dark}
-              alt=""
-              width="2332"
-              height="1440"
-              loading={idx === 0 ? "eager" : "lazy"}
-            />
-          </div>
-        ))}
-      </div>
-
-      <p class="h-stage-caption" data-stage-caption-text>{STAGE_VIEWS[0].caption}</p>
     </div>
   </div>
 </section>

@@ -340,10 +340,10 @@ function initHomePage() {
     tabs.forEach((tab, index) => {
       tab.onclick = () => activate(tab.dataset.stageTab);
       tab.onkeydown = (e) => {
-        if (e.key === "ArrowRight") {
+        if (e.key === "ArrowRight" || e.key === "ArrowDown") {
           e.preventDefault();
           activate(tabs[(index + 1) % tabs.length].dataset.stageTab, true);
-        } else if (e.key === "ArrowLeft") {
+        } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
           e.preventDefault();
           activate(tabs[(index - 1 + tabs.length) % tabs.length].dataset.stageTab, true);
         }
