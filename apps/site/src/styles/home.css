@@ -1,7 +1,8 @@
 /* ==========================================================================
-   Crossbow Homepage v06 — Apple / macOS Frameless Flagship Design (#684)
-   - Centered high-craft Hero + Frameless macOS Window Showcase (single stage)
-   - Lightweight Interactive Engineering Bento (zero duplicate screenshots)
+   Crossbow Homepage v07 — Apple / macOS Frameless Flagship Design (#684)
+   - Centered high-craft Hero + Frameless macOS Window Showcase (app-order tabs)
+   - Zero-jump 7-step diagnostic simulator, interactive dual-engine switcher,
+     non-code override & snapshot guard panel
    - Shares the exact 1320px shell, 68px header, and 4-column footer across site
    ========================================================================== */
 
@@ -488,9 +489,12 @@ body.home-page .site-footer {
 
 .v4-sim-output {
   margin-top: 16px;
+  min-height: 76px;
   padding: 12px 14px;
   border-radius: 10px;
   background: var(--v4-surface);
+  display: flex;
+  align-items: center;
   font-size: var(--t-sm);
   line-height: 1.65;
   color: var(--v4-ink);
@@ -537,8 +541,9 @@ body.home-page .site-footer {
   gap: 12px 18px;
 }
 
-/* Left Bento Panel: Dual Engines + Real-Site Reachability Probes */
-.v4-engine-panel {
+/* Left Bento Panel: Interactive Dual Engines + Real-Site Reachability Probes */
+.v4-engine-panel,
+.v4-guard-panel {
   flex: 1;
   padding: 20px;
   border-radius: 14px;
@@ -548,26 +553,37 @@ body.home-page .site-footer {
   gap: 14px;
 }
 
-.v4-engine-grid {
+.v4-engine-grid,
+.v4-guard-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
 
 .v4-engine-chip {
+  width: 100%;
+  border: 0;
   padding: 12px 14px;
   border-radius: 10px;
   background: var(--v4-surface);
+  text-align: left;
+  cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: 4px;
+  transition: background 150ms ease, outline-color 150ms ease, transform 100ms ease-out;
 }
 
-.v4-engine-chip.is-active {
+.v4-engine-chip:active {
+  transform: scale(0.985);
+}
+
+.v4-engine-chip[aria-selected="true"] {
   outline: 1.5px solid var(--v4-accent);
 }
 
 .v4-engine-top {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -586,7 +602,7 @@ body.home-page .site-footer {
   color: var(--v4-ink-2);
 }
 
-.v4-engine-chip.is-active .v4-engine-badge {
+.v4-engine-chip[aria-selected="true"] .v4-engine-badge {
   color: var(--v4-ok);
   font-weight: 600;
 }
@@ -647,58 +663,44 @@ body.home-page .site-footer {
   text-align: right;
 }
 
-/* Right Bento Panel: Clean Copyable JS Override Code Card */
-.v4-code-panel {
-  flex: 1;
-  border-radius: 14px;
-  background: var(--v4-bg);
-  overflow: hidden;
+/* Right Bento Panel: Non-code Override Pipeline & Snapshot Guard */
+.v4-guard-tile {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--v4-surface);
   display: flex;
   flex-direction: column;
+  gap: 4px;
 }
 
-.v4-code-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px 10px 18px;
+.v4-guard-title {
+  font-size: var(--t-body);
+  font-weight: 600;
+  color: var(--v4-ink);
+}
+
+.v4-guard-meta {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--v4-ink-2);
+}
+
+.v4-guard-status {
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.v4-guard-status.is-ok {
+  background: var(--v4-ok-bg);
+  color: var(--v4-ok);
+}
+
+.v4-guard-status.is-muted {
   background: var(--v4-surface-2);
-}
-
-.v4-code-file {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--v4-ink);
-}
-
-.v4-copy-pill {
-  min-height: 32px;
-  padding: 4px 12px;
-  border: 0;
-  border-radius: 999px;
-  background: var(--v4-bg);
-  color: var(--v4-ink);
-  font-size: 13px;
-  font-weight: 600;
-  transition: background 150ms ease, color 150ms ease, transform 100ms ease-out;
-}
-
-.v4-copy-pill:active {
-  transform: scale(0.97);
-}
-
-.v4-code-body {
-  margin: 0;
-  padding: 16px 18px;
-  overflow-x: auto;
-  font-size: 13px;
-  line-height: 1.54;
-  color: var(--v4-ink);
-}
-
-.v4-code-body code {
-  font-family: ui-monospace, Menlo, Consolas, monospace; /* taste-skill-ignore: literal JS override code */
+  color: var(--v4-ink-2);
 }
 
 /* Quiet Unboxed 3-Column Engineering Strip */
@@ -974,7 +976,7 @@ body.home-page .site-footer {
   .v4-link:hover { color: var(--v4-ink); }
   .v4-pill-tab:hover:not([aria-selected="true"]) { color: var(--v4-ink); }
   .v4-sim-btn:hover:not([aria-pressed="true"]) { background: var(--v4-surface-2); color: var(--v4-ink); }
-  .v4-copy-pill:hover { background: var(--v4-btn); color: var(--v4-btn-ink); }
+  .v4-engine-chip:hover:not([aria-selected="true"]) { background: var(--v4-surface-2); }
   .v4-dl-other-btn:hover { background: var(--v4-btn); color: var(--v4-btn-ink); }
 }
 
@@ -1024,8 +1026,10 @@ body.home-page .site-footer {
   .v4-hero { padding-block: 36px 52px; }
   .v4-stage { margin-top: 36px; }
   .v4-window { border-radius: 10px; }
-  .v4-engine-grid { grid-template-columns: minmax(0, 1fr); }
+  .v4-engine-grid,
+  .v4-guard-grid { grid-template-columns: minmax(0, 1fr); }
   .v4-probe-node { display: none; }
+  .v4-sim-output { min-height: 100px; }
   .v4-pill-tab { padding: 6px 14px; }
   .v4-hops { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .v4-hop { align-items: flex-start; text-align: left; }

@@ -34,15 +34,6 @@ const STAGE_VIEWS = [
     status: lang === "zh" ? "这台电脑 → 规则分流 → 演示 · 东京 01 · 64 ms" : "This Mac → Rule → Demo · Tokyo 01 · 64 ms",
   },
   {
-    id: "diagnostics",
-    tab: i18n("home4.tabDiagnostics"),
-    caption: i18n("home2.stageCapDiagnostics"),
-    light: `${base}/app-diagnostics-${lang}-light.png`,
-    dark: `${base}/app-diagnostics-${lang}-dark.png`,
-    alt: i18n("home2.stageAltDiagnostics"),
-    status: lang === "zh" ? "依赖链排查 · 优先定位首个阻塞项" : "Dependency order · Surfaces first blocker",
-  },
-  {
     id: "nodes",
     tab: i18n("home4.tabNodes"),
     caption: i18n("home2.stageCapNodes"),
@@ -50,6 +41,15 @@ const STAGE_VIEWS = [
     dark: `${base}/app-nodes-${lang}-dark.png`,
     alt: i18n("home2.stageAltNodes"),
     status: lang === "zh" ? "多协议统一延迟 · 站点实际出口探测" : "Unified delay · Direct site reachability",
+  },
+  {
+    id: "diagnostics",
+    tab: i18n("home4.tabDiagnostics"),
+    caption: i18n("home2.stageCapDiagnostics"),
+    light: `${base}/app-diagnostics-${lang}-light.png`,
+    dark: `${base}/app-diagnostics-${lang}-dark.png`,
+    alt: i18n("home2.stageAltDiagnostics"),
+    status: lang === "zh" ? "依赖链排查 · 优先定位首个阻塞项" : "Dependency order · Surfaces first blocker",
   },
   {
     id: "overrides",
@@ -74,48 +74,58 @@ const DIAG_STEPS = lang === "zh"
   : ["Core", "API", "Config", "Port", "Proxy", "Traffic", "DNS"];
 
 const SIM_CASES = [
-  { id: "port", label: i18n("home2.simCasePort"), failAt: 3, output: i18n("home2.simPortResult") },
   { id: "ok", label: i18n("home2.simCaseOk"), failAt: -1, output: i18n("home2.simOkResult") },
+  { id: "port", label: i18n("home2.simCasePort"), failAt: 3, output: i18n("home2.simPortResult") },
   { id: "proxy", label: i18n("home2.simCaseProxy"), failAt: 4, output: i18n("home2.simProxyResult") },
   { id: "override", label: i18n("home2.simCaseOverride"), failAt: 2, output: i18n("home2.simOverrideResult") },
 ];
 
-const OVERRIDE_SNIPPET = `function main(config) {
-  const keep = name => /香港|JP/.test(name);
-  const removed = new Set((config.proxies || [])
-    .filter(p => !keep(p.name)).map(p => p.name));
-  config.proxies = (config.proxies || []).filter(p => keep(p.name));
-  if (!config.proxies.length) throw new Error("No matching nodes");
-  for (const group of config["proxy-groups"] || []) {
-    if (Array.isArray(group.proxies)) {
-      group.proxies = group.proxies.filter(n => !removed.has(n));
-    }
-  }
-  return config;
-}`;
-
 const ENGINES = lang === "zh"
   ? [
-      { name: "mihomo", meta: "生态兼容全面 · 默认内核", badge: "运行中" },
-      { name: "sing-box", meta: "新协议跟进快 · 一键热切换", badge: "按需切换" },
+      { id: "mihomo", name: "mihomo", meta: "生态兼容全面 · 默认内核", badge: "运行中" },
+      { id: "sing-box", name: "sing-box", meta: "新协议跟进快 · 一键热切换", badge: "切换预览" },
     ]
   : [
-      { name: "mihomo", meta: "Full Clash ecosystem · Default", badge: "Active" },
-      { name: "sing-box", meta: "Modern protocols · Hot-restart", badge: "Switchable" },
+      { id: "mihomo", name: "mihomo", meta: "Full Clash ecosystem · Default", badge: "Active" },
+      { id: "sing-box", name: "sing-box", meta: "Modern protocols · Hot-restart", badge: "Preview" },
     ];
 
 const PROBE_ROWS = lang === "zh"
   ? [
-      { target: "YouTube", node: "演示 · 东京 01", latency: "64 ms", rate: "100%" },
-      { target: "GitHub", node: "演示 · 香港 01", latency: "28 ms", rate: "100%" },
-      { target: "Google", node: "演示 · 新加坡 01", latency: "52 ms", rate: "99.4%" },
-      { target: "X", node: "演示 · 台北 01", latency: "46 ms", rate: "100%" },
+      { target: "YouTube", node: "演示 · 东京 01", mihomoMs: "64 ms", mihomoRate: "100%", singboxMs: "58 ms", singboxRate: "100%" },
+      { target: "GitHub", node: "演示 · 香港 01", mihomoMs: "28 ms", mihomoRate: "100%", singboxMs: "24 ms", singboxRate: "100%" },
+      { target: "Google", node: "演示 · 新加坡 01", mihomoMs: "52 ms", mihomoRate: "99.4%", singboxMs: "49 ms", singboxRate: "99.8%" },
+      { target: "X", node: "演示 · 台北 01", mihomoMs: "46 ms", mihomoRate: "100%", singboxMs: "43 ms", singboxRate: "100%" },
     ]
   : [
-      { target: "YouTube", node: "Demo · Tokyo 01", latency: "64 ms", rate: "100%" },
-      { target: "GitHub", node: "Demo · Hong Kong 01", latency: "28 ms", rate: "100%" },
-      { target: "Google", node: "Demo · Singapore 01", latency: "52 ms", rate: "99.4%" },
-      { target: "X", node: "Demo · Taipei 01", latency: "46 ms", rate: "100%" },
+      { target: "YouTube", node: "Demo · Tokyo 01", mihomoMs: "64 ms", mihomoRate: "100%", singboxMs: "58 ms", singboxRate: "100%" },
+      { target: "GitHub", node: "Demo · Hong Kong 01", mihomoMs: "28 ms", mihomoRate: "100%", singboxMs: "24 ms", singboxRate: "100%" },
+      { target: "Google", node: "Demo · Singapore 01", mihomoMs: "52 ms", mihomoRate: "99.4%", singboxMs: "49 ms", singboxRate: "99.8%" },
+      { target: "X", node: "Demo · Taipei 01", mihomoMs: "46 ms", mihomoRate: "100%", singboxMs: "43 ms", singboxRate: "100%" },
+    ];
+
+const GUARD_PILLARS = lang === "zh"
+  ? [
+      { title: "保存即试运行", meta: "沙箱隔离校验 · 无副作用" },
+      { title: "安全模式保活", meta: "覆写出错自动回退 · 不断网" },
+    ]
+  : [
+      { title: "Dry-run on save", meta: "Sandboxed · No side effects" },
+      { title: "Safe-mode fallback", meta: "Auto-recovers · Stays online" },
+    ];
+
+const GUARD_ROWS = lang === "zh"
+  ? [
+      { title: "低延迟地区过滤", meta: "JS 覆写", status: "已启用", tone: "ok" },
+      { title: "DNS Fake-IP 补丁", meta: "Merge 合并", status: "已启用", tone: "ok" },
+      { title: "自动快照 #5", meta: "订阅更新前留档", status: "当前版本", tone: "muted" },
+      { title: "自动快照 #4", meta: "保留最近 5 份历史", status: "一键回滚", tone: "muted" },
+    ]
+  : [
+      { title: "Low-latency region filter", meta: "JS override", status: "Enabled", tone: "ok" },
+      { title: "DNS Fake-IP patch", meta: "Merge patch", status: "Enabled", tone: "ok" },
+      { title: "Auto snapshot #5", meta: "Before subscription update", status: "Current", tone: "muted" },
+      { title: "Auto snapshot #4", meta: "Keeps last 5 snapshots", status: "Rollback", tone: "muted" },
     ];
 
 const PLATFORMS = {
@@ -327,7 +337,7 @@ const FAQS = [
             <li
               class="v4-sim-step"
               data-sim-step={i}
-              data-state={i < 3 ? "ok" : i === 3 ? "fail" : "skip"}
+              data-state="ok"
             >
               <span class="v4-sim-idx" aria-hidden="true">{i + 1}</span>
               <span>{step}</span>
@@ -338,7 +348,7 @@ const FAQS = [
       </div>
     </article>
 
-    <!-- Row 2: Balanced Equal-Height Pair (Dual Cores & Quality Probes | Live JS Override Code) -->
+    <!-- Row 2: Balanced Equal-Height Pair (Interactive Dual Cores & Probes | Override Chain & Snapshots) -->
     <div class="v4-bento-pair">
       <article class="v4-bento-card" data-reveal>
         <div class="v4-bento-card-head">
@@ -349,27 +359,47 @@ const FAQS = [
           </div>
         </div>
 
-        <div class="v4-engine-panel" data-ui>
-          <div class="v4-engine-grid">
+        <div
+          class="v4-engine-panel"
+          data-engine-demo
+          data-active-label={lang === "zh" ? "运行中" : "Active"}
+          data-idle-label={lang === "zh" ? "切换预览" : "Preview"}
+          data-ui
+        >
+          <div class="v4-engine-grid" role="tablist" aria-label={lang === "zh" ? "双内核切换演示" : "Dual-engine preview"}>
             {ENGINES.map((engine, idx) => (
-              <div class={`v4-engine-chip${idx === 0 ? " is-active" : ""}`}>
-                <div class="v4-engine-top">
+              <button
+                type="button"
+                role="tab"
+                class="v4-engine-chip"
+                aria-selected={idx === 0 ? "true" : "false"}
+                tabindex={idx === 0 ? 0 : -1}
+                data-engine-tab={engine.id}
+              >
+                <span class="v4-engine-top">
                   <span class="v4-engine-name">{engine.name}</span>
-                  <span class="v4-engine-badge">{engine.badge}</span>
-                </div>
+                  <span class="v4-engine-badge" data-engine-badge>{engine.badge}</span>
+                </span>
                 <span class="v4-engine-meta">{engine.meta}</span>
-              </div>
+              </button>
             ))}
           </div>
 
           <ul class="v4-probe-list" aria-label={lang === "zh" ? "站点实测连通示例" : "Real-site probe sample"}>
             {PROBE_ROWS.map((row) => (
-              <li class="v4-probe-row">
+              <li
+                class="v4-probe-row"
+                data-probe-row
+                data-mihomo-ms={row.mihomoMs}
+                data-mihomo-rate={row.mihomoRate}
+                data-singbox-ms={row.singboxMs}
+                data-singbox-rate={row.singboxRate}
+              >
                 <span class="v4-probe-target">{row.target}</span>
                 <span class="v4-probe-node">{row.node}</span>
                 <span class="v4-probe-metrics">
-                  <span class="v4-probe-ms">{row.latency}</span>
-                  <span class="v4-probe-rate">{row.rate}</span>
+                  <span class="v4-probe-ms" data-probe-ms>{row.mihomoMs}</span>
+                  <span class="v4-probe-rate" data-probe-rate>{row.mihomoRate}</span>
                 </span>
               </li>
             ))}
@@ -386,20 +416,25 @@ const FAQS = [
           </div>
         </div>
 
-        <div class="v4-code-panel" data-ui>
-          <div class="v4-code-bar">
-            <span class="v4-code-file">filter-regions.js</span>
-            <button
-              type="button"
-              class="v4-copy-pill"
-              data-copy-text={OVERRIDE_SNIPPET}
-              data-copied-label={i18n("home2.codeCopied")}
-              aria-label={i18n("home2.codeCopy")}
-            >
-              {i18n("home2.codeCopy")}
-            </button>
+        <div class="v4-guard-panel" data-ui>
+          <div class="v4-guard-grid">
+            {GUARD_PILLARS.map((item) => (
+              <div class="v4-guard-tile">
+                <span class="v4-guard-title">{item.title}</span>
+                <span class="v4-guard-meta">{item.meta}</span>
+              </div>
+            ))}
           </div>
-          <pre class="v4-code-body"><code>{OVERRIDE_SNIPPET}</code></pre>
+
+          <ul class="v4-probe-list" aria-label={lang === "zh" ? "覆写链与自动快照示例" : "Override chain and snapshots sample"}>
+            {GUARD_ROWS.map((row) => (
+              <li class="v4-probe-row">
+                <span class="v4-probe-target">{row.title}</span>
+                <span class="v4-probe-node">{row.meta}</span>
+                <span class={`v4-guard-status is-${row.tone}`}>{row.status}</span>
+              </li>
+            ))}
+          </ul>
         </div>
       </article>
     </div>

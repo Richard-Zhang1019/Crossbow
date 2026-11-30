@@ -370,6 +370,43 @@ function initHomePage() {
     });
   }
 
+  // 3b. Interactive dual-engine switcher in Bento card (mihomo <-> sing-box)
+  const engineDemo = document.querySelector("[data-engine-demo]");
+  if (engineDemo) {
+    const engineTabs = [...engineDemo.querySelectorAll("[data-engine-tab]")];
+    const probeRows = [...engineDemo.querySelectorAll("[data-probe-row]")];
+    const activeLabel = engineDemo.dataset.activeLabel || "Active";
+    const idleLabel = engineDemo.dataset.idleLabel || "Switch";
+    const selectEngine = (id, focusTab = false) => {
+      engineTabs.forEach((tab) => {
+        const active = tab.dataset.engineTab === id;
+        tab.setAttribute("aria-selected", String(active));
+        tab.tabIndex = active ? 0 : -1;
+        const badge = tab.querySelector("[data-engine-badge]");
+        if (badge) badge.textContent = active ? activeLabel : idleLabel;
+        if (active && focusTab) tab.focus();
+      });
+      probeRows.forEach((row) => {
+        const msEl = row.querySelector("[data-probe-ms]");
+        const rateEl = row.querySelector("[data-probe-rate]");
+        const ms = id === "sing-box" ? row.dataset.singboxMs : row.dataset.mihomoMs;
+        const rate = id === "sing-box" ? row.dataset.singboxRate : row.dataset.mihomoRate;
+        if (msEl && ms) msEl.textContent = ms;
+        if (rateEl && rate) rateEl.textContent = rate;
+      });
+    };
+    engineTabs.forEach((tab, index) => {
+      tab.onclick = () => selectEngine(tab.dataset.engineTab);
+      tab.onkeydown = (e) => {
+        if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+          e.preventDefault();
+          const next = engineTabs[(index + 1) % engineTabs.length];
+          selectEngine(next.dataset.engineTab, true);
+        }
+      };
+    });
+  }
+
   // 4. Scroll-linked manifesto phrase reveal (graceful if reduced motion)
   const manifesto = document.querySelector("[data-home-manifesto]");
   if (manifesto && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
