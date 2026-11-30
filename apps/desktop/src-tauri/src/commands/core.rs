@@ -161,23 +161,24 @@ pub(crate) async fn core_start(
 ) -> Result<(), crate::engine::manager::CoreStartError> {
     start_core_checked(&state).and_then(|()| wait_core_running(&state).map_err(Into::into))
 }
-/// 节点旗帜补全开关。
 /// 只读预检：与 `set_engine` 同一套兼容性校验（#664）。
-/// 在副本上跑 `select_engine`，不写存储、不发通知、不触碰内核。
+/// 在 `spawn_blocking` 中基于存储快照校验，不写存储、不发通知、不触碰内核，也不阻塞 UI 线程。
 #[tauri::command]
-pub(crate) fn engine_preflight(state: State<'_, AppState>, engine: String) -> Result<(), String> {
+pub(crate) async fn engine_preflight(app: AppHandle, engine: String) -> Result<(), String> {
     let target = engine_target(&engine)?;
-    let data = state
-        .store
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .data()
-        .clone();
-    preflight_engine(
-        &data,
-        target,
-        !state.safe_mode.load(std::sync::atomic::Ordering::SeqCst),
-    )
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let data = state
+            .store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .data()
+            .clone();
+        let use_overrides = !state.safe_mode.load(std::sync::atomic::Ordering::SeqCst);
+        preflight_engine(&data, target, use_overrides)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 fn engine_target(engine: &str) -> Result<crossbow_core::Engine, String> {
@@ -188,13 +189,27 @@ fn engine_target(engine: &str) -> Result<crossbow_core::Engine, String> {
     }
 }
 
+fn validate_engine_selection(
+    data: &crossbow_core::StoreSchema,
+    target: crossbow_core::Engine,
+    use_overrides: bool,
+) -> Result<(), String> {
+    crossbow_core::dns_settings::validate_for_engine(&data.dns, target)?;
+    if data.active_profile.is_some() {
+        let mut candidate = data.clone();
+        candidate.engine.engine = target;
+        crossbow_core::render_config_with(&candidate, use_overrides)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 fn preflight_engine(
     data: &crossbow_core::StoreSchema,
     target: crossbow_core::Engine,
     use_overrides: bool,
 ) -> Result<(), String> {
-    let mut candidate = data.clone();
-    select_engine(&mut candidate, target, use_overrides)
+    validate_engine_selection(data, target, use_overrides)
 }
 
 /// 切换内核引擎（mihomo / singbox）。运行中则热重启；切换目标未安装则报错。
@@ -237,13 +252,7 @@ fn select_engine(
     target: crossbow_core::Engine,
     use_overrides: bool,
 ) -> Result<(), String> {
-    crossbow_core::dns_settings::validate_for_engine(&data.dns, target)?;
-    if data.active_profile.is_some() {
-        let mut candidate = data.clone();
-        candidate.engine.engine = target;
-        crossbow_core::render_config_with(&candidate, use_overrides)
-            .map_err(|error| error.to_string())?;
-    }
+    validate_engine_selection(data, target, use_overrides)?;
     data.engine.engine = target;
     Ok(())
 }
@@ -299,6 +308,20 @@ proxies: []
         let before = serde_json::to_value(&data).unwrap();
         let error = preflight_engine(&data, crossbow_core::Engine::SingBox, true).unwrap_err();
         assert!(error.contains("dns"), "{error}");
+        assert_eq!(serde_json::to_value(&data).unwrap(), before);
+        assert!(preflight_engine(&data, crossbow_core::Engine::Mihomo, true).is_ok());
+    }
+
+    #[test]
+    fn preflight_reports_custom_dns_settings_incompatibility_without_mutating_store() {
+        let mut data = crossbow_core::StoreSchema::default();
+        data.dns.mode = crossbow_core::dns_settings::DnsMode::Custom;
+        data.dns.proxy_nameservers = vec!["https://dns.google/dns-query".into()];
+        data.dns.direct_nameservers = vec!["223.5.5.5".into()];
+        data.dns.bootstrap_nameservers = vec!["119.29.29.29".into()];
+        let before = serde_json::to_value(&data).unwrap();
+        let error = preflight_engine(&data, crossbow_core::Engine::SingBox, true).unwrap_err();
+        assert!(error.contains("sing-box"), "{error}");
         assert_eq!(serde_json::to_value(&data).unwrap(), before);
         assert!(preflight_engine(&data, crossbow_core::Engine::Mihomo, true).is_ok());
     }

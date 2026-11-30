@@ -45,13 +45,18 @@ export default function SettingsPage({
   const [appVersion, setAppVersion] = useState<string>("…");
   const [version, setVersion] = useState<string>("…");
   const [lang, setLangState] = useState<"zh" | "en">("zh");
-  const [engineBin, setEngineBin] = useState<CoreBinaryInfo | null>(null);
+  const [engineBin, setEngineBin] = useState<
+    { engine: "mihomo" | "singbox"; info: CoreBinaryInfo } | null
+  >(null);
+  const [engineBinFailed, setEngineBinFailed] = useState(false);
+  const engineBinReq = useRef(0);
   // 实际落盘的引擎与只读预检结果：版本行只显示实际内核；预检不通过时
   // 不再出现「已就绪」（#664）。
   const [actualBin, setActualBin] = useState<CoreBinaryInfo | null>(null);
   const [engineCheck, setEngineCheck] = useState<
     { state: "idle" | "checking" | "ok" | "error"; message?: string }
   >({ state: "idle" });
+  const [preflightNonce, setPreflightNonce] = useState(0);
   const engineRef = useRef<EngineConfigView | null>(null);
   // 下拉框的本地选择（与持久化 engine 解耦：未安装的引擎也可选中）；
   // touched 前重挂载一律回显持久化引擎，避免切页后假显示另一引擎
@@ -143,9 +148,20 @@ export default function SettingsPage({
       read("logs", ipc.logsSettings, lg => { setLogsSave(lg.save_enabled); setLogsRetention(lg.retention_days); }),
       read("updates", ipc.updateSettingsGet, u => { setAutoCheck(u.auto_check); setAutoDownload(u.auto_download); }),
     ]);
-    await read("binary", () => ipc.coreBinaryInfoFor(selectedEngineRef.current), info => { setEngineBin(info); });
+    const targetSelected = selectedEngineRef.current;
     const actualEngine = engineRef.current?.engine;
-    if (actualEngine) {
+    const binReq = ++engineBinReq.current;
+    await read("binary", () => ipc.coreBinaryInfoFor(targetSelected), info => {
+      if (engineBinReq.current === binReq) {
+        setEngineBin({ engine: targetSelected, info });
+        setEngineBinFailed(false);
+      }
+      if (actualEngine === targetSelected) {
+        setActualBin(info);
+        setVersion(info.version || t("settings.notInstalled"));
+      }
+    });
+    if (actualEngine && actualEngine !== targetSelected) {
       await read("actual-binary", () => ipc.coreBinaryInfoFor(actualEngine), info => {
         setActualBin(info);
         setVersion(info.version || t("settings.notInstalled"));
@@ -158,7 +174,9 @@ export default function SettingsPage({
   };
 
   const actualEngine = engine?.engine ?? "mihomo";
-  const selectedInstalled = engineBin?.source !== "missing";
+  const selectedBin = engineBin?.engine === selectedEngine ? engineBin.info : null;
+  const selectedMissing = selectedBin?.source === "missing";
+  const selectedInstalled = selectedBin !== null && selectedBin.source !== "missing";
   const engineLabel = selectedEngine === "singbox" ? "sing-box" : "mihomo";
   useEffect(() => {
     if (section !== "network" || !settingsReady || !selectedInstalled || selectedEngine === actualEngine) {
@@ -172,7 +190,7 @@ export default function SettingsPage({
       (error) => { if (active) setEngineCheck({ state: "error", message: String(error) }); },
     );
     return () => { active = false; };
-  }, [section, settingsReady, selectedInstalled, selectedEngine, actualEngine]);
+  }, [section, settingsReady, selectedInstalled, selectedEngine, actualEngine, preflightNonce]);
 
   useEffect(() => {
     load();
@@ -344,12 +362,19 @@ export default function SettingsPage({
                 const val = v as "mihomo" | "singbox";
                 engineTouched.current = true;
                 setSelectedEngine(val);
+                setEngineBinFailed(false);
+                const req = ++engineBinReq.current;
                 void ipc
                   .coreBinaryInfoFor(val)
                   .then((info) => {
-                    setEngineBin(info);
+                    if (engineBinReq.current !== req) return;
+                    setEngineBin({ engine: val, info });
                   })
-                  .catch((e) => notify.error(e, "engine-info"));
+                  .catch((e) => {
+                    if (engineBinReq.current !== req) return;
+                    setEngineBinFailed(true);
+                    notify.error(e, "engine-info");
+                  });
               }}
               options={[
                 { value: "mihomo", label: "mihomo (Clash Meta)" },
@@ -357,7 +382,7 @@ export default function SettingsPage({
               ]}
             />
           </Row>
-          {engineBin?.source === "missing" || installBusy ? (
+          {selectedMissing || installBusy ? (
             <Row
               id="cb-core-download"
               label={installBusy ? notificationText("core.install") : t("settings.coreMissingEngine", {
@@ -371,7 +396,8 @@ export default function SettingsPage({
                   setInstalling("downloading");
                   try {
                     const info = await ipc.coreInstall(selectedEngine);
-                    setEngineBin(info);
+                    setEngineBin({ engine: selectedEngine, info });
+                    setEngineBinFailed(false);
                     setInstalling("activating");
                     // Activation has its own lifecycle after the download completes.
                     await saveSetting(
@@ -381,9 +407,9 @@ export default function SettingsPage({
                         engineTouched.current = false;
                         throw error;
                       }),
-                      () => {
+                      async () => {
                         engineTouched.current = false;
-                        void load();
+                        await load();
                       },
                     );
                   } catch {
@@ -399,7 +425,7 @@ export default function SettingsPage({
               </Button>
             </Row>
           ) : selectedEngine !== actualEngine ? (
-            engineCheck.state === "error" ? (
+            engineBinFailed ? null : engineCheck.state === "error" ? (
               <Row
                 label={t("settings.engineIncompatible", { engine: engineLabel })}
                 hint={engineCheck.message}
@@ -423,9 +449,9 @@ export default function SettingsPage({
                         engineTouched.current = false;
                         throw error;
                       }),
-                      () => {
+                      async () => {
                         engineTouched.current = false;
-                        void load();
+                        await load();
                       },
                     );
                   }}
@@ -593,7 +619,10 @@ export default function SettingsPage({
               )
             }
           />
-          <DnsSettingsCard engine={engine?.engine} />
+          <DnsSettingsCard
+            engine={engine?.engine}
+            onSaved={() => setPreflightNonce((n) => n + 1)}
+          />
         </Group><Group title={t("settings.scenes.title")}>
           <SceneRules />
         </Group></>

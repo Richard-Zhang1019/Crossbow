@@ -13,7 +13,13 @@ const signature = (dns: DnsSettings) => JSON.stringify([
 ]);
 const equal = (a: DnsSettings, b: DnsSettings) => signature(a) === signature(b);
 
-export function DnsSettingsCard({ engine }: { engine: "mihomo" | "singbox" | undefined }) {
+export function DnsSettingsCard({
+  engine,
+  onSaved,
+}: {
+  engine: "mihomo" | "singbox" | undefined;
+  onSaved?: () => void;
+}) {
   const t = useT();
   const [mode, setMode] = useState<DnsMode>("inherit");
   const [proxy, setProxy] = useState("");
@@ -63,7 +69,10 @@ export function DnsSettingsCard({ engine }: { engine: "mihomo" | "singbox" | und
     try {
       // One backend transaction owns validation, runtime apply, persistence and rollback.
       await ipc.setDnsSettings(draft);
-      if (mounted.current) setSaved(draft);
+      if (mounted.current) {
+        setSaved(draft);
+        onSaved?.();
+      }
       notify.success(t("dns.saved"), "dns-settings");
     } catch (error) {
       // The committed settings remain unchanged; keep this draft available to correct/retry.

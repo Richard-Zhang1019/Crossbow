@@ -910,8 +910,8 @@ const dict: Record<Lang, Record<string, string>> = {
       "关闭窗口时保留内核与系统代理，退出 GUI 进程（点托盘图标重新打开）",
     "settings.engine": "内核引擎",
     "settings.engineApply": "已就绪 — 点击启用 {engine}",
-    "settings.engineChecking": "正在检查订阅兼容性…",
-    "settings.engineIncompatible": "当前订阅不能切换到 {engine}",
+    "settings.engineChecking": "正在检查配置兼容性…",
+    "settings.engineIncompatible": "当前配置不能切换到 {engine}",
     "settings.engineUnavailable": "不可切换",
     "settings.engineHint":
       "mihomo 生态兼容性最佳；sing-box 新协议跟进快（切换需已安装对应内核）",
@@ -1854,8 +1854,8 @@ const dict: Record<Lang, Record<string, string>> = {
       "Closing the window keeps the core & proxy running and exits the GUI",
     "settings.engine": "Core engine",
     "settings.engineApply": "Ready — click to activate {engine}",
-    "settings.engineChecking": "Checking subscription compatibility…",
-    "settings.engineIncompatible": "This subscription cannot switch to {engine}",
+    "settings.engineChecking": "Checking configuration compatibility…",
+    "settings.engineIncompatible": "Current configuration cannot switch to {engine}",
     "settings.engineUnavailable": "Unavailable",
     "settings.engineHint":
       "mihomo for best ecosystem compat; sing-box for newer protocols",

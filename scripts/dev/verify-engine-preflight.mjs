@@ -23,11 +23,22 @@ async function openSettings(mode) {
   );
   await context.addInitScript(({ mode, DNS_ERROR }) => {
     let actual = "mihomo";
-    const info = (engine) => ({
-      path: "/stub/binaries/" + engine,
-      source: "builtin",
-      version: engine === "singbox" ? "sing-box 1.11.0 (stub)" : "mihomo v1.19.32 (stub)",
-    });
+    let dnsMode = mode === "dns-recheck" ? "custom" : "inherit";
+    const info = (engine) => {
+      if (mode === "missing" && engine === "singbox") {
+        return new Promise((resolve) =>
+          setTimeout(
+            () => resolve({ path: "", source: "missing", version: "" }),
+            80,
+          ),
+        );
+      }
+      return {
+        path: "/stub/binaries/" + engine,
+        source: "builtin",
+        version: engine === "singbox" ? "sing-box 1.11.0 (stub)" : "mihomo v1.19.32 (stub)",
+      };
+    };
     window.__cb.setCommands({
       get_engine_config: () => ({
         engine: actual,
@@ -38,9 +49,32 @@ async function openSettings(mode) {
         linux_wireguard_coexist: false,
         core_installed: true,
       }),
+      get_dns_settings: () =>
+        dnsMode === "custom"
+          ? {
+              mode: "custom",
+              proxy_nameservers: ["https://resolver.test/dns-query"],
+              direct_nameservers: ["223.5.5.5"],
+              bootstrap_nameservers: ["119.29.29.29"],
+            }
+          : {
+              mode: "inherit",
+              proxy_nameservers: [],
+              direct_nameservers: [],
+              bootstrap_nameservers: [],
+            },
+      set_dns_settings: ({ settings }) => {
+        dnsMode = settings.mode;
+        return null;
+      },
       core_binary_info_for: (args) => info(args.engine),
-      engine_preflight: () =>
-        mode === "incompatible" ? Promise.reject(DNS_ERROR) : Promise.resolve(null),
+      engine_preflight: () => {
+        if (mode === "incompatible") return Promise.reject(DNS_ERROR);
+        if (mode === "dns-recheck" && dnsMode === "custom") {
+          return Promise.reject("sing-box 暂不支持独立节点引导上游；请先清空该项或沿用订阅");
+        }
+        return Promise.resolve(null);
+      },
       set_engine: () => {
         if (mode === "reject") return Promise.reject(DNS_ERROR);
         actual = "singbox";
@@ -76,16 +110,15 @@ const snapshot = (page) =>
       ).length,
       preflights: (window.__cb.payloadLog.engine_preflight ?? []).length,
       setEngineCalls: (window.__cb.payloadLog.set_engine ?? []).length,
-      engineNotifications: (window.__cb.payloadLog.notification_publish ?? []).filter((p) =>
-        String(p?.notice?.source ?? "").includes("setting-engine"),
-      ).length,
+      notifications: (window.__cb.payloadLog.notification_publish ?? []).length,
+      unknown: [...window.__cb.unknown],
     };
   });
 
 try {
   {
     const { context, page, errors } = await openSettings("incompatible");
-    await page.waitForFunction(() => document.body.innerText.includes("当前订阅不能切换到 sing-box"));
+    await page.waitForFunction(() => document.body.innerText.includes("当前配置不能切换到 sing-box"));
     const state = await snapshot(page);
     assert(state.text.includes("dns"), "就地展示不兼容字段与建议");
     assert(!state.text.includes("已就绪"), "不兼容时不能出现「已就绪」");
@@ -93,7 +126,8 @@ try {
     assert(state.version.includes("mihomo"), "版本行显示实际运行的 mihomo：" + state.version);
     assert(state.preflights >= 1, "选择后应自动预检");
     assert.equal(state.setEngineCalls, 0, "预检/展示阶段不应写存储");
-    assert.equal(state.engineNotifications, 0, "预检不应发通知");
+    assert.equal(state.notifications, 0, "预检不应发通知");
+    assert.deepEqual(state.unknown, []);
     assert.deepEqual(errors, []);
     await page.screenshot({ path: path.join(out, "engine-incompatible.png"), animations: "disabled" });
     await context.close();
@@ -104,12 +138,14 @@ try {
     await page.waitForFunction(() => document.body.innerText.includes("已就绪 — 点击启用 sing-box"));
     const ready = await snapshot(page);
     assert.equal(ready.enableButtons, 1, "兼容时提供启用按钮");
+    assert.equal(ready.notifications, 0, "兼容预检不应发通知");
     await page.getByRole("button", { name: "启用" }).click();
     await page.waitForFunction(() => document.body.innerText.includes("sing-box 1.11.0 (stub)"));
     const switched = await snapshot(page);
     assert(!switched.text.includes("已就绪"), "切换成功后不再停留「已就绪」");
     assert(switched.version.includes("sing-box"), "版本行切到 sing-box：" + switched.version);
     assert.equal(switched.setEngineCalls, 1, "只写一次存储");
+    assert.deepEqual(switched.unknown, []);
     assert.deepEqual(errors, []);
     await page.screenshot({ path: path.join(out, "engine-switched.png"), animations: "disabled" });
     await context.close();
@@ -127,12 +163,42 @@ try {
     assert(failed.trigger.includes("mihomo"), "被拒后下拉回到实际引擎：" + failed.trigger);
     assert(failed.version.includes("mihomo"), "被拒后版本行回到实际内核：" + failed.version);
     assert(!failed.text.includes("已就绪"), "被拒后不应停留「已就绪」");
+    assert.deepEqual(failed.unknown, []);
     assert.deepEqual(errors, []);
     await page.screenshot({ path: path.join(out, "engine-rejected.png"), animations: "disabled" });
     await context.close();
   }
 
-  console.log("verify-engine-preflight 通过：不兼容就地提示且无启用、兼容切换成功、被拒回退实际引擎");
+  {
+    const { context, page, errors } = await openSettings("missing");
+    await page.locator("#cb-core-download").waitFor();
+    const state = await snapshot(page);
+    assert.equal(state.preflights, 0, "未安装引擎不应复用旧引擎状态提前跑预检");
+    assert(!state.text.includes("已就绪"), "未安装引擎不应闪现「已就绪」");
+    assert(state.version.includes("mihomo"), "版本行仍显示实际运行的 mihomo：" + state.version);
+    assert.deepEqual(state.unknown, []);
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
+  {
+    const { context, page, errors } = await openSettings("dns-recheck");
+    await page.waitForFunction(() => document.body.innerText.includes("当前配置不能切换到 sing-box"));
+    const beforeSave = await snapshot(page);
+    assert.equal(beforeSave.enableButtons, 0, "DNS 不兼容时不应提供启用按钮");
+    const card = page.locator(".cb-dns-card");
+    await card.getByRole("radio", { name: "沿用订阅", exact: true }).click();
+    await card.getByRole("button", { name: "保存并应用", exact: true }).click();
+    await page.waitForFunction(() => document.body.innerText.includes("已就绪 — 点击启用 sing-box"));
+    const afterSave = await snapshot(page);
+    assert.equal(afterSave.enableButtons, 1, "同页修正 DNS 后应重跑预检并出现启用按钮");
+    assert(afterSave.preflights >= 2, "保存 DNS 后应再次触发预检：" + afterSave.preflights);
+    assert.deepEqual(afterSave.unknown, []);
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
+  console.log("verify-engine-preflight 通过：不兼容就地提示、兼容切换、被拒回退、未安装不误检、同页修正 DNS 重检");
 } finally {
   await browser.close();
   await vite.close();

@@ -179,6 +179,7 @@ export function stubSource() {
       linux_wireguard_coexist: false, core_installed: true,
     },
     "core_binary_info_for": { path: "/stub/binaries/mihomo", source: "builtin", version: "mihomo v1.19.32 (stub)" },
+    "engine_preflight": null,
     "get_ui_settings": { theme: "system", lang: "zh", lightweight_close: false, deep_link_import_confirm: true },
     "notification_snapshot": { revision: 0, active: [], history: [], navigateTo: null },
     "coexist_detect": [],
