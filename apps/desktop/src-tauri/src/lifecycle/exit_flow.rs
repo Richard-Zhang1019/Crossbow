@@ -713,6 +713,12 @@ pub(crate) fn tidy_runtime_files(dir: &std::path::Path) {
     use crate::platform::fs_perms::{ensure_private, trim_private_log};
     // 先收紧数据目录本身，再处理其中文件，缩短升级后旧文件的暴露窗口。
     let _ = crossbow_core::secure_write::ensure_private_dir(dir);
+    // #665：旧版本按进程 umask 写下的数据文件（activity-reporting.json、
+    // runtime/config-notun.yaml、store.json.bak-*、store.json.corrupt-*）
+    // 以及核心配置文件/历史日志统一收敛并留痕。
+    // 只处理本应用的数据文件扩展名，绝不进入 tun-binaries 等可执行目录、
+    // 不跟随符号链接，避免把可执行位收紧成 0600。
+    harden_data_files(dir);
     for name in [
         "sysproxy-journal.json",
         "tun-proxy-journal.json",
@@ -724,11 +730,6 @@ pub(crate) fn tidy_runtime_files(dir: &std::path::Path) {
     ] {
         ensure_private(&dir.join(name));
     }
-    // #665：旧版本按进程 umask 写下的数据文件（activity-reporting.json、
-    // runtime/config-notun.yaml、store.json.bak-*）以及历史日志统一收敛。
-    // 只处理本应用的数据文件扩展名，绝不进入 tun-binaries 等可执行目录、
-    // 不跟随符号链接，避免把可执行位收紧成 0600。
-    harden_data_files(dir);
     let _ = trim_private_log(&dir.join("webview.log"));
 }
 
@@ -743,8 +744,12 @@ fn harden_data_files(dir: &std::path::Path) {
             || lower.ends_with(".yaml")
             || lower.ends_with(".yml")
             || lower.ends_with(".log")
-            || lower.contains(".json.bak")
-            || lower.contains(".yaml.bak")
+            || lower.ends_with(".json.bak")
+            || lower.contains(".json.bak-")
+            || lower.ends_with(".yaml.bak")
+            || lower.contains(".yaml.bak-")
+            || lower.ends_with(".json.corrupt")
+            || lower.contains(".json.corrupt-")
     }
 
     fn scan(base: &Path, changed: &mut Vec<(PathBuf, u32)>) {
@@ -782,6 +787,7 @@ fn harden_data_files(dir: &std::path::Path) {
     if changed.is_empty() {
         return;
     }
+    changed.sort_by(|a, b| a.0.cmp(&b.0));
     let log_dir = dir.join("runtime");
     let _ = crossbow_core::secure_write::ensure_private_dir(&log_dir);
     for (path, mode) in changed {
@@ -942,8 +948,10 @@ mod tidy_tests {
         let dir = tempfile::tempdir().unwrap();
         for (rel, mode) in [
             ("activity-reporting.json", 0o644),
+            ("runtime/config.yaml", 0o644),
             ("runtime/config-notun.yaml", 0o644),
             ("store.json.bak-155010", 0o444),
+            ("store.json.corrupt-1730000000", 0o644),
             ("logs/app.log", 0o644),
         ] {
             let path = dir.path().join(rel);
@@ -966,8 +974,10 @@ mod tidy_tests {
 
         for rel in [
             "activity-reporting.json",
+            "runtime/config.yaml",
             "runtime/config-notun.yaml",
             "store.json.bak-155010",
+            "store.json.corrupt-1730000000",
             "logs/app.log",
         ] {
             let meta = dir.path().join(rel).metadata().unwrap();
@@ -1000,7 +1010,9 @@ mod tidy_tests {
             log.contains("permissions: tightened activity-reporting.json 0o644 -> 0600"),
             "{log}"
         );
+        assert!(log.contains("runtime/config.yaml"), "{log}");
         assert!(log.contains("store.json.bak-155010"), "{log}");
+        assert!(log.contains("store.json.corrupt-1730000000"), "{log}");
     }
 
     #[test]
