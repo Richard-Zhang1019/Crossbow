@@ -112,7 +112,7 @@ export function DnsSettingsCard({
             onChange={e => setProxy(e.target.value)}
             placeholder={t("dns.upstreamPlaceholder")}
             aria-invalid={validation?.field === "proxy" || validation?.field === "form"}
-            aria-describedby={validation ? "dns-validation-error" : undefined}
+            aria-describedby={validation?.field === "proxy" || validation?.field === "form" ? "dns-validation-error" : undefined}
             spellCheck={false}
           />
         </ControlRow>
@@ -122,7 +122,7 @@ export function DnsSettingsCard({
             onChange={e => setDirect(e.target.value)}
             placeholder={t("dns.upstreamPlaceholder")}
             aria-invalid={validation?.field === "direct" || validation?.field === "form"}
-            aria-describedby={validation ? "dns-validation-error" : undefined}
+            aria-describedby={validation?.field === "direct" || validation?.field === "form" ? "dns-validation-error" : undefined}
             spellCheck={false}
           />
         </ControlRow>

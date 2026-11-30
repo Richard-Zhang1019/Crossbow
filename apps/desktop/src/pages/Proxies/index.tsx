@@ -211,7 +211,6 @@ export default function ProxiesPage() {
     activeTest.current = task;
     setTesting(name);
     setTestingNodes(new Set(nodeNames.map(node => nodeTestKey(name, node))));
-    void notify.resolve("proxies-test");
     const contextMatches = () => testContext.current?.revision === context.revision
       && testContext.current?.pid === context.pid;
     const current = () => activeTest.current === task && !task.cancelled && contextMatches();
@@ -253,14 +252,16 @@ export default function ProxiesPage() {
         void load(true);
       } else if (current()) {
         for (const node of task.pending) apply(node, testOutcome("skipped"));
-        // #667：部分节点测速未完成属于测速结果信息，视为已完成且不进入待处理。
+        // #667：部分节点测速未完成属于测速结果信息，视为已完成且不进入待处理；
+        // 按批次生成独立 operationId + 共享 dedupeKey，避免 5 秒过期后后续测速被静音或覆写真实故障详情。
         if (errors) {
           void notify.publish({
             kind: "info",
             titleKey: "proxies.testAll",
             description: t("proxies.testIncomplete", { n: errors }),
             source: "proxies-test",
-            operationId: "proxies-test",
+            operationId: `proxies-test-incomplete:${ticket.id}`,
+            dedupeKey: "proxies-test-incomplete",
           });
         } else {
           void notify.resolve("proxies-test");
