@@ -1,0 +1,1034 @@
+/* ==========================================================================
+   Crossbow Homepage — Swiss Minimalist Grid × Dark Technical Band (#684)
+   Disciplined 5-step type scale: 14 / 16 / 18 / 34 / 58px (mobile: 14 / 16 / 18 / 28 / 36px)
+   Scoped strictly to body.home-page so /guide, /features, and /download
+   retain their verified layouts and contracts.
+   ========================================================================== */
+
+:root {
+  --h-bg: #ffffff;
+  --h-surface: #f4f6fa;
+  --h-surface-strong: #e8ecf5;
+  --h-ink: #19202c;
+  --h-ink-2: #3d4859;
+  --h-accent: #3d52b0;
+  --h-accent-ink: #2f439b;
+  --h-btn: #232c3d;
+  --h-btn-hover: #354259;
+  --h-btn-ink: #ffffff;
+  --h-dark-bg: #151922;
+  --h-dark-surface: #1e2432;
+  --h-dark-ink: #f0f3f9;
+  --h-dark-ink-2: #b8c2d2;
+  --h-dark-accent: #a6b2ff;
+  --h-ok: #1b7247;
+  --h-ok-bg: #e6f4ec;
+  --h-err: #b42318;
+  --h-err-bg: #fdecec;
+  --h-gutter: 40px;
+
+  /* 5-step Swiss type scale */
+  --t-sm: 14px;
+  --t-body: 16px;
+  --t-lead: 18px;
+  --t-heading: 34px;
+  --t-display: 58px;
+}
+
+:root[data-theme="dark"] {
+  --h-bg: #14171d;
+  --h-surface: #1c2029;
+  --h-surface-strong: #272d39;
+  --h-ink: #eef1f7;
+  --h-ink-2: #bac3d2;
+  --h-accent: #a6b2ff;
+  --h-accent-ink: #bac4ff;
+  --h-btn: #edf0f7;
+  --h-btn-hover: #ffffff;
+  --h-btn-ink: #161a22;
+  --h-dark-bg: #0f1218;
+  --h-dark-surface: #181d27;
+  --h-dark-ink: #f0f3f9;
+  --h-dark-ink-2: #b8c2d2;
+  --h-dark-accent: #a6b2ff;
+  --h-ok: #5cd69a;
+  --h-ok-bg: #163024;
+  --h-err: #f88585;
+  --h-err-bg: #3a1a1d;
+}
+
+body.home-page {
+  background: var(--h-bg);
+  color: var(--h-ink);
+  font-size: var(--t-body);
+  line-height: 1.65;
+}
+
+body.home-page .site-header {
+  background: var(--h-bg);
+  transition: background 180ms ease;
+}
+
+body.home-page.scrolled-past-hero .site-header {
+  background: var(--h-surface);
+}
+
+body.home-page .nav-shell,
+body.home-page .site-footer .shell {
+  width: min(1240px, calc(100% - 2 * var(--h-gutter)));
+}
+
+/* Keep brand & nav within the 5-step scale on homepage */
+body.home-page .site-header .brand,
+body.home-page .site-footer .brand {
+  font-size: var(--t-lead);
+}
+
+body.home-page .nav-download {
+  font-size: var(--t-sm);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-4px);
+  transition: opacity 200ms var(--ease), transform 200ms var(--ease), background 150ms ease;
+}
+
+body.home-page.scrolled-past-hero .nav-download,
+body.home-page .nav-download:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+
+body.home-page .site-footer {
+  margin-top: 0;
+  background: var(--h-surface);
+  padding-block: 44px 36px;
+}
+
+body.home-page .footer-links,
+body.home-page .footer-bottom {
+  color: var(--h-ink-2);
+  font-size: var(--t-sm);
+}
+
+.h-shell {
+  width: min(1240px, calc(100% - 2 * var(--h-gutter)));
+  margin-inline: auto;
+}
+
+/* Scroll-triggered Swiss entrance motion */
+[data-reveal] {
+  transition: transform 520ms var(--ease), opacity 480ms ease;
+}
+
+[data-reveal].is-pending {
+  opacity: 0.88;
+  transform: translateY(18px);
+}
+
+[data-reveal].is-shown {
+  opacity: 1;
+  transform: none;
+}
+
+/* --------------------------------------------------------------------------
+   Band 1: Editorial Hero + Interactive Product Stage
+   -------------------------------------------------------------------------- */
+.h-hero {
+  padding-block: 24px 80px;
+}
+
+.h-hero-top {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: 20px 48px;
+  align-items: end;
+}
+
+.h-hero-copy h1 {
+  font-size: var(--t-display);
+  font-weight: 600;
+  line-height: 1.12;
+  letter-spacing: -0.035em;
+  color: var(--h-ink);
+  max-width: 16ch;
+}
+
+.h-nowrap {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.h-hero-copy p {
+  margin-top: 14px;
+  font-size: var(--t-lead);
+  line-height: 1.6;
+  color: var(--h-ink);
+  max-width: 50ch;
+}
+
+.h-hero-cta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.h-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px 24px;
+}
+
+.h-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 12px 24px;
+  border-radius: 8px;
+  background: var(--h-btn);
+  color: var(--h-btn-ink);
+  font-size: var(--t-body);
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 160ms var(--ease), transform 120ms var(--ease);
+}
+
+.h-btn-primary:active {
+  transform: scale(0.98);
+}
+
+.h-inline-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: var(--t-body);
+  font-weight: 500;
+  color: var(--h-accent-ink);
+  white-space: nowrap;
+  transition: color 150ms ease;
+}
+
+.h-hero-meta {
+  font-size: var(--t-sm);
+  color: var(--h-ink-2);
+  text-align: right;
+}
+
+/* Interactive Desktop Stage — The One Live Thing */
+.h-stage {
+  margin-top: 28px;
+  border-radius: 14px;
+  background: var(--h-surface);
+  padding: 14px;
+}
+
+.h-stage-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 24px;
+  padding-bottom: 12px;
+}
+
+.h-stage-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.h-stage-tab {
+  min-height: 40px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--h-ink-2);
+  font-size: var(--t-sm);
+  font-weight: 500;
+  transition: background 160ms var(--ease), color 160ms var(--ease);
+}
+
+.h-stage-tab[aria-selected="true"] {
+  background: var(--h-bg);
+  color: var(--h-ink);
+  font-weight: 600;
+}
+
+.h-stage-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--t-sm);
+  color: var(--h-ink-2);
+}
+
+.h-stage-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--h-ok);
+  animation: h-pulse 2.8s ease-in-out infinite;
+}
+
+@keyframes h-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.86); }
+}
+
+.h-stage-viewport {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--h-bg);
+  aspect-ratio: 2332 / 1440;
+}
+
+.h-stage-panel {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transform: translateY(6px);
+  pointer-events: none;
+  transition: opacity 240ms var(--ease), transform 240ms var(--ease);
+}
+
+.h-stage-panel.is-active {
+  position: relative;
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.h-stage-panel img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+[data-theme="light"] .h-shot-dark { display: none; }
+[data-theme="dark"] .h-shot-light { display: none; }
+
+.h-stage-caption {
+  margin-top: 12px;
+  font-size: var(--t-sm);
+  line-height: 1.6;
+  color: var(--h-ink-2);
+  max-width: 64ch;
+}
+
+/* --------------------------------------------------------------------------
+   Band 2: Editorial Scroll-Reveal Manifesto (Blockquote at heading scale)
+   -------------------------------------------------------------------------- */
+.h-manifesto {
+  background: var(--h-surface);
+  padding-block: 104px;
+}
+
+.h-manifesto-text {
+  font-size: var(--t-heading);
+  font-weight: 600;
+  line-height: 1.38;
+  letter-spacing: -0.025em;
+  max-width: 28ch;
+  color: var(--h-ink);
+}
+
+:lang(en) .h-manifesto-text {
+  max-width: 48ch;
+}
+
+.h-reveal-phrase {
+  opacity: 0.34;
+  transition: opacity 420ms var(--ease);
+}
+
+.h-reveal-phrase.is-lit {
+  opacity: 1;
+}
+
+/* --------------------------------------------------------------------------
+   Band 3A: Diagnostics Split (5:7) + Live Fault Attribution Simulator
+   -------------------------------------------------------------------------- */
+.h-band {
+  padding-block: 104px;
+}
+
+.h-split-diag {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 48px 64px;
+  align-items: start;
+}
+
+.h-section-title {
+  font-size: var(--t-heading);
+  font-weight: 600;
+  line-height: 1.24;
+  letter-spacing: -0.03em;
+  color: var(--h-ink);
+}
+
+.h-section-lead {
+  margin-top: 16px;
+  font-size: var(--t-lead);
+  line-height: 1.65;
+  color: var(--h-ink);
+  max-width: 48ch;
+}
+
+.h-spec-list {
+  margin-top: 32px;
+  list-style: none;
+  display: grid;
+  gap: 26px;
+}
+
+.h-spec-list h3 {
+  font-size: var(--t-lead);
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.015em;
+  color: var(--h-ink);
+}
+
+.h-spec-list p {
+  margin-top: 6px;
+  font-size: var(--t-body);
+  line-height: 1.65;
+  color: var(--h-ink-2);
+  max-width: 48ch;
+}
+
+.h-section-action {
+  margin-top: 26px;
+}
+
+.h-media-frame {
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--h-surface);
+}
+
+.h-media-frame img {
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+  display: block;
+}
+
+/* Interactive 7-step diagnostic failure simulator */
+.h-sim {
+  margin-top: 20px;
+  padding: 22px 24px;
+  border-radius: 12px;
+  background: var(--h-surface);
+}
+
+.h-sim-label {
+  font-size: var(--t-sm);
+  font-weight: 500;
+  color: var(--h-ink-2);
+}
+
+.h-sim-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.h-sim-btn {
+  min-height: 38px;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--h-bg);
+  color: var(--h-ink);
+  font-size: var(--t-sm);
+  font-weight: 500;
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.h-sim-btn[aria-pressed="true"] {
+  background: var(--h-btn);
+  color: var(--h-btn-ink);
+}
+
+.h-sim-pipeline {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 16px;
+  list-style: none;
+}
+
+.h-sim-step {
+  padding: 9px 6px;
+  border-radius: 6px;
+  background: var(--h-bg);
+  font-size: var(--t-sm);
+  font-weight: 500;
+  text-align: center;
+  color: var(--h-ink-2);
+  transition: background 180ms ease, color 180ms ease;
+}
+
+.h-sim-step[data-state="ok"] {
+  background: var(--h-ok-bg);
+  color: var(--h-ok);
+}
+
+.h-sim-step[data-state="fail"] {
+  background: var(--h-err-bg);
+  color: var(--h-err);
+  font-weight: 600;
+}
+
+.h-sim-step[data-state="skip"] {
+  opacity: 0.55;
+}
+
+.h-sim-output {
+  margin-top: 14px;
+  font-size: var(--t-body);
+  line-height: 1.6;
+  color: var(--h-ink);
+}
+
+/* --------------------------------------------------------------------------
+   Band 3B: Full-Bleed Dark Slate Technical Showcase (Secondary Style)
+   -------------------------------------------------------------------------- */
+.h-dark-band {
+  background: var(--h-dark-bg);
+  color: var(--h-dark-ink);
+  padding-block: 104px;
+}
+
+.h-dark-head {
+  display: grid;
+  grid-template-columns: minmax(0, 6fr) minmax(0, 6fr);
+  gap: 24px 64px;
+  align-items: end;
+}
+
+.h-dark-band .h-section-title {
+  color: var(--h-dark-ink);
+}
+
+.h-dark-band .h-section-lead {
+  margin-top: 0;
+  color: var(--h-dark-ink-2);
+}
+
+.h-dark-grid {
+  margin-top: 48px;
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 40px 64px;
+  align-items: start;
+}
+
+.h-dark-rows {
+  list-style: none;
+  display: grid;
+  gap: 26px;
+}
+
+.h-dark-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.h-dark-rows h3 {
+  font-size: var(--t-lead);
+  font-weight: 600;
+  color: var(--h-dark-ink);
+}
+
+.h-dark-token {
+  font-size: var(--t-sm);
+  font-weight: 500;
+  color: var(--h-dark-accent);
+}
+
+.h-dark-rows p {
+  margin-top: 6px;
+  font-size: var(--t-body);
+  line-height: 1.65;
+  color: var(--h-dark-ink-2);
+  max-width: 48ch;
+}
+
+.h-dark-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 26px;
+  font-size: var(--t-body);
+  font-weight: 500;
+  color: var(--h-dark-accent);
+}
+
+.h-dark-media {
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--h-dark-surface);
+}
+
+.h-dark-media img {
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+  display: block;
+}
+
+/* --------------------------------------------------------------------------
+   Band 3C: Asymmetric 7:5 — JS Override Sandbox + Craftsmanship Details
+   -------------------------------------------------------------------------- */
+.h-split-craft {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: 48px 64px;
+  align-items: start;
+}
+
+.h-code-panel {
+  margin-top: 20px;
+  border-radius: 12px;
+  background: var(--h-surface);
+  padding: 20px 24px;
+}
+
+.h-code-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+}
+
+.h-code-caption {
+  font-size: var(--t-sm);
+  color: var(--h-ink-2);
+}
+
+.h-code-copy {
+  min-height: 36px;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--h-bg);
+  color: var(--h-ink);
+  font-size: var(--t-sm);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.h-code-pre {
+  margin-top: 6px;
+  overflow-x: auto;
+  font: 14px/1.68 var(--mono); /* taste-skill-ignore: literal JS override script example only. */
+  color: var(--h-ink);
+}
+
+/* --------------------------------------------------------------------------
+   Band 4: Unified Onboarding Flow + Asymmetric Download Workbench
+   -------------------------------------------------------------------------- */
+.h-get {
+  background: var(--h-surface);
+  padding-block: 104px;
+}
+
+.h-flow-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px 32px;
+}
+
+.h-flow-strip {
+  margin-top: 26px;
+  padding: 20px 24px;
+  border-radius: 10px;
+  background: var(--h-bg);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px 32px;
+  list-style: none;
+}
+
+.h-flow-strip li {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  font-size: var(--t-body);
+  font-weight: 500;
+  color: var(--h-ink);
+}
+
+.h-flow-arrow {
+  color: var(--h-accent-ink);
+  font-weight: 600;
+  flex: none;
+}
+
+.h-dl-grid {
+  margin-top: 28px;
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: 28px 48px;
+  align-items: start;
+}
+
+.h-dl-primary {
+  padding: 40px 44px;
+  border-radius: 12px;
+  background: var(--h-bg);
+}
+
+.h-dl-primary h3 {
+  font-size: var(--t-heading);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+  color: var(--h-ink);
+}
+
+.h-dl-spec {
+  margin-top: 10px;
+  font-size: var(--t-body);
+  color: var(--h-accent-ink);
+  font-weight: 500;
+}
+
+.h-dl-note {
+  margin-top: 16px;
+  font-size: var(--t-body);
+  line-height: 1.65;
+  color: var(--h-ink);
+  max-width: 48ch;
+}
+
+.h-dl-actions {
+  margin-top: 28px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 24px;
+}
+
+.h-dl-meta-links {
+  margin-top: 24px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  font-size: var(--t-sm);
+  color: var(--h-ink-2);
+}
+
+.h-dl-meta-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  color: var(--h-accent-ink);
+}
+
+.h-dl-others h3 {
+  font-size: var(--t-body);
+  font-weight: 600;
+  color: var(--h-ink-2);
+  padding-bottom: 12px;
+}
+
+.h-dl-other-list {
+  list-style: none;
+  display: grid;
+  gap: 14px;
+}
+
+.h-dl-other-item {
+  padding: 22px 24px;
+  border-radius: 10px;
+  background: var(--h-bg);
+}
+
+.h-dl-other-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.h-dl-other-name {
+  font-size: var(--t-lead);
+  font-weight: 600;
+  color: var(--h-ink);
+}
+
+.h-dl-other-arch {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--t-sm);
+  color: var(--h-ink-2);
+}
+
+.h-dl-other-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 8px 16px;
+  border-radius: 7px;
+  background: var(--h-surface);
+  color: var(--h-ink);
+  font-size: var(--t-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.h-dl-other-note {
+  margin-top: 10px;
+  font-size: var(--t-sm);
+  line-height: 1.6;
+  color: var(--h-ink-2);
+}
+
+.h-dl-other-note a {
+  color: var(--h-accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.h-dl-footnote {
+  margin-top: 18px;
+  font-size: var(--t-sm);
+  line-height: 1.65;
+  color: var(--h-ink-2);
+}
+
+.h-dl-footnote a {
+  color: var(--h-accent-ink);
+}
+
+/* --------------------------------------------------------------------------
+   Band 5: Two-Column Editorial FAQ
+   -------------------------------------------------------------------------- */
+.h-faq-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+  gap: 32px 64px;
+  align-items: start;
+}
+
+.h-faq-aside {
+  position: sticky;
+  top: 104px;
+}
+
+.h-faq-list {
+  display: grid;
+  gap: 12px;
+}
+
+.h-faq-list details {
+  border-radius: 10px;
+  background: var(--h-surface);
+  padding-inline: 24px;
+}
+
+.h-faq-list summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 66px;
+  padding-block: 16px;
+  font-size: var(--t-lead);
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--h-ink);
+}
+
+.h-faq-list summary::-webkit-details-marker {
+  display: none;
+}
+
+.h-faq-plus {
+  font-size: var(--t-lead);
+  line-height: 1;
+  color: var(--h-ink-2);
+  flex: none;
+  transition: transform 180ms var(--ease);
+}
+
+.h-faq-list details[open] .h-faq-plus {
+  transform: rotate(45deg);
+}
+
+.h-faq-answer {
+  padding-bottom: 22px;
+  font-size: var(--t-body);
+  line-height: 1.7;
+  color: var(--h-ink-2);
+  max-width: 58ch;
+}
+
+.h-faq-answer a {
+  color: var(--h-accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* --------------------------------------------------------------------------
+   Band 6: Editorial Close Signature Strip
+   -------------------------------------------------------------------------- */
+.h-close {
+  background: var(--h-surface);
+  padding-block: 108px 44px;
+}
+
+.h-close-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px 32px;
+}
+
+.h-close-wordmark {
+  font-size: var(--t-display);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  color: var(--h-ink);
+}
+
+.h-close-copy {
+  font-size: var(--t-body);
+  color: var(--h-ink-2);
+}
+
+/* Hover states strictly for fine pointers */
+@media (hover: hover) and (pointer: fine) {
+  .h-btn-primary:hover { background: var(--h-btn-hover); color: var(--h-btn-ink); }
+  .h-inline-link:hover { color: var(--h-ink); }
+  .h-dark-link:hover { color: var(--h-dark-ink); }
+  .h-stage-tab:hover:not([aria-selected="true"]) { color: var(--h-ink); background: var(--h-surface-strong); }
+  .h-sim-btn:hover:not([aria-pressed="true"]) { background: var(--h-surface-strong); color: var(--h-ink); }
+  .h-code-copy:hover { background: var(--h-surface-strong); color: var(--h-ink); }
+  .h-dl-other-btn:hover { background: var(--h-btn); color: var(--h-btn-ink); }
+}
+
+/* --------------------------------------------------------------------------
+   Responsive Breakpoints (1024px / 768px / 560px)
+   -------------------------------------------------------------------------- */
+@media (max-width: 1024px) {
+  :root {
+    --h-gutter: 32px;
+    --t-display: 44px;
+    --t-heading: 30px;
+  }
+  .h-hero-top,
+  .h-split-diag,
+  .h-dark-head,
+  .h-dark-grid,
+  .h-split-craft,
+  .h-dl-grid,
+  .h-faq-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+  }
+  .h-hero-cta {
+    align-items: flex-start;
+  }
+  .h-cta-row {
+    justify-content: flex-start;
+  }
+  .h-hero-meta {
+    text-align: left;
+  }
+  .h-faq-aside {
+    position: static;
+  }
+  .h-band,
+  .h-manifesto,
+  .h-dark-band,
+  .h-get {
+    padding-block: 76px;
+  }
+}
+
+@media (max-width: 768px) {
+  :root { --h-gutter: 24px; }
+  .h-hero { padding-block: 24px 56px; }
+  .h-flow-strip {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .h-sim-pipeline {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .h-dl-primary {
+    padding: 28px 24px;
+  }
+}
+
+@media (max-width: 560px) {
+  :root {
+    --h-gutter: 20px;
+    --t-display: 36px;
+    --t-heading: 24px;
+  }
+  .h-manifesto-text {
+    font-size: 22px;
+  }
+  .h-stage { padding: 12px; }
+  .h-stage-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 6px;
+  }
+  .h-stage-tab {
+    padding: 8px 10px;
+    text-align: center;
+  }
+  .h-sim-pipeline {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .h-band,
+  .h-manifesto,
+  .h-dark-band,
+  .h-get {
+    padding-block: 60px;
+  }
+  .h-faq-band {
+    padding-bottom: 104px;
+  }
+  .h-faq-list details { padding-inline: 18px; }
+  .h-faq-list summary {
+    font-size: var(--t-body);
+    min-height: 58px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .h-stage-dot { animation: none; }
+  .h-reveal-phrase { opacity: 1; transition: none; }
+  .h-stage-panel { transition: none; transform: none; }
+  [data-reveal], [data-reveal].is-pending { opacity: 1; transform: none; transition: none; }
+}

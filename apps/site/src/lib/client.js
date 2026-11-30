@@ -241,8 +241,251 @@ function initHeroDownload() {
   if (label) el.textContent = label;
 }
 
+/* Homepage interactive stage, diagnostic simulator, manifesto reveal, and OS download workbench (#684). */
+let homeScrollObserver = null;
+let homeRevealObserver = null;
+let manifestoListener = null;
+
+function detectOsKey() {
+  const ua = navigator.userAgent;
+  if (/Mac/i.test(ua) && !/iPhone|iPad|iPod/i.test(ua)) return "mac";
+  if (/Win/i.test(ua)) return "win";
+  if (/Linux/i.test(ua) && !/Android/i.test(ua)) return "linux";
+  return "mac";
+}
+
+function versionNewer(next, current) {
+  const parts = (v) => String(v || "").replace(/^v/i, "").split(/[.-]/).map((p) => parseInt(p, 10) || 0);
+  const a = parts(next);
+  const b = parts(current);
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff > 0;
+  }
+  return false;
+}
+
+function initHomePage() {
+  if (homeScrollObserver) {
+    homeScrollObserver.disconnect();
+    homeScrollObserver = null;
+  }
+  if (homeRevealObserver) {
+    homeRevealObserver.disconnect();
+    homeRevealObserver = null;
+  }
+  if (manifestoListener) {
+    window.removeEventListener("scroll", manifestoListener);
+    manifestoListener = null;
+  }
+  document.body.classList.remove("scrolled-past-hero");
+
+  const hero = document.querySelector("[data-home-hero]");
+  if (!hero) return;
+
+  // 0. Subtle Swiss scroll-entrance choreography (always readable; transform + gentle opacity only)
+  const revealNodes = [...document.querySelectorAll("[data-reveal]")];
+  if (revealNodes.length && "IntersectionObserver" in window && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    revealNodes.forEach((node) => {
+      if (node.getBoundingClientRect().top > window.innerHeight * 0.96) {
+        node.classList.add("is-pending");
+      }
+    });
+    homeRevealObserver = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.remove("is-pending");
+            entry.target.classList.add("is-shown");
+            homeRevealObserver?.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.08, rootMargin: "0px 0px -32px 0px" }
+    );
+    revealNodes.forEach((node) => {
+      if (node.classList.contains("is-pending")) homeRevealObserver.observe(node);
+    });
+  }
+
+  // 1. Reveal header download button only after scrolling past the hero top CTA
+  const heroCta = hero.querySelector(".h-hero-top");
+  if (heroCta && "IntersectionObserver" in window) {
+    homeScrollObserver = new IntersectionObserver(
+      (entries) => {
+        const visible = entries[0]?.isIntersecting ?? true;
+        document.body.classList.toggle("scrolled-past-hero", !visible);
+      },
+      { threshold: 0.05 }
+    );
+    homeScrollObserver.observe(heroCta);
+  }
+
+  // 2. Interactive desktop product stage tabs (click + Left/Right keyboard arrows)
+  const stage = document.querySelector("[data-home-stage]");
+  if (stage) {
+    const tabs = [...stage.querySelectorAll("[data-stage-tab]")];
+    const panels = [...stage.querySelectorAll("[data-stage-panel]")];
+    const statusText = stage.querySelector("[data-stage-status-text]");
+    const captionText = stage.querySelector("[data-stage-caption-text]");
+    const activate = (id, focusTab = false) => {
+      tabs.forEach((tab) => {
+        const active = tab.dataset.stageTab === id;
+        tab.setAttribute("aria-selected", String(active));
+        tab.tabIndex = active ? 0 : -1;
+        if (active) {
+          if (statusText && tab.dataset.stageStatus) statusText.textContent = tab.dataset.stageStatus;
+          if (captionText && tab.dataset.stageCaption) captionText.textContent = tab.dataset.stageCaption;
+          if (focusTab) tab.focus();
+        }
+      });
+      panels.forEach((panel) => {
+        panel.classList.toggle("is-active", panel.dataset.stagePanel === id);
+      });
+    };
+    tabs.forEach((tab, index) => {
+      tab.onclick = () => activate(tab.dataset.stageTab);
+      tab.onkeydown = (e) => {
+        if (e.key === "ArrowRight") {
+          e.preventDefault();
+          activate(tabs[(index + 1) % tabs.length].dataset.stageTab, true);
+        } else if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          activate(tabs[(index - 1 + tabs.length) % tabs.length].dataset.stageTab, true);
+        }
+      };
+    });
+  }
+
+  // 3. Interactive 7-step diagnostic failure attribution simulator
+  const sim = document.querySelector("[data-diag-sim]");
+  if (sim) {
+    const buttons = [...sim.querySelectorAll("[data-sim-case]")];
+    const steps = [...sim.querySelectorAll("[data-sim-step]")];
+    const output = sim.querySelector("[data-sim-output-text]");
+    buttons.forEach((btn) => {
+      btn.onclick = () => {
+        const failAt = Number(btn.dataset.simFailAt ?? -1);
+        buttons.forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+        steps.forEach((step, idx) => {
+          const state = failAt < 0 ? "ok" : idx < failAt ? "ok" : idx === failAt ? "fail" : "skip";
+          step.dataset.state = state;
+        });
+        if (output && btn.dataset.simOutput) output.textContent = btn.dataset.simOutput;
+      };
+    });
+  }
+
+  // 4. Scroll-linked manifesto phrase reveal (graceful if reduced motion)
+  const manifesto = document.querySelector("[data-home-manifesto]");
+  if (manifesto && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const phrases = [...manifesto.querySelectorAll("[data-reveal-phrase]")];
+    const paintPhrases = () => {
+      const rect = manifesto.getBoundingClientRect();
+      const progress = Math.min(1, Math.max(0, (window.innerHeight * 0.82 - rect.top) / (window.innerHeight * 0.52)));
+      phrases.forEach((el, idx) => {
+        const threshold = idx * 0.28;
+        el.classList.toggle("is-lit", progress >= threshold || rect.top <= window.innerHeight * 0.45);
+      });
+    };
+    paintPhrases();
+    manifestoListener = () => paintPhrases();
+    window.addEventListener("scroll", manifestoListener, { passive: true });
+  }
+
+  // 5. OS-adaptive Hero CTA + Asymmetric Download Workbench + silent GitHub release refresh
+  const osKey = detectOsKey();
+  const heroBtn = document.querySelector("[data-home-hero-dl]");
+  const dlSection = document.querySelector("[data-home-download]");
+  if (!dlSection) return;
+
+  let platforms;
+  try {
+    platforms = JSON.parse(dlSection.dataset.platforms || "{}");
+  } catch {
+    platforms = null;
+  }
+  let version = dlSection.dataset.version || "";
+  let releaseDate = dlSection.dataset.releaseDate || "";
+  let checksumsUrl = dlSection.querySelector("[data-dl-checksums]")?.getAttribute("href") || "";
+
+  const renderDownloads = () => {
+    if (!platforms || !platforms[osKey]) return;
+    const primary = platforms[osKey];
+    if (heroBtn) {
+      const textEl = heroBtn.querySelector("[data-hero-dl-text]");
+      const label =
+        osKey === "mac"
+          ? heroBtn.dataset.macLabel
+          : osKey === "win"
+            ? heroBtn.dataset.winLabel
+            : osKey === "linux"
+              ? heroBtn.dataset.linuxLabel
+              : heroBtn.dataset.defaultLabel;
+      if (textEl && label) textEl.textContent = label;
+      heroBtn.setAttribute("href", primary.url || heroBtn.dataset.fallbackUrl || "#download");
+    }
+
+    const badgeEl = dlSection.querySelector("[data-dl-badge]");
+    const nameEl = dlSection.querySelector("[data-dl-name]");
+    const specEl = dlSection.querySelector("[data-dl-spec]");
+    const noteEl = dlSection.querySelector("[data-dl-note]");
+    const btnEl = dlSection.querySelector("[data-dl-btn]");
+    const btnLabelEl = dlSection.querySelector("[data-dl-btn-label]");
+    const checksumsEl = dlSection.querySelector("[data-dl-checksums]");
+    const versionMeta = document.querySelector("[data-home-version-meta]");
+
+    if (nameEl) nameEl.textContent = primary.name;
+    if (specEl) specEl.textContent = `${primary.arch} · ${version}${releaseDate ? ` (${releaseDate})` : ""}${primary.badge ? ` · ${primary.badge}` : ""}`;
+    if (noteEl) noteEl.textContent = primary.note;
+    if (btnEl) btnEl.setAttribute("href", primary.url);
+    if (btnLabelEl) btnLabelEl.textContent = primary.cta;
+    if (checksumsEl && checksumsUrl) checksumsEl.setAttribute("href", checksumsUrl);
+    if (versionMeta && version) {
+      const rest = versionMeta.textContent?.split("·").slice(1).join("·") || "";
+      if (rest) versionMeta.textContent = `${version} ·${rest}`;
+    }
+
+    dlSection.querySelectorAll("[data-dl-row]").forEach((row) => {
+      const key = row.dataset.dlRow;
+      row.hidden = key === osKey;
+      const link = row.querySelector("[data-dl-link]");
+      if (link && platforms[key]?.url) link.setAttribute("href", platforms[key].url);
+    });
+  };
+
+  renderDownloads();
+
+  // Silent latest-release check: never blocks or shows errors if GitHub API is rate-limited
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 7000);
+  fetch("https://api.github.com/repos/Richard-Zhang1019/Crossbow/releases/latest", {
+    signal: controller.signal,
+    cache: "no-store",
+  })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((d) => {
+      if (!d || typeof d.tag_name !== "string" || !versionNewer(d.tag_name, version)) return;
+      const assets = Array.isArray(d.assets) ? d.assets : [];
+      const dmg = assets.find((a) => /aarch64\.dmg$/i.test(a.name))?.browser_download_url;
+      const win = assets.find((a) => /_x64-setup\.exe$/i.test(a.name))?.browser_download_url;
+      const lin = assets.find((a) => /_linux_x86_64\.tar\.gz$/i.test(a.name))?.browser_download_url;
+      const sha = assets.find((a) => a.name === "SHA256SUMS")?.browser_download_url;
+      version = d.tag_name;
+      if (typeof d.published_at === "string") releaseDate = d.published_at.slice(0, 10);
+      if (dmg && platforms?.mac) platforms.mac.url = dmg;
+      if (win && platforms?.win) platforms.win.url = win;
+      if (lin && platforms?.linux) platforms.linux.url = lin;
+      if (sha) checksumsUrl = sha;
+      renderDownloads();
+    })
+    .catch(() => {})
+    .finally(() => window.clearTimeout(timer));
+}
+
 function init() {
   initHeroDownload();
+  initHomePage();
   initHeader();
   initDocs();
   initDocsScroll();

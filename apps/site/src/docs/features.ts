@@ -18,7 +18,7 @@ export function featureData(i18n: I18n) {
         i18n("features.9"),
         i18n("features.10"),
         i18n("features.11"),
-        i18n("features.110"),
+        i18n("features.nodesBatchCancel"),
       ],
     },
     {
@@ -41,8 +41,8 @@ export function featureData(i18n: I18n) {
         i18n("features.25"),
         i18n("features.26"),
         i18n("features.27"),
-        i18n("features.107"),
-        i18n("features.108"),
+        i18n("features.sysproxyReconnect"),
+        i18n("features.sysproxyNoPrompt"),
       ],
     },
     {
