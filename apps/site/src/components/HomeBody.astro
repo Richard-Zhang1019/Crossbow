@@ -1,8 +1,21 @@
 ---
-import { createI18n, t, type Lang } from "../i18n";
-import { REPO, RELEASES } from "../site-meta";
-import Logo from "./Logo.astro";
-import DownloadSection from "./DownloadSection.astro";
+import "../styles/home.css";
+import { createI18n, type Lang } from "../i18n";
+import {
+  CHECKSUMS_URL,
+  DMG_URL,
+  LATEST,
+  LINUX_URL,
+  RELEASE_DATE,
+  RELEASES,
+  REPO,
+  VERSION,
+  WINDOWS_URL,
+} from "../site-meta";
+
+export interface Props {
+  lang: Lang;
+}
 
 const { lang } = Astro.props;
 const i18n = createI18n(lang);
@@ -10,18 +23,143 @@ const i18n = createI18n(lang);
 const base = import.meta.env.BASE_URL.replace(/\/+$/, "");
 const route = (p: string) => `${base}${lang === "zh" ? "/zh" : ""}${p === "/" ? "/" : p}`;
 
-// 主价值 3 项做成大卡（接管、诊断、观测），其余 3 项紧凑小卡
-const FEATURES_LEAD = [
-  { icon: "M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z", icon2: "M9 12l2 2 4-4", title: i18n("home.3"), text: i18n("home.4") },
-  { icon: "M3 12h4l2-6 4 12 2-6h6", title: i18n("home.5"), text: i18n("home.6") },
-  { icon: "M2 12h4l2-5 3 10 3-7 2 2h6", title: i18n("home.11"), text: i18n("home.12") },
+const STAGE_VIEWS = [
+  {
+    id: "overview",
+    tab: i18n("home4.tabOverview"),
+    caption: i18n("home2.stageCapOverview"),
+    light: `${base}/app-overview-${lang}-light.png`,
+    dark: `${base}/app-overview-${lang}-dark.png`,
+    alt: i18n("home.44"),
+    status: lang === "zh" ? "这台电脑 → 规则分流 → 演示 · 东京 01 · 84 ms" : "This computer → Rule → Demo · Tokyo 01 · 84 ms",
+  },
+  {
+    id: "nodes",
+    tab: i18n("home4.tabNodes"),
+    caption: i18n("home2.stageCapNodes"),
+    light: `${base}/app-nodes-${lang}-light.png`,
+    dark: `${base}/app-nodes-${lang}-dark.png`,
+    alt: i18n("home2.stageAltNodes"),
+    status: lang === "zh" ? "多协议统一延迟 · 站点实际出口探测" : "Unified delay · Direct site reachability",
+  },
+  {
+    id: "diagnostics",
+    tab: i18n("home4.tabDiagnostics"),
+    caption: i18n("home2.stageCapDiagnostics"),
+    light: `${base}/app-diagnostics-${lang}-light.png`,
+    dark: `${base}/app-diagnostics-${lang}-dark.png`,
+    alt: i18n("home2.stageAltDiagnostics"),
+    status: lang === "zh" ? "依赖链排查 · 优先定位首个阻塞项" : "Dependency order · Surfaces first blocker",
+  },
+  {
+    id: "overrides",
+    tab: i18n("home4.tabOverrides"),
+    caption: i18n("home2.stageCapOverrides"),
+    light: `${base}/app-override-${lang}-light.png`,
+    dark: `${base}/app-override-${lang}-dark.png`,
+    alt: i18n("home2.stageAltOverrides"),
+    status: lang === "zh" ? "沙箱纯函数覆写 · 保存即试运行" : "Sandboxed JS overrides · Dry-run on save",
+  },
 ];
 
-const FEATURES_COMPACT = [
-  { icon: "M4 5h16v14H4z", icon2: "M4 10h16M9 5v14", title: i18n("home.1"), text: i18n("home.2") },
-  { icon: "M8 9l-4 3 4 3M16 9l4 3-4 3M13 5l-2 14", title: i18n("home.7"), text: i18n("home.8") },
-  { icon: "M13 2L5 13h6l-2 9 8-13h-6z", title: i18n("home.9"), text: i18n("home.10") },
+const HOPS = [
+  { title: i18n("home4.hop1Title"), sub: i18n("home4.hop1Sub") },
+  { title: i18n("home4.hop2Title"), sub: i18n("home4.hop2Sub") },
+  { title: i18n("home4.hop3Title"), sub: i18n("home4.hop3Sub") },
+  { title: i18n("home4.hop4Title"), sub: i18n("home4.hop4Sub") },
 ];
+
+const DIAG_STEPS = lang === "zh"
+  ? ["内核", "控制器", "配置", "端口", "系统代理", "连通", "DNS"]
+  : ["Core", "API", "Config", "Port", "Proxy", "Traffic", "DNS"];
+
+const SIM_CASES = [
+  { id: "ok", label: i18n("home2.simCaseOk"), failAt: -1, output: i18n("home2.simOkResult") },
+  { id: "port", label: i18n("home2.simCasePort"), failAt: 3, output: i18n("home2.simPortResult") },
+  { id: "proxy", label: i18n("home2.simCaseProxy"), failAt: 4, output: i18n("home2.simProxyResult") },
+  { id: "override", label: i18n("home2.simCaseOverride"), failAt: 2, output: i18n("home2.simOverrideResult") },
+];
+
+const ENGINES = lang === "zh"
+  ? [
+      { id: "mihomo", name: "mihomo", meta: "生态兼容全面 · 默认内核", badge: "运行中" },
+      { id: "sing-box", name: "sing-box", meta: "新协议跟进快 · 一键热切换", badge: "切换预览" },
+    ]
+  : [
+      { id: "mihomo", name: "mihomo", meta: "Full Clash ecosystem · Default", badge: "Active" },
+      { id: "sing-box", name: "sing-box", meta: "Modern protocols · Hot-restart", badge: "Preview" },
+    ];
+
+const PROBE_ROWS = lang === "zh"
+  ? [
+      { target: "YouTube", node: "演示 · 东京 01", mihomoMs: "64 ms", mihomoRate: "100%", singboxMs: "58 ms", singboxRate: "100%" },
+      { target: "GitHub", node: "演示 · 香港 01", mihomoMs: "28 ms", mihomoRate: "100%", singboxMs: "24 ms", singboxRate: "100%" },
+      { target: "Google", node: "演示 · 新加坡 01", mihomoMs: "52 ms", mihomoRate: "99.4%", singboxMs: "49 ms", singboxRate: "99.8%" },
+      { target: "X", node: "演示 · 台北 01", mihomoMs: "46 ms", mihomoRate: "100%", singboxMs: "43 ms", singboxRate: "100%" },
+    ]
+  : [
+      { target: "YouTube", node: "Demo · Tokyo 01", mihomoMs: "64 ms", mihomoRate: "100%", singboxMs: "58 ms", singboxRate: "100%" },
+      { target: "GitHub", node: "Demo · Hong Kong 01", mihomoMs: "28 ms", mihomoRate: "100%", singboxMs: "24 ms", singboxRate: "100%" },
+      { target: "Google", node: "Demo · Singapore 01", mihomoMs: "52 ms", mihomoRate: "99.4%", singboxMs: "49 ms", singboxRate: "99.8%" },
+      { target: "X", node: "Demo · Taipei 01", mihomoMs: "46 ms", mihomoRate: "100%", singboxMs: "43 ms", singboxRate: "100%" },
+    ];
+
+const GUARD_PILLARS = lang === "zh"
+  ? [
+      { title: "保存即试运行", meta: "沙箱隔离校验 · 无副作用" },
+      { title: "安全模式保活", meta: "覆写出错自动回退 · 不断网" },
+    ]
+  : [
+      { title: "Dry-run on save", meta: "Sandboxed · No side effects" },
+      { title: "Safe-mode fallback", meta: "Auto-recovers · Stays online" },
+    ];
+
+const GUARD_ROWS = lang === "zh"
+  ? [
+      { title: "低延迟地区过滤", meta: "JS 覆写", status: "已启用", tone: "ok" },
+      { title: "DNS Fake-IP 补丁", meta: "Merge 合并", status: "已启用", tone: "ok" },
+      { title: "自动快照 #5", meta: "订阅更新前留档", status: "当前版本", tone: "muted" },
+      { title: "自动快照 #4", meta: "保留最近 5 份历史", status: "一键回滚", tone: "muted" },
+    ]
+  : [
+      { title: "Low-latency region filter", meta: "JS override", status: "Enabled", tone: "ok" },
+      { title: "DNS Fake-IP patch", meta: "Merge patch", status: "Enabled", tone: "ok" },
+      { title: "Auto snapshot #5", meta: "Before subscription update", status: "Current", tone: "muted" },
+      { title: "Auto snapshot #4", meta: "Keeps last 5 snapshots", status: "Rollback", tone: "muted" },
+    ];
+
+const PLATFORMS = {
+  mac: {
+    key: "mac",
+    name: "Crossbow for macOS",
+    shortName: "macOS",
+    arch: i18n("card.1"),
+    badge: i18n("home2.dlPrimaryBadgeMac"),
+    cta: i18n("card.2"),
+    note: i18n("card.3"),
+    url: DMG_URL,
+  },
+  win: {
+    key: "win",
+    name: "Crossbow for Windows",
+    shortName: "Windows",
+    arch: "x64 (Windows 10 / 11)",
+    badge: i18n("home2.dlPrimaryBadgeWin"),
+    cta: i18n("card.4"),
+    note: i18n("card.5"),
+    url: WINDOWS_URL,
+  },
+  linux: {
+    key: "linux",
+    name: "Crossbow for Linux",
+    shortName: "Linux",
+    arch: i18n("card.6"),
+    badge: i18n("home2.dlPrimaryBadgeLinux"),
+    cta: i18n("card.7"),
+    note: i18n("card.8"),
+    url: LINUX_URL,
+  },
+};
 
 const FAQS = [
   {
@@ -56,70 +194,399 @@ const FAQS = [
     q: i18n("home.usageStatsQuestion"),
     a: [{ text: i18n("home.usageStatsAnswer") }],
   },
-];---
+];
+---
 
-<section class="hero shell" aria-labelledby="hero-title">
-  <div class="hero-intro"><h1 id="hero-title">{i18n("home.41")}</h1><p>{i18n("home.42")}<br class="mobile-break" />{i18n("home.43")}</p></div>
-  <div class="hero-cta">
-    <a class="primary-button" href={route("/download")} data-hero-download data-mac={i18n("home.ctaDownloadMac")} data-win={i18n("home.ctaDownloadWin")}>{i18n("home.ctaDownload")}</a>
-    <a class="secondary-button" href={route("/guide/quick-start")}>{i18n("home.ctaQuickStart")}</a>
-  </div>
-  <p class="hero-cta-note">{i18n("home.ctaNote")}</p>
-  <figure class="hero-shot">
-    <img class="shot-light" src={`${base}/app-overview-${lang}-light.png`} alt={i18n("home.44")} width="2332" height="1440" loading="eager" />
-    <img class="shot-dark" src={`${base}/app-overview-${lang}-dark.png`} alt="" width="2332" height="1440" loading="eager" />
-  </figure>
-</section>
-
-<section id="features" class="shell content-section">
-  <div class="section-heading"><h2>{i18n("home.54")}</h2><p>{i18n("home.55")}</p></div>
-  <div class="feature-grid feature-grid-lead">
-    {FEATURES_LEAD.map((f) => (
-      <article class="feature-card feature-card-lead">
-        <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={f.icon} />{f.icon2 && <path d={f.icon2} />}</svg>
-        <h3>{f.title}</h3><p>{f.text}</p>
-      </article>
-    ))}
-  </div>
-  <div class="feature-grid feature-grid-compact">
-    {FEATURES_COMPACT.map((f) => (
-      <article class="feature-card feature-card-compact">
-        <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={f.icon} />{f.icon2 && <path d={f.icon2} />}</svg>
-        <div><h3>{f.title}</h3><p>{f.text}</p></div>
-      </article>
-    ))}
-  </div>
-  <div class="feature-callout"><div><h3>{i18n("home.56")}</h3><p>{i18n("home.57")}</p></div><a class="text-link" href={route("/features")}>{i18n("home.58")}</a></div>
-  <p class="community-note">{i18n("home.59")} <a href="https://github.com/YangYuS8" target="_blank" rel="noopener noreferrer">YangYuS8</a>{i18n("home.60")}<a class="text-link" href={route("/guide/linux")}>{i18n("home.61")}</a></p>
-</section>
-
-<section id="start" class="shell content-section">
-  <div class="section-heading"><h2>{i18n("home.62")}</h2></div>
-  <div class="steps-grid">
-    {/* taste-skill-ignore: retain user-requested three installation steps. */}<article class="step-card"><span class="step-number">01</span><h3>{i18n("home.63")}</h3><p>{i18n("home.64")}</p></article>
-    {/* taste-skill-ignore: retain user-requested three installation steps. */}<article class="step-card"><span class="step-number">02</span><h3>{i18n("home.65")}</h3><p>{i18n("home.66")}</p></article>
-    {/* taste-skill-ignore: retain user-requested three installation steps. */}<article class="step-card"><span class="step-number">03</span><h3>{i18n("home.67")}</h3><p>{i18n("home.68")}</p></article>
-  </div>
-  <a class="text-link section-more" href={route("/guide/quick-start")}>{i18n("home.69")}</a>
-</section>
-
-<DownloadSection lang={lang} />
-
-<section id="faq" class="shell content-section faq-section">
-  <div class="section-heading"><h2>{i18n("home.70")}</h2></div>
-  <div class="faq-list">
-    {FAQS.map((f) => (
-    <details name="faq">
-      <summary>{f.q}<span aria-hidden="true">+</span></summary>
-      <div>
-        {f.a.map((seg) => seg.href
-          ? <a href={seg.href} target={seg.external ? "_blank" : undefined} rel={seg.external ? "noopener" : undefined}>{seg.label}</a>
-          : seg.text)}
+<!-- Band 1: Centered Flagship Hero + Matte Studio Product Stage -->
+<section class="v4-hero" aria-labelledby="hero-title" data-home-hero>
+  <div class="v4-shell">
+    <header class="v4-hero-head">
+      <h1 id="hero-title">{i18n("home4.heroTitle")}</h1>
+      <p class="v4-hero-lead">{i18n("home4.heroLead")}</p>
+      <div class="v4-hero-actions">
+        <a
+          class="v4-btn-primary"
+          href={DMG_URL}
+          data-home-hero-dl
+          data-mac-label={i18n("home2.ctaDownloadMac")}
+          data-win-label={i18n("home2.ctaDownloadWin")}
+          data-linux-label={i18n("home2.ctaDownloadLinux")}
+          data-default-label={i18n("home2.ctaDownloadDefault")}
+          data-mac-url={DMG_URL}
+          data-win-url={WINDOWS_URL}
+          data-linux-url={LINUX_URL}
+          data-fallback-url={route("/download")}
+        >
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3v12M6 9l6 6 6-6M4 21h16" /></svg>
+          <span data-hero-dl-text>{i18n("home2.ctaDownloadMac")}</span>
+        </a>
+        <a class="v4-btn-secondary" href={route("/guide/quick-start")}>{i18n("home2.ctaQuickStart")}</a>
       </div>
-    </details>
-  ))}
+      <p class="v4-hero-meta" data-home-version-meta>{VERSION} · {i18n("home.ctaNote")}</p>
+    </header>
+
+    <div class="v4-stage" data-home-stage>
+      <div class="v4-window" data-ui>
+        {STAGE_VIEWS.map((view, idx) => (
+          <div
+            class={`v4-window-panel${idx === 0 ? " is-active" : ""}`}
+            id={`stage-panel-${view.id}`}
+            role="tabpanel"
+            aria-labelledby={`stage-tab-${view.id}`}
+            data-stage-panel={view.id}
+          >
+            <img
+              class="h-shot-light"
+              src={view.light}
+              alt={view.alt}
+              width="2332"
+              height="1440"
+              loading={idx === 0 ? "eager" : "lazy"}
+            />
+            <img
+              class="h-shot-dark"
+              src={view.dark}
+              alt=""
+              width="2332"
+              height="1440"
+              loading={idx === 0 ? "eager" : "lazy"}
+            />
+          </div>
+        ))}
+      </div>
+
+      <div class="v4-stage-dock">
+        <div class="v4-pill-tabs" role="tablist" aria-label={lang === "zh" ? "界面视角切换" : "Interface views"}>
+          {STAGE_VIEWS.map((view, idx) => (
+            <button
+              type="button"
+              role="tab"
+              class="v4-pill-tab"
+              id={`stage-tab-${view.id}`}
+              aria-selected={idx === 0 ? "true" : "false"}
+              aria-controls={`stage-panel-${view.id}`}
+              tabindex={idx === 0 ? 0 : -1}
+              data-stage-tab={view.id}
+              data-stage-status={view.status}
+              data-stage-caption={view.caption}
+            >
+              {view.tab}
+            </button>
+          ))}
+        </div>
+        <p class="v4-stage-caption" data-stage-caption-text aria-live="polite">{STAGE_VIEWS[0].caption}</p>
+      </div>
+    </div>
   </div>
-  <p class="faq-more">{i18n("home.faqMore")}<a class="text-link" href={route("/guide/troubleshooting")}>{i18n("home.faqMoreLink")}</a></p>
 </section>
 
+<!-- Band 2: Visible 4-Hop Connection Path Strip -->
+<section class="v4-path-band" aria-labelledby="path-heading">
+  <div class="v4-shell">
+    <div class="v4-center-head" data-reveal>
+      <h2 id="path-heading" class="v4-title">{i18n("home4.pathHeading")}</h2>
+      <p class="v4-lead">{i18n("home4.pathLead")}</p>
+    </div>
 
+    <div class="v4-track-wrap" data-reveal>
+      <div class="v4-track-rail" aria-hidden="true">
+        <span class="v4-track-pulse"></span>
+      </div>
+      <ol class="v4-hops">
+        {HOPS.map((hop) => (
+          <li class="v4-hop">
+            <span class="v4-hop-dot" aria-hidden="true"></span>
+            <h3>{hop.title}</h3>
+            <p>{hop.sub}</p>
+          </li>
+        ))}
+      </ol>
+    </div>
+  </div>
+</section>
+
+<!-- Band 3: 1 + 2 Interactive Engineering Showcase (Zero Duplicate Screenshots) -->
+<section id="features" class="v4-band" aria-labelledby="diag-heading">
+  <div class="v4-shell">
+    <!-- Row 1: Full-width Diagnostics Copy + Spacious Interactive 7-Step Simulator -->
+    <article class="v4-bento-wide" data-reveal>
+      <div class="v4-bento-wide-copy">
+        <h2 id="diag-heading" class="v4-title">{i18n("home4.diagTitle")}</h2>
+        <p class="v4-body">{i18n("home4.diagLead")}</p>
+        <a class="v4-link" href={route("/features/diagnostics")}>{i18n("home2.diagLink")}</a>
+      </div>
+
+      <div class="v4-sim" data-diag-sim data-ui>
+        <p class="v4-sim-label">{i18n("home2.simLabel")}</p>
+        <div class="v4-sim-controls" role="group" aria-label={i18n("home2.simLabel")}>
+          {SIM_CASES.map((c, idx) => (
+            <button
+              type="button"
+              class="v4-sim-btn"
+              aria-pressed={idx === 0 ? "true" : "false"}
+              data-sim-case={c.id}
+              data-sim-fail-at={c.failAt}
+              data-sim-output={c.output}
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
+        <ol class="v4-sim-pipeline" data-sim-pipeline>
+          {DIAG_STEPS.map((step, i) => (
+            <li
+              class="v4-sim-step"
+              data-sim-step={i}
+              data-state="ok"
+            >
+              <span class="v4-sim-idx" aria-hidden="true">{i + 1}</span>
+              <span>{step}</span>
+            </li>
+          ))}
+        </ol>
+        <p class="v4-sim-output" data-sim-output-text aria-live="polite">{SIM_CASES[0].output}</p>
+      </div>
+    </article>
+
+    <!-- Row 2: Balanced Equal-Height Pair (Interactive Dual Cores & Probes | Override Chain & Snapshots) -->
+    <div class="v4-bento-pair">
+      <article class="v4-bento-card" data-reveal>
+        <div class="v4-bento-card-head">
+          <h3>{i18n("home4.bentoNodesTitle")}</h3>
+          <p>{i18n("home4.bentoNodesLead")}</p>
+          <div class="v4-bento-card-links">
+            <a class="v4-link" href={route("/features/support-matrix")}>{i18n("home2.darkLink")}</a>
+          </div>
+        </div>
+
+        <div
+          class="v4-engine-panel"
+          data-engine-demo
+          data-active-label={lang === "zh" ? "运行中" : "Active"}
+          data-idle-label={lang === "zh" ? "切换预览" : "Preview"}
+          data-ui
+        >
+          <div class="v4-engine-grid" role="tablist" aria-label={lang === "zh" ? "双内核切换演示" : "Dual-engine preview"}>
+            {ENGINES.map((engine, idx) => (
+              <button
+                type="button"
+                role="tab"
+                class="v4-engine-chip"
+                aria-selected={idx === 0 ? "true" : "false"}
+                tabindex={idx === 0 ? 0 : -1}
+                data-engine-tab={engine.id}
+              >
+                <span class="v4-engine-top">
+                  <span class="v4-engine-name">{engine.name}</span>
+                  <span class="v4-engine-badge" data-engine-badge>{engine.badge}</span>
+                </span>
+                <span class="v4-engine-meta">{engine.meta}</span>
+              </button>
+            ))}
+          </div>
+
+          <ul class="v4-probe-list" aria-label={lang === "zh" ? "站点实测连通示例" : "Real-site probe sample"}>
+            {PROBE_ROWS.map((row) => (
+              <li
+                class="v4-probe-row"
+                data-probe-row
+                data-mihomo-ms={row.mihomoMs}
+                data-mihomo-rate={row.mihomoRate}
+                data-singbox-ms={row.singboxMs}
+                data-singbox-rate={row.singboxRate}
+              >
+                <span class="v4-probe-target">{row.target}</span>
+                <span class="v4-probe-node">{row.node}</span>
+                <span class="v4-probe-metrics">
+                  <span class="v4-probe-ms" data-probe-ms>{row.mihomoMs}</span>
+                  <span class="v4-probe-rate" data-probe-rate>{row.mihomoRate}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </article>
+
+      <article class="v4-bento-card" data-reveal>
+        <div class="v4-bento-card-head">
+          <h3>{i18n("home4.bentoOverrideTitle")}</h3>
+          <p>{i18n("home4.bentoOverrideLead")}</p>
+          <div class="v4-bento-card-links">
+            <a class="v4-link" href={route("/guide/override")}>{i18n("home4.overrideGuideLink")}</a>
+          </div>
+        </div>
+
+        <div class="v4-guard-panel" data-ui>
+          <div class="v4-guard-grid">
+            {GUARD_PILLARS.map((item) => (
+              <div class="v4-guard-tile">
+                <span class="v4-guard-title">{item.title}</span>
+                <span class="v4-guard-meta">{item.meta}</span>
+              </div>
+            ))}
+          </div>
+
+          <ul class="v4-probe-list" aria-label={lang === "zh" ? "覆写链与自动快照示例" : "Override chain and snapshots sample"}>
+            {GUARD_ROWS.map((row) => (
+              <li class="v4-probe-row">
+                <span class="v4-probe-target">{row.title}</span>
+                <span class="v4-probe-node">{row.meta}</span>
+                <span class={`v4-guard-status is-${row.tone}`}>{row.status}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </article>
+    </div>
+
+    <!-- Quiet Unboxed 3-Column Engineering Details -->
+    <div class="v4-details" data-reveal>
+      <div class="v4-detail-col">
+        <h3>{i18n("home4.detail1Title")}</h3>
+        <p>{i18n("home4.detail1Desc")}</p>
+      </div>
+      <div class="v4-detail-col">
+        <h3>{i18n("home4.detail2Title")}</h3>
+        <p>{i18n("home4.detail2Desc")}</p>
+      </div>
+      <div class="v4-detail-col">
+        <h3>{i18n("home4.detail3Title")}</h3>
+        <p>{i18n("home4.detail3Desc")}</p>
+      </div>
+    </div>
+
+    <div class="v4-details-more">
+      <a class="v4-link" href={route("/features")}>{i18n("home2.craftLink")}</a>
+    </div>
+  </div>
+</section>
+
+<!-- Band 4: Focused Download Workbench -->
+<section
+  id="download"
+  class="v4-get"
+  aria-labelledby="get-heading"
+  data-home-download
+  data-version={VERSION}
+  data-release-date={RELEASE_DATE}
+  data-platforms={JSON.stringify(PLATFORMS)}
+>
+  <div class="v4-shell">
+    <div class="v4-get-head" data-reveal>
+      <h2 id="get-heading" class="v4-title">{i18n("home2.startTitle")}</h2>
+      <ol class="v4-steps-inline">
+        <li>{i18n("home2.startStep1")}</li>
+        <li aria-hidden="true">→</li>
+        <li>{i18n("home2.startStep2")}</li>
+        <li aria-hidden="true">→</li>
+        <li>{i18n("home2.startStep3")}</li>
+      </ol>
+    </div>
+
+    <div class="v4-dl-grid">
+      <article class="v4-dl-primary" data-dl-primary data-reveal>
+        <h3 data-dl-name>{PLATFORMS.mac.name}</h3>
+        <p class="v4-dl-spec" data-dl-spec>{PLATFORMS.mac.arch} · {VERSION} ({RELEASE_DATE}) · {PLATFORMS.mac.badge}</p>
+        <p class="v4-dl-note" data-dl-note>{PLATFORMS.mac.note}</p>
+        <p class="v4-dl-linux-extra" data-dl-linux-extra hidden>
+          {i18n("home2.dlLinuxThanks")}{" "}
+          <a href="https://github.com/YangYuS8" target="_blank" rel="noopener noreferrer">YangYuS8</a>{" "}
+          {i18n("home2.dlLinuxThanksEnd")}{" "}
+          <a href={route("/guide/linux")}>{i18n("home2.dlLinuxGuide")}</a>
+        </p>
+        <div class="v4-dl-actions">
+          <a class="v4-btn-primary" href={PLATFORMS.mac.url} target="_blank" rel="noopener noreferrer" data-dl-btn>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3v12M6 9l6 6 6-6M4 21h16" /></svg>
+            <span data-dl-btn-label>{PLATFORMS.mac.cta}</span>
+          </a>
+          <a class="v4-link" href={route("/download")}>{i18n("home2.dlAllReleases")}</a>
+        </div>
+        <div class="v4-dl-meta">
+          <span>{i18n("home2.dlMetaNote")}</span>
+          <a href={LATEST} target="_blank" rel="noopener noreferrer">{i18n("card.16")}</a>
+          <a href={CHECKSUMS_URL} target="_blank" rel="noopener noreferrer" data-dl-checksums>SHA256SUMS ↗</a>
+        </div>
+      </article>
+
+      <div class="v4-dl-others" data-reveal>
+        <h3>{i18n("home2.dlOtherHeading")}</h3>
+        <ul class="v4-dl-other-list">
+          <li class="v4-dl-other-item" data-dl-row="mac" hidden>
+            <div class="v4-dl-other-head">
+              <div>
+                <span class="v4-dl-other-name">macOS</span>
+                <span class="v4-dl-other-arch">{PLATFORMS.mac.arch}</span>
+              </div>
+              <a class="v4-dl-other-btn" href={PLATFORMS.mac.url} target="_blank" rel="noopener noreferrer" data-dl-link="mac">{PLATFORMS.mac.cta}</a>
+            </div>
+            <p class="v4-dl-other-note">{PLATFORMS.mac.note}</p>
+          </li>
+          <li class="v4-dl-other-item" data-dl-row="win">
+            <div class="v4-dl-other-head">
+              <div>
+                <span class="v4-dl-other-name">Windows</span>
+                <span class="v4-dl-other-arch">{PLATFORMS.win.arch}</span>
+              </div>
+              <a class="v4-dl-other-btn" href={PLATFORMS.win.url} target="_blank" rel="noopener noreferrer" data-dl-link="win">{PLATFORMS.win.cta}</a>
+            </div>
+            <p class="v4-dl-other-note">{PLATFORMS.win.note}</p>
+          </li>
+          <li class="v4-dl-other-item" data-dl-row="linux">
+            <div class="v4-dl-other-head">
+              <div>
+                <span class="v4-dl-other-name">Linux</span>
+                <span class="v4-dl-other-arch">{PLATFORMS.linux.arch}</span>
+              </div>
+              <a class="v4-dl-other-btn" href={PLATFORMS.linux.url} target="_blank" rel="noopener noreferrer" data-dl-link="linux">{PLATFORMS.linux.cta}</a>
+            </div>
+            <p class="v4-dl-other-note">
+              {i18n("home2.dlLinuxThanks")}{" "}
+              <a href="https://github.com/YangYuS8" target="_blank" rel="noopener noreferrer">YangYuS8</a>{" "}
+              {i18n("home2.dlLinuxThanksEnd")}{" "}
+              <a href={route("/guide/linux")}>{i18n("home2.dlLinuxGuide")}</a>
+            </p>
+          </li>
+        </ul>
+        <p class="v4-dl-footnote">
+          {i18n("home2.dlIosNote")}{" "}
+          <a href={route("/features/support-matrix")}>{i18n("download.3")}</a>
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Band 5: Two-Column Editorial FAQ -->
+<section id="faq" class="v4-band v4-faq-band" aria-labelledby="faq-heading">
+  <div class="v4-shell v4-faq-grid">
+    <div class="v4-faq-aside" data-reveal>
+      <h2 id="faq-heading" class="v4-title">{i18n("home.70")}</h2>
+      <p class="v4-body">{i18n("home2.faqLead")}</p>
+      <div class="v4-faq-link">
+        <a class="v4-link" href={route("/guide/troubleshooting")}>{i18n("home.faqMoreLink")}</a>
+      </div>
+    </div>
+
+    <div class="v4-faq-list">
+      {FAQS.map((f) => (
+        <details name="faq" data-reveal>
+          <summary>
+            <span>{f.q}</span>
+            <span class="v4-faq-plus" aria-hidden="true">+</span>
+          </summary>
+          <div class="v4-faq-answer">
+            {f.a.map((seg) =>
+              seg.href ? (
+                <a href={seg.href} target={seg.external ? "_blank" : undefined} rel={seg.external ? "noopener noreferrer" : undefined}>
+                  {seg.label}
+                </a>
+              ) : (
+                seg.text
+              )
+            )}
+          </div>
+        </details>
+      ))}
+    </div>
+  </div>
+</section>

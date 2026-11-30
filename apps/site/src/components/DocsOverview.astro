@@ -4,7 +4,7 @@ const {lang}=Astro.props as {lang:DocLang};
 const base=import.meta.env.BASE_URL.replace(/\/$/,'');
 const href=(s='')=>docHref(lang,s,base);
 ---
-<div class="docs-start"><div><strong>{lang==='zh'?'先连通，再按需要配置':'Connect first. Configure as you go.'}</strong><p>{lang==='zh'?'第一次使用？按五个步骤完成安装、导入和连接验证。':'New to Crossbow? Follow five steps to install, import and verify.'}</p></div><a class="btn-primary" href={href('quick-start')}>{lang==='zh'?'开始使用 →':'Get started →'}</a></div>
+<div class="docs-start"><div><strong>{lang==='zh'?'先连通，再按需要配置':'Connect first. Configure as you go.'}</strong><p>{lang==='zh'?'第一次使用？按五个步骤完成安装、导入和连接验证。':'New to Crossbow? Follow five steps to install, import and verify.'}</p></div><a class="docs-start-link" href={href('quick-start')}>{lang==='zh'?'开始使用 →':'Get started →'}</a></div>
 <h2>{lang==='zh'?'按当前任务查找':'Find the task at hand'}</h2>
 <p>{lang==='zh'?'每个功能都有独立文档。左侧目录可按名称筛选，文档内的步骤、支持范围和限制与 v0.15.3 实现对照。':'Each feature has its own page. Filter the directory by name; steps, support and limits follow the v0.15.3 implementation.'}</p>
 <div class="docs-topics">{groups.map(g=><section class="docs-topic"><h3>{g[lang]}</h3><p>{({start:{zh:'导入配置并验证第一次连接。',en:'Import a profile and verify the first connection.'},routing:{zh:'为应用、网站和节点定义自己的策略。',en:'Set policies for applications, websites and nodes.'},network:{zh:'选择接管方式，管理 DNS 和网络变化。',en:'Choose takeover, DNS and network behavior.'},observe:{zh:'用连接、统计和测试结果定位问题。',en:'Investigate using connections, statistics and tests.'},maintenance:{zh:'迁移、恢复和更新本地环境。',en:'Migrate, recover and update your local setup.'}})[g.id][lang]}</p><ul>{documents.filter(d=>d.group===g.id).slice(0,4).map(d=><li><a href={href(d.slug)}>{d.title[lang]} <span aria-hidden="true">→</span></a></li>)}</ul></section>)}</div>
