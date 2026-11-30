@@ -31,7 +31,7 @@ const STAGE_VIEWS = [
     light: `${base}/app-overview-${lang}-light.png`,
     dark: `${base}/app-overview-${lang}-dark.png`,
     alt: i18n("home.44"),
-    status: lang === "zh" ? "这台电脑 → 规则分流 → 演示 · 东京 01 · 64 ms" : "This Mac → Rule → Demo · Tokyo 01 · 64 ms",
+    status: lang === "zh" ? "这台电脑 → 规则分流 → 演示 · 东京 01 · 84 ms" : "This computer → Rule → Demo · Tokyo 01 · 84 ms",
   },
   {
     id: "nodes",
@@ -488,6 +488,12 @@ const FAQS = [
         <h3 data-dl-name>{PLATFORMS.mac.name}</h3>
         <p class="v4-dl-spec" data-dl-spec>{PLATFORMS.mac.arch} · {VERSION} ({RELEASE_DATE}) · {PLATFORMS.mac.badge}</p>
         <p class="v4-dl-note" data-dl-note>{PLATFORMS.mac.note}</p>
+        <p class="v4-dl-linux-extra" data-dl-linux-extra hidden>
+          {i18n("home2.dlLinuxThanks")}{" "}
+          <a href="https://github.com/YangYuS8" target="_blank" rel="noopener noreferrer">YangYuS8</a>{" "}
+          {i18n("home2.dlLinuxThanksEnd")}{" "}
+          <a href={route("/guide/linux")}>{i18n("home2.dlLinuxGuide")}</a>
+        </p>
         <div class="v4-dl-actions">
           <a class="v4-btn-primary" href={PLATFORMS.mac.url} target="_blank" rel="noopener noreferrer" data-dl-btn>
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3v12M6 9l6 6 6-6M4 21h16" /></svg>

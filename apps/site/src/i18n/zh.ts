@@ -468,7 +468,7 @@ export default {
   "home2.dlLinuxThanksEnd": "的适配与验证。",
   "home2.dlLinuxGuide": "查看 Linux 支持范围 →",
   "home2.dlIosNote": "iOS 正在真机开发验证中，暂未公开分发。",
-  "home2.dlAllReleases": "全部历史版本 ↗",
+  "home2.dlAllReleases": "全部平台与校验 →",
   "home2.faqLead": "安装签名、协议支持、TUN 恢复与隐私边界的常见说明。",
   "home2.closeTagline": "让代理回归透明可控。",
 

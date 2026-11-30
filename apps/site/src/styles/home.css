@@ -74,8 +74,8 @@ body.home-page .site-footer {
   margin-inline: auto;
 }
 
-[data-theme="light"] .h-shot-dark { display: none; }
-[data-theme="dark"] .h-shot-light { display: none; }
+:root:not([data-theme="dark"]) .h-shot-dark { display: none; }
+:root[data-theme="dark"] .h-shot-light { display: none; }
 
 /* Tactile scroll entrance */
 [data-reveal] {
@@ -790,6 +790,21 @@ body.home-page .site-footer {
   line-height: 1.65;
   color: var(--v4-ink);
   max-width: 48ch;
+}
+
+.v4-dl-linux-extra {
+  margin-top: 12px;
+  font-size: var(--t-sm);
+  line-height: 1.6;
+  color: var(--v4-ink-2);
+  max-width: 56ch;
+}
+
+.v4-dl-linux-extra a {
+  color: var(--v4-accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
 }
 
 .v4-dl-actions {

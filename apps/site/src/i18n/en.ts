@@ -468,7 +468,7 @@ export default {
   "home2.dlLinuxThanksEnd": " on CachyOS / niri.",
   "home2.dlLinuxGuide": "Linux support scope →",
   "home2.dlIosNote": "iOS is in physical-device testing and not publicly distributed yet.",
-  "home2.dlAllReleases": "All past releases ↗",
+  "home2.dlAllReleases": "All platforms & checksums →",
   "home2.faqLead": "Common questions on macOS notarization, protocols, TUN recovery, and telemetry boundaries.",
   "home2.closeTagline": "Transparent routing, built in the open.",
 

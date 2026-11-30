@@ -257,13 +257,14 @@ function initHeroDownload() {
 /* Homepage interactive stage, diagnostic simulator, manifesto reveal, and OS download workbench (#684). */
 let homeRevealObserver = null;
 let manifestoListener = null;
+let homeReleaseController = null;
 
 function detectOsKey() {
   const ua = navigator.userAgent;
   if (/Mac/i.test(ua) && !/iPhone|iPad|iPod/i.test(ua)) return "mac";
   if (/Win/i.test(ua)) return "win";
   if (/Linux/i.test(ua) && !/Android/i.test(ua)) return "linux";
-  return "mac";
+  return null;
 }
 
 function versionNewer(next, current) {
@@ -285,6 +286,10 @@ function initHomePage() {
   if (manifestoListener) {
     window.removeEventListener("scroll", manifestoListener);
     manifestoListener = null;
+  }
+  if (homeReleaseController) {
+    homeReleaseController.abort();
+    homeReleaseController = null;
   }
 
   const hero = document.querySelector("[data-home-hero]");
@@ -441,8 +446,10 @@ function initHomePage() {
   let checksumsUrl = dlSection.querySelector("[data-dl-checksums]")?.getAttribute("href") || "";
 
   const renderDownloads = () => {
-    if (!platforms || !platforms[osKey]) return;
-    const primary = platforms[osKey];
+    if (!dlSection.isConnected) return;
+    const primaryKey = osKey ?? "mac";
+    if (!platforms || !platforms[primaryKey]) return;
+    const primary = platforms[primaryKey];
     if (heroBtn) {
       const textEl = heroBtn.querySelector("[data-hero-dl-text]");
       const label =
@@ -454,21 +461,26 @@ function initHomePage() {
               ? heroBtn.dataset.linuxLabel
               : heroBtn.dataset.defaultLabel;
       if (textEl && label) textEl.textContent = label;
-      heroBtn.setAttribute("href", primary.url || heroBtn.dataset.fallbackUrl || "#download");
+      const href = osKey ? primary.url || heroBtn.dataset.fallbackUrl || "#download" : heroBtn.dataset.fallbackUrl || "#download";
+      heroBtn.setAttribute("href", href);
     }
 
-    const badgeEl = dlSection.querySelector("[data-dl-badge]");
     const nameEl = dlSection.querySelector("[data-dl-name]");
     const specEl = dlSection.querySelector("[data-dl-spec]");
     const noteEl = dlSection.querySelector("[data-dl-note]");
+    const linuxExtraEl = dlSection.querySelector("[data-dl-linux-extra]");
     const btnEl = dlSection.querySelector("[data-dl-btn]");
     const btnLabelEl = dlSection.querySelector("[data-dl-btn-label]");
     const checksumsEl = dlSection.querySelector("[data-dl-checksums]");
     const versionMeta = document.querySelector("[data-home-version-meta]");
 
     if (nameEl) nameEl.textContent = primary.name;
-    if (specEl) specEl.textContent = `${primary.arch} · ${version}${releaseDate ? ` (${releaseDate})` : ""}${primary.badge ? ` · ${primary.badge}` : ""}`;
+    if (specEl) {
+      const badgePart = osKey && primary.badge ? ` · ${primary.badge}` : "";
+      specEl.textContent = `${primary.arch} · ${version}${releaseDate ? ` (${releaseDate})` : ""}${badgePart}`;
+    }
     if (noteEl) noteEl.textContent = primary.note;
+    if (linuxExtraEl) linuxExtraEl.hidden = primaryKey !== "linux";
     if (btnEl) btnEl.setAttribute("href", primary.url);
     if (btnLabelEl) btnLabelEl.textContent = primary.cta;
     if (checksumsEl && checksumsUrl) checksumsEl.setAttribute("href", checksumsUrl);
@@ -479,7 +491,7 @@ function initHomePage() {
 
     dlSection.querySelectorAll("[data-dl-row]").forEach((row) => {
       const key = row.dataset.dlRow;
-      row.hidden = key === osKey;
+      row.hidden = key === primaryKey;
       const link = row.querySelector("[data-dl-link]");
       if (link && platforms[key]?.url) link.setAttribute("href", platforms[key].url);
     });
@@ -489,6 +501,7 @@ function initHomePage() {
 
   // Silent latest-release check: never blocks or shows errors if GitHub API is rate-limited
   const controller = new AbortController();
+  homeReleaseController = controller;
   const timer = window.setTimeout(() => controller.abort(), 7000);
   fetch("https://api.github.com/repos/Richard-Zhang1019/Crossbow/releases/latest", {
     signal: controller.signal,
@@ -496,6 +509,7 @@ function initHomePage() {
   })
     .then((res) => (res.ok ? res.json() : null))
     .then((d) => {
+      if (controller.signal.aborted || !dlSection.isConnected) return;
       if (!d || typeof d.tag_name !== "string" || !versionNewer(d.tag_name, version)) return;
       const assets = Array.isArray(d.assets) ? d.assets : [];
       const dmg = assets.find((a) => /aarch64\.dmg$/i.test(a.name))?.browser_download_url;
@@ -511,7 +525,10 @@ function initHomePage() {
       renderDownloads();
     })
     .catch(() => {})
-    .finally(() => window.clearTimeout(timer));
+    .finally(() => {
+      window.clearTimeout(timer);
+      if (homeReleaseController === controller) homeReleaseController = null;
+    });
 }
 
 function init() {
