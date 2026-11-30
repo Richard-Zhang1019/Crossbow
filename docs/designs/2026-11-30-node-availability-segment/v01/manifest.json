@@ -1,0 +1,26 @@
+{
+  "topic": "node-availability-segment",
+  "version": "v01",
+  "date": "2026-11-30",
+  "issue": 686,
+  "baselineCommit": "e2f56e6839e1f146aaecf57228ee7d38a87082b8",
+  "status": "implemented-in-pr",
+  "summary": "Replaced the boxed ChoiceChip 'Reachable only' toggle in the Nodes toolbar with a 32px compact SegmentedControl (All | Reachable/Online; 全部 | 可用) matching Crossbow's Overview mode control and toolbar geometry.",
+  "verification": {
+    "design_tokens_gate": "passed (92 sources, 231 definitions)",
+    "desktop_build": "passed (tsc && vite build)",
+    "verify_choice_node_actions": "passed (0 pageerrors, 32px parity, 0px width shift, keyboard arrows, 880x560 EN no overflow)",
+    "verify_design_system": "passed"
+  },
+  "files": [
+    "SPEC.md",
+    "manifest.json",
+    "proposals.html",
+    "source.zip",
+    "previews/before-light-on.png",
+    "previews/after-light-off.png",
+    "previews/after-light-on.png",
+    "previews/after-small-dark-en.png",
+    "previews/after-small-keyboard.png"
+  ]
+}

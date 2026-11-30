@@ -1,6 +1,6 @@
 import CustomGroups from "@/components/CustomGroups";
 import { useInterval } from "@/hooks/useTimers";
-import {ChoiceChip} from "@/components/ChoiceChip";
+import SegmentedControl from "@/components/SegmentedControl";
 import {SearchField} from "@/components/Controls";
 import PopoverPanel from "@/components/PopoverPanel";
 import {friendlyKind} from "@/layouts/layout";
@@ -561,7 +561,17 @@ function GroupCard({
           options={[{ value: "all", label: t("proxies.allRegions") }, ...regionChips.map((chip) => ({ value: chip.key, label: `${regionLabel(chip.key)} · ${chip.count}` }))]} />
         <Select className="cb-node-filter-select" size="compact" label={t("proxies.sortOrder")} value={sortByLatency ? "latency" : "default"} onChange={(value) => setSortByLatency(value === "latency")}
           options={[{ value: "default", label: t("proxies.defaultOrder") }, { value: "latency", label: t("proxies.latencyOrder") }]} />
-        <ChoiceChip selected={onlyAlive} onClick={()=>setOnlyAlive(v=>!v)}>{t("proxies.onlyAlive")}</ChoiceChip>
+        <SegmentedControl
+          className="cb-node-availability"
+          size="compact"
+          label={t("proxies.onlyAlive")}
+          value={onlyAlive ? "alive" : "all"}
+          onChange={(value) => setOnlyAlive(value === "alive")}
+          options={[
+            { value: "all", label: t("proxies.all") },
+            { value: "alive", label: t("proxies.alive") },
+          ]}
+        />
         <span className="cb-node-result" aria-live="polite">
           {incompleteCount > 0 && (
             <>

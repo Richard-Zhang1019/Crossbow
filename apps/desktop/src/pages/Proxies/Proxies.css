@@ -25,7 +25,9 @@
 /* Keep a single toolbar row; each input shrinks within the actual workspace. */
 @container node-group (max-width:600px) {
   .cb-node-filters { gap:var(--cb-space-6); }
+  .cb-node-search { flex:1 2 120px; }
   .cb-node-filter-select { max-width:116px; }
+  .cb-node-availability > button { padding:0 var(--cb-space-8); }
 }
 @media(max-width:760px) { .cb-node-heading-copy { flex-basis:100%; } .cb-node-heading-actions { margin-left:auto; } }
 

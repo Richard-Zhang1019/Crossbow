@@ -1,10 +1,10 @@
 import {useState,type CSSProperties} from 'react';
 import {ButtonBase} from "@/components/Button";
 import "@/components/ChoiceChip/Choices.css";
-export default function SegmentedControl<T extends string>({label,value,options,onChange,disabled=false,className=''}:{label:string;value:T;options:readonly {value:T;label:string;disabled?:boolean}[];onChange:(value:T)=>void;disabled?:boolean;className?:string}) {
+export default function SegmentedControl<T extends string>({label,value,options,onChange,disabled=false,size='default',className=''}:{label:string;value:T;options:readonly {value:T;label:string;disabled?:boolean}[];onChange:(value:T)=>void;disabled?:boolean;size?:'default'|'compact';className?:string}) {
  const [instant,setInstant]=useState(false);
  const index=options.findIndex(o=>o.value===value);
- return <div className={`cb-segments ${className}`} role="radiogroup" aria-label={label} data-instant={instant||undefined} data-unknown={index<0||undefined} style={{'--segment-count':options.length,'--segment-index':Math.max(0,index)} as CSSProperties} onPointerDown={()=>setInstant(false)} onKeyDown={e=>{
+ return <div className={`cb-segments ${className}`} role="radiogroup" aria-label={label} data-size={size==='compact'?'compact':undefined} data-instant={instant||undefined} data-unknown={index<0||undefined} style={{'--segment-count':options.length,'--segment-index':Math.max(0,index)} as CSSProperties} onPointerDown={()=>setInstant(false)} onKeyDown={e=>{
   setInstant(true);
   if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key))return;
   e.preventDefault();if(disabled)return;
