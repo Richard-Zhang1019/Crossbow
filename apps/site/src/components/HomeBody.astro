@@ -26,7 +26,7 @@ const route = (p: string) => `${base}${lang === "zh" ? "/zh" : ""}${p === "/" ? 
 const STAGE_VIEWS = [
   {
     id: "overview",
-    tab: i18n("home2.stageTabOverview"),
+    tab: i18n("home4.tabOverview"),
     caption: i18n("home2.stageCapOverview"),
     light: `${base}/app-overview-${lang}-light.png`,
     dark: `${base}/app-overview-${lang}-dark.png`,
@@ -35,7 +35,7 @@ const STAGE_VIEWS = [
   },
   {
     id: "diagnostics",
-    tab: i18n("home2.stageTabDiagnostics"),
+    tab: i18n("home4.tabDiagnostics"),
     caption: i18n("home2.stageCapDiagnostics"),
     light: `${base}/app-diagnostics-${lang}-light.png`,
     dark: `${base}/app-diagnostics-${lang}-dark.png`,
@@ -44,7 +44,7 @@ const STAGE_VIEWS = [
   },
   {
     id: "nodes",
-    tab: i18n("home2.stageTabNodes"),
+    tab: i18n("home4.tabNodes"),
     caption: i18n("home2.stageCapNodes"),
     light: `${base}/app-nodes-${lang}-light.png`,
     dark: `${base}/app-nodes-${lang}-dark.png`,
@@ -53,13 +53,20 @@ const STAGE_VIEWS = [
   },
   {
     id: "overrides",
-    tab: i18n("home2.stageTabOverrides"),
+    tab: i18n("home4.tabOverrides"),
     caption: i18n("home2.stageCapOverrides"),
     light: `${base}/app-override-${lang}-light.png`,
     dark: `${base}/app-override-${lang}-dark.png`,
     alt: i18n("home2.stageAltOverrides"),
     status: lang === "zh" ? "沙箱纯函数覆写 · 保存即试运行" : "Sandboxed JS overrides · Dry-run on save",
   },
+];
+
+const HOPS = [
+  { title: i18n("home4.hop1Title"), sub: i18n("home4.hop1Sub") },
+  { title: i18n("home4.hop2Title"), sub: i18n("home4.hop2Sub") },
+  { title: i18n("home4.hop3Title"), sub: i18n("home4.hop3Sub") },
+  { title: i18n("home4.hop4Title"), sub: i18n("home4.hop4Sub") },
 ];
 
 const DIAG_STEPS = lang === "zh"
@@ -156,75 +163,40 @@ const FAQS = [
 ];
 ---
 
-<!-- Band 1: Editorial Hero + Interactive Desktop Product Stage -->
-<section class="h-hero" aria-labelledby="hero-title" data-home-hero>
-  <div class="h-shell">
-    <div class="h-hero-top">
-      <div class="h-hero-copy">
-        <h1 id="hero-title">
-          {lang === "zh" ? (
-            <>
-              <span class="h-nowrap">让每一步连接，</span>
-              <span class="h-nowrap">清晰可见。</span>
-            </>
-          ) : (
-            i18n("home2.heroTitle")
-          )}
-        </h1>
-        <p>{i18n("home2.heroLead")}</p>
+<!-- Band 1: Centered Flagship Hero + Matte Studio Product Stage -->
+<section class="v4-hero" aria-labelledby="hero-title" data-home-hero>
+  <div class="v4-shell">
+    <header class="v4-hero-head">
+      <h1 id="hero-title">{i18n("home4.heroTitle")}</h1>
+      <p class="v4-hero-lead">{i18n("home4.heroLead")}</p>
+      <div class="v4-hero-actions">
+        <a
+          class="v4-btn-primary"
+          href={DMG_URL}
+          data-home-hero-dl
+          data-mac-label={i18n("home2.ctaDownloadMac")}
+          data-win-label={i18n("home2.ctaDownloadWin")}
+          data-linux-label={i18n("home2.ctaDownloadLinux")}
+          data-default-label={i18n("home2.ctaDownloadDefault")}
+          data-mac-url={DMG_URL}
+          data-win-url={WINDOWS_URL}
+          data-linux-url={LINUX_URL}
+          data-fallback-url={route("/download")}
+        >
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3v12M6 9l6 6 6-6M4 21h16" /></svg>
+          <span data-hero-dl-text>{i18n("home2.ctaDownloadMac")}</span>
+        </a>
+        <a class="v4-btn-secondary" href={route("/guide/quick-start")}>{i18n("home2.ctaQuickStart")}</a>
       </div>
-      <div class="h-hero-cta">
-        <div class="h-cta-row">
-          <a
-            class="h-btn-primary"
-            href={DMG_URL}
-            data-home-hero-dl
-            data-mac-label={i18n("home2.ctaDownloadMac")}
-            data-win-label={i18n("home2.ctaDownloadWin")}
-            data-linux-label={i18n("home2.ctaDownloadLinux")}
-            data-default-label={i18n("home2.ctaDownloadDefault")}
-            data-mac-url={DMG_URL}
-            data-win-url={WINDOWS_URL}
-            data-linux-url={LINUX_URL}
-            data-fallback-url={route("/download")}
-          >
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3v12M6 9l6 6 6-6M4 21h16" /></svg>
-            <span data-hero-dl-text>{i18n("home2.ctaDownloadMac")}</span>
-          </a>
-          <a class="h-inline-link" href={route("/guide/quick-start")}>{i18n("home2.ctaQuickStart")}</a>
-        </div>
-        <p class="h-hero-meta" data-home-version-meta>{VERSION} · {i18n("home.ctaNote")}</p>
-      </div>
-    </div>
+      <p class="v4-hero-meta" data-home-version-meta>{VERSION} · {i18n("home.ctaNote")}</p>
+    </header>
 
-    <div class="h-stage" data-home-stage>
-      <div class="h-stage-rail">
-        <div class="h-stage-tabs" role="tablist" aria-orientation="vertical" aria-label={lang === "zh" ? "界面视角切换" : "Interface views"}>
-          {STAGE_VIEWS.map((view, idx) => (
-            <button
-              type="button"
-              role="tab"
-              class="h-stage-tab"
-              id={`stage-tab-${view.id}`}
-              aria-selected={idx === 0 ? "true" : "false"}
-              aria-controls={`stage-panel-${view.id}`}
-              tabindex={idx === 0 ? 0 : -1}
-              data-stage-tab={view.id}
-              data-stage-status={view.status}
-              data-stage-caption={view.caption}
-            >
-              <span class="h-stage-tab-title">{view.tab}</span>
-              <span class="h-stage-tab-desc">{view.caption}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div class="h-stage-canvas">
-        <div class="h-stage-viewport">
+    <div class="v4-stage" data-home-stage>
+      <div class="v4-studio-mat">
+        <div class="v4-window">
           {STAGE_VIEWS.map((view, idx) => (
             <div
-              class={`h-stage-panel${idx === 0 ? " is-active" : ""}`}
+              class={`v4-window-panel${idx === 0 ? " is-active" : ""}`}
               id={`stage-panel-${view.id}`}
               role="tabpanel"
               aria-labelledby={`stage-tab-${view.id}`}
@@ -250,56 +222,100 @@ const FAQS = [
           ))}
         </div>
 
-        <div class="h-stage-foot">
-          <div class="h-stage-status" aria-live="polite">
-            <span class="h-stage-dot" aria-hidden="true"></span>
-            <span data-stage-status-text>{STAGE_VIEWS[0].status}</span>
+        <div class="v4-stage-dock">
+          <div class="v4-pill-tabs" role="tablist" aria-label={lang === "zh" ? "界面视角切换" : "Interface views"}>
+            {STAGE_VIEWS.map((view, idx) => (
+              <button
+                type="button"
+                role="tab"
+                class="v4-pill-tab"
+                id={`stage-tab-${view.id}`}
+                aria-selected={idx === 0 ? "true" : "false"}
+                aria-controls={`stage-panel-${view.id}`}
+                tabindex={idx === 0 ? 0 : -1}
+                data-stage-tab={view.id}
+                data-stage-status={view.status}
+                data-stage-caption={view.caption}
+              >
+                {view.tab}
+              </button>
+            ))}
           </div>
-          <p class="h-stage-mobile-caption" data-stage-caption-text>{STAGE_VIEWS[0].caption}</p>
+          <p class="v4-stage-caption" data-stage-caption-text aria-live="polite">{STAGE_VIEWS[0].caption}</p>
         </div>
       </div>
     </div>
   </div>
 </section>
 
-<!-- Band 2: Editorial Scroll-Reveal Manifesto -->
-<section class="h-manifesto" aria-label={lang === "zh" ? "设计理念" : "Design principle"} data-home-manifesto>
-  <div class="h-shell">
-    <blockquote class="h-manifesto-text" data-reveal>
-      <span class="h-reveal-phrase is-lit" data-reveal-phrase>{i18n("home2.manifesto1")}</span>{" "}
-      <span class="h-reveal-phrase is-lit" data-reveal-phrase>{i18n("home2.manifesto2")}</span>{" "}
-      <span class="h-reveal-phrase is-lit" data-reveal-phrase>{i18n("home2.manifesto3")}</span>
-    </blockquote>
+<!-- Band 2: Visible 4-Hop Connection Path Strip -->
+<section class="v4-path-band" aria-labelledby="path-heading">
+  <div class="v4-shell">
+    <div class="v4-center-head" data-reveal>
+      <h2 id="path-heading" class="v4-title">{i18n("home4.pathHeading")}</h2>
+      <p class="v4-lead">{i18n("home4.pathLead")}</p>
+    </div>
+
+    <div class="v4-track-wrap" data-reveal>
+      <div class="v4-track-rail" aria-hidden="true">
+        <span class="v4-track-pulse"></span>
+      </div>
+      <ol class="v4-hops">
+        {HOPS.map((hop) => (
+          <li class="v4-hop">
+            <span class="v4-hop-dot" aria-hidden="true"></span>
+            <h3>{hop.title}</h3>
+            <p>{hop.sub}</p>
+          </li>
+        ))}
+      </ol>
+    </div>
   </div>
 </section>
 
-<!-- Band 3A: Split 5:7 — 7-Step Diagnostics + Interactive Failure Attribution -->
-<section id="features" class="h-band" aria-labelledby="diag-heading">
-  <div class="h-shell h-split-diag">
-    <div data-reveal>
-      <h2 id="diag-heading" class="h-section-title">{i18n("home2.diagTitle")}</h2>
-      <p class="h-section-lead">{i18n("home2.diagBody")}</p>
-      <ul class="h-spec-list">
-        <li data-reveal>
-          <h3>{i18n("home2.diagPoint1Title")}</h3>
-          <p>{i18n("home2.diagPoint1Desc")}</p>
-        </li>
-        <li data-reveal>
-          <h3>{i18n("home2.diagPoint2Title")}</h3>
-          <p>{i18n("home2.diagPoint2Desc")}</p>
-        </li>
-        <li data-reveal>
-          <h3>{i18n("home2.diagPoint3Title")}</h3>
-          <p>{i18n("home2.diagPoint3Desc")}</p>
-        </li>
-      </ul>
-      <div class="h-section-action">
-        <a class="h-inline-link" href={route("/features/diagnostics")}>{i18n("home2.diagLink")}</a>
-      </div>
-    </div>
+<!-- Band 3: 1 + 2 Studio Bento Feature Showcase -->
+<section id="features" class="v4-band" aria-labelledby="diag-heading">
+  <div class="v4-shell">
+    <!-- Row 1: Full-width Diagnostics & Live Failure Simulator -->
+    <article class="v4-bento-wide" data-reveal>
+      <div class="v4-bento-wide-copy">
+        <h2 id="diag-heading" class="v4-title">{i18n("home4.diagTitle")}</h2>
+        <p class="v4-body">{i18n("home4.diagLead")}</p>
 
-    <div>
-      <figure class="h-media-frame" data-reveal>
+        <div class="v4-sim" data-diag-sim>
+          <p class="v4-sim-label">{i18n("home2.simLabel")}</p>
+          <div class="v4-sim-controls" role="group" aria-label={i18n("home2.simLabel")}>
+            {SIM_CASES.map((c, idx) => (
+              <button
+                type="button"
+                class="v4-sim-btn"
+                aria-pressed={idx === 0 ? "true" : "false"}
+                data-sim-case={c.id}
+                data-sim-fail-at={c.failAt}
+                data-sim-output={c.output}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+          <ol class="v4-sim-pipeline" data-sim-pipeline>
+            {DIAG_STEPS.map((step, i) => (
+              <li
+                class="v4-sim-step"
+                data-sim-step={i}
+                data-state={i < 3 ? "ok" : i === 3 ? "fail" : "skip"}
+              >
+                {step}
+              </li>
+            ))}
+          </ol>
+          <p class="v4-sim-output" data-sim-output-text aria-live="polite">{SIM_CASES[0].output}</p>
+        </div>
+
+        <a class="v4-link" href={route("/features/diagnostics")}>{i18n("home2.diagLink")}</a>
+      </div>
+
+      <figure class="v4-bento-mat">
         <img
           class="h-shot-light"
           src={`${base}/app-diagnostics-${lang}-light.png`}
@@ -317,232 +333,171 @@ const FAQS = [
           loading="lazy"
         />
       </figure>
+    </article>
 
-      <div class="h-sim" data-diag-sim data-reveal>
-        <p class="h-sim-label">{i18n("home2.simLabel")}</p>
-        <div class="h-sim-controls" role="group" aria-label={i18n("home2.simLabel")}>
-          {SIM_CASES.map((c, idx) => (
+    <!-- Row 2: Balanced Equal-Height Pair (Dual Cores & Nodes | JS Overrides) -->
+    <div class="v4-bento-pair">
+      <article class="v4-bento-card" data-reveal>
+        <div class="v4-bento-card-head">
+          <h3>{i18n("home4.bentoNodesTitle")}</h3>
+          <p>{i18n("home4.bentoNodesLead")}</p>
+          <div class="v4-bento-card-links">
+            <a class="v4-link" href={route("/features/support-matrix")}>{i18n("home2.darkLink")}</a>
+          </div>
+        </div>
+        <figure class="v4-bento-mat">
+          <img
+            class="h-shot-light"
+            src={`${base}/app-nodes-${lang}-light.png`}
+            alt={i18n("home2.stageAltNodes")}
+            width="2332"
+            height="1440"
+            loading="lazy"
+          />
+          <img
+            class="h-shot-dark"
+            src={`${base}/app-nodes-${lang}-dark.png`}
+            alt=""
+            width="2332"
+            height="1440"
+            loading="lazy"
+          />
+        </figure>
+      </article>
+
+      <article class="v4-bento-card" data-reveal>
+        <div class="v4-bento-card-head">
+          <h3>{i18n("home4.bentoOverrideTitle")}</h3>
+          <p>{i18n("home4.bentoOverrideLead")}</p>
+          <div class="v4-bento-card-links">
             <button
               type="button"
-              class="h-sim-btn"
-              aria-pressed={idx === 0 ? "true" : "false"}
-              data-sim-case={c.id}
-              data-sim-fail-at={c.failAt}
-              data-sim-output={c.output}
+              class="v4-copy-pill"
+              data-copy-text={OVERRIDE_SNIPPET}
+              data-copied-label={i18n("home2.codeCopied")}
+              aria-label={i18n("home2.codeCopy")}
             >
-              {c.label}
+              {i18n("home2.codeCopy")}
             </button>
-          ))}
+            <a class="v4-link" href={route("/guide/override")}>{i18n("home4.overrideGuideLink")}</a>
+          </div>
         </div>
-        <ol class="h-sim-pipeline" data-sim-pipeline>
-          {DIAG_STEPS.map((step, i) => (
-            <li
-              class="h-sim-step"
-              data-sim-step={i}
-              data-state={i < 3 ? "ok" : i === 3 ? "fail" : "skip"}
-            >
-              {step}
-            </li>
-          ))}
-        </ol>
-        <p class="h-sim-output" data-sim-output-text aria-live="polite">{SIM_CASES[0].output}</p>
+        <figure class="v4-bento-mat">
+          <img
+            class="h-shot-light"
+            src={`${base}/app-override-${lang}-light.png`}
+            alt={i18n("home2.stageAltOverrides")}
+            width="2332"
+            height="1440"
+            loading="lazy"
+          />
+          <img
+            class="h-shot-dark"
+            src={`${base}/app-override-${lang}-dark.png`}
+            alt=""
+            width="2332"
+            height="1440"
+            loading="lazy"
+          />
+        </figure>
+      </article>
+    </div>
+
+    <!-- Quiet Unboxed 3-Column Engineering Details -->
+    <div class="v4-details" data-reveal>
+      <div class="v4-detail-col">
+        <h3>{i18n("home4.detail1Title")}</h3>
+        <p>{i18n("home4.detail1Desc")}</p>
       </div>
+      <div class="v4-detail-col">
+        <h3>{i18n("home4.detail2Title")}</h3>
+        <p>{i18n("home4.detail2Desc")}</p>
+      </div>
+      <div class="v4-detail-col">
+        <h3>{i18n("home4.detail3Title")}</h3>
+        <p>{i18n("home4.detail3Desc")}</p>
+      </div>
+    </div>
+
+    <div class="v4-details-more">
+      <a class="v4-link" href={route("/features")}>{i18n("home2.craftLink")}</a>
     </div>
   </div>
 </section>
 
-<!-- Band 3B: Theme-Consistent Soft Slate Band (Dual Core + System Proxy / TUN + Nodes) -->
-<section class="h-tint-band" aria-labelledby="engine-heading">
-  <div class="h-shell">
-    <div class="h-tint-head" data-reveal>
-      <h2 id="engine-heading" class="h-section-title">{i18n("home2.darkTitle")}</h2>
-      <p class="h-section-lead">{i18n("home2.darkLead")}</p>
-    </div>
-
-    <div class="h-tint-grid">
-      <div>
-        <ul class="h-tint-rows">
-          <li data-reveal>
-            <div class="h-tint-row-head">
-              <h3>{i18n("home2.darkRow1Name")}</h3>
-              <span class="h-tint-token">{i18n("home2.darkRow1Spec")}</span>
-            </div>
-            <p>{i18n("home2.darkRow1Desc")}</p>
-          </li>
-          <li data-reveal>
-            <div class="h-tint-row-head">
-              <h3>{i18n("home2.darkRow2Name")}</h3>
-              <span class="h-tint-token">{i18n("home2.darkRow2Spec")}</span>
-            </div>
-            <p>{i18n("home2.darkRow2Desc")}</p>
-          </li>
-          <li data-reveal>
-            <div class="h-tint-row-head">
-              <h3>{i18n("home2.darkRow3Name")}</h3>
-              <span class="h-tint-token">{i18n("home2.darkRow3Spec")}</span>
-            </div>
-            <p>{i18n("home2.darkRow3Desc")}</p>
-          </li>
-        </ul>
-        <a class="h-inline-link h-section-action" href={route("/features/support-matrix")}>{i18n("home2.darkLink")}</a>
-      </div>
-
-      <figure class="h-tint-media" data-reveal>
-        <img
-          class="h-shot-light"
-          src={`${base}/app-nodes-${lang}-light.png`}
-          alt={i18n("home2.stageAltNodes")}
-          width="2332"
-          height="1440"
-          loading="lazy"
-        />
-        <img
-          class="h-shot-dark"
-          src={`${base}/app-nodes-${lang}-dark.png`}
-          alt=""
-          width="2332"
-          height="1440"
-          loading="lazy"
-        />
-      </figure>
-    </div>
-  </div>
-</section>
-
-<!-- Band 3C: Balanced 7:5 — JS Override Sandbox + Daily Craftsmanship -->
-<section class="h-band" aria-labelledby="craft-heading">
-  <div class="h-shell h-split-craft">
-    <div>
-      <figure class="h-media-frame" data-reveal>
-        <img
-          class="h-shot-light"
-          src={`${base}/app-override-${lang}-light.png`}
-          alt={i18n("home2.stageAltOverrides")}
-          width="2332"
-          height="1440"
-          loading="lazy"
-        />
-        <img
-          class="h-shot-dark"
-          src={`${base}/app-override-${lang}-dark.png`}
-          alt=""
-          width="2332"
-          height="1440"
-          loading="lazy"
-        />
-      </figure>
-
-      <div class="h-code-bar" data-reveal>
-        <span class="h-code-caption">{i18n("home2.codeCaption")}</span>
-        <button
-          type="button"
-          class="h-code-copy"
-          data-copy-text={OVERRIDE_SNIPPET}
-          data-copied-label={i18n("home2.codeCopied")}
-          aria-label={i18n("home2.codeCopy")}
-        >
-          {i18n("home2.codeCopy")}
-        </button>
-      </div>
-    </div>
-
-    <div data-reveal>
-      <h2 id="craft-heading" class="h-section-title">{i18n("home2.craftTitle")}</h2>
-      <p class="h-section-lead">{i18n("home2.craftLead")}</p>
-      <ul class="h-spec-list">
-        <li data-reveal>
-          <h3>{i18n("home2.craft1Title")}</h3>
-          <p>{i18n("home2.craft1Desc")}</p>
-        </li>
-        <li data-reveal>
-          <h3>{i18n("home2.craft2Title")}</h3>
-          <p>{i18n("home2.craft2Desc")}</p>
-        </li>
-        <li data-reveal>
-          <h3>{i18n("home2.craft3Title")}</h3>
-          <p>{i18n("home2.craft3Desc")}</p>
-        </li>
-      </ul>
-      <div class="h-section-action">
-        <a class="h-inline-link" href={route("/features")}>{i18n("home2.craftLink")}</a>
-      </div>
-    </div>
-  </div>
-</section>
-
-<!-- Band 4: Unified Onboarding Flow + Asymmetric Download Workbench -->
+<!-- Band 4: Focused Download Workbench -->
 <section
   id="download"
-  class="h-get"
+  class="v4-get"
   aria-labelledby="get-heading"
   data-home-download
   data-version={VERSION}
   data-release-date={RELEASE_DATE}
   data-platforms={JSON.stringify(PLATFORMS)}
 >
-  <div class="h-shell">
-    <div class="h-flow-head" data-reveal>
-      <h2 id="get-heading" class="h-section-title">{i18n("home2.startTitle")}</h2>
-      <a class="h-inline-link" href={route("/guide/quick-start")}>{i18n("home2.startGuideLink")}</a>
+  <div class="v4-shell">
+    <div class="v4-get-head" data-reveal>
+      <h2 id="get-heading" class="v4-title">{i18n("home2.startTitle")}</h2>
+      <ol class="v4-steps-inline">
+        <li>{i18n("home2.startStep1")}</li>
+        <li aria-hidden="true">→</li>
+        <li>{i18n("home2.startStep2")}</li>
+        <li aria-hidden="true">→</li>
+        <li>{i18n("home2.startStep3")}</li>
+      </ol>
     </div>
 
-    <ol class="h-flow-strip" data-reveal>
-      <li><span class="h-flow-arrow" aria-hidden="true">→</span><span>{i18n("home2.startStep1")}</span></li>
-      <li><span class="h-flow-arrow" aria-hidden="true">→</span><span>{i18n("home2.startStep2")}</span></li>
-      <li><span class="h-flow-arrow" aria-hidden="true">→</span><span>{i18n("home2.startStep3")}</span></li>
-    </ol>
-
-    <div class="h-dl-grid">
-      <article class="h-dl-primary" data-dl-primary data-reveal>
+    <div class="v4-dl-grid">
+      <article class="v4-dl-primary" data-dl-primary data-reveal>
         <h3 data-dl-name>{PLATFORMS.mac.name}</h3>
-        <p class="h-dl-spec" data-dl-spec>{PLATFORMS.mac.arch} · {VERSION} ({RELEASE_DATE}) · {PLATFORMS.mac.badge}</p>
-        <p class="h-dl-note" data-dl-note>{PLATFORMS.mac.note}</p>
-        <div class="h-dl-actions">
-          <a class="h-btn-primary" href={PLATFORMS.mac.url} target="_blank" rel="noopener noreferrer" data-dl-btn>
+        <p class="v4-dl-spec" data-dl-spec>{PLATFORMS.mac.arch} · {VERSION} ({RELEASE_DATE}) · {PLATFORMS.mac.badge}</p>
+        <p class="v4-dl-note" data-dl-note>{PLATFORMS.mac.note}</p>
+        <div class="v4-dl-actions">
+          <a class="v4-btn-primary" href={PLATFORMS.mac.url} target="_blank" rel="noopener noreferrer" data-dl-btn>
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3v12M6 9l6 6 6-6M4 21h16" /></svg>
             <span data-dl-btn-label>{PLATFORMS.mac.cta}</span>
           </a>
-          <a class="h-inline-link" href={route("/download")}>{i18n("home2.dlAllReleases")}</a>
+          <a class="v4-link" href={route("/download")}>{i18n("home2.dlAllReleases")}</a>
         </div>
-        <div class="h-dl-meta-links">
+        <div class="v4-dl-meta">
           <span>{i18n("home2.dlMetaNote")}</span>
           <a href={LATEST} target="_blank" rel="noopener noreferrer">{i18n("card.16")}</a>
           <a href={CHECKSUMS_URL} target="_blank" rel="noopener noreferrer" data-dl-checksums>SHA256SUMS ↗</a>
         </div>
       </article>
 
-      <div class="h-dl-others" data-reveal>
+      <div class="v4-dl-others" data-reveal>
         <h3>{i18n("home2.dlOtherHeading")}</h3>
-        <ul class="h-dl-other-list" data-dl-others>
-          <li class="h-dl-other-item" data-dl-row="mac" hidden>
-            <div class="h-dl-other-head">
+        <ul class="v4-dl-other-list">
+          <li class="v4-dl-other-item" data-dl-row="mac" hidden>
+            <div class="v4-dl-other-head">
               <div>
-                <span class="h-dl-other-name">macOS</span>
-                <span class="h-dl-other-arch">{PLATFORMS.mac.arch}</span>
+                <span class="v4-dl-other-name">macOS</span>
+                <span class="v4-dl-other-arch">{PLATFORMS.mac.arch}</span>
               </div>
-              <a class="h-dl-other-btn" href={PLATFORMS.mac.url} target="_blank" rel="noopener noreferrer" data-dl-link="mac">{PLATFORMS.mac.cta}</a>
+              <a class="v4-dl-other-btn" href={PLATFORMS.mac.url} target="_blank" rel="noopener noreferrer" data-dl-link="mac">{PLATFORMS.mac.cta}</a>
             </div>
-            <p class="h-dl-other-note">{PLATFORMS.mac.note}</p>
+            <p class="v4-dl-other-note">{PLATFORMS.mac.note}</p>
           </li>
-          <li class="h-dl-other-item" data-dl-row="win">
-            <div class="h-dl-other-head">
+          <li class="v4-dl-other-item" data-dl-row="win">
+            <div class="v4-dl-other-head">
               <div>
-                <span class="h-dl-other-name">Windows</span>
-                <span class="h-dl-other-arch">{PLATFORMS.win.arch}</span>
+                <span class="v4-dl-other-name">Windows</span>
+                <span class="v4-dl-other-arch">{PLATFORMS.win.arch}</span>
               </div>
-              <a class="h-dl-other-btn" href={PLATFORMS.win.url} target="_blank" rel="noopener noreferrer" data-dl-link="win">{PLATFORMS.win.cta}</a>
+              <a class="v4-dl-other-btn" href={PLATFORMS.win.url} target="_blank" rel="noopener noreferrer" data-dl-link="win">{PLATFORMS.win.cta}</a>
             </div>
-            <p class="h-dl-other-note">{PLATFORMS.win.note}</p>
+            <p class="v4-dl-other-note">{PLATFORMS.win.note}</p>
           </li>
-          <li class="h-dl-other-item" data-dl-row="linux">
-            <div class="h-dl-other-head">
+          <li class="v4-dl-other-item" data-dl-row="linux">
+            <div class="v4-dl-other-head">
               <div>
-                <span class="h-dl-other-name">Linux</span>
-                <span class="h-dl-other-arch">{PLATFORMS.linux.arch}</span>
+                <span class="v4-dl-other-name">Linux</span>
+                <span class="v4-dl-other-arch">{PLATFORMS.linux.arch}</span>
               </div>
-              <a class="h-dl-other-btn" href={PLATFORMS.linux.url} target="_blank" rel="noopener noreferrer" data-dl-link="linux">{PLATFORMS.linux.cta}</a>
+              <a class="v4-dl-other-btn" href={PLATFORMS.linux.url} target="_blank" rel="noopener noreferrer" data-dl-link="linux">{PLATFORMS.linux.cta}</a>
             </div>
-            <p class="h-dl-other-note">
+            <p class="v4-dl-other-note">
               {i18n("home2.dlLinuxThanks")}{" "}
               <a href="https://github.com/YangYuS8" target="_blank" rel="noopener noreferrer">YangYuS8</a>{" "}
               {i18n("home2.dlLinuxThanksEnd")}{" "}
@@ -550,7 +505,7 @@ const FAQS = [
             </p>
           </li>
         </ul>
-        <p class="h-dl-footnote">
+        <p class="v4-dl-footnote">
           {i18n("home2.dlIosNote")}{" "}
           <a href={route("/features/support-matrix")}>{i18n("download.3")}</a>
         </p>
@@ -560,24 +515,24 @@ const FAQS = [
 </section>
 
 <!-- Band 5: Two-Column Editorial FAQ -->
-<section id="faq" class="h-band h-faq-band" aria-labelledby="faq-heading">
-  <div class="h-shell h-faq-grid">
-    <div class="h-faq-aside" data-reveal>
-      <h2 id="faq-heading" class="h-section-title">{i18n("home.70")}</h2>
-      <p class="h-section-lead">{i18n("home2.faqLead")}</p>
-      <div class="h-section-action">
-        <a class="h-inline-link" href={route("/guide/troubleshooting")}>{i18n("home.faqMoreLink")}</a>
+<section id="faq" class="v4-band v4-faq-band" aria-labelledby="faq-heading">
+  <div class="v4-shell v4-faq-grid">
+    <div class="v4-faq-aside" data-reveal>
+      <h2 id="faq-heading" class="v4-title">{i18n("home.70")}</h2>
+      <p class="v4-body">{i18n("home2.faqLead")}</p>
+      <div class="v4-faq-link">
+        <a class="v4-link" href={route("/guide/troubleshooting")}>{i18n("home.faqMoreLink")}</a>
       </div>
     </div>
 
-    <div class="h-faq-list">
+    <div class="v4-faq-list">
       {FAQS.map((f) => (
         <details name="faq" data-reveal>
           <summary>
             <span>{f.q}</span>
-            <span class="h-faq-plus" aria-hidden="true">+</span>
+            <span class="v4-faq-plus" aria-hidden="true">+</span>
           </summary>
-          <div class="h-faq-answer">
+          <div class="v4-faq-answer">
             {f.a.map((seg) =>
               seg.href ? (
                 <a href={seg.href} target={seg.external ? "_blank" : undefined} rel={seg.external ? "noopener noreferrer" : undefined}>
