@@ -94,6 +94,30 @@ const OVERRIDE_SNIPPET = `function main(config) {
   return config;
 }`;
 
+const ENGINES = lang === "zh"
+  ? [
+      { name: "mihomo", meta: "生态兼容全面 · 默认内核", badge: "运行中" },
+      { name: "sing-box", meta: "新协议跟进快 · 一键热切换", badge: "按需切换" },
+    ]
+  : [
+      { name: "mihomo", meta: "Full Clash ecosystem · Default", badge: "Active" },
+      { name: "sing-box", meta: "Modern protocols · Hot-restart", badge: "Switchable" },
+    ];
+
+const PROBE_ROWS = lang === "zh"
+  ? [
+      { target: "YouTube", node: "演示 · 东京 01", latency: "64 ms", rate: "100%" },
+      { target: "GitHub", node: "演示 · 香港 01", latency: "28 ms", rate: "100%" },
+      { target: "Google", node: "演示 · 新加坡 01", latency: "52 ms", rate: "99.4%" },
+      { target: "X", node: "演示 · 台北 01", latency: "46 ms", rate: "100%" },
+    ]
+  : [
+      { target: "YouTube", node: "Demo · Tokyo 01", latency: "64 ms", rate: "100%" },
+      { target: "GitHub", node: "Demo · Hong Kong 01", latency: "28 ms", rate: "100%" },
+      { target: "Google", node: "Demo · Singapore 01", latency: "52 ms", rate: "99.4%" },
+      { target: "X", node: "Demo · Taipei 01", latency: "46 ms", rate: "100%" },
+    ];
+
 const PLATFORMS = {
   mac: {
     key: "mac",
@@ -271,69 +295,50 @@ const FAQS = [
   </div>
 </section>
 
-<!-- Band 3: 1 + 2 Studio Bento Feature Showcase -->
+<!-- Band 3: 1 + 2 Interactive Engineering Showcase (Zero Duplicate Screenshots) -->
 <section id="features" class="v4-band" aria-labelledby="diag-heading">
   <div class="v4-shell">
-    <!-- Row 1: Full-width Diagnostics & Live Failure Simulator -->
+    <!-- Row 1: Full-width Diagnostics Copy + Spacious Interactive 7-Step Simulator -->
     <article class="v4-bento-wide" data-reveal>
       <div class="v4-bento-wide-copy">
         <h2 id="diag-heading" class="v4-title">{i18n("home4.diagTitle")}</h2>
         <p class="v4-body">{i18n("home4.diagLead")}</p>
-
-        <div class="v4-sim" data-diag-sim>
-          <p class="v4-sim-label">{i18n("home2.simLabel")}</p>
-          <div class="v4-sim-controls" role="group" aria-label={i18n("home2.simLabel")}>
-            {SIM_CASES.map((c, idx) => (
-              <button
-                type="button"
-                class="v4-sim-btn"
-                aria-pressed={idx === 0 ? "true" : "false"}
-                data-sim-case={c.id}
-                data-sim-fail-at={c.failAt}
-                data-sim-output={c.output}
-              >
-                {c.label}
-              </button>
-            ))}
-          </div>
-          <ol class="v4-sim-pipeline" data-sim-pipeline>
-            {DIAG_STEPS.map((step, i) => (
-              <li
-                class="v4-sim-step"
-                data-sim-step={i}
-                data-state={i < 3 ? "ok" : i === 3 ? "fail" : "skip"}
-              >
-                {step}
-              </li>
-            ))}
-          </ol>
-          <p class="v4-sim-output" data-sim-output-text aria-live="polite">{SIM_CASES[0].output}</p>
-        </div>
-
         <a class="v4-link" href={route("/features/diagnostics")}>{i18n("home2.diagLink")}</a>
       </div>
 
-      <figure class="v4-bento-frame" data-ui>
-        <img
-          class="h-shot-light"
-          src={`${base}/app-diagnostics-${lang}-light.png`}
-          alt={i18n("home2.stageAltDiagnostics")}
-          width="2332"
-          height="1440"
-          loading="lazy"
-        />
-        <img
-          class="h-shot-dark"
-          src={`${base}/app-diagnostics-${lang}-dark.png`}
-          alt=""
-          width="2332"
-          height="1440"
-          loading="lazy"
-        />
-      </figure>
+      <div class="v4-sim" data-diag-sim data-ui>
+        <p class="v4-sim-label">{i18n("home2.simLabel")}</p>
+        <div class="v4-sim-controls" role="group" aria-label={i18n("home2.simLabel")}>
+          {SIM_CASES.map((c, idx) => (
+            <button
+              type="button"
+              class="v4-sim-btn"
+              aria-pressed={idx === 0 ? "true" : "false"}
+              data-sim-case={c.id}
+              data-sim-fail-at={c.failAt}
+              data-sim-output={c.output}
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
+        <ol class="v4-sim-pipeline" data-sim-pipeline>
+          {DIAG_STEPS.map((step, i) => (
+            <li
+              class="v4-sim-step"
+              data-sim-step={i}
+              data-state={i < 3 ? "ok" : i === 3 ? "fail" : "skip"}
+            >
+              <span class="v4-sim-idx" aria-hidden="true">{i + 1}</span>
+              <span>{step}</span>
+            </li>
+          ))}
+        </ol>
+        <p class="v4-sim-output" data-sim-output-text aria-live="polite">{SIM_CASES[0].output}</p>
+      </div>
     </article>
 
-    <!-- Row 2: Balanced Equal-Height Pair (Dual Cores & Nodes | JS Overrides) -->
+    <!-- Row 2: Balanced Equal-Height Pair (Dual Cores & Quality Probes | Live JS Override Code) -->
     <div class="v4-bento-pair">
       <article class="v4-bento-card" data-reveal>
         <div class="v4-bento-card-head">
@@ -343,24 +348,33 @@ const FAQS = [
             <a class="v4-link" href={route("/features/support-matrix")}>{i18n("home2.darkLink")}</a>
           </div>
         </div>
-        <figure class="v4-bento-frame" data-ui>
-          <img
-            class="h-shot-light"
-            src={`${base}/app-nodes-${lang}-light.png`}
-            alt={i18n("home2.stageAltNodes")}
-            width="2332"
-            height="1440"
-            loading="lazy"
-          />
-          <img
-            class="h-shot-dark"
-            src={`${base}/app-nodes-${lang}-dark.png`}
-            alt=""
-            width="2332"
-            height="1440"
-            loading="lazy"
-          />
-        </figure>
+
+        <div class="v4-engine-panel" data-ui>
+          <div class="v4-engine-grid">
+            {ENGINES.map((engine, idx) => (
+              <div class={`v4-engine-chip${idx === 0 ? " is-active" : ""}`}>
+                <div class="v4-engine-top">
+                  <span class="v4-engine-name">{engine.name}</span>
+                  <span class="v4-engine-badge">{engine.badge}</span>
+                </div>
+                <span class="v4-engine-meta">{engine.meta}</span>
+              </div>
+            ))}
+          </div>
+
+          <ul class="v4-probe-list" aria-label={lang === "zh" ? "站点实测连通示例" : "Real-site probe sample"}>
+            {PROBE_ROWS.map((row) => (
+              <li class="v4-probe-row">
+                <span class="v4-probe-target">{row.target}</span>
+                <span class="v4-probe-node">{row.node}</span>
+                <span class="v4-probe-metrics">
+                  <span class="v4-probe-ms">{row.latency}</span>
+                  <span class="v4-probe-rate">{row.rate}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
       </article>
 
       <article class="v4-bento-card" data-reveal>
@@ -368,6 +382,13 @@ const FAQS = [
           <h3>{i18n("home4.bentoOverrideTitle")}</h3>
           <p>{i18n("home4.bentoOverrideLead")}</p>
           <div class="v4-bento-card-links">
+            <a class="v4-link" href={route("/guide/override")}>{i18n("home4.overrideGuideLink")}</a>
+          </div>
+        </div>
+
+        <div class="v4-code-panel" data-ui>
+          <div class="v4-code-bar">
+            <span class="v4-code-file">filter-regions.js</span>
             <button
               type="button"
               class="v4-copy-pill"
@@ -377,27 +398,9 @@ const FAQS = [
             >
               {i18n("home2.codeCopy")}
             </button>
-            <a class="v4-link" href={route("/guide/override")}>{i18n("home4.overrideGuideLink")}</a>
           </div>
+          <pre class="v4-code-body"><code>{OVERRIDE_SNIPPET}</code></pre>
         </div>
-        <figure class="v4-bento-frame" data-ui>
-          <img
-            class="h-shot-light"
-            src={`${base}/app-override-${lang}-light.png`}
-            alt={i18n("home2.stageAltOverrides")}
-            width="2332"
-            height="1440"
-            loading="lazy"
-          />
-          <img
-            class="h-shot-dark"
-            src={`${base}/app-override-${lang}-dark.png`}
-            alt=""
-            width="2332"
-            height="1440"
-            loading="lazy"
-          />
-        </figure>
       </article>
     </div>
 
