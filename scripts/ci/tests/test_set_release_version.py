@@ -15,11 +15,6 @@ class SetReleaseVersionTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         (self.root / "apps/desktop/src-tauri").mkdir(parents=True)
-        (self.root / "apps/site/src").mkdir(parents=True)
-        (self.root / "apps/site/src/site-meta.ts").write_text(
-            'export const VERSION = "v1.2.3";\nexport const RELEASE_DATE = "2026-11-01";\n',
-            encoding="utf-8",
-        )
         (self.root / "apps/desktop/package.json").write_text(
             '{\n  "version": "1.2.3",\n  "dependencies": {}\n}\n',
             encoding="utf-8",
@@ -63,15 +58,10 @@ class SetReleaseVersionTests(unittest.TestCase):
         )
 
     def test_prepares_all_app_version_files_without_touching_history(self):
-        old, new, updates = updater.prepare_updates(
-            self.root, "v1.3.0", release_date="2026-12-01"
-        )
+        old, new, updates = updater.prepare_updates(self.root, "v1.3.0")
 
         self.assertEqual((old, new), ("1.2.3", "1.3.0"))
-        self.assertEqual(len(updates), 7)
-        site_meta = updates[self.root / "apps/site/src/site-meta.ts"]
-        self.assertIn('export const VERSION = "v1.3.0";', site_meta)
-        self.assertIn('export const RELEASE_DATE = "2026-12-01";', site_meta)
+        self.assertEqual(len(updates), 6)
         self.assertIn('version = "1.3.0"', updates[self.root / "Cargo.toml"])
         lock = tomllib.loads(updates[self.root / "Cargo.lock"])
         self.assertEqual(

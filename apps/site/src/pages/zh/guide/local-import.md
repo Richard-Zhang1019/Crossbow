@@ -19,7 +19,7 @@ slug: local-import
 
 mihomo 与 sing-box 的原生格式及可转换子集不同。不能把原生 sing-box JSON 当作 mihomo 配置；不能转换的 DNS、hosts 等语义会明确拒绝，避免导入后悄悄改变路由行为。
 
-v0.15.3 预检矩阵的关键边界：
+当前预检矩阵的关键边界：
 
 | 分享能力 | mihomo | sing-box |
 | --- | --- | --- |

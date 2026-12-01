@@ -19,7 +19,7 @@ Crossbow parses SS, VMess, Trojan, VLESS, Hy2/Hysteria2 and TUIC links and Base6
 
 mihomo and sing-box have different native formats and conversion subsets. Native sing-box JSON cannot be used as a mihomo profile. Unconvertible DNS, hosts and other semantics are rejected explicitly rather than silently changing behavior.
 
-Key boundaries in the v0.15.3 inspection matrix:
+Key boundaries in the current inspection matrix:
 
 | Share-link capability | mihomo | sing-box |
 | --- | --- | --- |

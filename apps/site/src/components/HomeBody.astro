@@ -2,15 +2,11 @@
 import "../styles/home.css";
 import { createI18n, type Lang } from "../i18n";
 import {
-  CHECKSUMS_URL,
-  DMG_URL,
   LATEST,
-  LINUX_URL,
-  RELEASE_DATE,
+  LATEST_API,
+  LATEST_CHECKSUMS_URL,
   RELEASES,
   REPO,
-  VERSION,
-  WINDOWS_URL,
 } from "../site-meta";
 
 export interface Props {
@@ -137,7 +133,7 @@ const PLATFORMS = {
     badge: i18n("home2.dlPrimaryBadgeMac"),
     cta: i18n("card.2"),
     note: i18n("card.3"),
-    url: DMG_URL,
+    url: LATEST,
   },
   win: {
     key: "win",
@@ -147,7 +143,7 @@ const PLATFORMS = {
     badge: i18n("home2.dlPrimaryBadgeWin"),
     cta: i18n("card.4"),
     note: i18n("card.5"),
-    url: WINDOWS_URL,
+    url: LATEST,
   },
   linux: {
     key: "linux",
@@ -157,7 +153,7 @@ const PLATFORMS = {
     badge: i18n("home2.dlPrimaryBadgeLinux"),
     cta: i18n("card.7"),
     note: i18n("card.8"),
-    url: LINUX_URL,
+    url: LATEST,
   },
 };
 
@@ -206,15 +202,17 @@ const FAQS = [
       <div class="v4-hero-actions">
         <a
           class="v4-btn-primary"
-          href={DMG_URL}
+          href={LATEST}
+          target="_blank"
+          rel="noopener noreferrer"
           data-home-hero-dl
           data-mac-label={i18n("home2.ctaDownloadMac")}
           data-win-label={i18n("home2.ctaDownloadWin")}
           data-linux-label={i18n("home2.ctaDownloadLinux")}
           data-default-label={i18n("home2.ctaDownloadDefault")}
-          data-mac-url={DMG_URL}
-          data-win-url={WINDOWS_URL}
-          data-linux-url={LINUX_URL}
+          data-mac-url={LATEST}
+          data-win-url={LATEST}
+          data-linux-url={LATEST}
           data-fallback-url={route("/download")}
         >
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3v12M6 9l6 6 6-6M4 21h16" /></svg>
@@ -222,7 +220,7 @@ const FAQS = [
         </a>
         <a class="v4-btn-secondary" href={route("/guide/quick-start")}>{i18n("home2.ctaQuickStart")}</a>
       </div>
-      <p class="v4-hero-meta" data-home-version-meta>{VERSION} · {i18n("home.ctaNote")}</p>
+      <p class="v4-hero-meta" data-home-version-meta data-note={i18n("home.ctaNote")}>{i18n("home.ctaNote")}</p>
     </header>
 
     <div class="v4-stage" data-home-stage>
@@ -467,8 +465,9 @@ const FAQS = [
   class="v4-get"
   aria-labelledby="get-heading"
   data-home-download
-  data-version={VERSION}
-  data-release-date={RELEASE_DATE}
+  data-api-url={LATEST_API}
+  data-version=""
+  data-release-date=""
   data-platforms={JSON.stringify(PLATFORMS)}
 >
   <div class="v4-shell">
@@ -486,7 +485,7 @@ const FAQS = [
     <div class="v4-dl-grid">
       <article class="v4-dl-primary" data-dl-primary data-reveal>
         <h3 data-dl-name>{PLATFORMS.mac.name}</h3>
-        <p class="v4-dl-spec" data-dl-spec>{PLATFORMS.mac.arch} · {VERSION} ({RELEASE_DATE}) · {PLATFORMS.mac.badge}</p>
+        <p class="v4-dl-spec" data-dl-spec>{PLATFORMS.mac.arch} · {PLATFORMS.mac.badge}</p>
         <p class="v4-dl-note" data-dl-note>{PLATFORMS.mac.note}</p>
         <p class="v4-dl-linux-extra" data-dl-linux-extra hidden>
           {i18n("home2.dlLinuxThanks")}{" "}
@@ -504,7 +503,7 @@ const FAQS = [
         <div class="v4-dl-meta">
           <span>{i18n("home2.dlMetaNote")}</span>
           <a href={LATEST} target="_blank" rel="noopener noreferrer">{i18n("card.16")}</a>
-          <a href={CHECKSUMS_URL} target="_blank" rel="noopener noreferrer" data-dl-checksums>SHA256SUMS ↗</a>
+          <a href={LATEST_CHECKSUMS_URL} target="_blank" rel="noopener noreferrer" data-dl-checksums>SHA256SUMS ↗</a>
         </div>
       </article>
 

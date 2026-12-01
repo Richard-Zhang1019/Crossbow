@@ -1,15 +1,7 @@
 ---
 import { createI18n, t, type Lang } from "../i18n";
 import DownloadCards from "./DownloadCards";
-import {
-  CHECKSUMS_URL,
-  DMG_URL,
-  LINUX_URL,
-  RELEASE_DATE,
-  RELEASES,
-  VERSION,
-  WINDOWS_URL,
-} from "../site-meta";
+import { LATEST_CHECKSUMS_URL, RELEASES } from "../site-meta";
 
 const { lang, standalone = false } = Astro.props;
 const i18n = createI18n(lang);
@@ -18,15 +10,15 @@ const Heading = standalone ? "h1" : "h2";
 const base = import.meta.env.BASE_URL.replace(/\/+$/, "");
 const route = (p: string) => `${base}${lang === "zh" ? "/zh" : ""}${p === "/" ? "/" : p}`;
 
-// 构建时注入默认 release：静态 HTML 直接带版本号与安装包链接，
-// 浏览器端仅在发现更新版本时静默替换（见 DownloadCards）。
+// 静态导出不含硬编码版本号：由客户端实时拉取 GitHub latest release；
+// API 不可达或限流时保留永久 releases/latest 与 SHA256SUMS 入口。
 const initialRelease = {
-  version: VERSION,
-  dmgUrl: DMG_URL,
-  windowsUrl: WINDOWS_URL,
-  linuxUrl: LINUX_URL,
-  checksumsUrl: CHECKSUMS_URL,
-  date: RELEASE_DATE,
+  version: null,
+  dmgUrl: null,
+  windowsUrl: null,
+  linuxUrl: null,
+  checksumsUrl: LATEST_CHECKSUMS_URL,
+  date: null,
 };
 ---
 

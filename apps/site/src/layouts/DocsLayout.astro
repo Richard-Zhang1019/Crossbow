@@ -45,7 +45,7 @@ const body=(await Astro.slots.render('default')).replace(/<h([23])([^>]*)>([\s\S
    <header class="docs-heading">
     <div class="docs-context"><a href={href()}>{labels.home[lang]}</a><span aria-hidden="true">/</span><span>{group[lang]}</span></div>
     <h1>{page.title[lang]}</h1><p>{page.description[lang]}</p>
-    <div class="docs-meta"><span>{lang==='zh'?'适用于桌面版 v0.15.3':'Desktop v0.15.3'}</span><span>{lang==='zh'?'开源 · 本地优先':'Open source · Local first'}</span></div>
+    <div class="docs-meta"><span>{lang==='zh'?'适用于桌面版':'Desktop client'}</span><span>{lang==='zh'?'开源 · 本地优先':'Open source · Local first'}</span></div>
    </header>
    <div class="docs-prose" set:html={body}/>
    <nav class="docs-pagination" aria-label={lang==='zh'?'相邻文档':'Adjacent documentation'}>

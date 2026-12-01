@@ -144,20 +144,6 @@ class ReleaseChecks(unittest.TestCase):
         lock.write_text(packages + '[[package]]\nname="crossbow-service"\nversion="1.2.3"\n')
         self.assertEqual(checks.source_version(self.root), '1.2.3')
 
-    def test_site_meta_version_mismatch_is_rejected(self):
-        self.test_source_versions_and_tag()
-        (self.root / 'Cargo.lock').write_text(
-            '[[package]]\nname="crossbow-core"\nversion="1.2.3"\n'
-            '[[package]]\nname="crossbow-desktop"\nversion="1.2.3"\n'
-        )
-        site_meta = self.root / 'apps/site/src/site-meta.ts'
-        site_meta.parent.mkdir(parents=True)
-        site_meta.write_text('export const VERSION = "v1.2.2";\n', encoding='utf-8')
-        with self.assertRaisesRegex(ValueError, 'site-meta.ts'):
-            checks.source_version(self.root)
-        site_meta.write_text('export const VERSION = "v1.2.3";\n', encoding='utf-8')
-        self.assertEqual(checks.source_version(self.root), '1.2.3')
-
     def test_windows_default_encoding_does_not_break_sidecar_download(self):
         source = self.root / 'apps/desktop/src-tauri/src/engine/download.rs'
         source.parent.mkdir(parents=True)
