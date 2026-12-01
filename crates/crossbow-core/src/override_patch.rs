@@ -32,7 +32,13 @@ pub(crate) fn run_override_before(
         return Err(crate::script_override::ScriptError::Timeout.to_string());
     }
     match kind {
-        OverrideKind::Merge => apply_merge(base_yaml, content).map_err(|e| e.to_string()),
+        OverrideKind::Merge => {
+            let patch: Value = serde_yaml::from_str(content).map_err(|e| e.to_string())?;
+            if !matches!(patch, Value::Null | Value::Mapping(_)) {
+                return Err("merge 覆写顶层必须是 YAML 键值映射".into());
+            }
+            apply_merge(base_yaml, content).map_err(|e| e.to_string())
+        }
         // #592：脚本经独立工作进程执行（墙钟 5s 强制 kill + Boa 预算），
         // 校验/启动/编辑共用此入口，坏脚本不拖住配置操作
         OverrideKind::Script => {
@@ -46,6 +52,9 @@ pub(crate) fn run_override_before(
 pub fn apply_merge(base_yaml: &str, patch_yaml: &str) -> Result<String, serde_yaml::Error> {
     let mut base: Value = serde_yaml::from_str(base_yaml)?;
     let patch: Value = serde_yaml::from_str(patch_yaml)?;
+    if matches!(patch, Value::Null) {
+        return serde_yaml::to_string(&base);
+    }
     merge_into(&mut base, &patch);
     serde_yaml::to_string(&base)
 }
@@ -65,24 +74,25 @@ fn merge_into(base: &mut Value, patch: &Value) {
             if !matches!(base, Value::Mapping(_)) {
                 *base = Value::Mapping(Default::default());
             }
-            let bmap = base.as_mapping_mut().unwrap();
-            for (k, v) in map {
-                let key_str = k.as_str().unwrap_or_default();
-                if let Some(list_key) = key_str.strip_prefix('+') {
-                    // `+rules`：补丁列表前置插入到基础列表前。
-                    let real = Value::String(list_key.to_string());
-                    let prepend = to_list(v);
-                    let existing = bmap.get(&real).map(to_list).unwrap_or_default();
-                    let mut merged = prepend;
-                    merged.extend(existing);
-                    bmap.insert(real, Value::Sequence(merged));
-                } else if v.is_mapping() {
-                    let child = bmap
-                        .entry(k.clone())
-                        .or_insert(Value::Mapping(Default::default()));
-                    merge_into(child, v);
-                } else {
-                    bmap.insert(k.clone(), v.clone());
+            if let Value::Mapping(bmap) = base {
+                for (k, v) in map {
+                    let key_str = k.as_str().unwrap_or_default();
+                    if let Some(list_key) = key_str.strip_prefix('+') {
+                        // `+rules`：补丁列表前置插入到基础列表前。
+                        let real = Value::String(list_key.to_string());
+                        let prepend = to_list(v);
+                        let existing = bmap.get(&real).map(to_list).unwrap_or_default();
+                        let mut merged = prepend;
+                        merged.extend(existing);
+                        bmap.insert(real, Value::Sequence(merged));
+                    } else if v.is_mapping() {
+                        let child = bmap
+                            .entry(k.clone())
+                            .or_insert(Value::Mapping(Default::default()));
+                        merge_into(child, v);
+                    } else {
+                        bmap.insert(k.clone(), v.clone());
+                    }
                 }
             }
         }
@@ -123,5 +133,22 @@ mod tests {
     fn chain_applies_in_order() {
         let out = apply_chain("port: 1\n", &["port: 2\n".into(), "port: 3\n".into()]).unwrap();
         assert!(out.contains("port: 3"));
+    }
+
+    #[test]
+    fn empty_and_comment_only_patch_preserves_base() {
+        let base = "port: 7890\nmode: rule\n";
+        for patch in ["", "   \n", "# merge 补丁示例：覆盖端口\n# mixed-port: 7897\n"] {
+            let out = apply_merge(base, patch).unwrap();
+            assert!(out.contains("port: 7890"), "patch `{patch}` wiped base");
+            assert!(out.contains("mode: rule"), "patch `{patch}` wiped base");
+        }
+    }
+
+    #[test]
+    fn non_mapping_merge_override_is_rejected() {
+        let err = run_override_kind(OverrideKind::Merge, "just-a-string", "port: 7890\n")
+            .unwrap_err();
+        assert!(err.contains("映射"));
     }
 }

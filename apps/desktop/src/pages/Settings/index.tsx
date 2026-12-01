@@ -99,15 +99,22 @@ export default function SettingsPage({
   const requiredSettings = { network: ["engine", "tun", "binary"], appearance: ["ui"], logs: ["logs"], app: ["ui", "autostart", "activity", "updates"] }[section];
   const settingsReady = requiredSettings.every(key => settingsKnown.has(key) && !settingsErrors.has(key));
   const settingsReadFailed = requiredSettings.some(key => settingsErrors.has(key));
+  const consumedFocus = useRef<NavigationTarget | null>(null);
   useEffect(()=>{
     const focusControl = focusTarget?.control;
-    if(!focusControl||!settingsReady)return;
+    if(!focusControl||!settingsReady||consumedFocus.current===focusTarget)return;
     const frame = requestAnimationFrame(() => {
-      const row = document.getElementById(focusControl);
-      row?.scrollIntoView({ block: "center" });
-      const control = row?.querySelector<HTMLElement>(
-        'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href]',
-      );
+      const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href]';
+      const anchor =
+        document.getElementById(focusControl)
+        ?? (focusControl === "mixed-port" ? document.getElementById("cb-port-setting") : null)
+        ?? (focusControl === "cb-core-download" ? document.getElementById("cb-engine-setting") : null);
+      if (!anchor) return;
+      consumedFocus.current = focusTarget;
+      anchor.scrollIntoView({ block: "center" });
+      const control = anchor.matches(FOCUSABLE)
+        ? anchor
+        : anchor.querySelector<HTMLElement>(FOCUSABLE);
       control?.focus({ preventScroll: true });
     });
     return()=>cancelAnimationFrame(frame);
@@ -351,7 +358,7 @@ export default function SettingsPage({
 
       {section === "network" && (
         <><Group title={t("settings.coreSection")}>
-          <Row label={t("settings.engine")} hint={t("settings.engineHint")}>
+          <Row id="cb-engine-setting" label={t("settings.engine")} hint={t("settings.engineHint")}>
             <Select
               label={t("settings.engine")}
               value={selectedEngine}

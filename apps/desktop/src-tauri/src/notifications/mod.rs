@@ -965,10 +965,13 @@ fn navigation_target(page: &str, source: &str) -> String {
             target["settingSection"] = "network".into();
             target["control"] = "cb-core-download".into();
         } else {
-            target["settingSection"] =
-                if source.contains("port") || source.contains("tun") || source.contains("engine") {
-                    "network"
-                } else if source.contains("theme") || source.contains("lang") {
+            target["settingSection"] = if source.contains("port")
+                || source.contains("tun")
+                || source.contains("engine")
+                || source.contains("dns")
+            {
+                "network"
+            } else if source.contains("theme") || source.contains("lang") {
                     "appearance"
                 } else if source.contains("logs") || source.contains("retention") {
                     "logs"
@@ -1570,6 +1573,9 @@ mod workflow_navigation_tests {
             serde_json::from_str(&super::navigation_target("settings", "setting-port")).unwrap();
         assert_eq!(settings["control"], "mixed-port");
         assert_eq!(settings["settingSection"], "network");
+        let dns: serde_json::Value =
+            serde_json::from_str(&super::navigation_target("settings", "dns-settings")).unwrap();
+        assert_eq!(dns["settingSection"], "network");
         for source in ["core-download", "system-proxy", "tray-proxy"] {
             let target: serde_json::Value =
                 serde_json::from_str(&super::navigation_target("settings", source)).unwrap();

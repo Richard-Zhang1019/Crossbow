@@ -28,7 +28,7 @@ export default function UserRules({preset}:{preset?:string}) {
  const change=async(rules:UserRule[],expected=status?.rules)=>{
   if(!status||!expected||pending.current||failed)return;pending.current=true;setBusy(true);
   let saved=false;
-  try{const result=await notify.run(`user-rule-${crypto.randomUUID()}`,t("ur.title"),()=>ipc.setUserRules(expected,rules));saved=alive.current&&result.ok;if(saved)setDraft(null);}
+  try{const result=await notify.run("user-rules-save",t("ur.title"),()=>ipc.setUserRules(expected,rules));saved=alive.current&&result.ok;if(saved)setDraft(null);}
   finally{pending.current=false;if(alive.current)setBusy(false);}
   // A rejected save is usually a stale list (another writer or a refresh landed
   // mid-edit). Reload so the preserved draft can be retried instead of failing forever.

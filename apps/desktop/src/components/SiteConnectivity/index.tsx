@@ -110,12 +110,13 @@ export default function SiteConnectivity({
       if(outbound&&after&&JSON.stringify(outbound.chain)!==JSON.stringify(after.chain))setResults(current=>Object.fromEntries(Object.entries(current).map(([id,row])=>[id,ids.includes(id)?{...row,pathChanged:true}:row])));
       // 结果原位刷新即反馈（#140）；仅命令级失败按约定保留 error
       if (failures.length) {
-        const operation = `site-test-${crypto.randomUUID()}`;
         notify.error(
           failures.map(String).join("; "),
-          operation,
+          "site-connectivity-test",
           t("sites.done"),
         );
+      } else {
+        void notify.resolve("site-connectivity-test");
       }
     } finally {
       if (generation.current === currentGeneration) {

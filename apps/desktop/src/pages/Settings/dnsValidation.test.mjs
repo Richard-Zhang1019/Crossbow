@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { validateDnsDraft } from "./dnsValidation.ts";
+import { isBootstrapDisabled, validateDnsDraft } from "./dnsValidation.ts";
 
 test("inherit mode bypasses custom upstream validation", () => {
   assert.equal(
@@ -93,4 +93,11 @@ test("caps each list at 8 entries", () => {
     ),
     { field: "proxy", key: "dns.err.tooMany" },
   );
+});
+
+test("allows clearing legacy bootstrap upstreams under sing-box", () => {
+  assert.equal(isBootstrapDisabled("singbox", ""), true);
+  assert.equal(isBootstrapDisabled("singbox", "   "), true);
+  assert.equal(isBootstrapDisabled("singbox", "223.5.5.5"), false);
+  assert.equal(isBootstrapDisabled("mihomo", ""), false);
 });

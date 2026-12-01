@@ -26,52 +26,66 @@ export default function OverridePanel({
   const t = useT();
   const [overrides, setOverrides] = useState<OverrideDef[]>([]);
   const [loadError, setLoadError] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState("");
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
-  const createFlight=useRef(false);
-  const [newKind,setNewKind]=useState<OverrideKind>("script");
-  const [savingId, setSavingId] = useState<string | null>(null);
+  const createFlight = useRef(false);
+  const [newKind, setNewKind] = useState<OverrideKind>("script");
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const mutationInFlight = useRef(false);
+  const mounted = useRef(true);
+  const refreshSeq = useRef(0);
   const active = profiles.find((p) => p.id === activeId);
 
   const refresh = useCallback(async () => {
     // 读取失败保留错误态 + 重试入口，不再吞成空列表伪装「尚无覆写」
     //（对照 Home 的 readErrors 模式，#562-1）
+    const seq = ++refreshSeq.current;
     try {
-      setOverrides(await ipc.listOverrides());
+      const next = await ipc.listOverrides();
+      if (!mounted.current || seq !== refreshSeq.current) return;
+      setOverrides(next);
       setLoadError(false);
       void notify.resolve("override-load");
     } catch (error) {
+      if (!mounted.current || seq !== refreshSeq.current) return;
       setLoadError(true);
       notify.error(error, "override-load");
     }
   }, []);
 
   useEffect(() => {
-    refresh();
+    mounted.current = true;
+    void refresh();
+    return () => {
+      mounted.current = false;
+      refreshSeq.current++;
+    };
   }, [refresh]);
 
   const create = async (kind: OverrideKind) => {
-    if (!newName.trim()||createFlight.current) return;
-    createFlight.current=true;
+    if (!newName.trim() || createFlight.current || mutationInFlight.current) return;
+    createFlight.current = true;
     setCreating(true);
     try {
       const def = await ipc.createOverride(newName.trim(), kind);
+      if (!mounted.current) return;
       setNewName("");
       await refresh();
-      setEditingId(def.id);
-      setDraft(def.content);
+      if (!mounted.current) return;
+      setSelectedId(def.id);
+      setDraft(null);
       onChanged();
       onCreateClose();
       void notify.resolve("override-create");
     } catch (e) {
       notify.error(e, "override-create");
     } finally {
-      createFlight.current=false;
-      setCreating(false);
+      createFlight.current = false;
+      if (mounted.current) setCreating(false);
     }
   };
 
@@ -81,13 +95,17 @@ export default function OverridePanel({
    *                     → 成功：清除错误并热重启应用
    */
   const save = async (id: string, content: string) => {
-    if (savingId) return;
-    setSavingId(id);
+    if (mutationInFlight.current) return;
+    mutationInFlight.current = true;
+    setBusyAction(`save:${id}`);
     try {
       await ipc.updateOverride(id, content);
       await ipc.validateOverrides();
       await ipc.applyOverrides();
-      setEditingId(null);
+      if (mounted.current) {
+        setSelectedId(id);
+        setDraft(null);
+      }
       void notify.resolve(`override-save-${id}`);
       await refresh();
       onChanged();
@@ -96,49 +114,86 @@ export default function OverridePanel({
       await refresh(); // 拉取 last_error 展示 ⚠
       onChanged();
     } finally {
-      setSavingId(null);
+      mutationInFlight.current = false;
+      if (mounted.current) setBusyAction(null);
     }
   };
 
   const commitRename = async (id: string, name: string) => {
     setRenamingId(null);
-    if (!name.trim()) return;
+    if (!name.trim() || mutationInFlight.current) return;
+    mutationInFlight.current = true;
+    setBusyAction(`rename:${id}`);
     try {
       await ipc.updateOverride(id, undefined, name.trim());
       await refresh();
       void notify.resolve(`override-rename-${id}`);
     } catch (e) {
       notify.error(e, `override-rename-${id}`);
+    } finally {
+      mutationInFlight.current = false;
+      if (mounted.current) setBusyAction(null);
     }
   };
 
   const remove = async (id: string) => {
+    if (mutationInFlight.current) return;
+    mutationInFlight.current = true;
+    setBusyAction(`remove:${id}`);
     try {
       await ipc.removeOverride(id);
-      setEditingId(null);
+      if (mounted.current && (selectedId === id || selectedId === null)) {
+        setSelectedId(null);
+        setDraft(null);
+      }
       void notify.resolve(`override-remove-${id}`);
       await refresh();
       onChanged();
     } catch (e) {
       notify.error(e, `override-remove-${id}`);
+    } finally {
+      mutationInFlight.current = false;
+      if (mounted.current) setBusyAction(null);
+    }
+  };
+
+  const toggleEnabled = async (id: string, enabled: boolean) => {
+    if (mutationInFlight.current) return;
+    mutationInFlight.current = true;
+    setBusyAction(`enable:${id}`);
+    try {
+      await ipc.setOverrideEnabled(id, enabled);
+      await refresh();
+      onChanged();
+      void notify.resolve(`override-enabled-${id}`);
+    } catch (error) {
+      notify.error(error, `override-enabled-${id}`);
+    } finally {
+      mutationInFlight.current = false;
+      if (mounted.current) setBusyAction(null);
     }
   };
 
   const toggleBind = async (oid: string, bound: boolean) => {
-    if (!activeId) return;
+    if (!activeId || mutationInFlight.current) return;
+    mutationInFlight.current = true;
+    setBusyAction(`bind:${oid}`);
     try {
       await ipc.toggleOverrideBinding(activeId, oid, bound);
       onChanged();
       void notify.resolve(`override-bind-${activeId}-${oid}`);
     } catch (e) {
       notify.error(e, `override-bind-${activeId}-${oid}`);
+    } finally {
+      mutationInFlight.current = false;
+      if (mounted.current) setBusyAction(null);
     }
   };
 
   const bound = (oid: string) => active?.override_ids.includes(oid) ?? false;
 
   const selected =
-    overrides.find((override) => override.id === editingId) ?? overrides[0];
+    overrides.find((override) => override.id === selectedId) ?? overrides[0];
   return (
     <section className="cb-overrides-workspace">
       {createOpen && <Modal open footer={<div className="actions"><Button disabled={creating} onClick={onCreateClose}>{t("ov.cancel")}</Button><Button type="submit" form="cb-form-overridepanel" variant="primary" disabled={creating||!newName.trim()} loading={creating}>{t("ov.createAction")}</Button></div>} closeDisabled={creating} title={t("ov.create")} onCancel={()=>{if(!creating)onCreateClose()}}>
@@ -175,9 +230,11 @@ export default function OverridePanel({
                   aria-current={
                     selected?.id === override.id ? "page" : undefined
                   }
+                  disabled={busyAction !== null}
                   onClick={() => {
-                    setEditingId(override.id);
-                    setDraft(override.content);
+                    if (mutationInFlight.current) return;
+                    setSelectedId(override.id);
+                    setDraft(null);
                   }}
                 >
                   <span>{override.name}</span>
@@ -210,6 +267,7 @@ export default function OverridePanel({
                     <h2 title={selected.name}>{selected.name}</h2>
                   )}
                   <IconAction icon="edit" label={t("profiles.rename")} size="small"
+                    disabled={busyAction !== null}
                     onClick={() => {
                       setNameDraft(selected.name);
                       setRenamingId(selected.id);
@@ -220,32 +278,15 @@ export default function OverridePanel({
                   <span>{t("ov.enabled")}</span>
                   <Switch size="compact" aria-label={t("ov.enabled")}
                     checked={selected.enabled}
-                    onChange={(value) =>
-                      ipc
-                        .setOverrideEnabled(selected.id, value)
-                        .then(async () => {
-                          await refresh();
-                          onChanged();
-                          void notify.resolve(
-                            `override-enabled-${selected.id}`,
-                          );
-                        })
-                        .catch((error) =>
-                          notify.error(
-                            error,
-                            `override-enabled-${selected.id}`,
-                          ),
-                        )
-                    }
+                    disabled={busyAction !== null}
+                    onChange={(value) => void toggleEnabled(selected.id, value)}
                   />
                 </label>
                   <label><span>{t("ov.bind")}</span>
                     <Switch size="compact" aria-label={t("ov.bind")}
                       checked={activeId ? bound(selected.id) : false}
-                      disabled={!activeId}
-                      onChange={(value) =>
-                        toggleBind(selected.id, value)
-                      }
+                      disabled={!activeId || busyAction !== null}
+                      onChange={(value) => void toggleBind(selected.id, value)}
                     />
                   </label>
                 </div>
@@ -255,9 +296,10 @@ export default function OverridePanel({
                 <textarea
                   aria-label={t("ov.edit")}
                   spellCheck={false}
-                  value={editingId === selected.id ? draft : selected.content}
+                  readOnly={busyAction !== null}
+                  value={draft ?? selected.content}
                   onChange={(e) => {
-                    setEditingId(selected.id);
+                    setSelectedId(selected.id);
                     setDraft(e.target.value);
                   }}
                   className="cb-selectable"
@@ -274,21 +316,23 @@ export default function OverridePanel({
               <div className="cb-profile-actions">
                 <Button
                   tone="danger"
+                  disabled={busyAction !== null}
+                  loading={busyAction === `remove:${selected.id}`}
                   onClick={() => remove(selected.id)}
                 >
                   {t("profiles.remove")}
                 </Button>
                 <Button variant="primary"
-                  disabled={savingId !== null}
-                  loading={savingId === selected.id}
+                  disabled={busyAction !== null}
+                  loading={busyAction === `save:${selected.id}`}
                   onClick={() =>
                     save(
                       selected.id,
-                      editingId === selected.id ? draft : selected.content,
+                      draft ?? selected.content,
                     )
                   }
                 >
-                  {savingId === selected.id ? "…" : t("ov.save")}
+                  {busyAction === `save:${selected.id}` ? "…" : t("ov.save")}
                 </Button>
               </div>
             </div>

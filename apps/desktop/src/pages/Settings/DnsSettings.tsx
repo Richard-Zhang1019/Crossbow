@@ -5,7 +5,7 @@ import { ControlRow, Input } from "@/components/Controls";
 import { notify } from "@/notifications/service";
 import { ipc, type DnsMode, type DnsSettings } from "@/services/ipc";
 import { useT } from "@/i18n/i18n";
-import { validateDnsDraft, type DnsValidationIssue } from "./dnsValidation";
+import { isBootstrapDisabled, validateDnsDraft, type DnsValidationIssue } from "./dnsValidation";
 
 const toList = (value: string) => value.split(/[\n,，]/).map(item => item.trim()).filter(Boolean);
 const join = (list: string[]) => list.join(", ");
@@ -131,7 +131,7 @@ export function DnsSettingsCard({
             value={bootstrap}
             onChange={e => setBootstrap(e.target.value)}
             placeholder={t("dns.upstreamPlaceholder")}
-            disabled={engine === "singbox"}
+            disabled={isBootstrapDisabled(engine, bootstrap)}
             aria-invalid={validation?.field === "bootstrap"}
             aria-describedby={validation?.field === "bootstrap" ? "dns-validation-error" : undefined}
             spellCheck={false}
