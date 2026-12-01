@@ -319,6 +319,7 @@ pub fn toggle_tun(state: &AppState, enable: bool) -> Result<(), String> {
     // monitor. The saved flag must never get ahead of a failed stop.
     let _operation = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
     state.exit.ensure_open()?;
+    let _transition = state.begin_config_transition();
     toggle_tun_locked(state, enable)
 }
 
@@ -327,6 +328,7 @@ pub fn toggle_tun(state: &AppState, enable: bool) -> Result<(), String> {
 pub fn reestablish_if_enabled(state: &AppState) -> Result<(), String> {
     let _operation = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
     state.exit.ensure_open()?;
+    let _transition = state.begin_config_transition();
     let enabled = {
         let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
         store.data().engine.tun_enable
@@ -342,9 +344,29 @@ pub fn reestablish_if_enabled(state: &AppState) -> Result<(), String> {
 
 /// 健康监测持有 core_op，且已确认当前会话与失败探测一致。
 pub(crate) fn disable_for_health_locked(state: &AppState) -> Result<(), String> {
+    let _transition = state.begin_config_transition();
     state.sysproxy.ensure_unattended_tun_restore()?;
     ensure_unattended_root(state)?;
     toggle_tun_locked(state, false)
+}
+
+fn has_managed_tun_config(cfg: &str) -> bool {
+    let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(cfg) else {
+        return false;
+    };
+    doc["tun"]["auto-route"].as_bool() == Some(true)
+        && doc["tun"]["stack"].as_str() == Some("gvisor")
+        && doc["sniffer"].is_mapping()
+}
+
+fn set_yaml_tun_enable(cfg: &str, enable: bool) -> Option<String> {
+    let mut doc: serde_yaml::Value = serde_yaml::from_str(cfg).ok()?;
+    let tun = doc.get_mut("tun")?.as_mapping_mut()?;
+    tun.insert(
+        serde_yaml::Value::from("enable"),
+        serde_yaml::Value::from(enable),
+    );
+    serde_yaml::to_string(&doc).ok()
 }
 
 /// 自检不能触发新授权，预检必须发生在关闭 TUN 或停止内核之前。
@@ -389,9 +411,15 @@ fn toggle_tun_locked(state: &AppState, enable: bool) -> Result<(), String> {
     let hot_capable = was_running
         && state.core().controller().is_some()
         && crate::engine::download::is_core_bin(&core_binary, "mihomo")
-        // 热开启要求内核已是 root 授权副本——普通内核热开 utun 会
-        // EPERM（实测：configure tun interface: operation not permitted）
-        && (!enable || crate::network::tun::is_setuid(&core_binary));
+        // 热开启要求内核已是 root 授权副本，且缓存配置仍包含 Crossbow 托管 TUN/sniffer 段；
+        // 普通内核或无 TUN 注入配置时回落重启链完整注入并拉起特权副本。
+        && (!enable
+            || (crate::network::tun::is_setuid(&core_binary)
+                && state
+                    .core()
+                    .current_config()
+                    .as_deref()
+                    .is_some_and(has_managed_tun_config)));
     if hot_capable {
         if let Some((port, secret)) = state.core().controller() {
             let client = crate::engine::api::Controller { port, secret };
@@ -403,25 +431,62 @@ fn toggle_tun_locked(state: &AppState, enable: bool) -> Result<(), String> {
                         let _ = client.patch_tun_enable(false);
                         eprintln!("tun hot-enable failed to take effect, falling back to restart: {error}");
                     } else {
-                        {
+                        let save_result = {
                             let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
                             store.data_mut().engine.tun_enable = enable;
-                            store.save().map_err(|e| e.to_string())?;
+                            if let Err(error) = store.save() {
+                                store.data_mut().engine.tun_enable = previous_tun;
+                                Err(error.to_string())
+                            } else {
+                                Ok(())
+                            }
+                        };
+                        if let Err(error) = save_result {
+                            let _ = client.patch_tun_enable(previous_tun);
+                            let rollback_proxy = suspended_proxy.and_then(|suspended| {
+                                state.sysproxy.restore_after_failed_tun(suspended).err()
+                            });
+                            return Err(match rollback_proxy {
+                                Some(proxy_err) => {
+                                    format!("{error}；恢复原系统代理失败：{proxy_err}")
+                                }
+                                None => error,
+                            });
                         }
-                        if !previous_proxy.enabled {
-                            let _ = state.sysproxy.suspend_for_tun();
+                        if let Some(updated) = state
+                            .core()
+                            .current_config()
+                            .and_then(|cfg| set_yaml_tun_enable(&cfg, true))
+                        {
+                            state.core().replace_cached_config(updated);
                         }
                         return Ok(());
                     }
                     // 热开失败：落回下方重启链换 root 副本重试
                 }
                 Ok(()) => {
-                    {
+                    let save_result = {
                         let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
                         store.data_mut().engine.tun_enable = enable;
-                        store.save().map_err(|e| e.to_string())?;
+                        if let Err(error) = store.save() {
+                            store.data_mut().engine.tun_enable = previous_tun;
+                            Err(error.to_string())
+                        } else {
+                            Ok(())
+                        }
+                    };
+                    if let Err(error) = save_result {
+                        let _ = client.patch_tun_enable(previous_tun);
+                        return Err(error);
                     }
-                    let _ = state.sysproxy.restore_after_tun();
+                    if let Some(updated) = state
+                        .core()
+                        .current_config()
+                        .and_then(|cfg| set_yaml_tun_enable(&cfg, false))
+                    {
+                        state.core().replace_cached_config(updated);
+                    }
+                    state.sysproxy.restore_after_tun()?;
                     return Ok(());
                 }
                 Err(error) => {
@@ -603,5 +668,31 @@ mod route_tests {
         assert!(!conflict("128.0/1", "en0"));
         assert!(conflict("default", "utun7"));
         assert!(conflict("128.0/1", "utun1024"));
+    }
+
+    #[test]
+    fn managed_tun_config_requires_gvisor_auto_route_and_sniffer() {
+        let valid = "mixed-port: 7897\ntun:\n  enable: true\n  stack: gvisor\n  auto-route: true\nsniffer:\n  enable: true\n";
+        assert!(has_managed_tun_config(valid));
+
+        let no_sniffer = "mixed-port: 7897\ntun:\n  enable: true\n  stack: gvisor\n  auto-route: true\n";
+        assert!(!has_managed_tun_config(no_sniffer));
+
+        let wrong_stack = "mixed-port: 7897\ntun:\n  enable: true\n  stack: system\n  auto-route: true\nsniffer:\n  enable: true\n";
+        assert!(!has_managed_tun_config(wrong_stack));
+    }
+
+    #[test]
+    fn set_yaml_tun_enable_flips_flag_and_preserves_managed_fields() {
+        let initial = "mixed-port: 7897\ntun:\n  enable: true\n  stack: gvisor\n  auto-route: true\nsniffer:\n  enable: true\n";
+        let disabled = set_yaml_tun_enable(initial, false).unwrap();
+        assert!(has_managed_tun_config(&disabled));
+        let parsed_disabled: serde_yaml::Value = serde_yaml::from_str(&disabled).unwrap();
+        assert_eq!(parsed_disabled["tun"]["enable"].as_bool(), Some(false));
+
+        let re_enabled = set_yaml_tun_enable(&disabled, true).unwrap();
+        assert!(has_managed_tun_config(&re_enabled));
+        let parsed_enabled: serde_yaml::Value = serde_yaml::from_str(&re_enabled).unwrap();
+        assert_eq!(parsed_enabled["tun"]["enable"].as_bool(), Some(true));
     }
 }

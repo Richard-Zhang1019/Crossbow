@@ -84,46 +84,12 @@ fn start_core_locked_checked(
         store.data().engine.engine == crossbow_core::Engine::SingBox
     };
     let need = if is_singbox { "sing-box" } else { "mihomo" };
-    #[cfg(target_os = "linux")]
-    {
-        // Linux 服务端永远跑安装时钉定的副本（linux_service::binary_path 的
-        // CORE 常量，当前固定 mihomo）；GUI 的 ensure_engine_binary 只保证
-        // 数据目录副本就绪，并不影响服务实际运行的内核。二者不一致时
-        // （GUI 切到 sing-box），配置由错误内核渲染必然启动失败且难以
-        // 排查——显式报错，而不是静默跑错内核、仅靠 TUN 场景的
-        // engine==Mihomo 门兜底（#560）。
-        let service_core = crate::network::linux_service::binary_path();
-        if !crate::engine::download::is_core_bin(&service_core, need) {
-            return Err(format!(
-                "Linux 系统服务当前固定运行 mihomo（{}），无法以 {need} 启动；请切回 mihomo 引擎后再启动",
-                service_core.display()
-            ).into());
-        }
-        ensure_engine_binary(state, need)?;
-    }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg_attr(target_os = "linux", allow(unused_variables, unused_mut))]
     let mut binary = ensure_engine_binary(state, need)?;
     let rendered = render_current(state, !safe)?;
     // CoreManager::start synchronously notifies the status callback, which also
-    // reads the store. Release this guard before either TUN or regular startup.
-    let rt = {
-        let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        let tun_enable = store.data().engine.tun_enable;
-        // v6 双栈注入与原生 v6 可达性联动（#136）：v4-only 网络上 DIRECT
-        // 的 v6 目的地发不出去，只会在日志里刷 no route to host。
-        #[cfg(target_os = "macos")]
-        let native_ipv6 = !tun_enable || crate::network::tun::has_native_ipv6();
-        #[cfg(not(target_os = "macos"))]
-        let native_ipv6 = true;
-        RuntimeConfig {
-            engine: store.data().engine.engine,
-            mixed_port: store.data().engine.mixed_port,
-            allow_lan: store.data().engine.allow_lan,
-            tun_enable,
-            native_ipv6,
-            ..RuntimeConfig::default()
-        }
-    };
+    // reads the store. Release this guard inside runtime_for before TUN or regular startup.
+    let rt = runtime_for(state, 0, String::new());
     // TUN 模式：内核需 root 权限创建 utun。用 osascript 管理员授权把内核
     // 二进制 setuid root（一次性），再由应用正常拉起（子进程继承 root）。
     if rt.tun_enable {
@@ -171,6 +137,16 @@ fn start_core_locked_checked(
         {
             if is_singbox {
                 return Err("Linux TUN 当前仅支持 mihomo".into());
+            }
+            // Linux TUN 服务端永远跑安装时钉定的副本（linux_service::binary_path 的
+            // CORE 常量，当前固定 mihomo）；非 TUN 模式直接跑用户空间副本，不在此限制（#560）。
+            let service_core = crate::network::linux_service::binary_path();
+            if !crate::engine::download::is_core_bin(&service_core, need) {
+                return Err(format!(
+                    "Linux 系统服务当前固定运行 mihomo（{}），无法以 {need} 启动；请切回 mihomo 引擎后再启动",
+                    service_core.display()
+                )
+                .into());
             }
             let wireguard_coexist = state
                 .store
@@ -577,21 +553,32 @@ pub(crate) fn runtime_for(
     controller_secret: String,
 ) -> RuntimeConfig {
     let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    let tun_enable = store.data().engine.tun_enable;
+    let engine = &store.data().engine;
+    // v6 双栈注入与原生 v6 可达性联动（#136）：v4-only 网络上 DIRECT
+    // 的 v6 目的地发不出去，只会在日志里刷 no route to host。
     #[cfg(target_os = "macos")]
-    let native_ipv6 = !tun_enable || crate::network::tun::has_native_ipv6();
+    let native_ipv6 = !engine.tun_enable || crate::network::tun::has_native_ipv6();
     #[cfg(not(target_os = "macos"))]
     let native_ipv6 = true;
+    runtime_from_engine(engine, controller_port, controller_secret, native_ipv6)
+}
+
+fn runtime_from_engine(
+    engine: &crossbow_core::EngineConfig,
+    controller_port: u16,
+    controller_secret: String,
+    native_ipv6: bool,
+) -> RuntimeConfig {
     RuntimeConfig {
-        engine: store.data().engine.engine,
-        mixed_port: store.data().engine.mixed_port,
-        allow_lan: store.data().engine.allow_lan,
+        engine: engine.engine,
+        mixed_port: engine.mixed_port,
+        allow_lan: engine.allow_lan,
         controller_port,
         controller_secret,
         log_level: "info".into(),
-        tun_enable,
+        tun_enable: engine.tun_enable,
         native_ipv6,
-        unified_delay: store.data().engine.unified_delay,
+        unified_delay: engine.unified_delay,
     }
 }
 
@@ -931,5 +918,21 @@ mod restart_window_tests {
         let error = out.unwrap_err();
         assert!(error.starts_with(CORE_RESTARTING_MARKER));
         assert!(error.contains("Connection refused"));
+    }
+
+    #[test]
+    fn runtime_from_engine_forwards_unified_delay() {
+        let engine = crossbow_core::EngineConfig {
+            unified_delay: false,
+            mixed_port: 8899,
+            allow_lan: true,
+            ..crossbow_core::EngineConfig::default()
+        };
+        let rt = super::runtime_from_engine(&engine, 9090, "secret".into(), false);
+        assert!(!rt.unified_delay);
+        assert_eq!(rt.mixed_port, 8899);
+        assert!(rt.allow_lan);
+        assert_eq!(rt.controller_port, 9090);
+        assert!(!rt.native_ipv6);
     }
 }
