@@ -18,4 +18,4 @@ An automatic group follows the interval and tolerance in its configuration. Clic
 
 Untested, timeout, request failure and controller error are different states. Do not interpret an untested node as unusable. Targets and core measurement policies differ; one latency value does not describe long-term stability or bandwidth.
 
-Use [Quality history](/guide/node-quality) for success rates and distributions, or explicitly run [component tests](/guide/node-tests). If no profile is active or the core is missing or stopped, resolve those prerequisites first.
+If no profile is active or the core is missing or stopped, resolve those prerequisites first.

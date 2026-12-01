@@ -19,10 +19,6 @@ try {
     ];
     window.__cb.setCommands({
       proxies_test_snapshot: () => ({ context: { revision: 1, pid: 4242 }, groups: [{ name: "Node selection", kind: "Selector", now: nodes[0].name, nodes }] }),
-      node_quality_report: {
-        paused: false, epoch: 0, retentionDays: 7, capacity: 8192, storedSamples: 0, storageError: null, pendingSave: false,
-        testTargets: ["google-http"], targets: ["google-http"].map((target) => ({ target, total: 0, eligible: 0, successes: 0, timeouts: 0, failures: 0, controllerErrors: 0, successRate: null, p50Ms: null, p95Ms: null, jitterMs: null, samples: [] })),
-      },
       select_proxy: () => { throw "core:restarting: Connection refused (os error 61)"; },
     });
   });

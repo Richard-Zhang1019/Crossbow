@@ -43,9 +43,8 @@ API 风格参考 [Ant Design Modal](https://ant.design/components/modal/)，实�
 | Connections 详情 | 只读正文 + 复制反馈/复制全部底栏；清理复制反馈不变 |
 | Logs 导出预览 | 固定导出底栏、导出期间关闭保护；脱敏数据不变 |
 | Diagnostics 摘要 | 固定复制底栏；关闭继续 clear 复制反馈 |
-| NodeQuality（含分项测试） | 720px；历史隐私控制固定底栏，正文单独滚动；NodeProbes 卸载取消保留 |
 | CustomGroups 列表/编辑 | 680px；编辑固定删除/取消/保存底栏，提交关联原 form；列表刷新/新增沿用 #634 的同一默认规格 |
-| ProcessRules / UserRules / RuleSets / SceneRules | 固定原表单操作底栏；显式 form 关联，busy 关闭保护，保留既有原子保存和错误草稿 |
+| ProcessRules / UserRules / RuleSets | 固定原表单操作底栏；显式 form 关联，busy 关闭保护，保留既有原子保存和错误草稿 |
 | ConfigRecovery | 列表恢复动作保留，busyId 非空关闭保护；可连续恢复与失败重试 |
 
 main fa13061 的 12 个消费文件、14 处原 Dialog 全部迁移，旧实现与旧全局样式删除。全仓前端检索无手写业务 mask/role=dialog、window.confirm/alert 遗留。Select、Popover、通知不是 Modal，不迁移。
@@ -56,7 +55,7 @@ main fa13061 的 12 个消费文件、14 处原 Dialog 全部迁移，旧实现�
 ## 回归
 
 `node scripts/dev/verify-modal.mjs`：生产 Modal/Select 的合成业务夹具，验证异步失败留草稿、成功等待受控关闭、重复提交/关闭保护、嵌套及兄弟层级、ARIA、Select Esc、双向 Tab、焦点恢复、隐藏保留、默认/最小窗口与固定底栏、极长标题的操作可达及晚到通知可访问性。已纳入两处 CI 场景列表。
-既有 custom-groups、process-rules、user-rules、rule-sets、scenes、package-policies、node-probes 和 verify-scenarios 继续保护业务；仅更新旧组件 CSS 选择器，不削弱业务断言。生产构建和前端单测检查 API 与按钮统一性。
+既有 custom-groups、process-rules、user-rules、rule-sets、package-policies 和 verify-scenarios 继续保护业务；仅更新旧组件 CSS 选择器，不削弱业务断言。生产构建和前端单测检查 API 与按钮统一性。
 这是浏览器生产组件+脱敏 IPC 验证；原生 WebView、系统对话框及完整安装环境待实机验收，不以模拟替代。
 
 ## 标题栏规格（#641 / PR #642）

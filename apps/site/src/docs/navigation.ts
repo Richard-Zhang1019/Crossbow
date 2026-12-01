@@ -184,18 +184,6 @@ export const documents = [
   },
   {
     "group": "network",
-    "slug": "network-scenes",
-    "title": {
-      "zh": "Wi-Fi 网络场景",
-      "en": "Wi-Fi network scenes"
-    },
-    "description": {
-      "zh": "按网络名称自动切换接管行为。",
-      "en": "Change takeover behavior when joining a network."
-    }
-  },
-  {
-    "group": "network",
     "slug": "lan-sharing",
     "title": {
       "zh": "局域网代理共享",
@@ -240,30 +228,6 @@ export const documents = [
     "description": {
       "zh": "按日期、域名和节点查看已观测流量。",
       "en": "Review observed traffic by date, domain and node."
-    }
-  },
-  {
-    "group": "observe",
-    "slug": "node-quality",
-    "title": {
-      "zh": "节点质量历史",
-      "en": "Node quality history"
-    },
-    "description": {
-      "zh": "比较目标、成功率、延迟和抖动。",
-      "en": "Compare target-specific success, latency and jitter."
-    }
-  },
-  {
-    "group": "observe",
-    "slug": "node-tests",
-    "title": {
-      "zh": "连通性与有界吞吐",
-      "en": "Connectivity & throughput"
-    },
-    "description": {
-      "zh": "按需运行 TCP、HTTPS、UDP 与限量传输。",
-      "en": "Run explicit TCP, HTTPS, UDP and bounded transfers."
     }
   },
   {

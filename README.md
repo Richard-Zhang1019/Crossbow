@@ -31,7 +31,7 @@ Available as a signed & notarized macOS Apple Silicon DMG, a Windows x64 install
 
 - **Visible connection path & live workbench** — The Overview page displays the full route from your device through routing rules to the active exit node, alongside live traffic charts and independent System Proxy / TUN toggles.
 - **7-step dependency diagnostics & self-healing** — Checks core, controller API, rendered config, mixed port, system proxy, connectivity, and DNS in dependency order, surfacing the first real blocker and recovering across Wi-Fi/hotspot switches and sleep/wake.
-- **Dual cores & node quality telemetry** — Hot-switch between `mihomo` and `sing-box` with compatibility preflight; run cancellation-aware unified delay tests, review latency history, and probe YouTube / X / Google / GitHub reachability directly.
+- **Dual cores & node probes** — Hot-switch between `mihomo` and `sing-box` with compatibility preflight; run cancellation-aware unified delay tests and probe YouTube / X / Google / GitHub reachability directly.
 - **Sandboxed override chain & auto snapshots** — Transform subscriptions with pure JS scripts or Merge patches, dry-run on save, fall back safely on error, and keep the last 5 automatic snapshots for device migration or rollback.
 - **System proxy snapshot guard** — Snapshots original network settings before takeover and restores them cleanly on exit, crash, or force-quit, with no repeated admin prompts when toggling the system proxy.
 - **Quiet daily ergonomics** — Fixed-width up/down rates and quick node switching in the macOS menu bar / tray, lightweight mode to release WebView memory when closed, and an in-app issue-reporting entry with sanitized diagnostics.

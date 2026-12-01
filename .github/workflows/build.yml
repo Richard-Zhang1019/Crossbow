@@ -130,7 +130,6 @@ jobs:
           node scripts/dev/verify-stats.mjs
           node scripts/dev/verify-import-capabilities.mjs
           node scripts/dev/verify-process-rules.mjs
-          node scripts/dev/verify-scenes.mjs
           node scripts/dev/verify-icon-actions.mjs
           node scripts/dev/verify-lan.mjs
           node scripts/dev/verify-user-rules.mjs
@@ -140,14 +139,12 @@ jobs:
           node scripts/dev/verify-design-tokens.mjs
           node scripts/dev/verify-design-system.mjs
           node scripts/dev/verify-diagnostics-layout.mjs
-          node scripts/dev/verify-node-quality.mjs
           node scripts/dev/verify-custom-groups.mjs
           node scripts/dev/verify-import-notification.mjs
           node scripts/dev/verify-core-restart-hint.mjs
           node scripts/dev/verify-engine-preflight.mjs
           node scripts/dev/verify-validation-notices.mjs
           node scripts/dev/verify-choice-node-actions.mjs
-          node scripts/dev/verify-node-probes.mjs
       - uses: actions/upload-artifact@v7
         if: failure() && steps.desktop-scenarios.outcome == 'failure'
         with:
@@ -210,7 +207,6 @@ jobs:
           node scripts/dev/verify-stats.mjs
           node scripts/dev/verify-import-capabilities.mjs
           node scripts/dev/verify-process-rules.mjs
-          node scripts/dev/verify-scenes.mjs
           node scripts/dev/verify-icon-actions.mjs
           node scripts/dev/verify-lan.mjs
           node scripts/dev/verify-user-rules.mjs
@@ -220,14 +216,12 @@ jobs:
           node scripts/dev/verify-design-tokens.mjs
           node scripts/dev/verify-design-system.mjs
           node scripts/dev/verify-diagnostics-layout.mjs
-          node scripts/dev/verify-node-quality.mjs
           node scripts/dev/verify-custom-groups.mjs
           node scripts/dev/verify-import-notification.mjs
           node scripts/dev/verify-core-restart-hint.mjs
           node scripts/dev/verify-engine-preflight.mjs
           node scripts/dev/verify-validation-notices.mjs
           node scripts/dev/verify-choice-node-actions.mjs
-          node scripts/dev/verify-node-probes.mjs
       - uses: actions/upload-artifact@v7
         if: failure() && steps.desktop-scenarios.outcome == 'failure'
         with:

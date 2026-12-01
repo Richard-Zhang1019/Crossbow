@@ -3,12 +3,9 @@
 pub mod coexist;
 #[cfg(target_os = "linux")]
 pub mod linux_service;
-pub mod location;
 #[cfg(any(target_os = "macos", test))]
 pub mod network_watch;
-pub mod scenes;
 pub mod site_tests;
-pub mod ssid;
 pub mod sysproxy;
 #[cfg(target_os = "macos")]
 pub mod tun;

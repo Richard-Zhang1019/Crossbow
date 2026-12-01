@@ -24,12 +24,9 @@
 | process-rules | `components/ProcessRules` | 使用实际进程身份；未知进程不可猜测；失效目标暂不生效 |
 | rule-sets | `components/RuleSets`；core `rule_sets.rs` | 文本子集、缓存与刷新；2MiB/50000条，不支持MRS/SRS |
 | dns | `pages/Settings/DnsSettings.tsx` | 沿用/自定义；mihomo多上游与sing-box单上游/引导限制 |
-| network-scenes | `components/SceneRules` | SSID与macOS权限；进入/离开恢复偏好，不额外开启TUN |
 | lan-sharing | `pages/Settings/LanSharing.tsx` | 地址/混合端口、网络隔离/防火墙；不对外网作连通保证 |
 | connections | `pages/Connections/index.tsx` | 真实命中/最后快照/未知进程；规则入口 |
 | statistics | `pages/Stats` | 本机快照估算、30天/容量裁剪、暂停/清除，不作为账单 |
-| node-quality | `pages/Proxies/NodeQuality.tsx` | 按目标统计、手动采样、控制器错误排除，不参与自动选路 |
-| node-tests | `components/NodeProbes` | 隔离测试，30秒，4MiB下载/1MiB上传，非带宽上限 |
 | dns-diagnostics | `pages/Diagnostics/DnsCheck.tsx` | A/AAAA和上下文、未观测不等于失败、不臆测上游/缓存 |
 | migration | core `config_package.rs`；`docs/config-package/README.md` | v2未加密且8MiB；不含域名/IP用户规则、自定义组、机器接管状态 |
 

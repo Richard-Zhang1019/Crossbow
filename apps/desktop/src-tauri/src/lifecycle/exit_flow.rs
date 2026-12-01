@@ -713,6 +713,9 @@ pub(crate) fn tidy_runtime_files(dir: &std::path::Path) {
     use crate::platform::fs_perms::{ensure_private, trim_private_log};
     // 先收紧数据目录本身，再处理其中文件，缩短升级后旧文件的暴露窗口。
     let _ = crossbow_core::secure_write::ensure_private_dir(dir);
+    // #706：节点质量历史已随功能移除，清除它的命令与界面一并删除。
+    // 清掉旧版本留在数据目录的样本文件，避免成为无入口可清的孤儿数据。
+    let _ = std::fs::remove_file(dir.join("node-quality.json"));
     // #665：旧版本按进程 umask 写下的数据文件（activity-reporting.json、
     // runtime/config-notun.yaml、store.json.bak-*、store.json.corrupt-*）
     // 以及核心配置文件/历史日志统一收敛并留痕。
@@ -922,6 +925,22 @@ mod tidy_tests {
         std::fs::write(&log, b"short log").unwrap();
         tidy_runtime_files(dir.path());
         assert_eq!(std::fs::read(&log).unwrap(), b"short log");
+    }
+
+    #[test]
+    fn tidy_runtime_files_removes_legacy_node_quality_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("node-quality.json");
+        let kept = dir.path().join("store.json");
+        std::fs::write(&legacy, b"{\"version\":1}").unwrap();
+        std::fs::write(&kept, b"{}").unwrap();
+
+        tidy_runtime_files(dir.path());
+
+        assert!(!legacy.exists(), "removed feature data must not linger");
+        assert!(kept.exists(), "unrelated files stay untouched");
+        // 幂等：文件已不存在时再次启动不报错。
+        tidy_runtime_files(dir.path());
     }
 
     #[test]

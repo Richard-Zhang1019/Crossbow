@@ -12,8 +12,8 @@ const href=(s='')=>docHref(lang,s,base);
 <p>{lang==='zh'?'除了界面调整，这个系列增加了独立规则、诊断和本地管理能力。可从下面三条路径继续：':'Beyond interface changes, this series adds routing, diagnosis and local management tools. Continue along one of these paths:'}</p>
 <ul>
  <li><a href={href('local-import')}>{lang==='zh'?'本地分享链接导入':'Local share-link import'}</a> → <a href={href('custom-groups')}>{lang==='zh'?'自定义组':'Custom groups'}</a> → <a href={href('user-rules')}>{lang==='zh'?'域名与 IP 分流':'Domain and IP routing'}</a></li>
- <li><a href={href('dns')}>{lang==='zh'?'DNS 设置':'DNS settings'}</a> → <a href={href('dns-diagnostics')}>{lang==='zh'?'DNS 路径诊断':'DNS path diagnosis'}</a> → <a href={href('node-tests')}>{lang==='zh'?'节点分项测试':'Component tests'}</a></li>
- <li><a href={href('statistics')}>{lang==='zh'?'本地流量统计':'Local statistics'}</a> → <a href={href('node-quality')}>{lang==='zh'?'质量历史':'Quality history'}</a> → <a href={href('migration')}>{lang==='zh'?'配置迁移':'Portable configuration'}</a></li>
+ <li><a href={href('dns')}>{lang==='zh'?'DNS 设置':'DNS settings'}</a> → <a href={href('dns-diagnostics')}>{lang==='zh'?'DNS 路径诊断':'DNS path diagnosis'}</a></li>
+ <li><a href={href('statistics')}>{lang==='zh'?'本地流量统计':'Local statistics'}</a> → <a href={href('migration')}>{lang==='zh'?'配置迁移':'Portable configuration'}</a></li>
 </ul>
 <noscript><p>{lang==='zh'?'旧版章节链接：请选择对应文档。':'Legacy section links: choose the corresponding document.'}</p><ul>{legacySections.map(id=><li id={id}><a href={href(id)}>{documents.find(d=>d.slug===id)?.title[lang]}</a></li>)}</ul></noscript>
 <div data-doc-legacy data-root={href()} data-sections={JSON.stringify(legacySections)}></div>

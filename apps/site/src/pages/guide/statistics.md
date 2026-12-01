@@ -14,7 +14,7 @@ Figures are estimated from connection snapshots and stored on this device only. 
 
 **Pause recording** stops new aggregation while retaining existing data. **Resume recording** continues observation. The first snapshot after pause or clear establishes a baseline; unobserved earlier traffic is not backfilled.
 
-**Clear local stats** removes saved statistics and cannot be undone. It is separate from closing connections, clearing logs or clearing node quality history.
+**Clear local stats** removes saved statistics and cannot be undone. It is separate from closing connections or clearing logs.
 
 ## Why totals differ
 

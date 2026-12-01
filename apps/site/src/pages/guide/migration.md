@@ -15,7 +15,7 @@ Open **Configuration → Profiles → Backup & migration** and choose **Export c
 | Included | Excluded |
 | --- | --- |
 | Profiles/cache, overrides with bindings/order, active-profile selection | App-level DNS, core/port choice, system proxy/TUN state and permissions |
-| Process rules/order and rule-set metadata with validated cache | Wi-Fi SSID scenes, logs, statistics/diagnostic state and appearance |
+| Process rules/order and rule-set metadata with validated cache | Logs, statistics/diagnostic state and appearance |
 
 **Domain/IP user rules and custom groups are outside the current v2 package scope**. It is not a complete application backup and does not enable takeover on a new machine. DNS and scripts inside raw profile/override content still travel with that content.
 
