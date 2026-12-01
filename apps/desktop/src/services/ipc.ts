@@ -116,7 +116,6 @@ export interface SysProxyStatus {
   port: number;
 }
 
-/** SSID 网络场景状态（#566）：规则表 + 当前网络 + 生效场景。 */
 export interface PackagePreview {
   id: string;
   report: {
