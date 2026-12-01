@@ -11,7 +11,7 @@ try{
  await c.addInitScript(()=>{
   const nodes=Array.from({length:20},(_,i)=>({name:i===0?'🇯🇵 Tokyo · Selected':i===1?'🇸🇬 Singapore · A very long node name for overflow verification':`🇭🇰 Hong Kong · ${i+1}`,kind:'VLESS',alive:i!==2,delay_ms:i===2?0:90+i*8}));
   const f=window.__cb.choice={now:nodes[0].name,hold:false,fail:false,release:null};
-  window.__cb.setCommands({proxies_test_snapshot:()=>({context:{revision:1,pid:4242},groups:[{name:'Node selection',kind:'Selector',now:f.now,nodes}]}),select_proxy:({name})=>{f.now=name;},begin_node_delay_test:()=>({id:'choice-task',budgetMs:30000}),test_node_delay_structured:()=>f.hold?new Promise(resolve=>{f.release=()=>resolve({class:f.fail?'failed':'ok',delayMs:f.fail?null:74,reviewed:false,target:'https://example.test',testedAtMs:Date.now(),sampleCount:1,detail:''});}):({class:'ok',delayMs:74,reviewed:false,target:'https://example.test',testedAtMs:Date.now(),sampleCount:1,detail:''}),end_node_delay_test:null,node_quality_report:{paused:false,epoch:0,retentionDays:7,capacity:8192,storedSamples:0,storageError:null,pendingSave:false,testTargets:['google-http','google-https','cloudflare-https'],targets:['google-http','google-https','cloudflare-https'].map(target=>({target,total:0,eligible:0,successes:0,timeouts:0,failures:0,controllerErrors:0,successRate:null,p50Ms:null,p95Ms:null,jitterMs:null,samples:[]}))}});
+  window.__cb.setCommands({proxies_test_snapshot:()=>({context:{revision:1,pid:4242},groups:[{name:'Node selection',kind:'Selector',now:f.now,nodes}]}),select_proxy:({name})=>{f.now=name;},begin_node_delay_test:()=>({id:'choice-task',budgetMs:30000}),test_node_delay_structured:()=>f.hold?new Promise(resolve=>{f.release=()=>resolve({class:f.fail?'failed':'ok',delayMs:f.fail?null:74,reviewed:false,target:'https://example.test',testedAtMs:Date.now(),sampleCount:1,detail:''});}):({class:'ok',delayMs:74,reviewed:false,target:'https://example.test',testedAtMs:Date.now(),sampleCount:1,detail:''}),end_node_delay_test:null});
  });
  const p=await c.newPage(),errors=[];p.on('pageerror',e=>errors.push(e.message));await p.goto(vite.url);await p.locator('.cb-system-foot').waitFor();await p.locator('.cb-primary-nav button',{hasText:'节点'}).click();await p.locator('.cb-node-card').first().waitFor();
  const shot=async n=>{await p.screenshot({path:`${out}/${n}.png`,animations:'disabled'});};
@@ -44,9 +44,9 @@ try{
   assert(await p.locator('.cb-node-filters').evaluate(e=>e.scrollWidth<=e.clientWidth));
   const test=p.locator('.cb-node-card').first().locator('.cb-node-test');await test.focus();await shot('small-keyboard');
   assert(await p.locator('.cb-node-card').evaluateAll(cs=>cs.every(c=>{const b=c.querySelector('.cb-node-test').getBoundingClientRect(),r=c.getBoundingClientRect();return b.left>=r.left&&b.right<=r.right&&b.bottom<=r.bottom;})),'test buttons stay inside minimum-height cards');
-  await p.getByRole('button',{name:'Quality history',exact:true}).click();await p.getByRole('dialog').waitFor();await shot('quality-filters');
+  assert.equal(await p.getByRole('button',{name:'Quality history',exact:true}).count(),0,'quality history button should stay removed');
  }
  assert.deepEqual(errors,[]);
- writeFileSync(`${out}/checks.json`,JSON.stringify({revision:revision(),before,simulation:true,errors,checks:before?['baseline']:['stable-filter-width','hover-keeps-selected','always-discoverable-action','keyboard-and-pointer-tests-do-not-select','loading-preserves-selection','card-keyboard-selection','minimum-window-long-name-no-overflow','quality-filter-consumer']},null,2));
+ writeFileSync(`${out}/checks.json`,JSON.stringify({revision:revision(),before,simulation:true,errors,checks:before?['baseline']:['stable-filter-width','hover-keeps-selected','always-discoverable-action','keyboard-and-pointer-tests-do-not-select','loading-preserves-selection','card-keyboard-selection','minimum-window-long-name-no-overflow','quality-entry-removed']},null,2));
  console.log(out);
 }finally{await browser.close();await vite.close();}

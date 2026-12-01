@@ -57,9 +57,6 @@
     "externalBin": [
       "binaries/mihomo"
     ],
-    "createUpdaterArtifacts": true,
-    "macOS": {
-      "infoPlist": "Info.plist"
-    }
+    "createUpdaterArtifacts": true
   }
 }

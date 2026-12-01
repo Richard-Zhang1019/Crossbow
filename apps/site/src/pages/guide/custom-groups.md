@@ -17,6 +17,6 @@ Open **Nodes → Custom groups → Add group**. These groups are managed indepen
 
 ## Automatic tests and membership
 
-A URL-test group requires a URL, interval and tolerance. Saving it enables periodic network requests to that URL; it is different from viewing quality history.
+A URL-test group requires a URL, interval and tolerance. Saving it enables periodic network requests to that URL.
 
 Membership currently supports inline concrete nodes in that profile, excluding DIRECT, nested groups and cross-subscription providers. If the source is inactive, removed or has missing members, select the source and review the preview again.

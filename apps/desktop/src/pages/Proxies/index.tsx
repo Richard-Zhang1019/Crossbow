@@ -5,14 +5,13 @@ import {SearchField} from "@/components/Controls";
 import PopoverPanel from "@/components/PopoverPanel";
 import {friendlyKind} from "@/layouts/layout";
 import "./Proxies.css";
-import NodeQuality from "./NodeQuality";
 import Select from "@/components/Select";
 import NodeName from "@/components/NodeName";
 import { nodeNameText } from "@/components/NodeName/nodeFlags";
 import { notify } from "@/notifications/service";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, ButtonBase } from "@/components/Button";
-import { ipc, type NodeQualityTarget, type NodeDelayOutcome, type NodeDelayContext, type GroupView, type NodeView } from "@/services/ipc";
+import { ipc, type NodeDelayOutcome, type NodeDelayContext, type GroupView, type NodeView } from "@/services/ipc";
 import { useT } from "@/i18n/i18n";
 import { PageHead } from "@/pages/Home";
 import SiteConnectivity from "@/components/SiteConnectivity";
@@ -96,7 +95,6 @@ function regionOf(node: NodeView): string {
 type NodeTest = {
   id: string | null;
   cancelled: boolean;
-  target?: NodeQualityTarget;
   pending: Set<string>;
   previous: Map<string, number | null>;
 };
@@ -203,12 +201,12 @@ export default function ProxiesPage() {
     if (!document.hidden && !selectionInFlight.current) void load(true);
   }, 5000);
 
-  const testNodes = async (name: string, nodeNames: string[], target?: NodeQualityTarget) => {
+  const testNodes = async (name: string, nodeNames: string[]) => {
     const context = testContext.current;
     if (!context || activeTest.current || nodeNames.length === 0) return;
     const previous = new Map(currentGroups.current.find(group => group.name === name)?.nodes
       .map(node => [node.name, node.delay_ms] as const));
-    const task: NodeTest = { id: null, cancelled: false, target, pending: new Set(nodeNames), previous };
+    const task: NodeTest = { id: null, cancelled: false, pending: new Set(nodeNames), previous };
     activeTest.current = task;
     setTesting(name);
     setTestingNodes(new Set(nodeNames.map(node => nodeTestKey(name, node))));
@@ -228,14 +226,13 @@ export default function ProxiesPage() {
       });
       if (!isMember(node)) return;
       if (result.class === "controller" || result.class === "failed" || result.class === "skipped") errors++;
-      if (target) return; // Quality probes must not replace the primary-target card/sort value.
       setResults(old => !task.cancelled && contextMatches() && isMember(node)
         ? new Map(old).set(key, { ...result, previousMs: task.previous.get(node) })
         : old);
     };
 
     try {
-      const ticket = await ipc.beginNodeDelayTest(context, nodeNames.length, target);
+      const ticket = await ipc.beginNodeDelayTest(context, nodeNames.length);
       if (!ticket) {
         if (current()) {
           for (const node of task.pending) apply(node, testOutcome("skipped"));
@@ -287,7 +284,6 @@ export default function ProxiesPage() {
     stopTest();
     setCancelling(true);
     setTestingNodes(new Set());
-    if (task.target) return;
     const context = testContext.current;
     setResults(old => {
       if (context?.revision !== testContext.current?.revision || context?.pid !== testContext.current?.pid) return old;
@@ -387,7 +383,6 @@ export default function ProxiesPage() {
             {selectedGroup && (
               <GroupCard
                 key={`${selectedGroup.name}:${testContext.current?.revision}:${testContext.current?.pid}`}
-                context={testContext.current!}
                 group={selectedGroup}
                 automaticGroup={automaticGroup}
                 busy={testing !== null}
@@ -400,7 +395,7 @@ export default function ProxiesPage() {
                 onTest={() => testNodes(selectedGroup.name, selectedGroup.nodes.filter(n => !INFO_NAME.test(n.name)).map(n => n.name))}
                 onCancelTest={() => { if (testing) cancelTest(testing); }}
                 onManageGroups={() => setManageGroups(true)}
-                onTestNode={(node, target) => testNodes(selectedGroup.name, [node], target)}
+                onTestNode={(node) => testNodes(selectedGroup.name, [node])}
                 onSelect={(node) => select(selectedGroup.name, node)}
               />
             )}
@@ -417,7 +412,6 @@ export default function ProxiesPage() {
 }
 
 function GroupCard({
-  context,
   group,
   automaticGroup,
   busy,
@@ -433,7 +427,6 @@ function GroupCard({
   onRestoreAutomatic,
   onManageGroups,
 }: {
-  context: NodeDelayContext;
   group: GroupView;
   automaticGroup?: GroupView;
   busy: boolean;
@@ -444,14 +437,13 @@ function GroupCard({
   onTest: () => void;
   onCancelTest: () => void;
   onRefresh: () => void;
-  onTestNode: (node: string, target?: NodeQualityTarget) => void;
+  onTestNode: (node: string) => void;
   onSelect: (node: string) => void;
   onRestoreAutomatic: () => void;
   onManageGroups: () => void;
 }) {
   const t = useT();
   const [query, setQuery] = useState("");
-  const [qualityOpen, setQualityOpen] = useState(false);
   const [region, setRegion] = useState("all");
   const [onlyAlive, setOnlyAlive] = useState(false);
   const [sortByLatency, setSortByLatency] = useState(false);
@@ -522,16 +514,13 @@ function GroupCard({
 
   return (
     <section className="cb-node-group">
-      {qualityOpen && realNodes.length > 0 && <NodeQuality nodes={realNodes} initialNode={group.now} context={context} testing={busy}
-        onTest={onTestNode} onCancel={onCancelTest} onClose={() => setQualityOpen(false)} />}
       <div className="cb-node-heading">
         <div className="cb-node-heading-copy">
           <h1><NodeName name={group.name} /><span>{realNodes.length} {t("proxies.nodeCount")}</span></h1>
         </div>
         <div className="cb-node-heading-actions">
-          {/* #634：管理入口放在页面右上角动作区，与「质量历史」并列，不再占用侧栏标题行。 */}
+          {/* #634：管理入口放在页面右上角动作区，不再占用侧栏标题行。 */}
           <Button onClick={onManageGroups}>{t("cg.title")}</Button>
-          {realNodes.length > 0 && <Button onClick={() => setQualityOpen(true)}>{t("proxies.quality.title")}</Button>}
           {infoNodes.length > 0 && <PopoverPanel label={t("proxies.subscriptionInfo")} trigger={<Button size="small">{t("proxies.subscriptionInfo")}</Button>}>{()=> <div className="cb-help-copy">{infoNodes.map(n=><p key={n.name}><NodeName name={n.name}/></p>)}</div>}</PopoverPanel>}
           <Button iconOnly className="cb-node-refresh" title={t("proxies.refresh")} aria-label={t("proxies.refresh")} onClick={onRefresh} disabled={busy || selecting !== null}><Icon name="refresh" /></Button>
           {busy ? (

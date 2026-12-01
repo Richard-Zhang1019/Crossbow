@@ -732,14 +732,9 @@ mod portable_policy_tests {
     fn v2_roundtrip_merges_replaces_without_machine_state_or_downloads() {
         let mut source = source();
         source.engine.tun_enable = true;
-        source
-            .scenes
-            .rules
-            .insert("secret-ssid".into(), "proxy".into());
         let text = export_package(&source).unwrap();
         assert!(text.contains("\"package_version\": 2"));
         assert!(text.contains("synthetic-secret"));
-        assert!(!text.contains("secret-ssid"));
         assert!(!text.contains("tun_enable"));
         assert!(!text.contains("private-runtime-error"));
         let mut target = StoreSchema::default();
@@ -755,7 +750,6 @@ mod portable_policy_tests {
         assert_eq!(target.rule_sets[0].payload, source.rule_sets[0].payload);
         assert_eq!(target.engine.mixed_port, 9999);
         assert!(!target.engine.tun_enable);
-        assert!(target.scenes.rules.is_empty());
         let payload = ConfigPayload::parse(text.as_bytes()).unwrap();
         let report = payload.merge_into(&mut target).unwrap();
         assert_eq!(
