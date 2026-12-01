@@ -96,6 +96,7 @@ function regionOf(node: NodeView): string {
 type NodeTest = {
   id: string | null;
   cancelled: boolean;
+  target?: NodeQualityTarget;
   pending: Set<string>;
   previous: Map<string, number | null>;
 };
@@ -207,7 +208,7 @@ export default function ProxiesPage() {
     if (!context || activeTest.current || nodeNames.length === 0) return;
     const previous = new Map(currentGroups.current.find(group => group.name === name)?.nodes
       .map(node => [node.name, node.delay_ms] as const));
-    const task: NodeTest = { id: null, cancelled: false, pending: new Set(nodeNames), previous };
+    const task: NodeTest = { id: null, cancelled: false, target, pending: new Set(nodeNames), previous };
     activeTest.current = task;
     setTesting(name);
     setTestingNodes(new Set(nodeNames.map(node => nodeTestKey(name, node))));
@@ -286,6 +287,7 @@ export default function ProxiesPage() {
     stopTest();
     setCancelling(true);
     setTestingNodes(new Set());
+    if (task.target) return;
     const context = testContext.current;
     setResults(old => {
       if (context?.revision !== testContext.current?.revision || context?.pid !== testContext.current?.pid) return old;

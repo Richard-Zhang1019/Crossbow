@@ -255,6 +255,14 @@ export default function App() {
   }, [navigate]);
 
   useNotificationNavigation(navigate);
+  useEffect(() => {
+    // #527 骨架撤除兜底：冷启动或轻量关窗重开后若直接跳转非首页，
+    // Home 未完成首次 refresh 即卸载，由非首页挂载立即撤除 #cb-boot，
+    // 避免骨架遮盖页面长达 10 秒。
+    if (page !== "home") {
+      window.dispatchEvent(new CustomEvent("cb:boot-ready"));
+    }
+  }, [page]);
   useEffect(()=>{
     // Settings waits for its data and focuses the actual control, never the row.
     if(!destination || destination.page === "settings")return;

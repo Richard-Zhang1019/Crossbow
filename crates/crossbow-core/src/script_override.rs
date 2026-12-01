@@ -61,12 +61,7 @@ impl From<serde_yaml::Error> for ScriptError {
 }
 
 pub fn run_override(kind: OverrideKind, content: &str, yaml: &str) -> Result<String, String> {
-    match kind {
-        OverrideKind::Merge => {
-            crate::override_patch::apply_merge(yaml, content).map_err(|e| e.to_string())
-        }
-        OverrideKind::Script => run_script(content, yaml).map_err(|e| e.to_string()),
-    }
+    crate::override_patch::run_override_kind(kind, content, yaml)
 }
 
 /// All public script entry points use this fail-closed transport.

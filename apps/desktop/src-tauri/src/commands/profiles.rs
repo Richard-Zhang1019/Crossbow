@@ -22,18 +22,121 @@ pub(crate) fn list_profiles(state: State<AppState>) -> Vec<Profile> {
         .profiles
         .clone()
 }
+#[derive(Debug, PartialEq, Eq)]
+enum RemovePlan {
+    Inactive,
+    SwitchToNext,
+    StopAndClear,
+}
+
+fn plan_profile_removal(data: &crossbow_core::StoreSchema, id: &str) -> Result<RemovePlan, String> {
+    if !data.profiles.iter().any(|p| p.id == id) {
+        return Err(format!("profile {id} not found"));
+    }
+    if data.active_profile.as_deref() != Some(id) {
+        return Ok(RemovePlan::Inactive);
+    }
+    if data.profiles.len() > 1 {
+        Ok(RemovePlan::SwitchToNext)
+    } else {
+        Ok(RemovePlan::StopAndClear)
+    }
+}
+
 #[tauri::command]
-pub(crate) fn remove_profile(
+pub(crate) async fn remove_profile(
     app: AppHandle,
-    state: State<AppState>,
+    state: State<'_, AppState>,
     id: String,
 ) -> Result<(), String> {
-    {
-        let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        store.transaction(|data| data.remove_profile(&id))?;
+    loop {
+        let needs_switch = {
+            let _op = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
+            state.exit.ensure_open()?;
+            let plan = {
+                let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+                plan_profile_removal(store.data(), &id)?
+            };
+            match plan {
+                RemovePlan::Inactive => {
+                    {
+                        let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+                        store.transaction(|data| data.remove_profile(&id))?;
+                    }
+                    drop(_op);
+                    scheduler::clear_retry(&id);
+                    refresh_tray(&app);
+                    return Ok(());
+                }
+                RemovePlan::StopAndClear => {
+                    let _transition = state.begin_config_transition();
+                    let was_running = matches!(
+                        state.core().status(),
+                        CoreStatus::Running | CoreStatus::Starting
+                    );
+                    if was_running && !state.core().stop() {
+                        return Err("旧内核未退出，已中止删除当前配置".into());
+                    }
+                    let persist = {
+                        let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+                        store.transaction(|data| data.remove_profile(&id))
+                    };
+                    if let Err(error) = persist {
+                        if was_running {
+                            let restart_ok = start_core_locked(&state)
+                                .and_then(|()| wait_core_running(&state))
+                                .is_ok();
+                            if !restart_ok {
+                                let _ = recover_config_network(&state);
+                                let _ = app.emit("sysproxy://status", state.sysproxy.status());
+                            }
+                            let _ = app.emit("core://status", state.core().status());
+                            refresh_tray(&app);
+                        }
+                        return Err(error);
+                    }
+                    let recovery = if was_running || state.sysproxy.status().enabled {
+                        let res = recover_config_network(&state);
+                        let _ = app.emit("sysproxy://status", state.sysproxy.status());
+                        res
+                    } else {
+                        Ok(())
+                    };
+                    drop(_transition);
+                    drop(_op);
+                    scheduler::clear_retry(&id);
+                    refresh_tray(&app);
+                    let _ = app.emit("profile://switched", "");
+                    if let Err(error) = recovery {
+                        return Err(format!("配置已删除，但网络代理恢复失败：{error}"));
+                    }
+                    return Ok(());
+                }
+                RemovePlan::SwitchToNext => true,
+            }
+        };
+        if needs_switch {
+            let mut next_active = String::new();
+            let mut plan_changed = false;
+            let result = commit_config_change(&state, |data| {
+                if plan_profile_removal(data, &id)? != RemovePlan::SwitchToNext {
+                    plan_changed = true;
+                    return Err(String::new());
+                }
+                data.remove_profile(&id)?;
+                next_active = data.active_profile.clone().unwrap_or_default();
+                Ok(())
+            });
+            if plan_changed {
+                continue;
+            }
+            result?;
+            scheduler::clear_retry(&id);
+            refresh_tray(&app);
+            let _ = app.emit("profile://switched", next_active.as_str());
+            return Ok(());
+        }
     }
-    refresh_tray(&app);
-    Ok(())
 }
 #[tauri::command]
 pub(crate) async fn set_active_profile(
@@ -318,5 +421,30 @@ mod import_inspection_tests {
             "invalid"
         );
         assert_eq!(inspect_import(&data, "", String::new()).status, "empty");
+    }
+
+    #[test]
+    fn plan_profile_removal_distinguishes_inactive_fallback_and_last() {
+        let mut data = crossbow_core::StoreSchema::default();
+        assert!(plan_profile_removal(&data, "missing").is_err());
+
+        let first = make_profile("p1".into(), "One".into(), ProfileKind::Local, None);
+        let second = make_profile("p2".into(), "Two".into(), ProfileKind::Local, None);
+        data.profiles = vec![first];
+        data.active_profile = Some("p1".into());
+        assert_eq!(
+            plan_profile_removal(&data, "p1").unwrap(),
+            RemovePlan::StopAndClear
+        );
+
+        data.profiles.push(second);
+        assert_eq!(
+            plan_profile_removal(&data, "p1").unwrap(),
+            RemovePlan::SwitchToNext
+        );
+        assert_eq!(
+            plan_profile_removal(&data, "p2").unwrap(),
+            RemovePlan::Inactive
+        );
     }
 }

@@ -137,3 +137,10 @@ export function validateDnsDraft(
 
   return null;
 }
+
+export function isBootstrapDisabled(
+  engine: "mihomo" | "singbox" | undefined,
+  bootstrap: string,
+): boolean {
+  return engine === "singbox" && bootstrap.trim().length === 0;
+}
