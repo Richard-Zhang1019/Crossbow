@@ -837,8 +837,9 @@ pub fn run() {
                     .unwrap_or_else(|e| e.into_inner()) = Some(tray);
             }
 
-            // 收养的外部内核不走状态回调：这里补挂托盘速率与节点菜单数据
+            // 收养的外部内核不走状态回调：这里补挂托盘速率、本地流量统计与节点菜单数据
             sync_tray_traffic(app.handle());
+            sync_traffic_stats(app.handle());
             // 收养不走状态回调：日志落盘订阅同样需要补挂
             update_logs_persistence(app.handle());
             spawn_logs_sweeper(app.handle());

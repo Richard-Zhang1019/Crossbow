@@ -526,12 +526,13 @@ pub(crate) async fn start_node_probe(
         // Fail unsupported groups/providers before creating a task or issuing requests.
         crate::probe_worker::config::build(&config, engine, &node, 1, "preflight")?;
         let epoch = state.node_quality.epoch();
+        let binary = resolve_probe_binary(&state, core.binary_path(), engine)?;
         let node_for_history = node.clone();
         let guard_app = app.clone();
         let events_app = app.clone();
         state.node_probes.begin(
             crate::node_probes::Input {
-                binary: core.binary_path(),
+                binary,
                 config,
                 engine,
                 node,
@@ -627,4 +628,101 @@ pub(crate) async fn node_probe_history(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+fn select_probe_binary(
+    running: std::path::PathBuf,
+    is_privileged: impl Fn(&std::path::Path) -> bool,
+    resolve_fallback: impl FnOnce() -> Option<std::path::PathBuf>,
+) -> Result<std::path::PathBuf, String> {
+    if !is_privileged(&running) {
+        return Ok(running);
+    }
+    let fallback = resolve_fallback()
+        .ok_or_else(|| "未找到非特权内核副本，无法启动节点分项测试".to_string())?;
+    if is_privileged(&fallback) {
+        return Err("可用内核均为特权副本，已中止节点分项测试以避免权限泄漏".into());
+    }
+    Ok(fallback)
+}
+
+fn resolve_probe_binary(
+    state: &AppState,
+    running: std::path::PathBuf,
+    engine: crossbow_core::Engine,
+) -> Result<std::path::PathBuf, String> {
+    let need = match engine {
+        crossbow_core::Engine::SingBox => "sing-box",
+        crossbow_core::Engine::Mihomo => "mihomo",
+    };
+    let is_privileged = |path: &std::path::Path| {
+        #[cfg(target_os = "macos")]
+        {
+            crate::network::tun::is_setuid(path)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = path;
+            false
+        }
+    };
+    select_probe_binary(running, is_privileged, || {
+        crate::engine::download::resolve_core_for(&state.data_dir, Some(need))
+    })
+}
+
+#[cfg(test)]
+mod probe_binary_tests {
+    use super::select_probe_binary;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn non_privileged_running_binary_is_reused_directly() {
+        let running = PathBuf::from("/tmp/bin/mihomo");
+        let mut fallback_called = false;
+        let selected = select_probe_binary(
+            running.clone(),
+            |_| false,
+            || {
+                fallback_called = true;
+                Some(PathBuf::from("/tmp/other/mihomo"))
+            },
+        )
+        .unwrap();
+        assert_eq!(selected, running);
+        assert!(!fallback_called);
+    }
+
+    #[test]
+    fn privileged_running_binary_falls_back_to_unprivileged_copy() {
+        let privileged = PathBuf::from("/tmp/tun-binaries/mihomo");
+        let unprivileged = PathBuf::from("/tmp/binaries/mihomo");
+        let selected = select_probe_binary(
+            privileged.clone(),
+            |path: &Path| path == privileged.as_path(),
+            || Some(unprivileged.clone()),
+        )
+        .unwrap();
+        assert_eq!(selected, unprivileged);
+    }
+
+    #[test]
+    fn privileged_running_binary_errors_when_no_fallback_exists() {
+        let privileged = PathBuf::from("/tmp/tun-binaries/mihomo");
+        let err = select_probe_binary(
+            privileged.clone(),
+            |path: &Path| path == privileged.as_path(),
+            || None,
+        )
+        .unwrap_err();
+        assert!(err.contains("非特权内核"));
+    }
+
+    #[test]
+    fn privileged_fallback_binary_is_rejected() {
+        let privileged_a = PathBuf::from("/tmp/tun-binaries/mihomo");
+        let privileged_b = PathBuf::from("/tmp/other/mihomo");
+        let err = select_probe_binary(privileged_a, |_| true, || Some(privileged_b)).unwrap_err();
+        assert!(err.contains("特权副本"));
+    }
 }

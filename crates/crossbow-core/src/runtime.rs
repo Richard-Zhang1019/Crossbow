@@ -269,19 +269,22 @@ fn apply_runtime_singbox(base_json: &str, rt: &RuntimeConfig) -> Result<String, 
         }
         // 域名嗅探（同 mihomo sniffer，#331 后续）：污染解析无害化——
         // sniff action 放规则最前，恢复域名后后续规则按域名匹配。
-        // route/rules 缺失时自动创建，保证任何配置都注入。
-        if v.get_mut("route")
-            .map(serde_json::Value::take)
-            .map(|r| r.is_object())
-            .unwrap_or(true)
-        {
+        // route/rules 缺失时自动创建，保证任何配置都注入，并完整保留已有字段。
+        if !v.get("route").is_some_and(serde_json::Value::is_object) {
             v["route"] = json!({"rules": []});
         }
         if !v["route"]["rules"].is_array() {
             v["route"]["rules"] = json!([]);
         }
         if let Some(rules) = v["route"]["rules"].as_array_mut() {
-            rules.insert(0, json!({"action": "sniff"}));
+            let has_leading_sniff = rules
+                .first()
+                .and_then(|rule| rule.get("action"))
+                .and_then(serde_json::Value::as_str)
+                == Some("sniff");
+            if !has_leading_sniff {
+                rules.insert(0, json!({"action": "sniff"}));
+            }
         }
     }
     serde_json::to_string_pretty(&v).map_err(|e| e.to_string())
@@ -584,6 +587,69 @@ mod tun_tests {
         );
         // 域名嗅探（#331 后续）：sniff action 在规则最前
         let rules = v["route"]["rules"].as_array().unwrap();
+        assert_eq!(rules[0], serde_json::json!({"action": "sniff"}));
+    }
+
+    #[test]
+    fn singbox_tun_injection_preserves_existing_route_and_rules() {
+        let base = r#"{
+            "inbounds": [{ "type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 7897 }],
+            "outbounds": [{ "type": "direct", "tag": "DIRECT" }],
+            "route": {
+                "final": "PROXY",
+                "auto_detect_interface": true,
+                "default_domain_resolver": "dns_direct",
+                "rule_set": [{ "tag": "geosite-cn", "type": "local", "format": "binary", "path": "cn.srs" }],
+                "rules": [{ "domain_suffix": ["cn"], "outbound": "DIRECT" }]
+            }
+        }"#;
+        let rt = RuntimeConfig {
+            engine: crate::Engine::SingBox,
+            tun_enable: true,
+            ..RuntimeConfig::default()
+        };
+        let out = apply_runtime(base, &rt).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["route"]["final"], "PROXY");
+        assert_eq!(v["route"]["auto_detect_interface"], true);
+        assert_eq!(v["route"]["default_domain_resolver"], "dns_direct");
+        assert_eq!(v["route"]["rule_set"].as_array().unwrap().len(), 1);
+        let rules = v["route"]["rules"].as_array().unwrap();
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules[0], serde_json::json!({"action": "sniff"}));
+        assert_eq!(
+            rules[1],
+            serde_json::json!({"domain_suffix": ["cn"], "outbound": "DIRECT"})
+        );
+
+        // Idempotent: re-applying when rules[0] is already sniff does not duplicate it.
+        let out_again = apply_runtime(&out, &rt).unwrap();
+        let v_again: serde_json::Value = serde_json::from_str(&out_again).unwrap();
+        let rules_again = v_again["route"]["rules"].as_array().unwrap();
+        assert_eq!(rules_again.len(), 2);
+        assert_eq!(rules_again[0], serde_json::json!({"action": "sniff"}));
+        assert_eq!(rules_again[1], rules[1]);
+    }
+
+    #[test]
+    fn singbox_tun_injection_replaces_non_object_route() {
+        let base = r#"{
+            "inbounds": [],
+            "outbounds": [],
+            "route": null
+        }"#;
+        let out = apply_runtime(
+            base,
+            &RuntimeConfig {
+                engine: crate::Engine::SingBox,
+                tun_enable: true,
+                ..RuntimeConfig::default()
+            },
+        )
+        .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let rules = v["route"]["rules"].as_array().unwrap();
+        assert_eq!(rules.len(), 1);
         assert_eq!(rules[0], serde_json::json!({"action": "sniff"}));
     }
 }

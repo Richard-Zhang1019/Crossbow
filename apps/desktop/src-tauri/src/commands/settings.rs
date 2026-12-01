@@ -160,10 +160,36 @@ pub(crate) fn set_flag_emoji(state: State<AppState>, enabled: bool) -> Result<()
 }
 
 #[tauri::command]
-pub(crate) fn set_unified_delay(state: State<AppState>, enabled: bool) -> Result<(), String> {
-    let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    persist_unified_delay(&mut store, enabled)?;
-    Ok(())
+pub(crate) async fn set_unified_delay(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    let op = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
+    state.exit.ensure_open()?;
+    let (current, engine) = {
+        let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        (
+            store.data().engine.unified_delay,
+            store.data().engine.engine,
+        )
+    };
+    if current == enabled {
+        return Ok(());
+    }
+    if engine == crossbow_core::Engine::Mihomo {
+        commit_config_change_locked(
+            &state,
+            &op,
+            |data| {
+                data.engine.unified_delay = enabled;
+                Ok(())
+            },
+            false,
+        )
+    } else {
+        let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        persist_unified_delay(&mut store, enabled)
+    }
 }
 
 fn persist_unified_delay(store: &mut Store, enabled: bool) -> Result<(), String> {
