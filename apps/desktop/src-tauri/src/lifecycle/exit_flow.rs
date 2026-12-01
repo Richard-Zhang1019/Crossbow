@@ -96,7 +96,11 @@ pub(crate) fn cleanup_before_process_exit(
         || {
             // 用户主动退出允许完成关闭 root 内核所需的授权，拒绝则取消退出。
             if !state.core().stop_for_exit() {
-                return Err("内核未能停止，已取消退出，请重试".into());
+                return Err(crate::tr_msg(
+                    "内核未能停止，已取消退出，请重试",
+                    "Core could not be stopped; exit canceled, please retry",
+                )
+                .into());
             }
             Ok(())
         },
@@ -116,7 +120,11 @@ pub(crate) fn cleanup_before_process_exit(
 pub(crate) fn prepare_windows_update_exit(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     if !state.exit.begin() {
-        return Err("应用已经在准备退出".into());
+        return Err(crate::tr_msg(
+            "应用已经在准备退出",
+            "Application is already preparing to exit",
+        )
+        .into());
     }
     let _operation = state
         .core_op
@@ -148,7 +156,11 @@ pub(crate) fn cancel_windows_update_exit(app: &AppHandle) {
 pub(crate) fn prepare_update_restart(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     if !state.exit.begin() {
-        return Err("应用已经在准备退出".into());
+        return Err(crate::tr_msg(
+            "应用已经在准备退出",
+            "Application is already preparing to exit",
+        )
+        .into());
     }
     let handed_off = {
         let _operation = state
@@ -201,7 +213,11 @@ pub(crate) fn request_process_exit(app: &AppHandle, code: Option<i32>) {
 fn prepare_lightweight_exit(app: &AppHandle) -> Result<bool, String> {
     let state = app.state::<AppState>();
     if !state.exit.begin() {
-        return Err("应用已经在准备退出".into());
+        return Err(crate::tr_msg(
+            "应用已经在准备退出",
+            "Application is already preparing to exit",
+        )
+        .into());
     }
     let handed_off = {
         let _operation = state
@@ -590,7 +606,10 @@ pub(crate) fn show_fatal(msg: &str) {
     eprintln!("crossbow fatal: {msg}");
     let _ = rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Error)
-        .set_title("Crossbow 启动失败")
+        .set_title(crate::tr_msg(
+            "Crossbow 启动失败",
+            "Crossbow failed to start",
+        ))
         .set_description(msg)
         .show();
 }

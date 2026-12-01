@@ -61,6 +61,7 @@ pub(crate) fn set_lang(app: AppHandle, state: State<AppState>, lang: String) -> 
             Ok(())
         })?;
     }
+    crossbow_core::i18n::set_lang(&lang);
     let _ = app.emit("ui://lang", lang);
     refresh_tray(&app);
     Ok(())

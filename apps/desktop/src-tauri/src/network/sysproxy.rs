@@ -80,14 +80,26 @@ pub trait SysProxyBackend: Send + Sync {
     /// 自动恢复绝不走交互授权入口。默认拒绝，平台/测试后端须显式实现。
     #[cfg(any(target_os = "macos", test))]
     fn enable_service_unattended(&self, _: &str, _: u16) -> Result<(), String> {
-        Err("后台系统代理恢复需要手动授权".into())
+        Err(crate::tr_msg(
+            "后台系统代理恢复需要手动授权",
+            "Background system proxy recovery requires manual authorization",
+        )
+        .into())
     }
     fn restore_service_unattended(&self, _: &str, _: &ServiceSnapshot) -> Result<(), String> {
-        Err("后台系统代理恢复需要手动授权".into())
+        Err(crate::tr_msg(
+            "后台系统代理恢复需要手动授权",
+            "Background system proxy recovery requires manual authorization",
+        )
+        .into())
     }
     #[cfg(any(target_os = "macos", test))]
     fn disable_service_unattended(&self, _: &str) -> Result<(), String> {
-        Err("后台系统代理关闭需要手动授权".into())
+        Err(crate::tr_msg(
+            "后台系统代理关闭需要手动授权",
+            "Disabling system proxy in the background requires manual authorization",
+        )
+        .into())
     }
 
     /// 交互授权后端在后台变更前预检，其他平台无需管理员弹窗。
@@ -170,8 +182,9 @@ impl NetworkSetup {
 
     /// 保留两条输出流与退出码，系统工具可能将错误写入 stdout。
     fn error_detail(out: &std::process::Output) -> String {
-        format!(
+        crate::trf!(
             "{}\n{}\n退出状态：{}",
+            "{}\n{}\nExit status: {}",
             String::from_utf8_lossy(&out.stdout).trim(),
             String::from_utf8_lossy(&out.stderr).trim(),
             out.status
@@ -261,7 +274,12 @@ impl NetworkSetup {
             .stdout(output.try_clone().map_err(|e| e.to_string())?)
             .stderr(output)
             .spawn()
-            .map_err(|error| format!("后台系统代理恢复失败：{error}"))?;
+            .map_err(|error| {
+                crate::trf!(
+                    "后台系统代理恢复失败：{error}",
+                    "Background system proxy recovery failed: {error}"
+                )
+            })?;
         let deadline = std::time::Instant::now() + timeout;
         let status = loop {
             match child.try_wait() {
@@ -277,7 +295,11 @@ impl NetworkSetup {
                 libc::kill(-(child.id() as i32), libc::SIGKILL);
             }
             let _ = child.wait();
-            return Err("后台系统代理恢复超时，请手动重新开启系统代理".into());
+            return Err(crate::tr_msg(
+                "后台系统代理恢复超时，请手动重新开启系统代理",
+                "Background system proxy recovery timed out; re-enable system proxy manually",
+            )
+            .into());
         };
         if status.success() {
             Ok(())
@@ -288,8 +310,9 @@ impl NetworkSetup {
                 .take(8192)
                 .read_to_string(&mut detail)
                 .map_err(|e| e.to_string())?;
-            Err(format!(
-                "请手动重新开启系统代理以授权恢复：{status} {detail}"
+            Err(crate::trf!(
+                "请手动重新开启系统代理以授权恢复：{status} {detail}",
+                "Re-enable system proxy manually to authorize recovery: {status} {detail}"
             ))
         }
     }
@@ -468,7 +491,10 @@ impl SysProxyBackend for NetworkSetup {
             for (service, snapshot) in changed {
                 match Self::snapshot_matches(service, snapshot) {
                     Ok(true) => {}
-                    Ok(false) => errors.push(format!("{service}: 系统代理恢复结果与快照不一致")),
+                    Ok(false) => errors.push(crate::trf!(
+                        "{service}: 系统代理恢复结果与快照不一致",
+                        "{service}: system proxy restore did not match saved snapshot"
+                    )),
                     Err(error) => errors.push(format!("{service}: {error}")),
                 }
             }
@@ -476,7 +502,7 @@ impl SysProxyBackend for NetworkSetup {
         if errors.is_empty() {
             Ok(())
         } else {
-            Err(errors.join("；"))
+            Err(errors.join(crate::tr_msg("；", "; ")))
         }
     }
 
@@ -502,13 +528,22 @@ impl SysProxyBackend for NetworkSetup {
         let discovery = discovery
             .lines()
             .find_map(|line| line.trim().strip_prefix("Auto Proxy Discovery: "))
-            .ok_or("无法读取自动代理发现状态")?;
+            .ok_or_else(|| {
+                crate::tr_msg(
+                    "无法读取自动代理发现状态",
+                    "Failed to read auto proxy discovery state",
+                )
+            })?;
         if snapshot.web.is_none()
             && snapshot.secure.is_none()
             && snapshot.socks.is_none()
             && Self::service_enabled(service)?
         {
-            return Err("已开启的系统代理端点无法读取".into());
+            return Err(crate::tr_msg(
+                "已开启的系统代理端点无法读取",
+                "Enabled system proxy endpoints could not be read",
+            )
+            .into());
         }
         Ok(parse_proxy_enabled(&pac) || discovery.eq_ignore_ascii_case("On"))
     }

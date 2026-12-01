@@ -1,4 +1,5 @@
 //! Persisted group intent for one profile's inline concrete proxies. No downloads.
+use crate::i18n::tr;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -35,7 +36,7 @@ pub struct Resolution {
 }
 pub fn validate(groups: &[Group]) -> Result<(), String> {
     if groups.len() > 32 {
-        return Err("At most 32 custom groups / 自定义组最多 32 个".into());
+        return Err(tr("自定义组最多 32 个", "At most 32 custom groups").into());
     }
     let mut ids = BTreeSet::new();
     let mut names = BTreeSet::new();
@@ -54,25 +55,25 @@ pub fn validate(groups: &[Group]) -> Result<(), String> {
             )
             || !names.insert((&g.profile_id, &g.name))
         {
-            return Err("Invalid or duplicate group identity/name / 组名无效或重复".into());
+            return Err(tr("组名无效或重复", "Invalid or duplicate group identity/name").into());
         }
         if g.members.len() > 4096 || g.filter.len() > 256 {
-            return Err("Group selection too large / 成员选择过大".into());
+            return Err(tr("成员选择过大", "Group selection too large").into());
         }
         match g.membership {
             Membership::Explicit
                 if g.members.is_empty()
                     || g.members.iter().collect::<BTreeSet<_>>().len() != g.members.len() =>
             {
-                return Err("Select distinct concrete nodes / 请选择不重复的具体节点".into())
+                return Err(tr("请选择不重复的具体节点", "Select distinct concrete nodes").into())
             }
             Membership::Filter if g.filter.trim().is_empty() => {
-                return Err("Name filter is required / 请输入名称过滤条件".into())
+                return Err(tr("请输入名称过滤条件", "Name filter is required").into())
             }
             _ => {}
         }
         if matches!(g.kind, Kind::UrlTest) {
-            let u = url::Url::parse(&g.url).map_err(|_| "Invalid test URL / 测试地址无效")?;
+            let u = url::Url::parse(&g.url).map_err(|_| tr("测试地址无效", "Invalid test URL"))?;
             if !matches!(u.scheme(), "http" | "https")
                 || u.host_str().is_none()
                 || !u.username().is_empty()
@@ -82,24 +83,31 @@ pub fn validate(groups: &[Group]) -> Result<(), String> {
                 || !(30..=86400).contains(&g.interval)
                 || g.tolerance == 0
             {
-                return Err("URL-test requires HTTP(S), interval 30..86400s, tolerance 1..65535ms / 自动测试参数超出双内核共同范围".into());
+                return Err(tr(
+                    "自动测试参数超出双内核共同范围",
+                    "URL-test requires HTTP(S), interval 30..86400s, tolerance 1..65535ms",
+                )
+                .into());
             }
         }
     }
     Ok(())
 }
 pub fn candidates(doc: &Value) -> Result<Vec<String>, String> {
-    let list = doc["proxies"]
-        .as_array()
-        .ok_or("Only Clash-format inline proxies are supported / 首版仅支持 Clash 格式内联节点")?;
+    let list = doc["proxies"].as_array().ok_or_else(|| {
+        tr(
+            "首版仅支持 Clash 格式内联节点",
+            "Only Clash-format inline proxies are supported",
+        )
+    })?;
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for node in list {
         let name = node["name"]
             .as_str()
-            .ok_or("Node has no name / 节点缺少名称")?;
+            .ok_or_else(|| tr("节点缺少名称", "Node has no name"))?;
         if !seen.insert(name) || name.is_empty() {
-            return Err("Duplicate node names / 来源节点名称重复".into());
+            return Err(tr("来源节点名称重复", "Duplicate node names").into());
         }
         if !matches!(name, "DIRECT" | "REJECT" | "COMPATIBLE" | "GLOBAL")
             && !matches!(
@@ -134,7 +142,11 @@ pub fn resolve(doc: &Value, g: &Group) -> Resolution {
             .any(|v| v["name"] == g.name)
     {
         return fail(
-            "Name collides with a source node/group / 与来源节点或策略组重名".into(),
+            tr(
+                "与来源节点或策略组重名",
+                "Name collides with a source node/group",
+            )
+            .into(),
             vec![],
         );
     }
@@ -154,10 +166,17 @@ pub fn resolve(doc: &Value, g: &Group) -> Resolution {
         .cloned()
         .collect::<Vec<_>>();
     if !missing.is_empty() {
-        return fail("Missing node references; nested groups and DIRECT are not supported / 节点引用失效；不支持嵌套组或 DIRECT 候选".into(),missing);
+        return fail(
+            tr(
+                "节点引用失效；不支持嵌套组或 DIRECT 候选",
+                "Missing node references; nested groups and DIRECT are not supported",
+            )
+            .into(),
+            missing,
+        );
     }
     if members.is_empty() {
-        return fail("No matching nodes / 解析后没有候选节点".into(), vec![]);
+        return fail(tr("解析后没有候选节点", "No matching nodes").into(), vec![]);
     }
     Resolution {
         members,
@@ -174,8 +193,8 @@ pub fn inject(config: &str, profile_id: &str, groups: &[Group]) -> Result<String
         return Ok(config.into());
     }
     validate(groups)?;
-    let mut doc: Value =
-        serde_yaml::from_str(config).map_err(|_| "Invalid source configuration / 来源配置无效")?;
+    let mut doc: Value = serde_yaml::from_str(config)
+        .map_err(|_| tr("来源配置无效", "Invalid source configuration"))?;
     let mut added = Vec::new();
     for group in selected {
         let resolved = resolve(&doc, group);
@@ -195,9 +214,10 @@ pub fn inject(config: &str, profile_id: &str, groups: &[Group]) -> Result<String
     }
     doc["proxy-groups"]
         .as_array_mut()
-        .ok_or("Invalid source groups / 来源策略组格式无效")?
+        .ok_or_else(|| tr("来源策略组格式无效", "Invalid source groups"))?
         .extend(added);
-    serde_yaml::to_string(&doc).map_err(|_| "Group serialization failed / 策略组编码失败".into())
+    serde_yaml::to_string(&doc)
+        .map_err(|_| tr("策略组编码失败", "Group serialization failed").into())
 }
 /// Flag enrichment may rename a node into a custom group's name. Check after
 /// enrichment too, so a stopped core cannot persist a configuration it cannot start.
@@ -214,8 +234,8 @@ pub fn validate_effective_names(
     if selected.is_empty() {
         return Ok(());
     }
-    let doc: Value =
-        serde_yaml::from_str(config).map_err(|_| "Invalid rendered source".to_string())?;
+    let doc: Value = serde_yaml::from_str(config)
+        .map_err(|_| tr("渲染后配置无效", "Invalid rendered source").to_string())?;
     let mut seen = BTreeSet::new();
     for item in doc["proxies"]
         .as_array()
@@ -225,9 +245,11 @@ pub fn validate_effective_names(
     {
         if let Some(name) = item["name"].as_str() {
             if !seen.insert(name) && selected.iter().any(|g| g.as_str() == name) {
-                return Err(
-                    "Group name collides after flag enrichment / 旗帜补全后组名与节点重名".into(),
-                );
+                return Err(tr(
+                    "旗帜补全后组名与节点重名",
+                    "Group name collides after flag enrichment",
+                )
+                .into());
             }
         }
     }

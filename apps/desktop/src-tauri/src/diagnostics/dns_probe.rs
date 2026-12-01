@@ -106,39 +106,67 @@ impl DnsPathResult {
 pub(crate) fn normalize_domain(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err("请输入要检查的域名".into());
+        return Err(crate::tr_msg("请输入要检查的域名", "Enter a domain to inspect").into());
     }
     let name = trimmed
         .strip_suffix('.')
         .unwrap_or(trimmed)
         .to_ascii_lowercase();
     if name.parse::<IpAddr>().is_ok() {
-        return Err("请输入域名，不是 IP 地址 / Enter a domain, not an IP address".into());
+        return Err(crate::tr_msg(
+            "请输入域名，不是 IP 地址",
+            "Enter a domain, not an IP address",
+        )
+        .into());
     }
     if name.len() > 253 {
-        return Err("域名过长（最多 253 个字符）".into());
+        return Err(crate::tr_msg(
+            "域名过长（最多 253 个字符）",
+            "Domain is too long (max 253 characters)",
+        )
+        .into());
     }
     if !name.is_ascii() {
-        return Err("仅支持 ASCII 主机名；国际化域名请填写 punycode".into());
+        return Err(crate::tr_msg(
+            "仅支持 ASCII 主机名；国际化域名请填写 punycode",
+            "Only ASCII hostnames are supported; enter punycode for IDN",
+        )
+        .into());
     }
     if name.contains([' ', '\t', '/', '\\', ':', '@', '#', '?', '%', '*']) {
-        return Err("域名包含不支持的字符".into());
+        return Err(crate::tr_msg(
+            "域名包含不支持的字符",
+            "Domain contains unsupported characters",
+        )
+        .into());
     }
     for label in name.split('.') {
         if label.is_empty() {
-            return Err("域名存在空标签".into());
+            return Err(crate::tr_msg("域名存在空标签", "Domain contains an empty label").into());
         }
         if label.len() > 63 {
-            return Err("域名标签过长（每段最多 63 个字符）".into());
+            return Err(crate::tr_msg(
+                "域名标签过长（每段最多 63 个字符）",
+                "Domain label is too long (max 63 characters per label)",
+            )
+            .into());
         }
         if label.starts_with('-') || label.ends_with('-') {
-            return Err("域名标签不能以连字符开头或结尾".into());
+            return Err(crate::tr_msg(
+                "域名标签不能以连字符开头或结尾",
+                "Domain labels cannot start or end with a hyphen",
+            )
+            .into());
         }
         if !label
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
         {
-            return Err("域名含不支持的字符".into());
+            return Err(crate::tr_msg(
+                "域名含不支持的字符",
+                "Domain contains unsupported characters",
+            )
+            .into());
         }
     }
     Ok(name)
@@ -149,7 +177,11 @@ pub(crate) fn parse_record_type(raw: &str) -> Result<&'static str, String> {
     match raw.trim().to_ascii_uppercase().as_str() {
         "A" => Ok("A"),
         "AAAA" => Ok("AAAA"),
-        _ => Err("仅支持 A 或 AAAA 记录".into()),
+        _ => Err(crate::tr_msg(
+            "仅支持 A 或 AAAA 记录",
+            "Only A or AAAA records are supported",
+        )
+        .into()),
     }
 }
 
@@ -170,12 +202,24 @@ pub(crate) fn parse_kernel_reply(
     ms: u64,
 ) -> DnsPathResult {
     let Some(status) = reply["Status"].as_i64() else {
-        return DnsPathResult::failed("error", ms, "内核返回了无法识别的 DNS 报文".into());
+        return DnsPathResult::failed(
+            "error",
+            ms,
+            crate::tr_msg(
+                "内核返回了无法识别的 DNS 报文",
+                "Core returned an unrecognized DNS response",
+            )
+            .into(),
+        );
     };
     let state = match rcode_state(status) {
         Some(state) => state,
         None => {
-            return DnsPathResult::failed("error", ms, format!("内核返回 RCODE {status}"));
+            return DnsPathResult::failed(
+                "error",
+                ms,
+                crate::trf!("内核返回 RCODE {status}", "Core returned RCODE {status}"),
+            );
         }
     };
     let want_type = if record_type == "AAAA" { 28 } else { 1 };
@@ -212,8 +256,12 @@ pub(crate) fn parse_kernel_reply(
         rcode: Some(status),
         answers,
         ttl,
-        note: (state == "no_record")
-            .then(|| format!("内核返回 RCODE 0，但没有 {record_type} 应答")),
+        note: (state == "no_record").then(|| {
+            crate::trf!(
+                "内核返回 RCODE 0，但没有 {record_type} 应答",
+                "Core returned RCODE 0 without any {record_type} answer"
+            )
+        }),
     }
 }
 
@@ -237,9 +285,10 @@ fn system_probe(domain: &str, record_type: &str) -> DnsPathResult {
         .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
         .is_err()
     {
-        return DnsPathResult::unavailable(
-            "此前系统解析仍未返回，请稍后重试 / Previous OS lookup is still running",
-        );
+        return DnsPathResult::unavailable(crate::tr_msg(
+            "此前系统解析仍未返回，请稍后重试",
+            "Previous OS lookup is still running; try again shortly",
+        ));
     }
     let target = format!("{domain}:0");
     let (tx, rx) = std::sync::mpsc::channel();
@@ -256,7 +305,15 @@ fn system_probe(domain: &str, record_type: &str) -> DnsPathResult {
             let ms = elapsed_ms(start);
             let answers = family_answers(addrs, record_type);
             if answers.is_empty() {
-                DnsPathResult::failed("no_record", ms, "系统解析器没有返回地址".into())
+                DnsPathResult::failed(
+                    "no_record",
+                    ms,
+                    crate::tr_msg(
+                        "系统解析器没有返回地址",
+                        "System resolver returned no addresses",
+                    )
+                    .into(),
+                )
             } else {
                 DnsPathResult {
                     state: "ok",
@@ -275,7 +332,11 @@ fn system_probe(domain: &str, record_type: &str) -> DnsPathResult {
         Err(_) => DnsPathResult::failed(
             "timeout",
             elapsed_ms(start),
-            "系统解析器在 5 秒内没有返回结果".into(),
+            crate::tr_msg(
+                "系统解析器在 5 秒内没有返回结果",
+                "System resolver did not return within 5 seconds",
+            )
+            .into(),
         ),
     }
 }
@@ -284,13 +345,15 @@ fn classify_system_error(error: &std::io::Error) -> String {
     // 系统解析器把 NXDOMAIN、无记录和解析器不可用折叠成同一类错误：
     // 这里只报事实，不猜具体 RCODE。
     let kind = match error.kind() {
-        std::io::ErrorKind::NotFound => {
-            "系统解析器未返回该主机名的地址（NXDOMAIN 与无记录无法区分）"
-        }
-        std::io::ErrorKind::TimedOut => "系统解析器超时",
-        _ => "系统解析失败",
+        std::io::ErrorKind::NotFound => crate::tr_msg(
+            "系统解析器未返回该主机名的地址（NXDOMAIN 与无记录无法区分）",
+            "System resolver returned no address for host (NXDOMAIN and no-record cannot be distinguished)",
+        ),
+        std::io::ErrorKind::TimedOut => crate::tr_msg("系统解析器超时", "System resolver timed out"),
+        _ => crate::tr_msg("系统解析失败", "System lookup failed"),
     };
-    format!("{kind}：{error}")
+    let sep = crate::tr_msg("：", ": ");
+    format!("{kind}{sep}{error}")
 }
 
 fn elapsed_ms(start: Instant) -> u64 {
@@ -303,7 +366,10 @@ fn kernel_probe(
     record_type: &'static str,
 ) -> DnsPathResult {
     let Some((port, secret)) = core.controller() else {
-        return DnsPathResult::unavailable("内核运行中但没有可用的控制器信息");
+        return DnsPathResult::unavailable(crate::tr_msg(
+            "内核运行中但没有可用的控制器信息",
+            "Core is running but controller details are unavailable",
+        ));
     };
     let controller = crate::engine::api::Controller { port, secret };
     let start = Instant::now();
@@ -382,14 +448,22 @@ fn context_current(
 
 /// 一次完整诊断。域名/记录类型非法时不发起任何查询。
 pub fn run(state: &AppState, domain: &str, record_type: &str) -> Result<DnsProbeResult, String> {
-    let _probe = PROBE
-        .try_lock()
-        .map_err(|_| "DNS 检查仍在进行，请稍后重试 / DNS check is still running".to_string())?;
+    let _probe = PROBE.try_lock().map_err(|_| {
+        crate::tr_msg(
+            "DNS 检查仍在进行，请稍后重试",
+            "DNS check is still running; try again shortly",
+        )
+        .to_string()
+    })?;
     let domain = normalize_domain(domain)?;
     let record_type = parse_record_type(record_type)?;
     let config_revision = state.node_delay_revision.load(Ordering::SeqCst);
     if state.config_transition.load(Ordering::SeqCst) {
-        return Err("配置正在切换，请稍后重试 / Configuration is changing".into());
+        return Err(crate::tr_msg(
+            "配置正在切换，请稍后重试",
+            "Configuration is changing; try again shortly",
+        )
+        .into());
     }
     let at_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -424,7 +498,10 @@ pub fn run(state: &AppState, domain: &str, record_type: &str) -> Result<DnsProbe
     let kernel = if core_running {
         kernel_probe(&core, &domain, record_type)
     } else {
-        DnsPathResult::unavailable("内核未运行，只记录了系统解析结果")
+        DnsPathResult::unavailable(crate::tr_msg(
+            "内核未运行，只记录了系统解析结果",
+            "Core is not running; recorded only the OS lookup",
+        ))
     };
     if !context_current(
         (config_revision, core_pid, core_running),
@@ -435,10 +512,11 @@ pub fn run(state: &AppState, domain: &str, record_type: &str) -> Result<DnsProbe
         ),
         state.config_transition.load(Ordering::SeqCst),
     ) {
-        return Err(
-            "配置或内核已变化，本次结果已丢弃 / Configuration or core changed; result discarded"
-                .into(),
-        );
+        return Err(crate::tr_msg(
+            "配置或内核已变化，本次结果已丢弃",
+            "Configuration or core changed; result discarded",
+        )
+        .into());
     }
     let hosts_override = hosts_path().is_some_and(|path| hosts_has(&path, &domain));
     Ok(DnsProbeResult {

@@ -67,7 +67,7 @@ try {
     const proxyInput = card.getByRole("textbox", { name: "代理业务上游", exact: true });
     const directInput = card.getByRole("textbox", { name: "直连业务上游", exact: true });
     await proxyInput.fill("https://resolver.example/dns-query");
-    assert.equal(await inlineError.count(), 0, "修改输入后应立即清除行内错误");
+    await inlineError.waitFor({ state: "detached", timeout: 1000 });
 
     await card.getByRole("button", { name: "保存并应用", exact: true }).click();
     await inlineError.waitFor();
@@ -231,7 +231,8 @@ try {
     await page.goto(vite.url);
     await page.locator(".cb-system-foot").waitFor();
     await page.locator(".cb-global-nav button", { hasText: "配置" }).click();
-    await page.getByRole("button", { name: "进程规则", exact: true }).click();
+    await page.locator(".cb-subnav button", { hasText: "分流规则" }).click();
+    await page.getByRole("radio", { name: "进程规则", exact: true }).click();
     await page.getByRole("button", { name: "添加规则" }).click();
     const dialog = page.getByRole("dialog");
     const input = dialog.getByRole("textbox");

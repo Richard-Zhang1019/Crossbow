@@ -102,16 +102,27 @@ pub fn run(state: &AppState, run_id: &str, send: impl Fn(Progress)) -> Diagnosti
     let status = state.core().status();
     match &status {
         crate::engine::manager::CoreStatus::Running => {
-            results.push(ok("core_running", "内核进程运行中"));
+            results.push(ok(
+                "core_running",
+                crate::tr_msg("内核进程运行中", "Core process is running"),
+            ));
         }
         crate::engine::manager::CoreStatus::Starting => {
-            results.push(bad("core_running", "内核正在启动", Some("start_core")));
+            results.push(bad(
+                "core_running",
+                crate::tr_msg("内核正在启动", "Core is starting"),
+                Some("start_core"),
+            ));
         }
         crate::engine::manager::CoreStatus::Crashed(msg) => {
             results.push(bad("core_running", msg.clone(), Some("restart_core")));
         }
         crate::engine::manager::CoreStatus::Stopped => {
-            results.push(bad("core_running", "内核未运行", Some("start_core")));
+            results.push(bad(
+                "core_running",
+                crate::tr_msg("内核未运行", "Core is not running"),
+                Some("start_core"),
+            ));
         }
     }
 
@@ -126,7 +137,10 @@ pub fn run(state: &AppState, run_id: &str, send: impl Fn(Progress)) -> Diagnosti
     } else if matches!(status, crate::engine::manager::CoreStatus::Running) {
         results.push(bad(
             "controller",
-            "运行中但控制器信息缺失",
+            crate::tr_msg(
+                "运行中但控制器信息缺失",
+                "Running, but controller info is missing",
+            ),
             Some("restart_core"),
         ));
     }
@@ -154,7 +168,13 @@ pub fn run(state: &AppState, run_id: &str, send: impl Fn(Progress)) -> Diagnosti
             &format!("127.0.0.1:{mixed_port}").parse().unwrap(),
             Duration::from_millis(1200),
         ) {
-            Ok(_) => results.push(ok("listener", format!("127.0.0.1:{mixed_port} 可连接"))),
+            Ok(_) => results.push(ok(
+                "listener",
+                crate::trf!(
+                    "127.0.0.1:{mixed_port} 可连接",
+                    "127.0.0.1:{mixed_port} reachable"
+                ),
+            )),
             Err(e) => results.push(bad("listener", format!("{e}"), Some("restart_core"))),
         }
     }
@@ -171,9 +191,17 @@ pub fn run(state: &AppState, run_id: &str, send: impl Fn(Progress)) -> Diagnosti
                     .filter_map(|(protocol, matches)| (!matches).then_some(protocol))
                     .collect::<Vec<_>>();
                 let detail = if protocols.is_empty() {
-                    "检测到自动代理设置，无法确认流量经过本应用".into()
+                    crate::tr_msg(
+                        "检测到自动代理设置，无法确认流量经过本应用",
+                        "Automatic proxy configuration detected; cannot confirm traffic routes through Crossbow",
+                    )
+                    .into()
                 } else {
-                    format!("{} 未全部指向本应用 :{mixed_port}", protocols.join(" / "))
+                    crate::trf!(
+                        "{} 未全部指向本应用 :{mixed_port}",
+                        "{} not all pointing to Crossbow :{mixed_port}",
+                        protocols.join(" / ")
+                    )
                 };
                 ("mismatch", Some(detail))
             }
@@ -193,7 +221,10 @@ pub fn run(state: &AppState, run_id: &str, send: impl Fn(Progress)) -> Diagnosti
         match proxied_probe(mixed_port) {
             Ok(()) => results.push(ok(
                 "proxied_traffic",
-                "经混合端口显式 HTTP 代理访问测试站点成功（HTTP 204）",
+                crate::tr_msg(
+                    "经混合端口显式 HTTP 代理访问测试站点成功（HTTP 204）",
+                    "Test endpoint reached via explicit mixed HTTP proxy (HTTP 204)",
+                ),
             )),
             Err(e) => results.push(bad("proxied_traffic", e, None)),
         }
@@ -203,9 +234,16 @@ pub fn run(state: &AppState, run_id: &str, send: impl Fn(Progress)) -> Diagnosti
     match ("www.gstatic.com", 80u16).to_socket_addrs() {
         Ok(mut addrs) => {
             let first = addrs.next().map(|a| a.ip().to_string()).unwrap_or_default();
-            results.push(ok("dns_direct", format!("解析正常（{first}）")));
+            results.push(ok(
+                "dns_direct",
+                crate::trf!("解析正常（{first}）", "Resolved ({first})"),
+            ));
         }
-        Err(e) => results.push(bad("dns_direct", format!("系统 DNS 解析失败：{e}"), None)),
+        Err(e) => results.push(bad(
+            "dns_direct",
+            crate::trf!("系统 DNS 解析失败：{e}", "System DNS lookup failed: {e}"),
+            None,
+        )),
     }
 
     let core_version = results
@@ -274,42 +312,82 @@ fn takeover_result(
     let result = match proxy {
         "configured" => ok(
             "sysproxy",
-            format!("系统代理端点指向本应用 :{port}；未验证浏览器是否使用该设置"),
+            crate::trf!(
+                "系统代理端点指向本应用 :{port}；未验证浏览器是否使用该设置",
+                "System proxy points to Crossbow :{port}; browser usage not verified"
+            ),
         ),
-        "off" if tun == "ready" => ok("sysproxy", "系统代理已关闭，Crossbow 的 TUN 接管已就绪"),
+        "off" if tun == "ready" => ok(
+            "sysproxy",
+            crate::tr_msg(
+                "系统代理已关闭，Crossbow 的 TUN 接管已就绪",
+                "System proxy is off; Crossbow TUN capture is ready",
+            ),
+        ),
         "off" if tun == "off" => bad(
             "sysproxy",
-            "系统代理未开启；仍可通过混合端口使用显式代理",
+            crate::tr_msg(
+                "系统代理未开启；仍可通过混合端口使用显式代理",
+                "System proxy is off; explicit proxy is still available on the mixed port",
+            ),
             (*status == crate::CoreStatus::Running).then_some("enable_sysproxy"),
         ),
         "off" | "unsupported" => CheckResult {
             id: "sysproxy".into(),
             ok: false,
             skipped: true,
-            detail: "系统代理未使用".into(),
+            detail: crate::tr_msg("系统代理未使用", "System proxy not in use").into(),
             fix: None,
         },
         "mismatch" => bad(
             "sysproxy",
-            mismatch.unwrap_or_else(|| "系统代理端点不匹配".into()),
+            mismatch.unwrap_or_else(|| {
+                crate::tr_msg("系统代理端点不匹配", "System proxy endpoint mismatch").into()
+            }),
             None,
         ),
-        _ => bad("sysproxy", "系统代理读取失败，无法验证端点", None),
+        _ => bad(
+            "sysproxy",
+            crate::tr_msg(
+                "系统代理读取失败，无法验证端点",
+                "Failed to inspect system proxy settings",
+            ),
+            None,
+        ),
     };
     let tun_detail = match tun {
-        "ready" if proxy != "off" => Some(("Crossbow 的 TUN 接管已就绪", false)),
-        "inactive" => Some(("TUN 已开启，但 Crossbow 的捕获路由或适配器未就绪", true)),
-        "unknown" => Some(("无法验证 Crossbow 的 TUN 接管状态", true)),
+        "ready" if proxy != "off" => Some((
+            crate::tr_msg(
+                "Crossbow 的 TUN 接管已就绪",
+                "Crossbow TUN capture is ready",
+            ),
+            false,
+        )),
+        "inactive" => Some((
+            crate::tr_msg(
+                "TUN 已开启，但 Crossbow 的捕获路由或适配器未就绪",
+                "TUN is enabled, but Crossbow's capture route or adapter is not ready",
+            ),
+            true,
+        )),
+        "unknown" => Some((
+            crate::tr_msg(
+                "无法验证 Crossbow 的 TUN 接管状态",
+                "Unable to verify Crossbow TUN capture state",
+            ),
+            true,
+        )),
         _ => None,
     };
+    let sep = crate::tr_msg("；", "; ");
     match tun_detail {
         Some((detail, failed)) if failed => {
-            bad("sysproxy", format!("{}；{detail}", result.detail), None)
+            bad("sysproxy", format!("{}{sep}{detail}", result.detail), None)
         }
         Some((detail, _)) => CheckResult {
             ok: result.ok || result.skipped,
             skipped: false,
-            detail: format!("{}；{detail}", result.detail),
+            detail: format!("{}{sep}{detail}", result.detail),
             ..result
         },
         None => result,
@@ -355,15 +433,22 @@ fn inspect_tun(state: &AppState, enabled: bool) -> &'static str {
 /// 经混合端口探测 204 端点。
 fn proxied_probe(mixed_port: u16) -> Result<(), String> {
     let proxy = ureq::Proxy::new(format!("http://127.0.0.1:{mixed_port}"))
-        .map_err(|e| format!("proxy 配置错误：{e}"))?;
+        .map_err(|e| crate::trf!("proxy 配置错误：{e}", "Invalid proxy settings: {e}"))?;
     let agent = ureq::AgentBuilder::new()
         .proxy(proxy)
         .timeout(Duration::from_secs(8))
         .build();
     match agent.get("http://www.gstatic.com/generate_204").call() {
         Ok(resp) if resp.status() == 204 => Ok(()),
-        Ok(resp) => Err(format!("探测返回 HTTP {}", resp.status())),
-        Err(e) => Err(format!("经内核访问外网失败：{e}")),
+        Ok(resp) => Err(crate::trf!(
+            "探测返回 HTTP {}",
+            "Probe returned HTTP {}",
+            resp.status()
+        )),
+        Err(e) => Err(crate::trf!(
+            "经内核访问外网失败：{e}",
+            "Failed to reach endpoint through core: {e}"
+        )),
     }
 }
 

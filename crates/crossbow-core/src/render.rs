@@ -72,14 +72,21 @@ pub fn render_config_with(
             // Native sing-box profiles may already have been round-tripped to
             // YAML by overrides/flag enrichment. Preserve their schema rather
             // than sending them through the Clash-only converter.
-            let document: serde_json::Value = serde_yaml::from_str(&config)
-                .map_err(|_| RenderError::InvalidYaml("配置语法无效".into()))?;
+            let document: serde_json::Value = serde_yaml::from_str(&config).map_err(|_| {
+                RenderError::InvalidYaml(
+                    crate::i18n::tr("配置语法无效", "Invalid config syntax").into(),
+                )
+            })?;
             let json = if document.get("proxies").is_none()
                 && document.get("outbounds").is_some_and(|v| v.is_array())
             {
                 if store.dns.mode == crate::dns_settings::DnsMode::Custom {
                     return Err(RenderError::InvalidYaml(
-                        "原生 sing-box 配置暂不支持应用级自定义 DNS；请沿用配置中的 DNS".into(),
+                        crate::i18n::tr(
+                            "原生 sing-box 配置暂不支持应用级自定义 DNS；请沿用配置中的 DNS",
+                            "Native sing-box configs do not support app-level custom DNS yet; inherit the profile's DNS",
+                        )
+                        .into(),
                     ));
                 }
                 serde_json::to_string(&document)
@@ -111,8 +118,11 @@ pub fn render_config_with(
         crate::model::Engine::Mihomo => {
             // Native sing-box outbounds are not Clash proxies. Keep this
             // boundary shared by import previews and engine switches.
-            let document: serde_yaml::Value = serde_yaml::from_str(&config)
-                .map_err(|_| RenderError::InvalidYaml("配置语法无效".into()))?;
+            let document: serde_yaml::Value = serde_yaml::from_str(&config).map_err(|_| {
+                RenderError::InvalidYaml(
+                    crate::i18n::tr("配置语法无效", "Invalid config syntax").into(),
+                )
+            })?;
             if document.get("proxies").is_none()
                 && document.get("outbounds").is_some_and(|v| v.is_sequence())
             {
@@ -155,7 +165,11 @@ fn validate_with_budget(store: &StoreSchema, budget: std::time::Duration) -> Vec
         if std::time::Instant::now() >= deadline {
             failures.push((
                 o.id.clone(),
-                "未校验：本次覆写处理预算已耗尽，请减少脚本或停用慢脚本后重试".into(),
+                crate::i18n::tr(
+                    "未校验：本次覆写处理预算已耗尽，请减少脚本或停用慢脚本后重试",
+                    "Not validated: override processing budget exhausted; reduce scripts or disable slow ones and retry",
+                )
+                .into(),
             ));
             continue;
         }
@@ -167,26 +181,55 @@ fn validate_with_budget(store: &StoreSchema, budget: std::time::Duration) -> Vec
     failures
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum RenderError {
-    #[error("覆写「{name}」执行失败：{detail}")]
     OverrideFailed {
         id: String,
         name: String,
         detail: String,
     },
-    #[error("no active profile")]
     NoActiveProfile,
-    #[error("active profile {0} missing")]
     MissingProfile(String),
-    #[error("invalid yaml: {0}")]
     InvalidYaml(String),
-    #[error("mihomo 无法读取原生 sing-box 配置；请使用 sing-box 内核或导入 Clash/mihomo 格式")]
     UnsupportedProfileFormat,
     /// #593：顶层字段无法等价转换——切换明确拒绝并保持旧配置。
-    #[error("切换到 sing-box 会丢失以下配置的解析语义：{fields}。{hint}")]
-    UnsupportedFields { fields: String, hint: String },
+    UnsupportedFields {
+        fields: String,
+        hint: String,
+    },
 }
+
+impl std::fmt::Display for RenderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::OverrideFailed { name, detail, .. } => write!(
+                f,
+                "{}",
+                crate::trf!(
+                    "覆写「{name}」执行失败：{detail}",
+                    "Override \"{name}\" failed: {detail}"
+                )
+            ),
+            Self::NoActiveProfile => write!(f, "no active profile"),
+            Self::MissingProfile(id) => write!(f, "active profile {id} missing"),
+            Self::InvalidYaml(msg) => write!(f, "invalid yaml: {msg}"),
+            Self::UnsupportedProfileFormat => f.write_str(crate::i18n::tr(
+                "mihomo 无法读取原生 sing-box 配置；请使用 sing-box 内核或导入 Clash/mihomo 格式",
+                "mihomo cannot load native sing-box configs; switch to sing-box or import a Clash/mihomo profile",
+            )),
+            Self::UnsupportedFields { fields, hint } => write!(
+                f,
+                "{}",
+                crate::trf!(
+                    "切换到 sing-box 会丢失以下配置的解析语义：{fields}。{hint}",
+                    "Switching to sing-box would drop resolution semantics for: {fields}. {hint}"
+                )
+            ),
+        }
+    }
+}
+
+impl std::error::Error for RenderError {}
 
 #[cfg(test)]
 mod tests {

@@ -26,11 +26,15 @@ pub fn fetch_subscription(url: &str, timeout_secs: u64) -> Result<SubscriptionFe
             ureq::Error::Status(code, _) => format!("HTTP {code}"),
             ureq::Error::Transport(error) => format!("{:?}", error.kind()),
         };
-        Error::Network(format!("订阅获取失败：{reason}"))
+        Error::Network(crate::trf!(
+            "订阅获取失败：{reason}",
+            "Subscription fetch failed: {reason}"
+        ))
     })?;
     if resp.status() >= 400 {
-        return Err(Error::Network(format!(
+        return Err(Error::Network(crate::trf!(
             "订阅获取失败：HTTP {}",
+            "Subscription fetch failed: HTTP {}",
             resp.status()
         )));
     }
@@ -105,8 +109,11 @@ pub fn validate_profile_content(content: &str) -> Result<()> {
 pub fn parse_proxy_names(clash_yaml: &str) -> Result<Vec<String>> {
     let doc: serde_yaml::Value = serde_yaml::from_str(clash_yaml).map_err(|_| {
         Error::Network(
-            "Clash YAML/JSON 配置语法无效；支持 Clash YAML、sing-box JSON、Base64 与分享链接列表"
-                .into(),
+            crate::i18n::tr(
+                "Clash YAML/JSON 配置语法无效；支持 Clash YAML、sing-box JSON、Base64 与分享链接列表",
+                "Invalid Clash YAML/JSON syntax; supports Clash YAML, sing-box JSON, Base64, and share-link lists",
+            )
+            .into(),
         )
     })?;
     if let Some(outbounds) = doc.get("outbounds").and_then(|v| v.as_sequence()) {
@@ -118,7 +125,15 @@ pub fn parse_proxy_names(clash_yaml: &str) -> Result<Vec<String>> {
     let proxies = doc
         .get("proxies")
         .and_then(|v| v.as_sequence())
-        .ok_or_else(|| Error::Network("Clash YAML/未知配置：缺少 proxies 列表；支持 Clash YAML、sing-box JSON、Base64 与分享链接列表".into()))?;
+        .ok_or_else(|| {
+            Error::Network(
+                crate::i18n::tr(
+                    "Clash YAML/未知配置：缺少 proxies 列表；支持 Clash YAML、sing-box JSON、Base64 与分享链接列表",
+                    "Unknown config or Clash YAML missing `proxies` list; supports Clash YAML, sing-box JSON, Base64, and share-link lists",
+                )
+                .into(),
+            )
+        })?;
     Ok(proxies
         .iter()
         .filter_map(|p| p.get("name").and_then(|n| n.as_str()).map(String::from))

@@ -109,7 +109,11 @@ pub fn check_once(
     notify_available: bool,
 ) -> Result<Option<String>, String> {
     if !crate::platform::capabilities().app_update {
-        return Err("当前平台尚未提供应用更新包".into());
+        return Err(crate::tr_msg(
+            "当前平台尚未提供应用更新包",
+            "App update packages are not yet available on this platform",
+        )
+        .into());
     }
     let updater = updater_with_proxy(app)?;
     // Updater requests have no default timeout. Limit only the check, so a slow
@@ -198,11 +202,9 @@ pub fn download_and_prepare(app: &AppHandle) -> Result<(), String> {
     result
 }
 fn download_inner(app: &AppHandle) -> Result<(), String> {
-    let update = PENDING
-        .lock()
-        .ok()
-        .and_then(|p| p.clone())
-        .ok_or_else(|| "没有待下载的更新".to_string())?;
+    let update = PENDING.lock().ok().and_then(|p| p.clone()).ok_or_else(|| {
+        crate::tr_msg("没有待下载的更新", "No pending update to download").to_string()
+    })?;
 
     let h = app.clone();
     let finished = app.clone();
@@ -272,17 +274,22 @@ fn download_inner(app: &AppHandle) -> Result<(), String> {
 /// 必须显式 restart()。运行中的内核经描述符由新实例收养，无缝衔接。
 pub fn install(app: &AppHandle) -> Result<(), String> {
     static INSTALL: Mutex<()> = Mutex::new(());
-    let _install = INSTALL.try_lock().map_err(|_| "更新安装已在进行")?;
+    let _install = INSTALL.try_lock().map_err(|_| {
+        crate::tr_msg(
+            "更新安装已在进行",
+            "An update installation is already in progress",
+        )
+    })?;
     let bytes = DOWNLOADED
         .lock()
         .ok()
         .and_then(|b| b.clone())
-        .ok_or_else(|| "更新尚未下载".to_string())?;
-    let update = PENDING
-        .lock()
-        .ok()
-        .and_then(|p| p.clone())
-        .ok_or_else(|| "没有待安装的更新".to_string())?;
+        .ok_or_else(|| {
+            crate::tr_msg("更新尚未下载", "Update has not been downloaded yet").to_string()
+        })?;
+    let update = PENDING.lock().ok().and_then(|p| p.clone()).ok_or_else(|| {
+        crate::tr_msg("没有待安装的更新", "No pending update to install").to_string()
+    })?;
     #[cfg(target_os = "macos")]
     macos_backup::install(app, || {
         update.install(bytes).map_err(|error| error.to_string())

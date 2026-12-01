@@ -29,7 +29,7 @@ export function connectionDetails(row: ConnRow) {
 export type NavigationTarget = {
   page: string;
   profileId?: string;
-  settingSection?: "network" | "appearance" | "logs" | "app";
+  settingSection?: "network" | "appearance" | "app";
   control?: string;
   checkId?: string;
   /** control 附加载荷（#570：cb-process-rule 携带进程名）。 */
@@ -48,19 +48,23 @@ export function parseNavigation(raw: string): NavigationTarget | null {
       )
     )
       return null;
+    const settingSection: NavigationTarget["settingSection"] =
+      v.settingSection === "logs"
+        ? "app"
+        : ["network", "appearance", "app"].includes(v.settingSection)
+          ? v.settingSection
+          : undefined;
     return {
       page: v.page,
       profileId: typeof v.profileId === "string" ? v.profileId : undefined,
-      settingSection: ["network", "appearance", "logs", "app"].includes(v.settingSection)
-        ? v.settingSection
-        : undefined,
+      settingSection,
       control:
         typeof v.control === "string" &&
         [
           "mixed-port",
           "cb-port-setting",
           "cb-update-status",
-          "cb-tun-control",
+          "cb-setup-tun",
           "cb-core-download",
           "cb-log-search",
           "cb-profile-detail",

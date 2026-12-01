@@ -114,11 +114,21 @@ impl Store {
             previous_quarantine
         };
         let (data, source, reason) = match recovered {
-            Some((data, source)) => (data, source, "主文件不可用，已从快照恢复"),
+            Some((data, source)) => (
+                data,
+                source,
+                crate::i18n::tr(
+                    "主文件不可用，已从快照恢复",
+                    "Primary file unavailable; restored from a snapshot",
+                ),
+            ),
             None => (
                 StoreSchema::default(),
                 "default".to_string(),
-                "主文件不可用，无可用快照，已从默认配置启动",
+                crate::i18n::tr(
+                    "主文件不可用，无可用快照，已从默认配置启动",
+                    "Primary file unavailable and no snapshot could be used; started with defaults",
+                ),
             ),
         };
         crate::secure_write::write_private_atomic(&path, &serde_json::to_vec_pretty(&data)?)?;
@@ -221,23 +231,32 @@ impl Store {
             let expected =
                 serde_json::to_vec_pretty(&candidate.data).map_err(|error| error.to_string())?;
             let disk = fs::read(&self.path);
-            let mut detail = format!("保存失败：{error}");
+            let mut detail = crate::trf!("保存失败：{error}", "Save failed: {error}");
             if disk.as_deref().ok() == Some(expected.as_slice()) {
                 let previous =
                     serde_json::to_vec_pretty(&self.data).map_err(|error| error.to_string())?;
                 if let Err(restore) =
                     crate::secure_write::write_private_atomic(&self.path, &previous)
                 {
-                    detail.push_str(&format!("；恢复写入未能确认完成：{restore}"));
+                    detail.push_str(&crate::trf!(
+                        "；恢复写入未能确认完成：{restore}",
+                        "; rollback write could not be verified: {restore}"
+                    ));
                 }
             }
             match fs::read(&self.path) {
                 Ok(raw) => match Self::load_bytes(&raw) {
                     Ok(actual) => self.data = actual,
-                    Err(_) => detail.push_str("；磁盘配置无法解析，请重新加载后确认状态"),
+                    Err(_) => detail.push_str(crate::i18n::tr(
+                        "；磁盘配置无法解析，请重新加载后确认状态",
+                        "; on-disk configuration is unreadable, reload to confirm state",
+                    )),
                 },
                 Err(read) if read.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => detail.push_str("；无法核实磁盘状态，请重新加载后确认"),
+                Err(_) => detail.push_str(crate::i18n::tr(
+                    "；无法核实磁盘状态，请重新加载后确认",
+                    "; could not verify on-disk state, reload to confirm",
+                )),
             }
             return Err(detail);
         }

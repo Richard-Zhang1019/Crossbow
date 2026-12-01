@@ -24,9 +24,14 @@ fn source(data: &StoreSchema, safe: bool) -> Result<serde_json::Value, String> {
     source.engine.flag_emoji = false;
     source.engine.engine = crossbow_core::Engine::Mihomo;
     let rendered = crossbow_core::render_config_with(&source, !safe).map_err(|_| {
-        "当前来源无法解析或不是 Clash 内联节点配置 / Unsupported source configuration".to_string()
+        tr_msg(
+            "当前来源无法解析或不是 Clash 内联节点配置",
+            "Current profile cannot be parsed or is not a Clash inline proxy config",
+        )
+        .to_string()
     })?;
-    serde_yaml::from_str(&rendered.config).map_err(|_| "来源配置无效 / Invalid source".into())
+    serde_yaml::from_str(&rendered.config)
+        .map_err(|_| tr_msg("来源配置无效", "Invalid source profile").into())
 }
 #[derive(Serialize)]
 pub(crate) struct Status {
@@ -61,7 +66,9 @@ pub(crate) fn custom_groups_get(state: State<'_, AppState>) -> Status {
                 Resolution {
                     members: vec![],
                     missing: vec![],
-                    error: Some("来源未激活或已移除 / Source inactive or removed".into()),
+                    error: Some(
+                        tr_msg("来源未激活或已移除", "Source is inactive or removed").into(),
+                    ),
                 }
             } else {
                 match &doc {
@@ -111,7 +118,7 @@ pub(crate) fn preview_custom_group(
     if context(&data, safe) != source_context
         || data.active_profile.as_deref() != Some(&draft.profile_id)
     {
-        return Err("来源已变化，请刷新 / Source changed; reload".into());
+        return Err(tr_msg("来源已变化，请刷新", "Source changed; please reload").into());
     }
     let mut proposed = data.custom_groups.clone();
     proposed.retain(|g| g.id != draft.id);
@@ -155,7 +162,13 @@ pub(crate) fn preview_custom_group(
                 }
             }
             Err(_) => {
-                resolution.error=Some("当前内核不能等价渲染此组或现有配置 / Current core cannot render this group or configuration equivalently".into());
+                resolution.error = Some(
+                    tr_msg(
+                        "当前内核不能等价渲染此组或现有配置",
+                        "Current core cannot render this group or configuration equivalently",
+                    )
+                    .into(),
+                );
                 resolution.members.clear();
             }
         }
@@ -184,7 +197,11 @@ fn apply(
 ) -> Result<(), String> {
     custom_groups::validate(&groups)?;
     if data.custom_groups != expected || context(data, safe) != source_context {
-        return Err("来源或组列表已变化，请刷新 / Source or groups changed; reload".into());
+        return Err(tr_msg(
+            "来源或组列表已变化，请刷新",
+            "Source or groups changed; please reload",
+        )
+        .into());
     }
     let document = source(data, safe).ok();
     for old in &data.custom_groups {
@@ -213,7 +230,11 @@ fn apply(
                     .filter_map(|r| r.as_str())
                     .any(|r| r.split(',').any(|part| part.trim() == old.name))
         }) {
-            return Err("来源配置可能仍引用此组，不能删除或重命名 / Source configuration still references this group".into());
+            return Err(tr_msg(
+                "来源配置可能仍引用此组，不能删除或重命名",
+                "Source configuration still references this group and cannot remove or rename it",
+            )
+            .into());
         }
         if data.process_rules.iter().any(|r| r.target == old.name)
             || data
@@ -225,20 +246,31 @@ fn apply(
                 .iter()
                 .any(|r| r.enabled && r.target == old.name)
         {
-            return Err(
-                "组仍被分流规则引用，不能删除或重命名 / Group is referenced by routing rules"
-                    .into(),
-            );
+            return Err(tr_msg(
+                "组仍被分流规则引用，不能删除或重命名",
+                "Group is still referenced by routing rules and cannot be removed or renamed",
+            )
+            .into());
         }
     }
     for g in &groups {
         if !expected.contains(g) && data.active_profile.as_deref() != Some(&g.profile_id) {
-            return Err("请先激活该组来源 / Activate this group's source first".into());
+            return Err(tr_msg(
+                "请先激活该组来源",
+                "Activate this group's source profile first",
+            )
+            .into());
         }
     }
     data.custom_groups = groups;
     if data.active_profile.is_some() {
-        crossbow_core::render_config_with(data,!safe).map_err(|_|"自定义组无法应用，原配置保留 / Custom group could not be applied; existing configuration preserved".to_string())?;
+        crossbow_core::render_config_with(data, !safe).map_err(|_| {
+            tr_msg(
+                "自定义组无法应用，原配置保留",
+                "Custom group could not be applied; existing configuration preserved",
+            )
+            .to_string()
+        })?;
     }
     Ok(())
 }

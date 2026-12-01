@@ -100,18 +100,29 @@ pub fn execute(transaction: &mut impl Transaction) -> Result<(), String> {
     let result = transaction.apply().and_then(|()| {
         lost_outbound = old_outbound_worked && transaction.probe_outbound() == Some(false);
         if lost_outbound {
-            return Err("新配置的默认代理出口连接失败".into());
+            return Err(crate::tr_msg(
+                "新配置的默认代理出口连接失败",
+                "New configuration failed default proxy outbound check",
+            )
+            .into());
         }
         transaction.persist()
     });
     match result {
         Ok(()) => Ok(()),
         Err(error) => match transaction.rollback() {
-            Ok(()) if lost_outbound && transaction.probe_outbound() != Some(true) => Err(format!(
-                "切换失败：{error}；旧配置已恢复，但未能确认原代理出口连通性"
+            Ok(()) if lost_outbound && transaction.probe_outbound() != Some(true) => Err(crate::trf!(
+                "切换失败：{error}；旧配置已恢复，但未能确认原代理出口连通性",
+                "Switch failed: {error}; previous configuration restored, but original proxy outbound could not be verified"
             )),
-            Ok(()) => Err(format!("切换失败，已恢复之前的状态：{error}")),
-            Err(recovery) => Err(format!("切换失败：{error}；恢复未完成：{recovery}")),
+            Ok(()) => Err(crate::trf!(
+                "切换失败，已恢复之前的状态：{error}",
+                "Switch failed; restored previous state: {error}"
+            )),
+            Err(recovery) => Err(crate::trf!(
+                "切换失败：{error}；恢复未完成：{recovery}",
+                "Switch failed: {error}; recovery incomplete: {recovery}"
+            )),
         },
     }
 }

@@ -145,6 +145,7 @@ jobs:
           node scripts/dev/verify-engine-preflight.mjs
           node scripts/dev/verify-validation-notices.mjs
           node scripts/dev/verify-choice-node-actions.mjs
+          node scripts/dev/verify-ia-consolidation.mjs
       - uses: actions/upload-artifact@v7
         if: failure() && steps.desktop-scenarios.outcome == 'failure'
         with:
@@ -222,6 +223,7 @@ jobs:
           node scripts/dev/verify-engine-preflight.mjs
           node scripts/dev/verify-validation-notices.mjs
           node scripts/dev/verify-choice-node-actions.mjs
+          node scripts/dev/verify-ia-consolidation.mjs
       - uses: actions/upload-artifact@v7
         if: failure() && steps.desktop-scenarios.outcome == 'failure'
         with:

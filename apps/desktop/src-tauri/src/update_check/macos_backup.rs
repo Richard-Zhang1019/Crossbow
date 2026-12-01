@@ -20,7 +20,11 @@ pub(super) fn install(
         .extension()
         .is_none_or(|extension| extension != "app")
     {
-        return Err("找不到当前 Crossbow 应用包，未开始安装更新".into());
+        return Err(crate::tr_msg(
+            "找不到当前 Crossbow 应用包，未开始安装更新",
+            "Could not locate the current Crossbow app bundle; update canceled",
+        )
+        .into());
     }
     let backups = app
         .path()
@@ -39,20 +43,35 @@ fn install_with_backup(
     let relative_executable = executable
         .strip_prefix(target)
         .map_err(|error| error.to_string())?;
-    let bundle_name = target.file_name().ok_or("无法确定应用包名称")?;
+    let bundle_name = target.file_name().ok_or_else(|| {
+        crate::tr_msg("无法确定应用包名称", "Could not determine app bundle name")
+    })?;
     let old_executable = executable_metadata(executable)?;
     let staging = tempfile::Builder::new()
         .prefix(".staging-")
         .tempdir_in(private_backup_root(backups)?)
-        .map_err(|error| format!("无法创建更新备份：{error}"))?;
+        .map_err(|error| {
+            crate::trf!(
+                "无法创建更新备份：{error}",
+                "Could not create update backup: {error}"
+            )
+        })?;
     let staged_bundle = staging.path().join(bundle_name);
-    copy_and_verify(target, &staged_bundle)
-        .map_err(|error| format!("无法备份当前应用：{error}"))?;
+    copy_and_verify(target, &staged_bundle).map_err(|error| {
+        crate::trf!(
+            "无法备份当前应用：{error}",
+            "Could not back up current app: {error}"
+        )
+    })?;
     executable_metadata(&staged_bundle.join(relative_executable))?;
     let backup_dir = backups.join(uuid::Uuid::new_v4().to_string());
     // Publish only complete backups, outside any auto-cleaned temporary directory.
-    fs::rename(staging.path(), &backup_dir)
-        .map_err(|error| format!("无法保存旧版应用：{error}"))?;
+    fs::rename(staging.path(), &backup_dir).map_err(|error| {
+        crate::trf!(
+            "无法保存旧版应用：{error}",
+            "Could not save previous app version: {error}"
+        )
+    })?;
     let backup = backup_dir.join(bundle_name);
 
     let outcome = replace()
@@ -64,17 +83,26 @@ fn install_with_backup(
         }) && verify_signature(target).is_ok();
         if original_intact {
             let _ = fs::remove_dir_all(&backup_dir);
-            return Err(format!("更新未完成：{error}；原应用仍可从原位置打开"));
+            return Err(crate::trf!(
+                "更新未完成：{error}；原应用仍可从原位置打开",
+                "Update did not complete: {error}; the original app can still be opened from its original location"
+            ));
         }
         let recovery = restore(&backup, target, relative_executable);
         return match recovery {
             Ok(()) => {
                 let _ = fs::remove_dir_all(&backup_dir);
-                Err(format!("更新未完成：{error}；旧版已恢复到 {}", target.display()))
+                Err(crate::trf!(
+                    "更新未完成：{error}；旧版已恢复到 {}",
+                    "Update did not complete: {error}; restored previous version to {}",
+                    target.display()
+                ))
             }
-            Err(recovery_error) => Err(format!(
+            Err(recovery_error) => Err(crate::trf!(
                 "更新未完成：{error}；自动恢复失败：{recovery_error}。请在 Finder 打开 {}，将旧版应用替换回 {}，或直接打开备份中的应用。",
-                backup.display(), target.display()
+                "Update did not complete: {error}; automatic restore failed: {recovery_error}. Open {} in Finder and replace {} manually, or launch the backed-up app.",
+                backup.display(),
+                target.display()
             )),
         };
     }
@@ -85,10 +113,16 @@ fn install_with_backup(
 }
 
 fn executable_metadata(path: &Path) -> Result<fs::Metadata, String> {
-    let metadata =
-        fs::metadata(path).map_err(|error| format!("无法读取应用可执行文件：{error}"))?;
+    let metadata = fs::metadata(path).map_err(|error| {
+        crate::trf!(
+            "无法读取应用可执行文件：{error}",
+            "Could not read app executable: {error}"
+        )
+    })?;
     if !metadata.is_file() || metadata.mode() & 0o111 == 0 {
-        return Err("应用包缺少可执行文件".into());
+        return Err(
+            crate::tr_msg("应用包缺少可执行文件", "App bundle is missing executable").into(),
+        );
     }
     Ok(metadata)
 }
@@ -100,11 +134,20 @@ fn private_backup_root(path: &Path) -> Result<&Path, String> {
     match builder.create(path) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(format!("无法创建更新备份目录：{error}")),
+        Err(error) => {
+            return Err(crate::trf!(
+                "无法创建更新备份目录：{error}",
+                "Could not create update backup directory: {error}"
+            ))
+        }
     }
     let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
     if !metadata.is_dir() || metadata.permissions().mode() & 0o077 != 0 {
-        return Err("更新备份目录不是私有目录".into());
+        return Err(crate::tr_msg(
+            "更新备份目录不是私有目录",
+            "Update backup directory is not private",
+        )
+        .into());
     }
     Ok(path)
 }
@@ -114,10 +157,16 @@ fn verify_signature(bundle: &Path) -> Result<(), String> {
         .args(["--verify", "--deep", "--strict"])
         .arg(bundle)
         .output()
-        .map_err(|error| format!("无法检查应用签名：{error}"))?;
+        .map_err(|error| {
+            crate::trf!(
+                "无法检查应用签名：{error}",
+                "Could not verify app signature: {error}"
+            )
+        })?;
     if !output.status.success() {
-        return Err(format!(
+        return Err(crate::trf!(
             "应用签名验证失败：{}",
+            "App signature verification failed: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
@@ -139,20 +188,33 @@ fn copy_and_verify(source: &Path, destination: &Path) -> Result<(), String> {
 }
 
 fn restore(backup: &Path, target: &Path, relative_executable: &Path) -> Result<(), String> {
-    let parent = target.parent().ok_or("找不到原安装目录")?;
+    let parent = target.parent().ok_or_else(|| {
+        crate::tr_msg(
+            "找不到原安装目录",
+            "Could not find original install directory",
+        )
+    })?;
     let stage = tempfile::Builder::new()
         .prefix(".crossbow-restore-")
         .tempdir_in(parent)
         .map_err(|error| error.to_string())?;
-    let staged_bundle = stage
-        .path()
-        .join(target.file_name().ok_or("找不到应用包名称")?);
+    let staged_bundle = stage.path().join(
+        target
+            .file_name()
+            .ok_or_else(|| crate::tr_msg("找不到应用包名称", "Could not find app bundle name"))?,
+    );
     copy_and_verify(backup, &staged_bundle)?;
     executable_metadata(&staged_bundle.join(relative_executable))?;
 
     let existing = match fs::symlink_metadata(target) {
         Ok(metadata) if metadata.is_dir() => true,
-        Ok(_) => return Err("原安装路径已被其他文件占用".into()),
+        Ok(_) => {
+            return Err(crate::tr_msg(
+                "原安装路径已被其他文件占用",
+                "Original install path is occupied by another file",
+            )
+            .into())
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => false,
         Err(error) => return Err(error.to_string()),
     };

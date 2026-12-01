@@ -22,21 +22,50 @@ const OUTPUT_WIRE_LIMIT: usize = OUTPUT_LIMIT * 6 + 4096;
 const FRAME: &str = "CROSSBOW_SCRIPT_RESULT ";
 const WAIT_TICK: Duration = Duration::from_millis(10);
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum ScriptError {
-    #[error("JS 运行时错误：{0}")]
     Runtime(String),
-    #[error("脚本必须返回对象（main(config) → config）")]
     NotAnObject,
-    #[error("JSON 转换失败：{0}")]
     Json(String),
-    #[error("执行超时（5s），脚本已强制终止")]
     Timeout,
-    #[error("脚本超出执行预算（输入/循环/递归/分配/输出上限），已终止")]
     Budget,
-    #[error("脚本工作进程失败，未在应用内重试")]
     Worker,
 }
+
+impl std::fmt::Display for ScriptError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Runtime(msg) => write!(
+                f,
+                "{}",
+                crate::trf!("JS 运行时错误：{msg}", "JS runtime error: {msg}")
+            ),
+            Self::NotAnObject => f.write_str(crate::i18n::tr(
+                "脚本必须返回对象（main(config) → config）",
+                "Script must return an object (main(config) -> config)",
+            )),
+            Self::Json(msg) => write!(
+                f,
+                "{}",
+                crate::trf!("JSON 转换失败：{msg}", "JSON conversion failed: {msg}")
+            ),
+            Self::Timeout => f.write_str(crate::i18n::tr(
+                "执行超时（5s），脚本已强制终止",
+                "Execution timed out (5s); script terminated",
+            )),
+            Self::Budget => f.write_str(crate::i18n::tr(
+                "脚本超出执行预算（输入/循环/递归/分配/输出上限），已终止",
+                "Script exceeded execution budget (input/loop/recursion/memory/output limit) and was terminated",
+            )),
+            Self::Worker => f.write_str(crate::i18n::tr(
+                "脚本工作进程失败，未在应用内重试",
+                "Script worker process failed and was not retried in-process",
+            )),
+        }
+    }
+}
+
+impl std::error::Error for ScriptError {}
 impl ScriptError {
     fn kind(&self) -> &'static str {
         match self {
@@ -51,12 +80,12 @@ impl ScriptError {
 }
 impl From<serde_json::Error> for ScriptError {
     fn from(_: serde_json::Error) -> Self {
-        Self::Json("配置 JSON 无效".into())
+        Self::Json(crate::i18n::tr("配置 JSON 无效", "Invalid config JSON").into())
     }
 }
 impl From<serde_yaml::Error> for ScriptError {
     fn from(_: serde_yaml::Error) -> Self {
-        Self::Json("配置 YAML 无效".into())
+        Self::Json(crate::i18n::tr("配置 YAML 无效", "Invalid config YAML").into())
     }
 }
 

@@ -62,7 +62,11 @@ pub fn validate_config(engine: crossbow_core::Engine, config: &str) -> Result<()
         }
     };
     if has_tun {
-        Err("请移除配置或覆写中的 TUN 入站，使用应用的受控 TUN 开关".into())
+        Err(crate::tr_msg(
+            "请移除配置或覆写中的 TUN 入站，使用应用的受控 TUN 开关",
+            "Remove TUN inbounds from the profile or overrides and use the app-managed TUN switch instead",
+        )
+        .into())
     } else {
         Ok(())
     }

@@ -79,7 +79,7 @@ fn snapshot(state: &AppState, id: &str) -> Result<RuleSet, String> {
         .iter()
         .find(|s| s.id == id)
         .cloned()
-        .ok_or("规则集不存在".into())
+        .ok_or_else(|| tr_msg("规则集不存在", "Rule set does not exist").into())
 }
 fn checked_target(
     data: &crossbow_core::StoreSchema,
@@ -93,13 +93,21 @@ fn checked_target(
             .iter()
             .any(|s| s == target)
     {
-        return Err("策略目标已失效，请重新选择".into());
+        return Err(tr_msg(
+            "策略目标已失效，请重新选择",
+            "Policy target is invalid; select another",
+        )
+        .into());
     }
     Ok(())
 }
 fn check_snapshot(data: &crossbow_core::StoreSchema, previous: &RuleSet) -> Result<(), String> {
     if data.rule_sets.iter().find(|s| s.id == previous.id) != Some(previous) {
-        return Err("规则集已变化，已忽略旧请求；请重试".into());
+        return Err(tr_msg(
+            "规则集已变化，已忽略旧请求；请重试",
+            "Rule set changed; stale request ignored; please retry",
+        )
+        .into());
     }
     Ok(())
 }
@@ -110,10 +118,18 @@ fn save(state: &AppState, draft: Draft) -> Result<(), String> {
     let name = draft.name.trim().to_owned();
     let target = draft.target.trim().to_owned();
     if name.is_empty() || name.chars().count() > 80 || name.chars().any(char::is_control) {
-        return Err("规则集名称需为 1–80 个字符".into());
+        return Err(tr_msg(
+            "规则集名称需为 1–80 个字符",
+            "Rule-set name must be 1–80 characters",
+        )
+        .into());
     }
     if !(300..=604800).contains(&draft.interval_secs) {
-        return Err("更新周期需为 300–604800 秒".into());
+        return Err(tr_msg(
+            "更新周期需为 300–604800 秒",
+            "Update interval must be 300–604800 seconds",
+        )
+        .into());
     }
     let url = rule_sets::canonical_url(&draft.url)?;
     let previous = draft
@@ -159,10 +175,16 @@ fn save(state: &AppState, draft: Draft) -> Result<(), String> {
             .iter()
             .any(|s| s.id != next.id && s.url == next.url)
         {
-            return Err("该规则集 URL 已添加".into());
+            return Err(tr_msg(
+                "该规则集 URL 已添加",
+                "This rule-set URL has already been added",
+            )
+            .into());
         }
         if previous.is_none() && data.rule_sets.len() >= rule_sets::MAX_SETS {
-            return Err("最多支持 32 个规则集".into());
+            return Err(
+                tr_msg("最多支持 32 个规则集", "At most 32 rule sets are supported").into(),
+            );
         }
         if let Some(slot) = data.rule_sets.iter_mut().find(|s| s.id == next.id) {
             *slot = next;
@@ -183,7 +205,16 @@ fn save(state: &AppState, draft: Draft) -> Result<(), String> {
     notify_changed(state);
     Ok(())
 }
-pub(crate) const SUPERSEDED: &str = "规则集已变化，已忽略旧请求；请重试";
+pub(crate) fn superseded() -> &'static str {
+    tr_msg(
+        "规则集已变化，已忽略旧请求；请重试",
+        "Rule set changed; stale request ignored; please retry",
+    )
+}
+pub(crate) fn is_superseded(error: &str) -> bool {
+    error == "规则集已变化，已忽略旧请求；请重试"
+        || error == "Rule set changed; stale request ignored; please retry"
+}
 fn update_metadata(
     state: &AppState,
     previous: &RuleSet,
@@ -199,7 +230,7 @@ fn update_metadata(
             .rule_sets
             .iter_mut()
             .find(|set| set.id == previous.id)
-            .ok_or(SUPERSEDED)?;
+            .ok_or_else(|| superseded().to_string())?;
         set.last_error = error;
         if let Some(at) = at {
             set.updated_at = at;
@@ -227,7 +258,7 @@ pub(crate) fn refresh(state: &AppState, id: &str) -> Result<(), String> {
                 .rule_sets
                 .iter_mut()
                 .find(|s| s.id == id)
-                .ok_or(SUPERSEDED)?;
+                .ok_or_else(|| superseded().to_string())?;
             set.payload = payload;
             set.updated_at = at;
             set.last_error = None;
@@ -241,7 +272,7 @@ pub(crate) fn refresh(state: &AppState, id: &str) -> Result<(), String> {
             Ok(())
         });
         if let Err(error) = result {
-            if error != SUPERSEDED {
+            if !is_superseded(&error) {
                 update_metadata(state, &previous, Some(error.clone()), None)?;
                 notify_changed(state);
             }
@@ -257,13 +288,25 @@ pub(crate) fn refresh(state: &AppState, id: &str) -> Result<(), String> {
 pub(crate) async fn rule_set_save(app: AppHandle, draft: Draft) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || save(&app.state::<AppState>(), draft))
         .await
-        .map_err(|_| "规则集任务异常结束".to_owned())?
+        .map_err(|_| {
+            tr_msg(
+                "规则集任务异常结束",
+                "Rule-set task terminated unexpectedly",
+            )
+            .to_owned()
+        })?
 }
 #[tauri::command]
 pub(crate) async fn rule_set_update(app: AppHandle, id: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || refresh(&app.state::<AppState>(), &id))
         .await
-        .map_err(|_| "规则集任务异常结束".to_owned())?
+        .map_err(|_| {
+            tr_msg(
+                "规则集任务异常结束",
+                "Rule-set task terminated unexpectedly",
+            )
+            .to_owned()
+        })?
 }
 #[tauri::command]
 pub(crate) async fn rule_set_change(
@@ -278,7 +321,7 @@ pub(crate) async fn rule_set_change(
                 .rule_sets
                 .iter()
                 .position(|s| s.id == id)
-                .ok_or("规则集不存在")?;
+                .ok_or_else(|| tr_msg("规则集不存在", "Rule set does not exist"))?;
             match action.as_str() {
                 "enable" => {
                     checked_target(
@@ -295,7 +338,7 @@ pub(crate) async fn rule_set_change(
                 "up" if pos > 0 => data.rule_sets.swap(pos, pos - 1),
                 "down" if pos + 1 < data.rule_sets.len() => data.rule_sets.swap(pos, pos + 1),
                 "up" | "down" => {}
-                _ => return Err("未知规则集操作".into()),
+                _ => return Err(tr_msg("未知规则集操作", "Unknown rule-set action").into()),
             }
             if data.active_profile.is_some() {
                 crossbow_core::render_config_with(
@@ -312,7 +355,13 @@ pub(crate) async fn rule_set_change(
         Ok(())
     })
     .await
-    .map_err(|_| "规则集任务异常结束".to_owned())?
+    .map_err(|_| {
+        tr_msg(
+            "规则集任务异常结束",
+            "Rule-set task terminated unexpectedly",
+        )
+        .to_owned()
+    })?
 }
 
 #[cfg(test)]

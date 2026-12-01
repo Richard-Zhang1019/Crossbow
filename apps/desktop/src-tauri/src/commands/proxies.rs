@@ -150,12 +150,28 @@ pub(crate) async fn test_node_delay_structured(
             .as_ref()
             .filter(|task| task.id == task_id)
             .cloned();
-        let cancelled = || NodeDelayError::Cancelled("测速已取消或配置已变化".into()).into();
+        let cancelled = || {
+            NodeDelayError::Cancelled(
+                tr_msg(
+                    "测速已取消或配置已变化",
+                    "Latency test canceled or configuration changed",
+                )
+                .into(),
+            )
+            .into()
+        };
         let Some(task) = task else {
             return Ok(cancelled());
         };
         if !task.admit(&node) {
-            return Ok(NodeDelayError::Skipped("节点重复或批次请求数已达上限".into()).into());
+            return Ok(NodeDelayError::Skipped(
+                tr_msg(
+                    "节点重复或批次请求数已达上限",
+                    "Duplicate node or batch request limit reached",
+                )
+                .into(),
+            )
+            .into());
         }
         let current = || {
             node_delay_context(&state) == Some(task.context)
@@ -183,7 +199,14 @@ pub(crate) async fn test_node_delay_structured(
             return Ok(cancelled());
         }
         let Ok(_slot) = state.node_delay_slots.try_acquire() else {
-            return Ok(NodeDelayError::Skipped("已有测速请求正在结束".into()).into());
+            return Ok(NodeDelayError::Skipped(
+                tr_msg(
+                    "已有测速请求正在结束",
+                    "Another latency test request is finishing",
+                )
+                .into(),
+            )
+            .into());
         };
         Ok(
             match controller.measure_node_delay_with_review(

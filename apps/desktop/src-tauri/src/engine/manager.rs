@@ -690,7 +690,7 @@ impl CoreManager {
             inner.child.is_some() || inner.external_pid.is_some()
         };
         if has_tracked_process && !self.shared.kill_child() {
-            let msg = crate::engine::restart::RESTART_BLOCKED.to_string();
+            let msg = crate::engine::restart::restart_blocked().to_string();
             self.shared.notify(CoreStatus::Crashed(msg.clone()));
             return Err(msg.into());
         }
@@ -3940,7 +3940,7 @@ pub(crate) mod tests {
             )
             .unwrap_err();
         assert!(
-            err.contains(crate::engine::restart::RESTART_BLOCKED),
+            err.contains(crate::engine::restart::restart_blocked()),
             "{err}"
         );
         assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -3982,7 +3982,7 @@ pub(crate) mod tests {
         ) {
             Ok(()) => {}
             Err(err) => assert!(
-                !err.contains(crate::engine::restart::RESTART_BLOCKED),
+                !err.contains(crate::engine::restart::restart_blocked()),
                 "{err}"
             ),
         }

@@ -940,7 +940,11 @@ pub fn notification_pause(
 fn navigation_target(page: &str, source: &str) -> String {
     let mut target = serde_json::json!({"page":page});
     if page == "home" {
-        target["control"] = "cb-first-connection".into();
+        if source.contains("tun") {
+            target["control"] = "cb-setup-tun".into();
+        } else {
+            target["control"] = "cb-first-connection".into();
+        }
     } else if page == "profiles" {
         if source.starts_with("snapshot") {
             target["control"] = "cb-config-recovery".into();
@@ -973,16 +977,12 @@ fn navigation_target(page: &str, source: &str) -> String {
                 "network"
             } else if source.contains("theme") || source.contains("lang") {
                 "appearance"
-            } else if source.contains("logs") || source.contains("retention") {
-                "logs"
             } else {
                 "app"
             }
             .into();
             if source.contains("port") {
                 target["control"] = "mixed-port".into();
-            } else if source.contains("tun") {
-                target["control"] = "cb-tun-control".into();
             } else if source.contains("update") || source.contains("download") {
                 target["control"] = "cb-update-status".into();
             }
@@ -1016,7 +1016,11 @@ fn proxy_restore_after_tun(source: &str) -> Result<bool, String> {
     match source {
         "tun-switch" | "tray-tun" | "tun-health" => Ok(true),
         "sysproxy-core-recovery" => Ok(false),
-        _ => Err("该通知不支持重试系统代理恢复".into()),
+        _ => Err(crate::tr_msg(
+            "该通知不支持重试系统代理恢复",
+            "This notification does not support retrying system proxy recovery",
+        )
+        .into()),
     }
 }
 
@@ -1046,13 +1050,22 @@ pub async fn notification_action(
                     .as_ref()
                     .and_then(|id| queue.entries.iter().find(|notice| &notice.id == id))
                     .filter(|notice| notice.is_pending())
-                    .ok_or("系统代理恢复通知已失效")?;
+                    .ok_or_else(|| {
+                        crate::tr_msg(
+                            "系统代理恢复通知已失效",
+                            "System proxy recovery notification is no longer active",
+                        )
+                    })?;
                 if !notice
                     .actions
                     .iter()
                     .any(|action| matches!(action, Action::RetrySystemProxy))
                 {
-                    return Err("该通知不支持重试系统代理恢复".into());
+                    return Err(crate::tr_msg(
+                        "该通知不支持重试系统代理恢复",
+                        "This notification does not support retrying system proxy recovery",
+                    )
+                    .into());
                 }
                 notice.source.clone()
             };
@@ -1065,12 +1078,22 @@ pub async fn notification_action(
                 .engine
                 .tun_enable
             {
-                return Err("TUN 正在使用，请先关闭 TUN 再恢复系统代理".into());
+                return Err(crate::tr_msg(
+                    "TUN 正在使用，请先关闭 TUN 再恢复系统代理",
+                    "TUN is active; turn off TUN before restoring system proxy",
+                )
+                .into());
             }
             let core_running = match state.core().status() {
                 crate::CoreStatus::Running => true,
                 crate::CoreStatus::Stopped | crate::CoreStatus::Crashed(_) => false,
-                crate::CoreStatus::Starting => return Err("内核正在启动，请稍后重试".into()),
+                crate::CoreStatus::Starting => {
+                    return Err(crate::tr_msg(
+                        "内核正在启动，请稍后重试",
+                        "Core is starting; try again shortly",
+                    )
+                    .into())
+                }
             };
             if core_running && !after_tun {
                 // The old listener is no longer down. Retire the obsolete action quietly.
@@ -1589,5 +1612,12 @@ mod workflow_navigation_tests {
         let unknown: serde_json::Value =
             serde_json::from_str(&super::navigation_target("profiles", "unrelated")).unwrap();
         assert!(unknown.get("profileId").is_none());
+        let logs: serde_json::Value =
+            serde_json::from_str(&super::navigation_target("settings", "logs-settings")).unwrap();
+        assert_eq!(logs["settingSection"], "app");
+        let tun_home: serde_json::Value =
+            serde_json::from_str(&super::navigation_target("home", "tun-health")).unwrap();
+        assert_eq!(tun_home["page"], "home");
+        assert_eq!(tun_home["control"], "cb-setup-tun");
     }
 }

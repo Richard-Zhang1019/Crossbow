@@ -88,7 +88,12 @@ fn expected_sha256(asset: &str) -> Result<&'static str, String> {
         .iter()
         .find(|(name, _)| *name == asset)
         .map(|(_, hex)| *hex)
-        .ok_or_else(|| format!("资产 {asset} 缺少固定 SHA-256，拒绝下载"))
+        .ok_or_else(|| {
+            crate::trf!(
+                "资产 {asset} 缺少固定 SHA-256，拒绝下载",
+                "Refusing download: asset {asset} has no pinned SHA-256"
+            )
+        })
 }
 
 fn sha256_hex(path: &Path) -> Result<String, String> {
@@ -279,7 +284,12 @@ pub fn install_core(
     let asset = url_path
         .rsplit_once('/')
         .map(|(_, asset)| asset)
-        .ok_or_else(|| format!("内核下载路径缺少资产名：{url_path}"))?;
+        .ok_or_else(|| {
+            crate::trf!(
+                "内核下载路径缺少资产名：{url_path}",
+                "Core download path is missing asset name: {url_path}"
+            )
+        })?;
     let expected = expected_sha256(asset)?;
     let dest_dir = data_dir.join("binaries");
     std::fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
@@ -320,7 +330,10 @@ pub fn install_core(
             }
         }
     }
-    Err(format!("所有源均失败：{last_err}"))
+    Err(crate::trf!(
+        "所有源均失败：{last_err}",
+        "All download mirrors failed: {last_err}"
+    ))
 }
 
 fn install_archive(
@@ -330,7 +343,12 @@ fn install_archive(
     expected: &str,
     verifying: impl FnOnce(),
 ) -> Result<(), String> {
-    let parent = dest.parent().ok_or("内核缓存路径缺少父目录")?;
+    let parent = dest.parent().ok_or_else(|| {
+        crate::tr_msg(
+            "内核缓存路径缺少父目录",
+            "Core cache path is missing a parent directory",
+        )
+    })?;
     // 每次尝试使用独立的临时目录，与最终缓存处于同一文件系统。
     let mut temp = tempfile::Builder::new();
     temp.prefix(".core-install-");
@@ -339,16 +357,26 @@ fn install_archive(
         use std::os::unix::fs::PermissionsExt;
         temp.permissions(std::fs::Permissions::from_mode(0o700));
     }
-    let attempt = temp
-        .tempdir_in(parent)
-        .map_err(|e| format!("创建下载临时目录：{e}"))?;
+    let attempt = temp.tempdir_in(parent).map_err(|e| {
+        crate::trf!(
+            "创建下载临时目录：{e}",
+            "Create temporary download directory: {e}"
+        )
+    })?;
     let archive = attempt.path().join("archive");
     {
-        let mut file = std::fs::File::create(&archive).map_err(|e| format!("创建下载文件：{e}"))?;
-        std::io::copy(reader, &mut file).map_err(|e| format!("写入下载文件：{e}"))?;
+        let mut file = std::fs::File::create(&archive)
+            .map_err(|e| crate::trf!("创建下载文件：{e}", "Create download file: {e}"))?;
+        std::io::copy(reader, &mut file)
+            .map_err(|e| crate::trf!("写入下载文件：{e}", "Write download file: {e}"))?;
     }
     verifying();
-    let actual = sha256_hex(&archive).map_err(|e| format!("读取下载文件以校验 SHA-256：{e}"))?;
+    let actual = sha256_hex(&archive).map_err(|e| {
+        crate::trf!(
+            "读取下载文件以校验 SHA-256：{e}",
+            "Read download file for SHA-256: {e}"
+        )
+    })?;
     if actual != expected {
         return Err(format!("SHA-256 mismatch (got {actual}, want {expected})"));
     }
@@ -356,7 +384,7 @@ fn install_archive(
     let binary = attempt.path().join(kind.binary_name());
     unpack(&archive, &binary, kind)?;
     let size = std::fs::metadata(&binary)
-        .map_err(|e| format!("读取解包后的二进制：{e}"))?
+        .map_err(|e| crate::trf!("读取解包后的二进制：{e}", "Read unpacked binary: {e}"))?
         .len();
     if size < 10_000_000 {
         return Err(format!("unpacked binary too small ({size} bytes)"));
@@ -364,10 +392,15 @@ fn install_archive(
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("设置内核执行权限：{e}"))?;
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).map_err(|e| {
+            crate::trf!(
+                "设置内核执行权限：{e}",
+                "Set core executable permissions: {e}"
+            )
+        })?;
     }
-    std::fs::rename(&binary, dest).map_err(|e| format!("替换内核缓存：{e}"))
+    std::fs::rename(&binary, dest)
+        .map_err(|e| crate::trf!("替换内核缓存：{e}", "Replace cached core binary: {e}"))
 }
 
 /// 从下载包解出内核二进制到 dest。
@@ -399,7 +432,11 @@ fn unpack_zip(download_path: &Path, dest: &Path, kind: CoreKind) -> Result<(), S
             return Ok(());
         }
     }
-    Err("zip 包内未找到内核可执行文件".to_string())
+    Err(crate::tr_msg(
+        "zip 包内未找到内核可执行文件",
+        "Core executable not found inside zip archive",
+    )
+    .to_string())
 }
 
 /// macOS/Linux：gz 直解（mihomo）或 tar.gz 提取（sing-box）。
@@ -435,7 +472,11 @@ fn unpack_unix(download_path: &Path, dest: &Path, kind: CoreKind) -> Result<(), 
                     return Ok(());
                 }
             }
-            Err("tar 包内未找到 sing-box 二进制".to_string())
+            Err(crate::tr_msg(
+                "tar 包内未找到 sing-box 二进制",
+                "sing-box binary not found inside tar archive",
+            )
+            .to_string())
         }
     }
 }

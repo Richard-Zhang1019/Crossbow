@@ -82,10 +82,10 @@ export default function App() {
   const isMacos = navigator.userAgent.includes("Macintosh");
   const [destination,setDestination]=useState<NavigationTarget|null>(null);
   const [page, setPage] = useState<PageId>("home");
-  const [settingSection, setSettingSection] = useState<"network" | "appearance" | "logs" | "app">(
+  const [settingSection, setSettingSection] = useState<"network" | "appearance" | "app">(
     "network",
   );
-  const [configTab, setConfigTab] = useState<"sources" | "overrides" | "process" | "rulesets" | "user">("sources");
+  const [configTab, setConfigTab] = useState<"sources" | "rules" | "overrides">("sources");
   const [profileName, setProfileName] = useState("");
   const [appVersion, setAppVersion] = useState("");
   const [coreStatus, setCoreStatus] = useState<CoreStatus | null>(null);
@@ -246,7 +246,11 @@ export default function App() {
     setPage(target.page);
     if (target.page === "settings") setSettingSection(target.settingSection ?? "app");
     if (target.page === "profiles")
-      setConfigTab(target.control === "cb-user-rule" ? "user" : target.control === "cb-process-rule" ? "process" : "sources");
+      setConfigTab(
+        target.control === "cb-user-rule" || target.control === "cb-process-rule"
+          ? "rules"
+          : "sources",
+      );
   }, []);
   useEffect(() => {
     const onNavigate = (event: Event) => navigate((event as CustomEvent<string>).detail);
@@ -370,26 +374,31 @@ export default function App() {
               {t("studio.sources")}
             </ButtonBase>
             <ButtonBase
+              className={configTab === "rules" ? "active" : ""}
+              onClick={() => {setDestination(null);setConfigTab("rules");}}
+            >
+              {t("studio.routingRules")}
+            </ButtonBase>
+            <ButtonBase
               className={configTab === "overrides" ? "active" : ""}
               onClick={() => {setDestination(null);setConfigTab("overrides");}}
             >
               {t("studio.overrides")}
             </ButtonBase>
-            <ButtonBase
-              className={configTab === "process" ? "active" : ""}
-              onClick={() => {setDestination(null);setConfigTab("process");}}
-            >
-              {t("studio.processRules")}
-            </ButtonBase>
-            <ButtonBase className={configTab === "user" ? "active" : ""} onClick={()=>{setDestination(null);setConfigTab("user");}}>{t("ur.title")}</ButtonBase>
-            <ButtonBase className={configTab === "rulesets" ? "active" : ""} onClick={() => {setDestination(null);setConfigTab("rulesets");}}>{t("rs.title")}</ButtonBase>
           </nav>
         )}
         <div className={`cb-page-content cb-view-${page}`}>
           {page === "home" && <HomePage capabilities={capabilities} connectionRevision={diagnosisRevision}
             listeners={diagnosisListeners} setupRequest={destination?.control === "cb-first-connection" ? destination : null} />}
           {page === "proxies" && <ProxiesPage />}
-          {page === "profiles" && <ProfilesPage tab={configTab} focusProfileId={destination?.profileId} navigationRequest={destination} />}
+          {page === "profiles" && (
+            <ProfilesPage
+              tab={configTab}
+              focusProfileId={destination?.profileId}
+              navigationRequest={destination}
+              onClearNavigation={() => setDestination(null)}
+            />
+          )}
           {page === "connections" && <ConnectionsPage />}
           {page === "stats" && <StatsPage />}
           {page === "diagnostics" && <DiagnosticsPage revision={diagnosisRevision} listeners={diagnosisListeners} appVersion={appVersion} />}
@@ -401,7 +410,6 @@ export default function App() {
                   [
                     ["network", "studio.network"],
                     ["appearance", "settings.appearance"],
-                    ["logs", "settings.logsSection"],
                     ["app", "studio.application"],
                   ] as const
                 ).map(([id, label]) => (

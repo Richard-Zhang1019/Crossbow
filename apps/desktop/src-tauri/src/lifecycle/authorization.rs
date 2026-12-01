@@ -30,7 +30,11 @@ pub(crate) fn require_interactive() -> Result<(), String> {
     if INTERACTIVE.with(Cell::get) {
         Ok(())
     } else {
-        Err("后台操作需要管理员授权，请手动操作系统代理或 TUN 开关".into())
+        Err(crate::tr_msg(
+            "后台操作需要管理员授权，请手动操作系统代理或 TUN 开关",
+            "Background operation requires administrator authorization; toggle system proxy or TUN manually",
+        )
+        .into())
     }
 }
 
