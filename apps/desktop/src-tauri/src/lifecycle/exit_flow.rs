@@ -500,6 +500,23 @@ pub(crate) fn handle_menu(app: &AppHandle, id: &str) {
             });
             Ok(())
         }
+        "tray-copy-terminal" => {
+            let handle = app.clone();
+            std::thread::spawn(move || {
+                let port = handle
+                    .state::<AppState>()
+                    .store
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .data()
+                    .engine
+                    .mixed_port;
+                let command = crate::tray::wiring::terminal_proxy_command(port);
+                let result = crate::tray::wiring::copy_text_to_clipboard(&command);
+                notifications::result(&handle, "tray-terminal-proxy", "tray.copyTerminalProxy", result);
+            });
+            Ok(())
+        }
         "open" => {
             show_main_window(app);
             Ok(())

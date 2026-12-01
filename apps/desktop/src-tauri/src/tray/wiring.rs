@@ -1722,6 +1722,11 @@ pub(crate) fn tray_menu_entries(
         entries.push(Entry::action("tray-update", label, true));
     }
     entries.extend([
+        Entry::action(
+            "tray-copy-terminal",
+            tr(&lang, "复制终端代理命令", "Copy terminal proxy command"),
+            true,
+        ),
         Entry::action("open", tr(&lang, "打开主窗口", "Open Window"), true),
         Entry::Separator,
         Entry::action(
@@ -1741,6 +1746,69 @@ pub(crate) fn tray_menu_entries(
         ),
     ]);
     entries
+}
+
+pub(crate) fn terminal_proxy_command(port: u16) -> String {
+    #[cfg(windows)]
+    {
+        format!(
+            "$env:HTTPS_PROXY=\"http://127.0.0.1:{port}\"; $env:HTTP_PROXY=\"http://127.0.0.1:{port}\"; $env:ALL_PROXY=\"socks5://127.0.0.1:{port}\""
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        format!(
+            "export https_proxy=http://127.0.0.1:{port} http_proxy=http://127.0.0.1:{port} all_proxy=socks5://127.0.0.1:{port}"
+        )
+    }
+}
+
+pub(crate) fn copy_text_to_clipboard(text: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let write_to = |mut cmd: std::process::Command| -> Result<(), String> {
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(text.as_bytes())
+                .map_err(|error| error.to_string())?;
+        }
+        let status = child.wait().map_err(|error| error.to_string())?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("剪贴板命令退出状态异常：{status}"))
+        }
+    };
+
+    #[cfg(target_os = "macos")]
+    {
+        write_to(std::process::Command::new("/usr/bin/pbcopy"))
+    }
+    #[cfg(windows)]
+    {
+        write_to(crate::process::command("clip"))
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        write_to(crate::process::command("wl-copy"))
+            .or_else(|_| {
+                let mut cmd = crate::process::command("xclip");
+                cmd.args(["-selection", "clipboard"]);
+                write_to(cmd)
+            })
+            .or_else(|_| {
+                let mut cmd = crate::process::command("xsel");
+                cmd.args(["--clipboard", "--input"]);
+                write_to(cmd)
+            })
+    }
 }
 
 pub(crate) fn refresh_tray(app: &AppHandle) {
@@ -1855,5 +1923,12 @@ mod tests {
         assert!(baseline_probe_one(&agent, &url));
         server.join().unwrap();
         assert!(!baseline_probe_one(&agent, &url));
+    }
+
+    #[test]
+    fn terminal_proxy_command_uses_configured_mixed_port() {
+        let cmd = terminal_proxy_command(7897);
+        assert!(cmd.contains("127.0.0.1:7897"));
+        assert!(cmd.contains("socks5://127.0.0.1:7897"));
     }
 }

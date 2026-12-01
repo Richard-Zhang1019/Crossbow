@@ -132,6 +132,7 @@ pub(crate) fn get_engine_config(state: State<AppState>) -> EngineView {
         flag_emoji: store.data().engine.flag_emoji,
         unified_delay: store.data().engine.unified_delay,
         linux_wireguard_coexist: store.data().engine.linux_wireguard_coexist,
+        proxy_bypass: store.data().engine.proxy_bypass.clone(),
         core_installed,
     }
 }

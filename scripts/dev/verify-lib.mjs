@@ -176,8 +176,9 @@ export function stubSource() {
     "get_dns_settings": { mode: "inherit", proxy_nameservers: [], direct_nameservers: [], bootstrap_nameservers: [] },
     "get_engine_config": {
       engine: "mihomo", mixed_port: 7897, allow_lan: false, flag_emoji: true,
-      linux_wireguard_coexist: false, core_installed: true,
+      linux_wireguard_coexist: false, proxy_bypass: [], core_installed: true,
     },
+    "set_proxy_bypass": ({ entries }) => entries,
     "core_binary_info_for": { path: "/stub/binaries/mihomo", source: "builtin", version: "mihomo v1.19.32 (stub)" },
     "engine_preflight": null,
     "get_ui_settings": { theme: "system", lang: "zh", lightweight_close: false, deep_link_import_confirm: true },

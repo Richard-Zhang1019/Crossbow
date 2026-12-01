@@ -18,6 +18,7 @@ import { useT } from "@/i18n/i18n";
 import { PageHead } from "@/pages/Home";
 import { LanSharing } from "./LanSharing";
 import { DnsSettingsCard } from "./DnsSettings";
+import { ProxyBypass } from "./ProxyBypass";
 
 
 /** 设置页（M0-S4）：内核端口/局域网、外观主题、开机自启、内核版本。 */
@@ -625,6 +626,9 @@ export default function SettingsPage({
               )
             }
           />
+          {capabilities?.system_proxy && (
+            <ProxyBypass entries={engine?.proxy_bypass ?? []} onSaved={load} />
+          )}
           <DnsSettingsCard
             engine={engine?.engine}
             onSaved={() => setPreflightNonce((n) => n + 1)}

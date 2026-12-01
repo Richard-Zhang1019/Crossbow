@@ -131,6 +131,71 @@ pub struct EngineConfig {
     /// Linux only: preserve a verified WireGuard split tunnel when starting TUN.
     #[serde(default)]
     pub linux_wireguard_coexist: bool,
+    /// 用户自定义追加的系统代理绕过规则（自动合并在平台内置本地绕过列表之后）。
+    #[serde(default)]
+    pub proxy_bypass: Vec<String>,
+}
+
+pub const MAX_PROXY_BYPASS_ENTRIES: usize = 128;
+pub const MAX_PROXY_BYPASS_ENTRY_LEN: usize = 253;
+
+/// 校验并规范化用户自定义系统代理绕过规则：去首尾空白、过滤空串、防选项/分隔符注入并大小写不敏感去重。
+pub fn normalize_proxy_bypass(entries: &[String]) -> Result<Vec<String>, String> {
+    let mut normalized = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for raw in entries {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.len() > MAX_PROXY_BYPASS_ENTRY_LEN {
+            return Err(format!(
+                "绕过规则长度不能超过 {MAX_PROXY_BYPASS_ENTRY_LEN} 个字符：{trimmed}"
+            ));
+        }
+        if trimmed.eq_ignore_ascii_case("<local>") {
+            if seen.insert("<local>".to_string()) {
+                normalized.push("<local>".to_string());
+            }
+            if normalized.len() > MAX_PROXY_BYPASS_ENTRIES {
+                return Err(format!("绕过规则最多支持 {MAX_PROXY_BYPASS_ENTRIES} 条"));
+            }
+            continue;
+        }
+        if trimmed.starts_with('-')
+            || trimmed.eq_ignore_ascii_case("empty")
+            || !trimmed
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b':' | b'*' | b'[' | b']' | b'/'))
+        {
+            return Err(format!("无效的系统代理绕过规则：{trimmed}"));
+        }
+        if seen.insert(trimmed.to_ascii_lowercase()) {
+            normalized.push(trimmed.to_string());
+        }
+        if normalized.len() > MAX_PROXY_BYPASS_ENTRIES {
+            return Err(format!("绕过规则最多支持 {MAX_PROXY_BYPASS_ENTRIES} 条"));
+        }
+    }
+    Ok(normalized)
+}
+
+/// 将内置默认绕过规则与用户自定义规则按顺序合并（大小写不敏感去重）。
+pub fn merge_bypass_domains(defaults: &[&str], extra: &[String]) -> Vec<String> {
+    let mut merged = Vec::with_capacity(defaults.len() + extra.len());
+    let mut seen = std::collections::HashSet::new();
+    for item in defaults {
+        if seen.insert(item.to_ascii_lowercase()) {
+            merged.push((*item).to_string());
+        }
+    }
+    for item in extra {
+        let trimmed = item.trim();
+        if !trimmed.is_empty() && seen.insert(trimmed.to_ascii_lowercase()) {
+            merged.push(trimmed.to_string());
+        }
+    }
+    merged
 }
 
 fn default_engine() -> Engine {
@@ -156,6 +221,7 @@ impl Default for EngineConfig {
             unified_delay: true,
             tun_enable: false,
             linux_wireguard_coexist: false,
+            proxy_bypass: Vec::new(),
         }
     }
 }
@@ -521,5 +587,71 @@ mod tests {
         .unwrap();
         assert_eq!(legacy.schema_version, 2);
         assert!(legacy.profiles.is_empty());
+    }
+
+    #[test]
+    fn proxy_bypass_defaults_empty_and_roundtrips() {
+        use crate::Store;
+        let legacy =
+            Store::load_str(r#"{"schema_version":2,"profiles":[],"overrides":[]}"#).unwrap();
+        assert!(legacy.engine.proxy_bypass.is_empty());
+        let mut s = StoreSchema::default();
+        s.engine.proxy_bypass = vec!["*.corp.local".into(), "10.20.0.0/16".into()];
+        let raw = serde_json::to_string(&s).unwrap();
+        let back = Store::load_str(&raw).unwrap();
+        assert_eq!(back.engine.proxy_bypass, s.engine.proxy_bypass);
+    }
+
+    #[test]
+    fn normalize_proxy_bypass_trims_dedupes_and_validates() {
+        let input = vec![
+            " *.corp.local ".into(),
+            "".into(),
+            "*.CORP.LOCAL".into(),
+            "10.20.0.0/16".into(),
+            "192.168.*".into(),
+            "localhost:3000".into(),
+            "fc00::/7".into(),
+            "<LOCAL>".into(),
+        ];
+        assert_eq!(
+            normalize_proxy_bypass(&input).unwrap(),
+            vec![
+                "*.corp.local",
+                "10.20.0.0/16",
+                "192.168.*",
+                "localhost:3000",
+                "fc00::/7",
+                "<local>",
+            ]
+        );
+        for bad in ["-flag", "Empty", "a;b", "a,b", "bad host", "<script>", "a$b"] {
+            assert!(
+                normalize_proxy_bypass(&[bad.into()]).is_err(),
+                "expected error for {bad}"
+            );
+        }
+        assert!(normalize_proxy_bypass(&["x".repeat(MAX_PROXY_BYPASS_ENTRY_LEN + 1)]).is_err());
+        let too_many: Vec<String> = (0..=MAX_PROXY_BYPASS_ENTRIES)
+            .map(|i| format!("host-{i}.internal"))
+            .collect();
+        assert!(normalize_proxy_bypass(&too_many).is_err());
+    }
+
+    #[test]
+    fn merge_bypass_domains_deduplicates_case_insensitively() {
+        let merged = merge_bypass_domains(
+            &["127.0.0.1", "localhost", "*.local"],
+            &[
+                "LOCALHOST".into(),
+                "*.corp.internal".into(),
+                "*.Local".into(),
+                "10.20.0.0/16".into(),
+            ],
+        );
+        assert_eq!(
+            merged,
+            vec!["127.0.0.1", "localhost", "*.local", "*.corp.internal", "10.20.0.0/16"]
+        );
     }
 }
