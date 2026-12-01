@@ -513,7 +513,12 @@ pub(crate) fn handle_menu(app: &AppHandle, id: &str) {
                     .mixed_port;
                 let command = crate::tray::wiring::terminal_proxy_command(port);
                 let result = crate::tray::wiring::copy_text_to_clipboard(&command);
-                notifications::result(&handle, "tray-terminal-proxy", "tray.copyTerminalProxy", result);
+                notifications::result(
+                    &handle,
+                    "tray-terminal-proxy",
+                    "tray.copyTerminalProxy",
+                    result,
+                );
             });
             Ok(())
         }

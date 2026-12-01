@@ -104,7 +104,8 @@ export default function SettingsPage({
     const focusControl = focusTarget?.control;
     if(!focusControl||!settingsReady||consumedFocus.current===focusTarget)return;
     const frame = requestAnimationFrame(() => {
-      const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href]';
+      const FOCUSABLE =
+        'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href]';
       const anchor =
         document.getElementById(focusControl)
         ?? (focusControl === "mixed-port" ? document.getElementById("cb-port-setting") : null)

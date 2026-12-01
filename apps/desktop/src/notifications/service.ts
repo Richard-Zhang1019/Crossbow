@@ -95,7 +95,7 @@ const copy = {
     "The operation could not finish. Check the details before retrying.",
   ],
   "tray.proxy": ["系统代理切换", "Switch system proxy"],
-  "tray.copyTerminalProxy": ["终端代理命令已复制", "Terminal proxy command copied"],
+  "tray.copyTerminalProxy": ["复制终端代理命令", "Copy terminal proxy command"],
   "tray.tun": ["TUN 模式切换", "Switch TUN mode"],
   "linux.wireguardCoexist": [
     "WireGuard 分流设置失败",

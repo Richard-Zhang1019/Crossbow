@@ -119,11 +119,24 @@ try {
   );
   await page.screenshot({ path: `${out}/settings-bypass-light.png`, animations: "disabled" });
 
+  // Regression check: remounting Settings while get_engine_config loads async hydrates saved bypass entries
+  await page.locator(".cb-primary-nav button", { hasText: "概览" }).click();
+  await page.getByRole("button", { name: "复制终端代理", exact: true }).waitFor();
+  await page.locator(".cb-primary-nav button", { hasText: "设置" }).click();
+  const remountedBypass = page.getByRole("textbox", { name: "系统代理绕过列表", exact: true });
+  await remountedBypass.scrollIntoViewIfNeeded();
+  await page.waitForFunction(() => {
+    const area = document.querySelector(".cb-proxy-bypass-input");
+    return area && area.value === "*.corp.local\n10.20.0.0/16";
+  });
+  assert.equal(await remountedBypass.inputValue(), "*.corp.local\n10.20.0.0/16");
+  assert.equal(await page.getByRole("button", { name: "保存规则", exact: true }).isDisabled(), true);
+
   // Clear resets saved entries to empty
   await page.getByRole("button", { name: "清空自定义", exact: true }).click();
   await page.waitForFunction(() => (window.__cb.calls.set_proxy_bypass ?? 0) === 3);
   assert.deepEqual(await page.evaluate(() => window.__cb.bypassState.entries), []);
-  assert.equal(await bypassArea.inputValue(), "");
+  assert.equal(await remountedBypass.inputValue(), "");
 
   assert.deepEqual(errors, []);
   writeFileSync(
@@ -140,6 +153,7 @@ try {
           "settings-bypass-client-validation",
           "settings-bypass-error-preserves-draft",
           "settings-bypass-save-and-clear",
+          "settings-bypass-remount-hydrates",
         ],
       },
       null,

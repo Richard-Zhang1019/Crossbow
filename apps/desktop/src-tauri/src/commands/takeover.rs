@@ -103,6 +103,9 @@ pub(crate) async fn set_proxy_bypass(
         let state = handle.state::<AppState>();
         let _operation = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
         state.exit.ensure_open()?;
+        if !platform::capabilities().system_proxy {
+            return Err("当前平台仅支持显式 HTTP/SOCKS 代理，尚未支持系统代理接管".into());
+        }
         let previous = state
             .store
             .lock()

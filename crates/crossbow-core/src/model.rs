@@ -164,9 +164,10 @@ pub fn normalize_proxy_bypass(entries: &[String]) -> Result<Vec<String>, String>
         }
         if trimmed.starts_with('-')
             || trimmed.eq_ignore_ascii_case("empty")
-            || !trimmed
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b':' | b'*' | b'[' | b']' | b'/'))
+            || !trimmed.bytes().all(|b| {
+                b.is_ascii_alphanumeric()
+                    || matches!(b, b'.' | b'_' | b'-' | b':' | b'*' | b'[' | b']' | b'/')
+            })
         {
             return Err(format!("无效的系统代理绕过规则：{trimmed}"));
         }
@@ -625,7 +626,9 @@ mod tests {
                 "<local>",
             ]
         );
-        for bad in ["-flag", "Empty", "a;b", "a,b", "bad host", "<script>", "a$b"] {
+        for bad in [
+            "-flag", "Empty", "a;b", "a,b", "bad host", "<script>", "a$b",
+        ] {
             assert!(
                 normalize_proxy_bypass(&[bad.into()]).is_err(),
                 "expected error for {bad}"
@@ -651,7 +654,13 @@ mod tests {
         );
         assert_eq!(
             merged,
-            vec!["127.0.0.1", "localhost", "*.local", "*.corp.internal", "10.20.0.0/16"]
+            vec![
+                "127.0.0.1",
+                "localhost",
+                "*.local",
+                "*.corp.internal",
+                "10.20.0.0/16"
+            ]
         );
     }
 }

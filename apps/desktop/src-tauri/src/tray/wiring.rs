@@ -1775,9 +1775,11 @@ pub(crate) fn copy_text_to_clipboard(text: &str) -> Result<(), String> {
             .spawn()
             .map_err(|error| error.to_string())?;
         if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(text.as_bytes())
-                .map_err(|error| error.to_string())?;
+            if let Err(error) = stdin.write_all(text.as_bytes()) {
+                drop(stdin);
+                let _ = child.wait();
+                return Err(error.to_string());
+            }
         }
         let status = child.wait().map_err(|error| error.to_string())?;
         if status.success() {

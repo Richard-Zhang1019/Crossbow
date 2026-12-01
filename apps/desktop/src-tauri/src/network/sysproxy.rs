@@ -892,11 +892,26 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
     }
 
     pub fn set_bypass(&self, entries: Vec<String>) {
-        *self.bypass.lock().unwrap_or_else(|e| e.into_inner()) = entries;
+        let sanitized =
+            crossbow_core::model::normalize_proxy_bypass(&entries).unwrap_or_else(|_| {
+                entries
+                    .iter()
+                    .filter_map(|item| {
+                        crossbow_core::model::normalize_proxy_bypass(std::slice::from_ref(item))
+                            .ok()
+                            .and_then(|mut list| list.pop())
+                    })
+                    .take(crossbow_core::model::MAX_PROXY_BYPASS_ENTRIES)
+                    .collect()
+            });
+        *self.bypass.lock().unwrap_or_else(|e| e.into_inner()) = sanitized;
     }
 
     fn bypass_entries(&self) -> Vec<String> {
-        self.bypass.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.bypass
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// 更新用户绕过列表；系统代理当前由 Crossbow 持有时热更新对应服务，
@@ -922,6 +937,7 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
                 }
             }
             if !owned_services.is_empty() {
+                crate::diagnostics::fault_evidence::invalidate();
                 if let Err(error) = self
                     .backend
                     .enable_services(&owned_services, port, &entries)
@@ -2206,9 +2222,11 @@ mod tests {
                 host: "127.0.0.1".into(),
                 port,
             });
-            let merged_bypass =
-                crossbow_core::model::merge_bypass_domains(&["127.0.0.1", "localhost"], extra_bypass)
-                    .join("\n");
+            let merged_bypass = crossbow_core::model::merge_bypass_domains(
+                &["127.0.0.1", "localhost"],
+                extra_bypass,
+            )
+            .join("\n");
             self.inner
                 .current
                 .lock()
@@ -3745,14 +3763,15 @@ mod tests {
         }
 
         #[test]
-        fn custom_bypass_applies_on_enable_updates_live_without_clobbering_journal_and_rolls_back() {
+        fn custom_bypass_applies_on_enable_updates_live_without_clobbering_journal_and_rolls_back()
+        {
             let dir = tempfile::tempdir().unwrap();
             let original = ServiceSnapshot {
                 bypass: Some("preexisting.example".into()),
                 ..Default::default()
             };
-            let backend = FakeBackend::new(&["Wi-Fi", "Ethernet"])
-                .with_preset("Wi-Fi", original.clone());
+            let backend =
+                FakeBackend::new(&["Wi-Fi", "Ethernet"]).with_preset("Wi-Fi", original.clone());
             let mgr = manager_with(backend.clone(), &dir);
 
             mgr.set_bypass(vec!["*.corp.local".into(), "10.20.0.0/16".into()]);
@@ -3799,11 +3818,31 @@ mod tests {
             assert_eq!(backend.service_snapshot("Wi-Fi").unwrap(), original);
         }
 
+        #[test]
+        fn set_bypass_sanitizes_invalid_entries() {
+            let dir = tempfile::tempdir().unwrap();
+            let mgr = manager_with(FakeBackend::new(&["Wi-Fi"]), &dir);
+            mgr.set_bypass(vec![
+                " *.corp.local ".into(),
+                "-flag".into(),
+                "Empty".into(),
+                "bad host".into(),
+                "10.20.0.0/16".into(),
+            ]);
+            assert_eq!(
+                mgr.bypass_entries(),
+                vec!["*.corp.local".to_string(), "10.20.0.0/16".to_string()]
+            );
+        }
+
         #[cfg(target_os = "macos")]
         #[test]
         fn networksetup_enable_commands_merges_custom_bypass() {
-            let commands =
-                NetworkSetup::enable_commands("Wi-Fi", 7897, &["*.corp.local".into(), "localhost".into()]);
+            let commands = NetworkSetup::enable_commands(
+                "Wi-Fi",
+                7897,
+                &["*.corp.local".into(), "localhost".into()],
+            );
             let bypass_cmd = commands.last().unwrap();
             assert!(bypass_cmd.contains("-setproxybypassdomains"));
             assert!(bypass_cmd.contains("'*.corp.local'"));

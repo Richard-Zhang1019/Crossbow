@@ -28,16 +28,31 @@ export function ProxyBypass({
   const [saving, setSaving] = useState(false);
   const [validation, setValidation] = useState<BypassValidationIssue | null>(null);
   const busy = useRef(false);
-  const dirtyRef = useRef(false);
+  const mounted = useRef(true);
+  const draftRef = useRef(draft);
+  const lastSyncedRef = useRef(entries);
+
+  draftRef.current = draft;
 
   const parsed = useMemo(() => parseBypassDraft(draft), [draft]);
   const dirty = !equalBypassLists(parsed, entries);
-  dirtyRef.current = dirty;
 
-  // Sync fresh backend state when there are no unsaved edits.
-  const entriesKey = entries.join("\n");
   useEffect(() => {
-    if (!dirtyRef.current) {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  // Sync fresh backend state when there are no unsaved user edits relative to the last synced list.
+  const entriesKey = formatLines(entries);
+  useEffect(() => {
+    const wasDirty = !equalBypassLists(
+      parseBypassDraft(draftRef.current),
+      lastSyncedRef.current,
+    );
+    lastSyncedRef.current = entries;
+    if (!wasDirty) {
       setDraft(entriesKey);
       setValidation(null);
     }
@@ -55,18 +70,23 @@ export function ProxyBypass({
     setSaving(true);
     try {
       const saved = await ipc.setProxyBypass(nextEntries);
-      setDraft(formatLines(saved));
+      if (mounted.current) {
+        lastSyncedRef.current = saved;
+        setDraft(formatLines(saved));
+      }
       void notify.resolve("proxy-bypass");
       notify.success(
         clearing ? t("settings.bypass.cleared") : t("settings.bypass.saved"),
         "proxy-bypass",
       );
-      await onSaved();
+      if (mounted.current) {
+        await onSaved();
+      }
     } catch (error) {
       notify.error(error, "proxy-bypass", t("settings.bypass.title"));
     } finally {
       busy.current = false;
-      setSaving(false);
+      if (mounted.current) setSaving(false);
     }
   };
 
@@ -76,7 +96,7 @@ export function ProxyBypass({
   };
 
   return (
-    <div className="cb-proxy-bypass">
+    <div id="cb-proxy-bypass" className="cb-proxy-bypass">
       <ControlRow label={t("settings.bypass.title")} hint={t("settings.bypass.hint")} />
       <div className="cb-proxy-bypass-body">
         <textarea
