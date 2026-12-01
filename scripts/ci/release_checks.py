@@ -34,6 +34,15 @@ def source_version(root=ROOT, tag=None):
     require(len(locked) == len(expected) and {p['name'] for p in locked} == expected
             and all(p['version'] == version for p in locked),
             'Cargo.lock package versions do not match app version')
+    site_meta = root / 'apps/site/src/site-meta.ts'
+    if site_meta.is_file():
+        meta_text = site_meta.read_text(encoding='utf-8')
+        match = re.search(
+            r'(?m)^[ \t]*export const VERSION = "v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)";[ \t]*$',
+            meta_text,
+        )
+        require(match is not None and match.group(1) == version,
+                'apps/site/src/site-meta.ts VERSION does not match app version')
     if tag is not None:
         require(tag == 'v' + version, f'Tag {tag!r} must equal v{version}')
     return version

@@ -2,6 +2,7 @@
 """Interactively update Crossbow's release version references."""
 
 import argparse
+import datetime
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ from release_checks import source_version
 
 VERSION_RE = re.compile(r"v?(\d+\.\d+\.\d+)")
 README_FILES = ("README.md", "README.zh-CN.md")
+SITE_META_PATH = Path("apps/site/src/site-meta.ts")
 
 
 def normalize_version(value):
@@ -144,7 +146,24 @@ def update_readme(path, new):
     return text[:section_start] + section + text[section_stop:]
 
 
-def prepare_updates(root, new_version):
+def update_site_meta(path, old, new, release_date=None):
+    text = path.read_text(encoding="utf-8")
+    updated = replace_once(
+        text,
+        rf'(?m)^([ \t]*export const VERSION = ")v{re.escape(old)}(";)[ \t]*$',
+        rf'\g<1>v{new}\g<2>',
+        f"{SITE_META_PATH} VERSION",
+    )
+    target_date = release_date or datetime.date.today().isoformat()
+    return replace_once(
+        updated,
+        r'(?m)^([ \t]*export const RELEASE_DATE = ")\d{4}-\d{2}-\d{2}(";)[ \t]*$',
+        rf'\g<1>{target_date}\g<2>',
+        f"{SITE_META_PATH} RELEASE_DATE",
+    )
+
+
+def prepare_updates(root, new_version, release_date=None):
     new = normalize_version(new_version)
     old = source_version(root)
     if new == old:
@@ -156,6 +175,7 @@ def prepare_updates(root, new_version):
         "apps/desktop/package.json": root / "apps/desktop/package.json",
         "apps/desktop/src-tauri/tauri.conf.json":
             root / "apps/desktop/src-tauri/tauri.conf.json",
+        "site-meta": root / SITE_META_PATH,
     }
     updates = {
         paths["Cargo.toml"]: update_cargo_manifest(
@@ -169,6 +189,9 @@ def prepare_updates(root, new_version):
         ),
         paths["apps/desktop/src-tauri/tauri.conf.json"]: update_json_version(
             paths["apps/desktop/src-tauri/tauri.conf.json"], old, new
+        ),
+        paths["site-meta"]: update_site_meta(
+            paths["site-meta"], old, new, release_date=release_date
         ),
     }
     for name in README_FILES:

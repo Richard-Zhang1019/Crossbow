@@ -8,3 +8,8 @@
 
 [build.environment]
   NODE_VERSION = "22"
+
+[[redirects]]
+  from = "/zh/*"
+  to = "/zh/404/index.html"
+  status = 404
