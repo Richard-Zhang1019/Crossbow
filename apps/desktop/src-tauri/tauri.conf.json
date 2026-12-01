@@ -20,7 +20,6 @@
         "minHeight": 560,
         "center": true,
         "titleBarStyle": "Overlay",
-        "transparent": true,
         "backgroundColor": "#0a0c10",
         "hiddenTitle": true
       }

@@ -1,14 +1,11 @@
-//! macOS 原生质感（外部评审建议 2026-11-27 第 4 条）：
-//! - 应用菜单：默认菜单结构上补「设置… ⌘,」（跳设置页）。⌘W 收起主窗口由
-//!   Window 菜单的 Close Window 提供，走既有「关窗驻留托盘/轻量退出」链路；
-//!   ⌘Q 走既有退出恢复流程。
-//! - 窗口 Vibrancy：应用 sidebar 材质；透出区域由 CSS 控制（标题栏 28px 条
-//!   与纸面 8px 沟槽，见 layout.css 的 is-macos/is-mac 规则）。
+//! macOS 应用菜单（外部评审建议 2026-11-27 第 4 条）：
+//! 默认菜单结构上补「设置… ⌘,」（跳设置页）。⌘W 收起主窗口由
+//! Window 菜单的 Close Window 提供，走既有「关窗驻留托盘/轻量退出」链路；
+//! ⌘Q 走既有退出恢复流程。
 
 use tauri::{
     menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu},
-    window::{Effect, EffectsBuilder},
-    Emitter, Manager, WebviewWindow,
+    Emitter, Manager,
 };
 
 /// 重建 macOS 应用菜单：与 Tauri 默认菜单同构，另加「设置… ⌘,」。
@@ -91,9 +88,4 @@ pub(crate) fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
         }
     });
     Ok(())
-}
-
-/// 窗口材质：sidebar 材质跟随系统外观；透出区域由 CSS 透明区决定。
-pub(crate) fn install_vibrancy(win: &WebviewWindow) -> tauri::Result<()> {
-    win.set_effects(EffectsBuilder::new().effect(Effect::Sidebar).build())
 }
