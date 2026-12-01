@@ -463,6 +463,13 @@ function initHomePage() {
       if (textEl && label) textEl.textContent = label;
       const href = osKey ? primary.url || heroBtn.dataset.fallbackUrl || "#download" : heroBtn.dataset.fallbackUrl || "#download";
       heroBtn.setAttribute("href", href);
+      if (/^https?:\/\//i.test(href)) {
+        heroBtn.setAttribute("target", "_blank");
+        heroBtn.setAttribute("rel", "noopener noreferrer");
+      } else {
+        heroBtn.removeAttribute("target");
+        heroBtn.removeAttribute("rel");
+      }
     }
 
     const nameEl = dlSection.querySelector("[data-dl-name]");

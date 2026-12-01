@@ -41,6 +41,34 @@ test("falls back to navigator.language when no preference is stored", () => {
   assert.equal(resolveNotFoundLang({ pathname: "/missing", browserLang: "en-US" }), "en");
 });
 
+test("requires path segment boundary when stripping configured base prefix", () => {
+  assert.equal(
+    resolveNotFoundLang({
+      pathname: "/Crossbow-other/404",
+      base: "/Crossbow",
+      browserLang: "zh-CN",
+    }),
+    "zh",
+  );
+  assert.equal(
+    resolveNotFoundLang({
+      pathname: "/Crossbow-extra",
+      base: "/Crossbow",
+      savedLang: "zh-CN",
+    }),
+    "zh",
+  );
+  assert.equal(
+    resolveNotFoundLang({
+      pathname: "/Crossbow/404",
+      base: "/Crossbow",
+      savedLang: "zh-CN",
+      browserLang: "zh-CN",
+    }),
+    "en",
+  );
+});
+
 test("built 404.html ships full Chinese fallback attributes for header, main, and footer", () => {
   const html = readFileSync(new URL("../dist/404.html", import.meta.url), "utf8");
   for (const needle of [
@@ -55,7 +83,11 @@ test("built 404.html ships full Chinese fallback attributes for header, main, an
     'data-nf-zh-href="/zh/download"',
     'data-nf-zh-href="/zh/guide"',
     'data-nf-zh-href="/zh"',
+    "function resolveNotFoundLang(",
   ]) {
     assert(html.includes(needle), `dist/404.html missing ${needle}`);
   }
+  const inlineMatch = html.match(/<script>(\(\(\)\s*=>\s*\{[\s\S]*?\}\)\(\);)<\/script>/);
+  assert(inlineMatch, "dist/404.html missing inline notFoundScript");
+  assert.doesNotThrow(() => new Function(inlineMatch[1]));
 });

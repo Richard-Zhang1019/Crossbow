@@ -11,7 +11,10 @@ export function resolveNotFoundLang({
 } = {}) {
   const normBase = String(base || "").replace(/\/+$/, "");
   const raw = String(pathname || "/");
-  const rel = normBase && raw.startsWith(normBase) ? raw.slice(normBase.length) || "/" : raw;
+  const rel =
+    normBase && (raw === normBase || raw.startsWith(`${normBase}/`))
+      ? raw.slice(normBase.length) || "/"
+      : raw;
   const trimmed = rel.replace(/\/+$/, "") || "/";
   if (trimmed === "/zh" || trimmed.startsWith("/zh/")) return "zh";
   if (trimmed === "/404") return "en";

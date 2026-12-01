@@ -1,10 +1,53 @@
 ---
 import Layout from "../layouts/Layout.astro";
 import { createI18n, pathFor } from "../i18n";
+import { resolveNotFoundLang } from "../lib/notfound-i18n.mjs";
 const i18n = createI18n("en");
 const zhI18n = createI18n("zh");
 const base = import.meta.env.BASE_URL.replace(/\/+$/, "");
 const withBase = (p: string) => `${base}${p === "/" ? "/" : p}`;
+
+// 静态托管命中未知路由时默认返回 404.html：直接内联 notfound-i18n.mjs 中的
+// 解析函数作为唯一真源，同步根据 URL(/zh/*) → 已存偏好 → 浏览器语言整页切换中文。
+const notFoundScript = `(() => {
+  ${resolveNotFoundLang.toString()}
+  const apply = () => {
+    const root = document.querySelector("[data-nf-fallback]");
+    if (!root) return;
+    let savedLang = null;
+    try {
+      savedLang = localStorage.getItem("crossbow.site.language");
+    } catch {}
+    const lang = resolveNotFoundLang({
+      pathname: location.pathname || "/",
+      base: root.dataset.nfBase || "",
+      savedLang,
+      browserLang: navigator.language || "",
+    });
+    if (lang !== "zh") return;
+    document.documentElement.lang = "zh-CN";
+    if (root.dataset.nfZhTitle) document.title = root.dataset.nfZhTitle;
+    document.querySelectorAll("[data-nf-zh]").forEach((el) => {
+      el.textContent = el.dataset.nfZh;
+    });
+    document.querySelectorAll("[data-nf-zh-href]").forEach((el) => {
+      el.setAttribute("href", el.dataset.nfZhHref);
+    });
+    document.querySelectorAll("[data-nf-zh-title]").forEach((el) => {
+      el.setAttribute("title", el.dataset.nfZhTitle);
+    });
+    document.querySelectorAll("[data-nf-zh-aria]").forEach((el) => {
+      el.setAttribute("aria-label", el.dataset.nfZhAria);
+    });
+    const zhRadio = document.querySelector('[data-lang-pop] input[value="zh"]');
+    if (zhRadio) zhRadio.checked = true;
+  };
+  apply();
+  if (!window.__cbNfBound) {
+    window.__cbNfBound = true;
+    document.addEventListener("astro:page-load", apply);
+  }
+})();`;
 ---
 <Layout lang="en" path="/404" title={i18n("notfound.title")} description={i18n("notfound.desc")} noindex>
   <section
@@ -44,56 +87,5 @@ const withBase = (p: string) => `${base}${p === "/" ? "/" : p}`;
       data-nf-zh={zhI18n("notfound.back")}
     >{i18n("notfound.back")}</a>
   </section>
-  <script is:inline>
-    // 静态托管命中未知路由时默认返回 404.html：同步根据 URL(/zh/*) → 已存偏好 →
-    // 浏览器语言整页切换中文，涵盖页头、页脚、404 主体与全部站内链接，首帧无闪烁。
-    (() => {
-      const apply = () => {
-        const root = document.querySelector("[data-nf-fallback]");
-        if (!root) return;
-        const base = (root.dataset.nfBase || "").replace(/\/+$/, "");
-        const raw = location.pathname || "/";
-        const rel = base && raw.startsWith(base) ? raw.slice(base.length) || "/" : raw;
-        const trimmed = rel.replace(/\/+$/, "") || "/";
-        let lang;
-        if (trimmed === "/zh" || trimmed.startsWith("/zh/")) {
-          lang = "zh";
-        } else if (trimmed === "/404") {
-          lang = "en";
-        } else {
-          let saved = null;
-          try {
-            saved = localStorage.getItem("crossbow.site.language");
-          } catch {}
-          if (saved) {
-            lang = saved.toLowerCase().startsWith("zh") ? "zh" : "en";
-          } else {
-            lang = (navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en";
-          }
-        }
-        if (lang !== "zh") return;
-        document.documentElement.lang = "zh-CN";
-        if (root.dataset.nfZhTitle) document.title = root.dataset.nfZhTitle;
-        document.querySelectorAll("[data-nf-zh]").forEach((el) => {
-          el.textContent = el.dataset.nfZh;
-        });
-        document.querySelectorAll("[data-nf-zh-href]").forEach((el) => {
-          el.setAttribute("href", el.dataset.nfZhHref);
-        });
-        document.querySelectorAll("[data-nf-zh-title]").forEach((el) => {
-          el.setAttribute("title", el.dataset.nfZhTitle);
-        });
-        document.querySelectorAll("[data-nf-zh-aria]").forEach((el) => {
-          el.setAttribute("aria-label", el.dataset.nfZhAria);
-        });
-        const zhRadio = document.querySelector('[data-lang-pop] input[value="zh"]');
-        if (zhRadio) zhRadio.checked = true;
-      };
-      apply();
-      if (!window.__cbNfBound) {
-        window.__cbNfBound = true;
-        document.addEventListener("astro:page-load", apply);
-      }
-    })();
-  </script>
+  <script is:inline set:html={notFoundScript} />
 </Layout>
