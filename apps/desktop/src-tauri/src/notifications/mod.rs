@@ -972,13 +972,13 @@ fn navigation_target(page: &str, source: &str) -> String {
             {
                 "network"
             } else if source.contains("theme") || source.contains("lang") {
-                    "appearance"
-                } else if source.contains("logs") || source.contains("retention") {
-                    "logs"
-                } else {
-                    "app"
-                }
-                .into();
+                "appearance"
+            } else if source.contains("logs") || source.contains("retention") {
+                "logs"
+            } else {
+                "app"
+            }
+            .into();
             if source.contains("port") {
                 target["control"] = "mixed-port".into();
             } else if source.contains("tun") {

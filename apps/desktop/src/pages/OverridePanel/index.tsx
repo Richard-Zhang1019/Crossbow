@@ -40,20 +40,22 @@ export default function OverridePanel({
   const refreshSeq = useRef(0);
   const active = profiles.find((p) => p.id === activeId);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (): Promise<boolean> => {
     // 读取失败保留错误态 + 重试入口，不再吞成空列表伪装「尚无覆写」
     //（对照 Home 的 readErrors 模式，#562-1）
     const seq = ++refreshSeq.current;
     try {
       const next = await ipc.listOverrides();
-      if (!mounted.current || seq !== refreshSeq.current) return;
+      if (!mounted.current || seq !== refreshSeq.current) return false;
       setOverrides(next);
       setLoadError(false);
       void notify.resolve("override-load");
+      return true;
     } catch (error) {
-      if (!mounted.current || seq !== refreshSeq.current) return;
+      if (!mounted.current || seq !== refreshSeq.current) return false;
       setLoadError(true);
       notify.error(error, "override-load");
+      return false;
     }
   }, []);
 
@@ -69,6 +71,7 @@ export default function OverridePanel({
   const create = async (kind: OverrideKind) => {
     if (!newName.trim() || createFlight.current || mutationInFlight.current) return;
     createFlight.current = true;
+    mutationInFlight.current = true;
     setCreating(true);
     try {
       const def = await ipc.createOverride(newName.trim(), kind);
@@ -85,6 +88,7 @@ export default function OverridePanel({
       notify.error(e, "override-create");
     } finally {
       createFlight.current = false;
+      mutationInFlight.current = false;
       if (mounted.current) setCreating(false);
     }
   };
@@ -102,17 +106,17 @@ export default function OverridePanel({
       await ipc.updateOverride(id, content);
       await ipc.validateOverrides();
       await ipc.applyOverrides();
+      void notify.resolve(`override-save-${id}`);
+      const refreshed = await refresh();
       if (mounted.current) {
         setSelectedId(id);
-        setDraft(null);
+        if (refreshed) setDraft(null);
+        onChanged();
       }
-      void notify.resolve(`override-save-${id}`);
-      await refresh();
-      onChanged();
     } catch (e) {
       notify.error(e, `override-save-${id}`);
       await refresh(); // 拉取 last_error 展示 ⚠
-      onChanged();
+      if (mounted.current) onChanged();
     } finally {
       mutationInFlight.current = false;
       if (mounted.current) setBusyAction(null);
@@ -148,7 +152,7 @@ export default function OverridePanel({
       }
       void notify.resolve(`override-remove-${id}`);
       await refresh();
-      onChanged();
+      if (mounted.current) onChanged();
     } catch (e) {
       notify.error(e, `override-remove-${id}`);
     } finally {
@@ -164,7 +168,7 @@ export default function OverridePanel({
     try {
       await ipc.setOverrideEnabled(id, enabled);
       await refresh();
-      onChanged();
+      if (mounted.current) onChanged();
       void notify.resolve(`override-enabled-${id}`);
     } catch (error) {
       notify.error(error, `override-enabled-${id}`);
@@ -180,7 +184,7 @@ export default function OverridePanel({
     setBusyAction(`bind:${oid}`);
     try {
       await ipc.toggleOverrideBinding(activeId, oid, bound);
-      onChanged();
+      if (mounted.current) onChanged();
       void notify.resolve(`override-bind-${activeId}-${oid}`);
     } catch (e) {
       notify.error(e, `override-bind-${activeId}-${oid}`);
@@ -196,7 +200,7 @@ export default function OverridePanel({
     overrides.find((override) => override.id === selectedId) ?? overrides[0];
   return (
     <section className="cb-overrides-workspace">
-      {createOpen && <Modal open footer={<div className="actions"><Button disabled={creating} onClick={onCreateClose}>{t("ov.cancel")}</Button><Button type="submit" form="cb-form-overridepanel" variant="primary" disabled={creating||!newName.trim()} loading={creating}>{t("ov.createAction")}</Button></div>} closeDisabled={creating} title={t("ov.create")} onCancel={()=>{if(!creating)onCreateClose()}}>
+      {createOpen && <Modal open footer={<div className="actions"><Button disabled={creating} onClick={onCreateClose}>{t("ov.cancel")}</Button><Button type="submit" form="cb-form-overridepanel" variant="primary" disabled={creating || busyAction !== null || !newName.trim()} loading={creating}>{t("ov.createAction")}</Button></div>} closeDisabled={creating} title={t("ov.create")} onCancel={()=>{if(!creating)onCreateClose()}}>
         <form id="cb-form-overridepanel" className="cb-override-create-form" onSubmit={e=>{e.preventDefault();void create(newKind)}}>
           <label htmlFor="new-override-name">{t("ov.namePlaceholder")}</label>
           <Input id="new-override-name" autoFocus value={newName} disabled={creating} onChange={e=>setNewName(e.target.value)} placeholder={t("ov.namePlaceholder")}/>
@@ -233,6 +237,7 @@ export default function OverridePanel({
                   disabled={busyAction !== null}
                   onClick={() => {
                     if (mutationInFlight.current) return;
+                    setRenamingId(null);
                     setSelectedId(override.id);
                     setDraft(null);
                   }}

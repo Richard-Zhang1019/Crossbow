@@ -43,51 +43,32 @@ fn plan_profile_removal(data: &crossbow_core::StoreSchema, id: &str) -> Result<R
     }
 }
 
-fn remove_and_switch_active(app: &AppHandle, state: &AppState, id: &str) -> Result<(), String> {
-    let mut next_active = String::new();
-    commit_config_change(state, |data| {
-        data.remove_profile(id)?;
-        next_active = data.active_profile.clone().unwrap_or_default();
-        Ok(())
-    })?;
-    scheduler::clear_retry(id);
-    refresh_tray(app);
-    let _ = app.emit("profile://switched", next_active.as_str());
-    Ok(())
-}
-
 #[tauri::command]
 pub(crate) async fn remove_profile(
     app: AppHandle,
     state: State<'_, AppState>,
     id: String,
 ) -> Result<(), String> {
-    let plan = {
-        let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        plan_profile_removal(store.data(), &id)?
-    };
-    match plan {
-        RemovePlan::Inactive => {
-            {
-                let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-                store.transaction(|data| data.remove_profile(&id))?;
-            }
-            scheduler::clear_retry(&id);
-            refresh_tray(&app);
-            Ok(())
-        }
-        RemovePlan::SwitchToNext => remove_and_switch_active(&app, &state, &id),
-        RemovePlan::StopAndClear => {
-            let switched_concurrently = {
-                let _op = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
-                state.exit.ensure_open()?;
-                let current_plan = {
-                    let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-                    plan_profile_removal(store.data(), &id)?
-                };
-                if current_plan != RemovePlan::StopAndClear {
-                    Some(current_plan)
-                } else {
+    loop {
+        let needs_switch = {
+            let _op = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
+            state.exit.ensure_open()?;
+            let plan = {
+                let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+                plan_profile_removal(store.data(), &id)?
+            };
+            match plan {
+                RemovePlan::Inactive => {
+                    {
+                        let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+                        store.transaction(|data| data.remove_profile(&id))?;
+                    }
+                    drop(_op);
+                    scheduler::clear_retry(&id);
+                    refresh_tray(&app);
+                    return Ok(());
+                }
+                RemovePlan::StopAndClear => {
                     let _transition = state.begin_config_transition();
                     let was_running = matches!(
                         state.core().status(),
@@ -102,17 +83,27 @@ pub(crate) async fn remove_profile(
                     };
                     if let Err(error) = persist {
                         if was_running {
-                            let _ = start_core_locked(&state);
+                            let restart_ok = start_core_locked(&state)
+                                .and_then(|()| wait_core_running(&state))
+                                .is_ok();
+                            if !restart_ok {
+                                let _ = recover_config_network(&state);
+                                let _ = app.emit("sysproxy://status", state.sysproxy.status());
+                            }
+                            let _ = app.emit("core://status", state.core().status());
+                            refresh_tray(&app);
                         }
                         return Err(error);
                     }
-                    let recovery = if was_running {
+                    let recovery = if was_running || state.sysproxy.status().enabled {
                         let res = recover_config_network(&state);
                         let _ = app.emit("sysproxy://status", state.sysproxy.status());
                         res
                     } else {
                         Ok(())
                     };
+                    drop(_transition);
+                    drop(_op);
                     scheduler::clear_retry(&id);
                     refresh_tray(&app);
                     let _ = app.emit("profile://switched", "");
@@ -121,20 +112,29 @@ pub(crate) async fn remove_profile(
                     }
                     return Ok(());
                 }
-            };
-            match switched_concurrently {
-                Some(RemovePlan::SwitchToNext) => remove_and_switch_active(&app, &state, &id),
-                Some(RemovePlan::Inactive) => {
-                    {
-                        let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-                        store.transaction(|data| data.remove_profile(&id))?;
-                    }
-                    scheduler::clear_retry(&id);
-                    refresh_tray(&app);
-                    Ok(())
-                }
-                _ => Ok(()),
+                RemovePlan::SwitchToNext => true,
             }
+        };
+        if needs_switch {
+            let mut next_active = String::new();
+            let mut plan_changed = false;
+            let result = commit_config_change(&state, |data| {
+                if plan_profile_removal(data, &id)? != RemovePlan::SwitchToNext {
+                    plan_changed = true;
+                    return Err(String::new());
+                }
+                data.remove_profile(&id)?;
+                next_active = data.active_profile.clone().unwrap_or_default();
+                Ok(())
+            });
+            if plan_changed {
+                continue;
+            }
+            result?;
+            scheduler::clear_retry(&id);
+            refresh_tray(&app);
+            let _ = app.emit("profile://switched", next_active.as_str());
+            return Ok(());
         }
     }
 }

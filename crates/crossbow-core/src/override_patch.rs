@@ -37,7 +37,7 @@ pub(crate) fn run_override_before(
             if !matches!(patch, Value::Null | Value::Mapping(_)) {
                 return Err("merge 覆写顶层必须是 YAML 键值映射".into());
             }
-            apply_merge(base_yaml, content).map_err(|e| e.to_string())
+            apply_merge_value(base_yaml, &patch).map_err(|e| e.to_string())
         }
         // #592：脚本经独立工作进程执行（墙钟 5s 强制 kill + Boa 预算），
         // 校验/启动/编辑共用此入口，坏脚本不拖住配置操作
@@ -50,12 +50,16 @@ pub(crate) fn run_override_before(
 
 /// 应用一个 merge 补丁，返回合并后的 YAML 字符串。
 pub fn apply_merge(base_yaml: &str, patch_yaml: &str) -> Result<String, serde_yaml::Error> {
-    let mut base: Value = serde_yaml::from_str(base_yaml)?;
     let patch: Value = serde_yaml::from_str(patch_yaml)?;
+    apply_merge_value(base_yaml, &patch)
+}
+
+fn apply_merge_value(base_yaml: &str, patch: &Value) -> Result<String, serde_yaml::Error> {
+    let mut base: Value = serde_yaml::from_str(base_yaml)?;
     if matches!(patch, Value::Null) {
         return serde_yaml::to_string(&base);
     }
-    merge_into(&mut base, &patch);
+    merge_into(&mut base, patch);
     serde_yaml::to_string(&base)
 }
 
@@ -138,7 +142,11 @@ mod tests {
     #[test]
     fn empty_and_comment_only_patch_preserves_base() {
         let base = "port: 7890\nmode: rule\n";
-        for patch in ["", "   \n", "# merge 补丁示例：覆盖端口\n# mixed-port: 7897\n"] {
+        for patch in [
+            "",
+            "   \n",
+            "# merge 补丁示例：覆盖端口\n# mixed-port: 7897\n",
+        ] {
             let out = apply_merge(base, patch).unwrap();
             assert!(out.contains("port: 7890"), "patch `{patch}` wiped base");
             assert!(out.contains("mode: rule"), "patch `{patch}` wiped base");
@@ -147,8 +155,16 @@ mod tests {
 
     #[test]
     fn non_mapping_merge_override_is_rejected() {
-        let err = run_override_kind(OverrideKind::Merge, "just-a-string", "port: 7890\n")
-            .unwrap_err();
-        assert!(err.contains("映射"));
+        for bad in ["just-a-string", "- a\n- b\n"] {
+            let err = run_override_kind(OverrideKind::Merge, bad, "port: 7890\n").unwrap_err();
+            assert!(err.contains("映射"), "unexpected error for `{bad}`: {err}");
+        }
+        let via_script_entry = crate::script_override::run_override(
+            OverrideKind::Merge,
+            "just-a-string",
+            "port: 7890\n",
+        )
+        .unwrap_err();
+        assert!(via_script_entry.contains("映射"));
     }
 }
