@@ -1,30 +1,63 @@
-# Crossbow
-
-<p align="center">
-  <a href="https://crossbow-client.netlify.app">
-    <img width="60" src="./design/logo/current/app-icon.svg" />
+<div align="center">
+  <a href="https://crossbow-client.netlify.app/zh/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="./design/logo/current/app-icon-dark.svg" />
+      <img width="64" src="./design/logo/current/app-icon.svg" alt="Crossbow" />
+    </picture>
   </a>
-</p>
-<p align="center">
-  <a href="/README.md">
-    English
-  </a> | 简体中文
-</p>
+  <h1>Crossbow</h1>
+  <p>让连接，清晰可见 —— 面向 macOS、Windows 与 Linux 的开源桌面代理客户端。</p>
+  <p>
+    <a href="https://crossbow-client.netlify.app/zh/">官网</a> ·
+    <a href="https://crossbow-client.netlify.app/zh/features">功能详解</a> ·
+    <a href="https://crossbow-client.netlify.app/zh/guide">使用文档</a> ·
+    <a href="https://github.com/Richard-Zhang1019/Crossbow/releases/latest">发布版本</a>
+  </p>
+  <p><a href="./README.md">English</a> | 简体中文</p>
+</div>
 
-Crossbow 是面向 macOS 和 Windows 的开源代理客户端，使用 Tauri 2、React 和 Rust 构建，支持
-mihomo 与 sing-box 双内核。它把订阅、节点选择、系统代理、TUN、连接与日志放在同一个界面，
-并在托盘 / 菜单栏显示实时速率。
+Crossbow 使用 **Tauri 2**、**React** 与 **Rust** 构建，支持 **mihomo** 与 **sing-box** 双内核。它把订阅管理、节点选择、系统代理、TUN、7 步诊断、配置覆写与实时观测放进同一个简洁工作台，并在菜单栏 / 托盘实时显示上下行速率。
 
-<img width="1029" height="719" alt="image" src="https://github.com/user-attachments/assets/88879463-6eb9-47a6-90e2-81ea7cea58b8" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./apps/site/public/app-overview-zh-dark.png" />
+  <img alt="Crossbow 概览工作台" src="./apps/site/public/app-overview-zh-light.png" />
+</picture>
 
 **当前版本：** [v0.15.5](https://github.com/Richard-Zhang1019/Crossbow/releases/tag/v0.15.5)。
-提供 macOS Apple Silicon DMG、Windows x64 安装包和 Linux x86_64 实验性压缩包。
-Windows 版持续完善中，TUN 使用安装包附带的受控服务；实机兼容性问题请附版本、通知详情与诊断结果提交 Issue。
 
-Linux 正在面向 **CachyOS x86_64 + niri/Wayland** 分阶段适配。显式 HTTP/SOCKS 代理可独立使用；
-第二阶段增加了需单独安装和授权的 mihomo TUN 服务，遇到其他代理、VPN 或策略路由会拒绝接管。
-Linux 发布包附带桌面程序、mihomo 和可选 TUN 服务安装脚本；系统代理、AppImage/DEB 和自动更新仍未开放。构建及实机记录见 [Linux 测试说明](docs/LINUX-TESTING.md)，
-服务安装、权限和恢复边界见 [Linux 网络接管](docs/LINUX-NETWORK.md)。
+提供已签名与公证的 macOS Apple Silicon DMG、附带受控 TUN 服务的 Windows x64 安装包，以及实验性的 Linux x86_64 压缩包。
+
+## 核心特性
+
+- **清晰可见的连接工作台**：在「概览」页直观呈现「本机 → 规则分流 → 出口节点」完整路径与实时流量趋势，支持系统代理与 TUN 独立开关、同开共存。
+- **7 步依赖诊断与自愈**：按内核、控制器、配置、端口、系统代理、连通性与 DNS 真实依赖链逐层校验，优先标出首个阻塞项；支持 Wi-Fi/热点切换及睡眠唤醒后的接管自愈。
+- **双内核热切换与节点质检**：`mihomo` 与 `sing-box` 一键兼容预检与热重启切换；提供可随时取消的统一延迟测速（扣除握手开销、跨协议可比）、质量历史及 YouTube / X / Google / GitHub 站点直测。
+- **沙箱覆写链与自动快照**：通过纯 JS 脚本或 Merge 补丁过滤节点与改写规则，保存即试运行，报错自动进入安全模式保活并保留最近 5 份快照用于回滚或配置包迁移。
+- **系统代理快照守护**：开启前自动存档各网络服务原设置，正常退出、崩溃甚至强杀均可全量还原告别断网；日常开关系统代理不再弹出管理员授权框。
+- **克制安静的日常体验**：macOS 菜单栏等宽双行速率不左右抖动、托盘直切节点与查延迟、轻量模式关闭窗口释放 WebView 内存，以及内置脱敏「反馈问题」入口。
+
+<details>
+<summary>更多界面截图（节点 / 诊断 / 覆写）</summary>
+
+**节点选择与站点探测**
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./apps/site/public/app-nodes-zh-dark.png" />
+  <img alt="Crossbow 节点页面" src="./apps/site/public/app-nodes-zh-light.png" />
+</picture>
+
+**7 步依赖诊断**
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./apps/site/public/app-diagnostics-zh-dark.png" />
+  <img alt="Crossbow 诊断页面" src="./apps/site/public/app-diagnostics-zh-light.png" />
+</picture>
+
+**JS 覆写沙盒**
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./apps/site/public/app-override-zh-dark.png" />
+  <img alt="Crossbow 配置覆写页面" src="./apps/site/public/app-override-zh-light.png" />
+</picture>
+
+</details>
 
 ## 安装与使用
 
@@ -34,29 +67,23 @@ Linux 发布包附带桌面程序、mihomo 和可选 TUN 服务安装脚本；�
 | Windows x64 | [下载安装程序](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.15.5/Crossbow_0.15.5_x64-setup.exe) | 安装后启动；尚无 Windows 代码签名，请核对官方来源及校验文件 |
 | Linux x86_64（实验性） | [下载 tar.gz](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.15.5/Crossbow_0.15.5_linux_x86_64.tar.gz) | 解压后以普通用户运行 `run.sh`；依赖及 TUN 安装见包内 `README.txt` |
 
-下载与更新内容以 [GitHub Releases](https://github.com/Richard-Zhang1019/Crossbow/releases/latest) 为准；
-第三方组件与许可声明见 [THIRD-PARTY-NOTICES](docs/THIRD-PARTY-NOTICES.md)；
-应用内可在「设置 → 软件更新」检查更新，下载后请按界面提示完成安装。
-发布文件附有 `SHA256SUMS`；`main` 可能包含尚未发布的改动。
+> 正式安装包与更新说明均以 [GitHub Releases](https://github.com/Richard-Zhang1019/Crossbow/releases/latest) 为准（附 `SHA256SUMS` 校验文件）。应用内可在「设置 → 软件更新」检查并安装更新（`main` 分支可能包含尚未发布的改动；第三方许可见 [THIRD-PARTY-NOTICES](docs/THIRD-PARTY-NOTICES.md)）。
 
-1. 导入订阅链接或配置文件，在「代理」页选择节点；也可在托盘菜单切换节点并查看延迟。
-2. 日常使用可在首页开启系统代理。需要接管不读取系统代理的应用时，macOS 可在「设置」中开启 TUN。
-3. 本应用的 TUN 与系统代理可同时开启、独立控制；TUN 首次开启需要管理员授权。
-   请先关闭其他代理或 VPN 的 TUN，避免路由冲突。
+### 快速开始
 
-v0.14.3 补齐 MIT LICENSE；Windows 静默安装不再因服务注册被环境限制而中止（winget 上架前提修复）。
-Windows GUI 与真实网络仍需实机验收，步骤见
-[Windows 测试说明](docs/WINDOWS-TESTING.md)。显式代理能访问而浏览器不能访问时，请检查浏览器是否使用系统代理。
+1. **导入并选定节点**：导入订阅链接或本地配置文件，在 **节点** 页选择出口节点（也可在菜单栏 / 托盘菜单直接切换节点并查看延迟）。
+2. **开启网络接管**：在 **概览** 页开启 **系统代理** 即可满足日常浏览；需要接管不走系统代理的应用时，可独立开启 **TUN 模式**。
+3. **避免路由冲突**：系统代理与 TUN 可同时开启、互不干扰；TUN 首次开启需系统授权，开启前请先关闭其他代理或 VPN 的 TUN。
 
-v0.15.0/v0.15.1 新增：应用内「反馈问题」入口（一键打开预填的 GitHub issue）；配置包导出/导入与换机迁移（带版本号的 JSON、导入预览、失败自动回滚）；诊断页故障取证卡（双层探针与恢复证据）；Wi-Fi/热点切换、睡眠唤醒与 IPv6-only 网络下的接管自愈；节点测速支持中途取消并引入统一延迟（扣除握手开销，跨协议数字可比）；开关系统代理不再弹出管理员授权框；配置页页头重设计。
+### 平台说明
 
-macOS 测试网络配置时可先阅读 [TUN 离线恢复说明](docs/TUN-RECOVERY.md)；恢复命令需要仍在运行的备用代理。
-macOS 配置和日志位于 `~/Library/Application Support/com.richard.crossbow/`。旧版
-`com.crossbow.app` 数据会自动迁移，升级前仍建议备份数据目录。
+- **macOS**：配置和日志位于 `~/Library/Application Support/com.richard.crossbow/`（旧版 `com.crossbow.app` 数据会自动迁移，升级前仍建议备份）。调整复杂网络配置前建议先了解 [TUN 离线恢复说明](docs/TUN-RECOVERY.md)。
+- **Windows**：持续完善中，TUN 使用安装包附带的受控系统服务；实机验收流程与已知边界见 [Windows 测试说明](docs/WINDOWS-TESTING.md)。
+- **Linux（实验性）**：面向 **CachyOS x86_64 + niri/Wayland** 分阶段适配（显式 HTTP/SOCKS 代理可独立使用；可选 mihomo TUN 服务在检测到其他代理/VPN/策略路由时拒绝接管；系统代理、AppImage/DEB 与应用内更新暂未开放）。详情见 [Linux 测试说明](docs/LINUX-TESTING.md) 与 [Linux 网络接管](docs/LINUX-NETWORK.md)。
 
 ## 开发
 
-依赖 Node.js 20+、pnpm 和 Rust stable；macOS 本地构建还需 Xcode Command Line Tools。
+依赖 **Node.js 20+**、**pnpm** 与 **Rust stable**（macOS 本地构建还需 Xcode Command Line Tools）。
 
 ```bash
 pnpm install
@@ -64,9 +91,11 @@ pnpm tauri dev
 pnpm --filter @crossbow/site build
 ```
 
-本地打包桌面应用（不生成需要发版签名的更新器产物）：
+桌面端开发可通过环境变量指定本地内核，或执行不含签名更新器产物的本地打包：
 
 ```bash
+CROSSBOW_MIHOMO_BIN=/path/to/mihomo pnpm tauri dev
+
 cd apps/desktop
 npm run tauri build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
 ```
@@ -74,16 +103,15 @@ npm run tauri build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
 仓库结构：
 
 ```text
-crates/crossbow-core  共享的配置、覆写与存储逻辑
-apps/desktop          macOS / Windows 桌面应用
-apps/site             官网（Netlify）
+crates/crossbow-core  共享的配置、覆写、诊断与存储逻辑
+apps/desktop          macOS / Windows / Linux 桌面客户端（Tauri 2 + React）
+apps/service          受控特权 TUN 服务（Windows / Linux）
+apps/site             产品官网与使用文档（Astro / Netlify）
 apps/ios              iOS 工程骨架
-docs                  设计、路线图与恢复说明
+docs                  架构设计、验证规范、发版与恢复说明
 ```
 
-桌面开发时可用 `CROSSBOW_MIHOMO_BIN=/path/to/mihomo pnpm tauri dev` 指定本地内核。
-详细设计、范围与计划见 [设计文档](docs/DESIGN.md)、[MVP](docs/MVP.md) 和
-[路线图](docs/ROADMAP.md)；macOS 正式发版步骤见 [发版文档](docs/RELEASE.md)。
+设计文档与维护规范：[DESIGN](docs/DESIGN.md) · [DESIGN-SYSTEM](docs/DESIGN-SYSTEM.md) · [MVP](docs/MVP.md) · [ROADMAP](docs/ROADMAP.md) · [RELEASE](docs/RELEASE.md) · [MIHOMO-CONTROL](docs/MIHOMO-CONTROL.md)。
 
 ## 匿名使用统计
 
@@ -94,10 +122,9 @@ docs                  设计、路线图与恢复说明
 ## 感谢所有贡献者
 
 <a href="https://github.com/Richard-Zhang1019/Crossbow/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=Richard-Zhang1019/Crossbow" />
+  <img src="https://contrib.rocks/image?repo=Richard-Zhang1019/Crossbow" alt="Contributors" />
 </a>
 
 ## 许可
 
-项目采用 [MIT](https://opensource.org/licenses/MIT) 许可证。mihomo 与 sing-box
-作为独立内核进程运行（sidecar 外部进程调用，不链接），分别遵循其自身许可。
+项目采用 [MIT](LICENSE) 许可证。`mihomo` 与 `sing-box` 作为独立内核进程运行（sidecar 外部进程调用，不链接），分别遵循其自身许可。

@@ -1,34 +1,63 @@
-# Crossbow
-
-<p align="center">
+<div align="center">
   <a href="https://crossbow-client.netlify.app">
-    <img width="60" src="./design/logo/current/app-icon.svg" />
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="./design/logo/current/app-icon-dark.svg" />
+      <img width="64" src="./design/logo/current/app-icon.svg" alt="Crossbow" />
+    </picture>
   </a>
-</p>
-<p align="center">
-    English | <a href="/README.zh-CN.md">简体中文</a>
-</p>
+  <h1>Crossbow</h1>
+  <p>See every connection clearly — an open-source proxy client for macOS, Windows, and Linux.</p>
+  <p>
+    <a href="https://crossbow-client.netlify.app">Website</a> ·
+    <a href="https://crossbow-client.netlify.app/features">Features</a> ·
+    <a href="https://crossbow-client.netlify.app/guide">Documentation</a> ·
+    <a href="https://github.com/Richard-Zhang1019/Crossbow/releases/latest">Releases</a>
+  </p>
+  <p>English | <a href="./README.zh-CN.md">简体中文</a></p>
+</div>
 
-Crossbow is an open-source proxy client for macOS and Windows, built with Tauri 2, React and
-Rust, supporting the mihomo and sing-box dual cores. It puts subscriptions, node selection,
-system proxy, TUN, connections and logs in a single interface, with live up/down speeds in the
-tray / menu bar.
+Crossbow is built with **Tauri 2**, **React**, and **Rust**, supporting the **mihomo** and **sing-box** dual cores. It brings subscriptions, node selection, system proxy, TUN, diagnostics, overrides, and live traffic monitoring into one clean interface, with real-time up/down speeds in the menu bar / tray.
 
-<img width="1120" height="720" alt="image" src="https://github.com/user-attachments/assets/29a26e8a-b8ce-425b-9f17-9a228d83d211" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./apps/site/public/app-overview-en-dark.png" />
+  <img alt="Crossbow Overview workbench" src="./apps/site/public/app-overview-en-light.png" />
+</picture>
 
 **Current version:** [v0.15.5](https://github.com/Richard-Zhang1019/Crossbow/releases/tag/v0.15.5).
-Available as a macOS Apple Silicon DMG, a Windows x64 installer, and an experimental Linux
-x86_64 archive. Windows is under active development; TUN uses the controlled system service
-bundled with the installer. For compatibility issues, please open an issue with the app
-version, notification details and diagnostics.
 
-Linux is being adapted in stages for **CachyOS x86_64 + niri/Wayland**. Plain HTTP/SOCKS proxy
-works independently; stage two adds an optional mihomo TUN service that requires separate
-installation and authorization, and refuses takeover when other proxies, VPNs or policy routing
-are present. Linux packages ship the desktop app, mihomo and an optional TUN service install
-script; system proxy, AppImage/DEB and auto-update are not available yet. Build notes and
-field records: [Linux testing](docs/LINUX-TESTING.md); service installation, permissions and
-recovery boundaries: [Linux network takeover](docs/LINUX-NETWORK.md).
+Available as a signed & notarized macOS Apple Silicon DMG, a Windows x64 installer with a controlled TUN service, and an experimental Linux x86_64 archive.
+
+## Highlights
+
+- **Visible connection path & live workbench** — The Overview page displays the full route from your device through routing rules to the active exit node, alongside live traffic charts and independent System Proxy / TUN toggles.
+- **7-step dependency diagnostics & self-healing** — Checks core, controller API, rendered config, mixed port, system proxy, connectivity, and DNS in dependency order, surfacing the first real blocker and recovering across Wi-Fi/hotspot switches and sleep/wake.
+- **Dual cores & node quality telemetry** — Hot-switch between `mihomo` and `sing-box` with compatibility preflight; run cancellation-aware unified delay tests, review latency history, and probe YouTube / X / Google / GitHub reachability directly.
+- **Sandboxed override chain & auto snapshots** — Transform subscriptions with pure JS scripts or Merge patches, dry-run on save, fall back safely on error, and keep the last 5 automatic snapshots for device migration or rollback.
+- **System proxy snapshot guard** — Snapshots original network settings before takeover and restores them cleanly on exit, crash, or force-quit, with no repeated admin prompts when toggling the system proxy.
+- **Quiet daily ergonomics** — Fixed-width up/down rates and quick node switching in the macOS menu bar / tray, lightweight mode to release WebView memory when closed, and an in-app issue-reporting entry with sanitized diagnostics.
+
+<details>
+<summary>More screenshots (Nodes, Diagnostics, Overrides)</summary>
+
+**Nodes & reachability probes**
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./apps/site/public/app-nodes-en-dark.png" />
+  <img alt="Crossbow Nodes view" src="./apps/site/public/app-nodes-en-light.png" />
+</picture>
+
+**7-step diagnostics**
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./apps/site/public/app-diagnostics-en-dark.png" />
+  <img alt="Crossbow Diagnostics view" src="./apps/site/public/app-diagnostics-en-light.png" />
+</picture>
+
+**Overrides sandbox**
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./apps/site/public/app-override-en-dark.png" />
+  <img alt="Crossbow Configuration Overrides view" src="./apps/site/public/app-override-en-light.png" />
+</picture>
+
+</details>
 
 ## Install & use
 
@@ -38,43 +67,23 @@ recovery boundaries: [Linux network takeover](docs/LINUX-NETWORK.md).
 | Windows x64 | [Download installer](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.15.5/Crossbow_0.15.5_x64-setup.exe) | No Windows code signing yet — verify the official source and checksums |
 | Linux x86_64 (experimental) | [Download tar.gz](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.15.5/Crossbow_0.15.5_linux_x86_64.tar.gz) | Extract and run `run.sh` as a regular user; dependencies and TUN setup in the bundled `README.txt` |
 
-Downloads and release notes live on [GitHub Releases](https://github.com/Richard-Zhang1019/Crossbow/releases/latest);
-third-party components and licenses are listed in [THIRD-PARTY-NOTICES](docs/THIRD-PARTY-NOTICES.md).
-Check for updates in-app under "Settings → Software update" and follow the in-app prompts.
-Release files ship with `SHA256SUMS`; `main` may contain unreleased changes.
+> All official binaries and release notes are published on [GitHub Releases](https://github.com/Richard-Zhang1019/Crossbow/releases/latest) with `SHA256SUMS`. You can check for updates inside the app under **Settings → Software update** (`main` may contain unreleased changes; third-party notices are in [THIRD-PARTY-NOTICES](docs/THIRD-PARTY-NOTICES.md)).
 
-1. Import a subscription link or config file and pick a node on the "Proxies" page; you can
-   also switch nodes and check latency from the tray menu.
-2. For daily use, enable the system proxy on the home page. To capture apps that ignore the
-   system proxy, enable TUN in "Settings" on macOS.
-3. TUN and the system proxy can be enabled together and controlled independently. First-time
-   TUN enablement needs admin authorization. Turn off other proxies' or VPNs' TUN first to
-   avoid routing conflicts.
+### Quick start
 
-v0.14.3 adds the MIT LICENSE; Windows silent installs no longer abort when service
-registration is restricted by the environment (a prerequisite fix for the winget listing).
-Windows GUI and real-network behavior still need field verification — see
-[Windows testing](docs/WINDOWS-TESTING.md). If the explicit proxy works but your browser
-doesn't, check whether the browser uses the system proxy.
+1. **Import & pick a node** — Import a subscription URL or local config file, then pick a node on the **Nodes** page (or switch nodes and check latency from the tray menu).
+2. **Enable takeover** — Toggle **System proxy** on the **Overview** page for everyday browser/app traffic, or enable **TUN** to capture apps that ignore system proxy settings.
+3. **Avoid conflicts** — System proxy and TUN can run together and are controlled independently. First-time TUN enablement requests admin authorization; turn off other proxies' or VPNs' TUN first to prevent routing conflicts.
 
-v0.15.0/v0.15.1 adds: an in-app bug-report entry that opens a pre-filled GitHub issue;
-a config-package export/import for device migration (versioned JSON, sanitized import
-preview, automatic rollback); a fault-evidence card in diagnostics with layered probes
-and recovery evidence; network-takeover self-healing across Wi-Fi/hotspot switches,
-sleep/wake and IPv6-only networks; cancellation-aware latency batches with unified delay
-(handshake overhead stripped, cross-protocol numbers comparable); no more admin prompts
-when toggling the system proxy; and a redesigned configuration page header.
+### Platform notes
 
-When testing network configs on macOS, read [TUN offline recovery](docs/TUN-RECOVERY.md)
-first; recovery commands need a still-running backup proxy. macOS configs and logs live in
-`~/Library/Application Support/com.richard.crossbow/`. Data from the legacy
-`com.crossbow.app` directory migrates automatically; backing up the data directory before
-upgrading is still recommended.
+- **macOS**: Configs and logs are stored in `~/Library/Application Support/com.richard.crossbow/` (data from legacy `com.crossbow.app` migrates automatically; backing up before upgrading is recommended). Before testing advanced network changes, review [TUN offline recovery](docs/TUN-RECOVERY.md).
+- **Windows**: Under active development; TUN uses the controlled system service bundled with the installer. Field verification steps and network caveats are documented in [Windows testing](docs/WINDOWS-TESTING.md).
+- **Linux (experimental)**: Staged adaptation for **CachyOS x86_64 + niri/Wayland** (HTTP/SOCKS works independently; optional mihomo TUN service refuses takeover when conflicting proxies, VPNs, or policy routes exist; system proxy, AppImage/DEB, and auto-update are not available yet). See [Linux testing](docs/LINUX-TESTING.md) and [Linux network takeover](docs/LINUX-NETWORK.md).
 
 ## Development
 
-Requires Node.js 20+, pnpm and Rust stable; local macOS builds also need Xcode Command Line
-Tools.
+Requires **Node.js 20+**, **pnpm**, and **Rust stable** (local macOS builds also need Xcode Command Line Tools).
 
 ```bash
 pnpm install
@@ -82,9 +91,11 @@ pnpm tauri dev
 pnpm --filter @crossbow/site build
 ```
 
-To package the desktop app locally (without updater artifacts that require release signing):
+Point to a local core binary during desktop development if needed, or create a local unsigned bundle without release updater artifacts:
 
 ```bash
+CROSSBOW_MIHOMO_BIN=/path/to/mihomo pnpm tauri dev
+
 cd apps/desktop
 npm run tauri build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
 ```
@@ -92,18 +103,15 @@ npm run tauri build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
 Repository layout:
 
 ```text
-crates/crossbow-core  shared config, override and storage logic
-apps/desktop          macOS / Windows desktop app
-apps/site             website (Netlify)
+crates/crossbow-core  shared config, override, diagnostics, and storage logic
+apps/desktop          macOS / Windows / Linux desktop app (Tauri 2 + React)
+apps/service          privileged TUN helper service (Windows / Linux)
+apps/site             product website & documentation (Astro / Netlify)
 apps/ios              iOS project skeleton
-docs                  design docs, roadmap and recovery guides
+docs                  architecture, verification, release, and recovery guides
 ```
 
-During desktop development, point at a local core with
-`CROSSBOW_MIHOMO_BIN=/path/to/mihomo pnpm tauri dev`. Design docs, scope and plans:
-[DESIGN](docs/DESIGN.md), [MVP](docs/MVP.md) and [ROADMAP](docs/ROADMAP.md); macOS release
-steps: [RELEASE](docs/RELEASE.md).
-Desktop core integration: [mihomo control protocol](docs/MIHOMO-CONTROL.md).
+Architecture and maintainer docs: [DESIGN](docs/DESIGN.md) · [DESIGN-SYSTEM](docs/DESIGN-SYSTEM.md) · [MVP](docs/MVP.md) · [ROADMAP](docs/ROADMAP.md) · [RELEASE](docs/RELEASE.md) · [MIHOMO-CONTROL](docs/MIHOMO-CONTROL.md).
 
 ## Anonymous usage statistics
 
@@ -114,10 +122,9 @@ Reports do not include subscription URLs, proxy nodes, browsing history, account
 ## Thanks to all contributors
 
 <a href="https://github.com/Richard-Zhang1019/Crossbow/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=Richard-Zhang1019/Crossbow" />
+  <img src="https://contrib.rocks/image?repo=Richard-Zhang1019/Crossbow" alt="Contributors" />
 </a>
 
 ## License
 
-MIT — see [LICENSE](LICENSE). mihomo and sing-box run as separate sidecar processes (not
-linked) and remain under their own licenses.
+MIT — see [LICENSE](LICENSE). `mihomo` and `sing-box` run as separate sidecar processes (not linked) and remain under their own licenses.
