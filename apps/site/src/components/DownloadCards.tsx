@@ -1,17 +1,15 @@
 import { useEffect, useState } from "react";
 import { createI18n, type Lang } from "../i18n";
-import { LATEST } from "../site-meta";
+import { LATEST, LATEST_API } from "../site-meta";
 
 export interface ReleaseInfo {
-  version: string;
+  version: string | null;
   dmgUrl: string | null;
   windowsUrl: string | null;
   linuxUrl: string | null;
   checksumsUrl: string | null;
   date: string | null;
 }
-
-const API = "https://api.github.com/repos/Richard-Zhang1019/Crossbow/releases/latest";
 
 function parseRelease(d: {
   tag_name?: unknown;
@@ -45,10 +43,8 @@ function versionNewer(next: string, current: string): boolean {
   return false;
 }
 
-/** 下载卡片岛：版本/资产在构建时注入（`initial`，来自 site-meta），
- *  首屏 HTML 即带可用的版本号与安装包链接——不出现加载占位，
- *  GitHub API 匿名限流也不会卡住下载。浏览器端仅在发现更新的
- *  release 时静默替换，失败则保留静态版本。 */
+/** 下载卡片岛：静态首屏不硬编码版本号（以 releases/latest 与 SHA256SUMS 兜底），
+ *  挂载后静默拉取 GitHub latest release 更新版本、日期与直链。 */
 export default function DownloadCards({ lang, initial }: { lang: Lang; initial: ReleaseInfo }) {
   const i18n = createI18n(lang);
   const [release, setRelease] = useState<ReleaseInfo>(initial);
@@ -59,12 +55,14 @@ export default function DownloadCards({ lang, initial }: { lang: Lang; initial: 
     const timer = window.setTimeout(() => controller.abort(), 8000);
     const run = async () => {
       try {
-        const response = await fetch(API, { signal: controller.signal, cache: "no-store" });
+        const response = await fetch(LATEST_API, { signal: controller.signal, cache: "no-store" });
         if (!response.ok) throw new Error(String(response.status));
         const info = parseRelease(await response.json());
-        if (!dead && info && versionNewer(info.version, initial.version)) setRelease(info);
+        if (!dead && info && (!initial.version || versionNewer(info.version, initial.version))) {
+          setRelease(info);
+        }
       } catch {
-        // 静态版本仍然可用：API 失败不打扰访客，也不显示错误提示。
+        // 静态入口仍然可用：API 失败不打扰访客，也不显示错误提示。
       } finally {
         window.clearTimeout(timer);
       }
@@ -89,7 +87,9 @@ export default function DownloadCards({ lang, initial }: { lang: Lang; initial: 
     { name: "Windows", detail: "x64 (Windows 10 / 11)", url: release.windowsUrl, label: i18n("card.4"), note: i18n("card.5") },
     { name: "Linux", detail: i18n("card.6"), url: release.linuxUrl, label: i18n("card.7"), note: i18n("card.8") },
   ];
-  const headline = `${release.version}${release.date ? `（${release.date}）` : ""}，${i18n("card.9")}`;
+  const headline = release.version
+    ? `${release.version}${release.date ? (lang === "zh" ? `（${release.date}）` : ` (${release.date})`) : ""}${lang === "zh" ? "，" : " · "}${i18n("card.9")}`
+    : i18n("card.9");
 
   return (
     <>
@@ -105,7 +105,7 @@ export default function DownloadCards({ lang, initial }: { lang: Lang; initial: 
             <p>{p.note}</p>
             <div className="platform-actions">
               <a className="primary-button" href={p.url ?? LATEST} target="_blank" rel="noopener noreferrer">
-                {p.url ? p.label : (lang === "zh" ? "前往发布页下载" : "Download from releases")}
+                {p.label}
               </a>
             </div>
           </article>

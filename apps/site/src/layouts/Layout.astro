@@ -1,7 +1,7 @@
 ---
 import "../site.css";
 import Logo from "../components/Logo.astro";
-import { createI18n, other, pathFor, t, type Lang } from "../i18n";
+import { createI18n, other, pathFor, type Lang } from "../i18n";
 import { BOOTSTRAP } from "../lib/bootstrap.js";
 import { ClientRouter } from "astro:transitions";
 import { REPO, RELEASES } from "../site-meta";
@@ -18,16 +18,19 @@ export interface Props {
 
 const { lang, path, title, description, noindex } = Astro.props;
 const i18n = createI18n(lang);
+const zhFallback = lang === "en" && path === "/404";
+const zhI18n = zhFallback ? createI18n("zh") : null;
 const locale = lang === "en" ? "en" : "zh-CN";
 const base = import.meta.env.BASE_URL.replace(/\/+$/, "");
 const withBase = (p: string) => `${base}${p === "/" ? "/" : p}`;
+const zhPath = zhFallback ? (p: string) => withBase(pathFor("zh", p)) : null;
 const canonical = new URL(`${withBase(pathFor(lang, path))}`, Astro.site);
 const altLang = other(lang);
 const altPath = new URL(`${withBase(pathFor(altLang, path))}`, Astro.site);
 const nav = [
-  { to: "/", label: i18n("nav.home") },
-  { to: "/features", label: i18n("nav.features") },
-  { to: "/guide", label: i18n("nav.guide") },
+  { to: "/", key: "nav.home" },
+  { to: "/features", key: "nav.features" },
+  { to: "/guide", key: "nav.guide" },
 ];
 ---
 
@@ -60,53 +63,55 @@ const nav = [
     <script is:inline set:html={BOOTSTRAP} />
   </head>
   <body class={path === "/guide" || path.startsWith("/guide/") || path === "/features" || path.startsWith("/features/") ? "documentation" : path === "/" ? "home-page" : undefined}>
-    <a class="skip-link" href="#main">{i18n("layout.1")}</a>
+    <a class="skip-link" href="#main" data-nf-zh={zhI18n?.("layout.1")}>{i18n("layout.1")}</a>
     <header class="site-header">
       <div class="shell nav-shell">
-        <a href={withBase(pathFor(lang, "/"))} class="brand" aria-label={i18n("layout.2")}><Logo size={32} /><span>Crossbow</span></a>
-        <nav id="site-nav" aria-label={i18n("layout.3")}>
+        <a href={withBase(pathFor(lang, "/"))} data-nf-zh-href={zhPath?.("/")} class="brand" aria-label={i18n("layout.2")} data-nf-zh-aria={zhI18n?.("layout.2")}><Logo size={32} /><span>Crossbow</span></a>
+        <nav id="site-nav" aria-label={i18n("layout.3")} data-nf-zh-aria={zhI18n?.("layout.3")}>
           {nav.map((n) => (
             <a
               href={withBase(pathFor(lang, n.to))}
+              data-nf-zh-href={zhPath?.(n.to)}
+              data-nf-zh={zhI18n?.(n.key)}
               aria-current={(path === n.to || (n.to === "/guide" && path.startsWith("/guide/")) || (n.to === "/features" && path.startsWith("/features/"))) ? "page" : undefined}
-            >{t(lang, n.label)}</a>
+            >{i18n(n.key)}</a>
           ))}
           <a class="mobile-github" href={REPO} target="_blank" rel="noopener noreferrer">GitHub<span aria-hidden="true">↗</span></a>
         </nav>
         <div class="nav-actions">
-          <a class="nav-tool nav-github" href={REPO} target="_blank" rel="noopener noreferrer" aria-label={i18n("layout.4")} title={i18n("layout.5")}>
+          <a class="nav-tool nav-github" href={REPO} target="_blank" rel="noopener noreferrer" aria-label={i18n("layout.4")} data-nf-zh-aria={zhI18n?.("layout.4")} title={i18n("layout.5")} data-nf-zh-title={zhI18n?.("layout.5")}>
             <svg viewBox="0 0 16 16" width="19" height="19" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" /></svg>
           </a>
           <div class="preference-anchor" data-pref>
-            <button class="nav-tool language-tool" data-pref-button aria-expanded="false" aria-haspopup="true" title={i18n("layout.6")}>
+            <button class="nav-tool language-tool" data-pref-button aria-expanded="false" aria-haspopup="true" title={i18n("layout.6")} data-nf-zh-title={zhI18n?.("layout.6")}>
               <span class="theme-toggle-icon" data-theme-icon aria-hidden="true"></span>
             </button>
             <form class="preference-popover" data-theme-pop hidden>
               <fieldset>
-                <legend>{i18n("layout.6")}</legend>
-                <label class="preference-option"><input type="radio" name="theme" value="system" checked /><span>{i18n("layout.7")}</span></label>
-                <label class="preference-option"><input type="radio" name="theme" value="light" /><span>{i18n("layout.8")}</span></label>
-                <label class="preference-option"><input type="radio" name="theme" value="dark" /><span>{i18n("layout.9")}</span></label>
+                <legend data-nf-zh={zhI18n?.("layout.6")}>{i18n("layout.6")}</legend>
+                <label class="preference-option"><input type="radio" name="theme" value="system" checked /><span data-nf-zh={zhI18n?.("layout.7")}>{i18n("layout.7")}</span></label>
+                <label class="preference-option"><input type="radio" name="theme" value="light" /><span data-nf-zh={zhI18n?.("layout.8")}>{i18n("layout.8")}</span></label>
+                <label class="preference-option"><input type="radio" name="theme" value="dark" /><span data-nf-zh={zhI18n?.("layout.9")}>{i18n("layout.9")}</span></label>
               </fieldset>
             </form>
           </div>
           <div class="preference-anchor" data-pref>
-            <button class="nav-tool language-tool" data-pref-button aria-expanded="false" aria-haspopup="true" title={i18n("layout.10")}>
+            <button class="nav-tool language-tool" data-pref-button aria-expanded="false" aria-haspopup="true" title={i18n("layout.10")} data-nf-zh-title={zhI18n?.("layout.10")}>
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 5h9M8.5 3v2M11.5 5c-.7 3.9-3 7-6.5 9M6 9.5c1.6 2.6 4 4.6 7 5.5" /><path d="m13.5 21 4-9 4 9M14.8 18h5.4" /></svg>
             </button>
             <form class="preference-popover" data-lang-pop data-reset-hash={path.startsWith("/guide/") || undefined} data-en-href={withBase(pathFor("en", path))} data-zh-href={withBase(pathFor("zh", path))} hidden>
               <fieldset>
-                <legend>{i18n("layout.10")}</legend>
-                <label class="preference-option"><input type="radio" name="lang" value="zh" checked={lang === "zh"} /><span>{i18n("layout.11")}</span></label>
+                <legend data-nf-zh={zhI18n?.("layout.10")}>{i18n("layout.10")}</legend>
+                <label class="preference-option"><input type="radio" name="lang" value="zh" checked={lang === "zh"} /><span data-nf-zh={zhI18n?.("layout.11")}>{i18n("layout.11")}</span></label>
                 <label class="preference-option"><input type="radio" name="lang" value="en" checked={lang === "en"} /><span>English</span></label>
               </fieldset>
             </form>
           </div>
-          <a class="nav-download" href={withBase(pathFor(lang, "/download"))} aria-current={path === "/download" ? "page" : undefined}>
+          <a class="nav-download" href={withBase(pathFor(lang, "/download"))} data-nf-zh-href={zhPath?.("/download")} aria-current={path === "/download" ? "page" : undefined}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M12 3v12M6 9l6 6 6-6M4 21h16" /></svg>
-            <span>{i18n("layout.12")}</span>
+            <span data-nf-zh={zhI18n?.("layout.12")}>{i18n("layout.12")}</span>
           </a>
-          <button class="menu-button nav-tool" aria-label={i18n("layout.13")} aria-expanded="false" aria-controls="site-nav">
+          <button class="menu-button nav-tool" aria-label={i18n("layout.13")} data-nf-zh-aria={zhI18n?.("layout.13")} aria-expanded="false" aria-controls="site-nav">
             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 8h16M4 16h16" /></svg>
           </button>
         </div>
@@ -118,39 +123,39 @@ const nav = [
     <footer class="site-footer">
       <div class="shell footer-grid">
         <div class="footer-brand">
-          <a href={withBase(pathFor(lang, "/"))} class="brand"><Logo size={28} /><span>Crossbow</span></a>
-          <p class="footer-tagline">{i18n("footer.tagline")}</p>
+          <a href={withBase(pathFor(lang, "/"))} data-nf-zh-href={zhPath?.("/")} class="brand"><Logo size={28} /><span>Crossbow</span></a>
+          <p class="footer-tagline" data-nf-zh={zhI18n?.("footer.tagline")}>{i18n("footer.tagline")}</p>
         </div>
         <div class="footer-col">
-          <p class="footer-col-title">{i18n("footer.colProduct")}</p>
+          <p class="footer-col-title" data-nf-zh={zhI18n?.("footer.colProduct")}>{i18n("footer.colProduct")}</p>
           <ul>
-            <li><a href={withBase(pathFor(lang, "/features"))}>{i18n("layout.14")}</a></li>
-            <li><a href={withBase(pathFor(lang, "/download"))}>{i18n("footer.download")}</a></li>
-            <li><a href={withBase(pathFor(lang, "/features/support-matrix"))}>{i18n("footer.matrix")}</a></li>
+            <li><a href={withBase(pathFor(lang, "/features"))} data-nf-zh-href={zhPath?.("/features")} data-nf-zh={zhI18n?.("layout.14")}>{i18n("layout.14")}</a></li>
+            <li><a href={withBase(pathFor(lang, "/download"))} data-nf-zh-href={zhPath?.("/download")} data-nf-zh={zhI18n?.("footer.download")}>{i18n("footer.download")}</a></li>
+            <li><a href={withBase(pathFor(lang, "/features/support-matrix"))} data-nf-zh-href={zhPath?.("/features/support-matrix")} data-nf-zh={zhI18n?.("footer.matrix")}>{i18n("footer.matrix")}</a></li>
           </ul>
         </div>
         <div class="footer-col">
-          <p class="footer-col-title">{i18n("footer.colDocs")}</p>
+          <p class="footer-col-title" data-nf-zh={zhI18n?.("footer.colDocs")}>{i18n("footer.colDocs")}</p>
           <ul>
-            <li><a href={withBase(pathFor(lang, "/guide/quick-start"))}>{i18n("footer.quickStart")}</a></li>
-            <li><a href={withBase(pathFor(lang, "/guide/override"))}>{i18n("footer.override")}</a></li>
-            <li><a href={withBase(pathFor(lang, "/guide/troubleshooting"))}>{i18n("footer.troubleshooting")}</a></li>
-            <li><a href={withBase(pathFor(lang, "/guide/linux"))}>{i18n("footer.linux")}</a></li>
+            <li><a href={withBase(pathFor(lang, "/guide/quick-start"))} data-nf-zh-href={zhPath?.("/guide/quick-start")} data-nf-zh={zhI18n?.("footer.quickStart")}>{i18n("footer.quickStart")}</a></li>
+            <li><a href={withBase(pathFor(lang, "/guide/override"))} data-nf-zh-href={zhPath?.("/guide/override")} data-nf-zh={zhI18n?.("footer.override")}>{i18n("footer.override")}</a></li>
+            <li><a href={withBase(pathFor(lang, "/guide/troubleshooting"))} data-nf-zh-href={zhPath?.("/guide/troubleshooting")} data-nf-zh={zhI18n?.("footer.troubleshooting")}>{i18n("footer.troubleshooting")}</a></li>
+            <li><a href={withBase(pathFor(lang, "/guide/linux"))} data-nf-zh-href={zhPath?.("/guide/linux")} data-nf-zh={zhI18n?.("footer.linux")}>{i18n("footer.linux")}</a></li>
           </ul>
         </div>
         <div class="footer-col">
-          <p class="footer-col-title">{i18n("footer.colCommunity")}</p>
+          <p class="footer-col-title" data-nf-zh={zhI18n?.("footer.colCommunity")}>{i18n("footer.colCommunity")}</p>
           <ul>
-            <li><a href={REPO} target="_blank" rel="noopener noreferrer">{i18n("footer.github")}</a></li>
-            <li><a href={RELEASES} target="_blank" rel="noopener noreferrer">{i18n("layout.16")}</a></li>
-            <li><a href={`${REPO}/issues`} target="_blank" rel="noopener noreferrer">{i18n("layout.17")}</a></li>
-            <li><a href={`${REPO}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer">{i18n("footer.license")}</a></li>
+            <li><a href={REPO} target="_blank" rel="noopener noreferrer" data-nf-zh={zhI18n?.("footer.github")}>{i18n("footer.github")}</a></li>
+            <li><a href={RELEASES} target="_blank" rel="noopener noreferrer" data-nf-zh={zhI18n?.("layout.16")}>{i18n("layout.16")}</a></li>
+            <li><a href={`${REPO}/issues`} target="_blank" rel="noopener noreferrer" data-nf-zh={zhI18n?.("layout.17")}>{i18n("layout.17")}</a></li>
+            <li><a href={`${REPO}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer" data-nf-zh={zhI18n?.("footer.license")}>{i18n("footer.license")}</a></li>
           </ul>
         </div>
       </div>
       <div class="shell footer-bottom">
         <span>© 2026 Crossbow Contributors</span>
-        <span><a href={`${REPO}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer">{i18n("layout.18")}</a>{i18n("layout.19")}</span>
+        <span><a href={`${REPO}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer" data-nf-zh={zhI18n?.("layout.18")}>{i18n("layout.18")}</a><span data-nf-zh={zhI18n?.("layout.19")}>{i18n("layout.19")}</span></span>
       </div>
     </footer>
     <script>import "../lib/client.js";</script>

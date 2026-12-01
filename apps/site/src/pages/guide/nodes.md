@@ -6,7 +6,7 @@ slug: nodes
 
 ## Choose the outbound
 
-Check the active profile in the top-right switcher, then open **Nodes**. Choose a policy group on the left. Search, filter by region or enable **Reachable only**. Click a card to change that group's selection; the top-right check marks the selected node.
+Check the active profile in the top-right switcher, then open **Nodes**. Choose a policy group on the left. Search, filter by region, or switch the status filter between **All** and **Online**. Click a card to change that group's selection; the top-right check marks the selected node.
 
 The lightning button in a card's bottom row tests that node without selecting it. The header's **Test latency** action tests the current group and can be cancelled.
 

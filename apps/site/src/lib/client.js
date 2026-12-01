@@ -463,6 +463,13 @@ function initHomePage() {
       if (textEl && label) textEl.textContent = label;
       const href = osKey ? primary.url || heroBtn.dataset.fallbackUrl || "#download" : heroBtn.dataset.fallbackUrl || "#download";
       heroBtn.setAttribute("href", href);
+      if (/^https?:\/\//i.test(href)) {
+        heroBtn.setAttribute("target", "_blank");
+        heroBtn.setAttribute("rel", "noopener noreferrer");
+      } else {
+        heroBtn.removeAttribute("target");
+        heroBtn.removeAttribute("rel");
+      }
     }
 
     const nameEl = dlSection.querySelector("[data-dl-name]");
@@ -476,17 +483,18 @@ function initHomePage() {
 
     if (nameEl) nameEl.textContent = primary.name;
     if (specEl) {
-      const badgePart = osKey && primary.badge ? ` · ${primary.badge}` : "";
-      specEl.textContent = `${primary.arch} · ${version}${releaseDate ? ` (${releaseDate})` : ""}${badgePart}`;
+      const versionPart = version ? `${version}${releaseDate ? ` (${releaseDate})` : ""}` : "";
+      const badgePart = osKey && primary.badge ? primary.badge : "";
+      specEl.textContent = [primary.arch, versionPart, badgePart].filter(Boolean).join(" · ");
     }
     if (noteEl) noteEl.textContent = primary.note;
     if (linuxExtraEl) linuxExtraEl.hidden = primaryKey !== "linux";
     if (btnEl) btnEl.setAttribute("href", primary.url);
     if (btnLabelEl) btnLabelEl.textContent = primary.cta;
     if (checksumsEl && checksumsUrl) checksumsEl.setAttribute("href", checksumsUrl);
-    if (versionMeta && version) {
-      const rest = versionMeta.textContent?.split("·").slice(1).join("·") || "";
-      if (rest) versionMeta.textContent = `${version} ·${rest}`;
+    if (versionMeta) {
+      const note = versionMeta.dataset.note || "";
+      versionMeta.textContent = version ? (note ? `${version} · ${note}` : version) : note;
     }
 
     dlSection.querySelectorAll("[data-dl-row]").forEach((row) => {
@@ -500,17 +508,19 @@ function initHomePage() {
   renderDownloads();
 
   // Silent latest-release check: never blocks or shows errors if GitHub API is rate-limited
+  const apiUrl = dlSection.dataset.apiUrl;
+  if (!apiUrl) return;
   const controller = new AbortController();
   homeReleaseController = controller;
   const timer = window.setTimeout(() => controller.abort(), 7000);
-  fetch("https://api.github.com/repos/Richard-Zhang1019/Crossbow/releases/latest", {
+  fetch(apiUrl, {
     signal: controller.signal,
     cache: "no-store",
   })
     .then((res) => (res.ok ? res.json() : null))
     .then((d) => {
       if (controller.signal.aborted || !dlSection.isConnected) return;
-      if (!d || typeof d.tag_name !== "string" || !versionNewer(d.tag_name, version)) return;
+      if (!d || typeof d.tag_name !== "string" || (version && !versionNewer(d.tag_name, version))) return;
       const assets = Array.isArray(d.assets) ? d.assets : [];
       const dmg = assets.find((a) => /aarch64\.dmg$/i.test(a.name))?.browser_download_url;
       const win = assets.find((a) => /_x64-setup\.exe$/i.test(a.name))?.browser_download_url;

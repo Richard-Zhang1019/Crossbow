@@ -1,6 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync,existsSync} from 'node:fs';
+import {readdirSync,readFileSync,existsSync} from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {runInNewContext} from 'node:vm';
 import links from '../src/docs/markdown-links.mjs';
 const registry=readFileSync(new URL('../src/docs/navigation.ts',import.meta.url),'utf8');
@@ -30,4 +32,16 @@ test('published script example preserves rules and removes deleted-node referenc
  const input={proxies:[{name:'JP-1'},{name:'US-1'}],'proxy-groups':[{name:'select',proxies:['JP-1','US-1','DIRECT']}],rules:['MATCH,select']};
  const result=main(input);assert.deepEqual(result.proxies,[{name:'JP-1'}]);assert.deepEqual(result['proxy-groups'][0].proxies,['JP-1','DIRECT']);assert.deepEqual(result.rules,['MATCH,select']);
  assert.throws(()=>main({proxies:[{name:'US-1'}]}),/No matching nodes/);
+});
+test('website sources contain no hardcoded Crossbow app version literals',()=>{
+ const srcRoot=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../src');
+ const walk=(dir)=>readdirSync(dir,{withFileTypes:true}).flatMap((entry)=>{
+  const full=path.join(dir,entry.name);
+  if(entry.isDirectory())return walk(full);
+  return /\.(astro|tsx|ts|mjs|js|md)$/.test(entry.name)?[full]:[];
+ });
+ for(const file of walk(srcRoot)){
+  const text=readFileSync(file,'utf8');
+  assert.equal(/\bv0\.\d+(?:\.\d+)?\b/.test(text),false,`hardcoded Crossbow version in ${path.relative(srcRoot,file)}`);
+ }
 });
