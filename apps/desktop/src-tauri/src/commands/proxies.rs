@@ -722,12 +722,7 @@ mod probe_binary_tests {
     fn privileged_fallback_binary_is_rejected() {
         let privileged_a = PathBuf::from("/tmp/tun-binaries/mihomo");
         let privileged_b = PathBuf::from("/tmp/other/mihomo");
-        let err = select_probe_binary(
-            privileged_a,
-            |_| true,
-            || Some(privileged_b),
-        )
-        .unwrap_err();
+        let err = select_probe_binary(privileged_a, |_| true, || Some(privileged_b)).unwrap_err();
         assert!(err.contains("特权副本"));
     }
 }

@@ -255,7 +255,16 @@ pub(crate) fn commit_config_change_inner(
     mutate: impl FnOnce(&mut crossbow_core::StoreSchema) -> Result<(), String>,
     exit_safe_mode: bool,
 ) -> Result<(), String> {
-    let _op = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
+    let op = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
+    commit_config_change_locked(state, &op, mutate, exit_safe_mode)
+}
+
+pub(crate) fn commit_config_change_locked(
+    state: &AppState,
+    _op: &std::sync::MutexGuard<'_, ()>,
+    mutate: impl FnOnce(&mut crossbow_core::StoreSchema) -> Result<(), String>,
+    exit_safe_mode: bool,
+) -> Result<(), String> {
     state.exit.ensure_open()?;
     crate::diagnostics::fault_evidence::invalidate();
     let _recovery = state.begin_config_transition();
@@ -363,6 +372,7 @@ pub(crate) fn commit_config_change_inner(
     }
     let _ = state.app.emit("core://status", state.core().status());
     sync_tray_traffic(&state.app);
+    sync_traffic_stats(&state.app);
     update_logs_persistence(&state.app);
     refresh_tray(&state.app);
     result

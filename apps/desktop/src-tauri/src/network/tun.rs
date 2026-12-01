@@ -356,7 +356,10 @@ fn has_managed_tun_config(cfg: &str) -> bool {
     };
     doc["tun"]["auto-route"].as_bool() == Some(true)
         && doc["tun"]["stack"].as_str() == Some("gvisor")
-        && doc["sniffer"].is_mapping()
+        && doc["tun"]["dns-mode"].as_str() == Some("native")
+        && doc["dns"]["enable"].as_bool() == Some(true)
+        && doc["dns"]["enhanced-mode"].as_str() == Some("fake-ip")
+        && doc["sniffer"]["enable"].as_bool() == Some(true)
 }
 
 fn set_yaml_tun_enable(cfg: &str, enable: bool) -> Option<String> {
@@ -672,19 +675,29 @@ mod route_tests {
 
     #[test]
     fn managed_tun_config_requires_gvisor_auto_route_and_sniffer() {
-        let valid = "mixed-port: 7897\ntun:\n  enable: true\n  stack: gvisor\n  auto-route: true\nsniffer:\n  enable: true\n";
+        let valid = "mixed-port: 7897\ntun:\n  enable: true\n  stack: gvisor\n  auto-route: true\n  dns-mode: native\ndns:\n  enable: true\n  enhanced-mode: fake-ip\nsniffer:\n  enable: true\n";
         assert!(has_managed_tun_config(valid));
 
-        let no_sniffer = "mixed-port: 7897\ntun:\n  enable: true\n  stack: gvisor\n  auto-route: true\n";
+        let no_sniffer =
+            "mixed-port: 7897\ntun:\n  enable: true\n  stack: gvisor\n  auto-route: true\n  dns-mode: native\ndns:\n  enable: true\n  enhanced-mode: fake-ip\n";
         assert!(!has_managed_tun_config(no_sniffer));
 
-        let wrong_stack = "mixed-port: 7897\ntun:\n  enable: true\n  stack: system\n  auto-route: true\nsniffer:\n  enable: true\n";
+        let disabled_sniffer = "mixed-port: 7897\ntun:\n  enable: true\n  stack: gvisor\n  auto-route: true\n  dns-mode: native\ndns:\n  enable: true\n  enhanced-mode: fake-ip\nsniffer:\n  enable: false\n";
+        assert!(!has_managed_tun_config(disabled_sniffer));
+
+        let missing_dns_mode = "mixed-port: 7897\ntun:\n  enable: true\n  stack: gvisor\n  auto-route: true\ndns:\n  enable: true\n  enhanced-mode: fake-ip\nsniffer:\n  enable: true\n";
+        assert!(!has_managed_tun_config(missing_dns_mode));
+
+        let wrong_enhanced_mode = "mixed-port: 7897\ntun:\n  enable: true\n  stack: gvisor\n  auto-route: true\n  dns-mode: native\ndns:\n  enable: true\n  enhanced-mode: redir-host\nsniffer:\n  enable: true\n";
+        assert!(!has_managed_tun_config(wrong_enhanced_mode));
+
+        let wrong_stack = "mixed-port: 7897\ntun:\n  enable: true\n  stack: system\n  auto-route: true\n  dns-mode: native\ndns:\n  enable: true\n  enhanced-mode: fake-ip\nsniffer:\n  enable: true\n";
         assert!(!has_managed_tun_config(wrong_stack));
     }
 
     #[test]
     fn set_yaml_tun_enable_flips_flag_and_preserves_managed_fields() {
-        let initial = "mixed-port: 7897\ntun:\n  enable: true\n  stack: gvisor\n  auto-route: true\nsniffer:\n  enable: true\n";
+        let initial = "mixed-port: 7897\ntun:\n  enable: true\n  stack: gvisor\n  auto-route: true\n  dns-mode: native\ndns:\n  enable: true\n  enhanced-mode: fake-ip\nsniffer:\n  enable: true\n";
         let disabled = set_yaml_tun_enable(initial, false).unwrap();
         assert!(has_managed_tun_config(&disabled));
         let parsed_disabled: serde_yaml::Value = serde_yaml::from_str(&disabled).unwrap();
