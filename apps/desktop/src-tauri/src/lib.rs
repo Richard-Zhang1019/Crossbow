@@ -11,7 +11,9 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::engine::bridge::WsHub;
+pub(crate) use crossbow_core::i18n::tr as tr_msg;
 use crossbow_core::subscription::{fetch_subscription, now_secs, validate_profile_content};
+pub(crate) use crossbow_core::trf;
 use crossbow_core::{
     dns_settings::DnsSettings, Profile, ProfileKind, RuntimeConfig, Store, UiSettings,
 };
@@ -207,7 +209,10 @@ fn lock_app_instance(data_dir: &std::path::Path) -> std::io::Result<std::fs::Fil
         Err(TryLockError::WouldBlock) => {
             return Err(Error::new(
                 ErrorKind::WouldBlock,
-                "另一个 Crossbow 实例正在运行或启动",
+                tr_msg(
+                    "另一个 Crossbow 实例正在运行或启动",
+                    "Another Crossbow instance is already running or starting",
+                ),
             ));
         }
         Err(TryLockError::Error(error)) => return Err(error),
@@ -224,7 +229,10 @@ fn lock_app_instance(data_dir: &std::path::Path) -> std::io::Result<std::fs::Fil
             if let Some(pid) = pid {
                 return Err(Error::new(
                     ErrorKind::WouldBlock,
-                    format!("另一个 Crossbow 实例正在运行 (pid {pid})，退出它后再启动"),
+                    trf!(
+                        "另一个 Crossbow 实例正在运行 (pid {pid})，退出它后再启动",
+                        "Another Crossbow instance is running (pid {pid}); exit it before launching"
+                    ),
                 ));
             }
         }
@@ -418,7 +426,11 @@ pub(crate) fn toggle_sysproxy_state(state: &AppState) -> Result<(), String> {
     state.exit.ensure_open()?;
     // Reject before starting a core or changing any persistent state.
     if !platform::capabilities().system_proxy {
-        return Err("当前平台仅支持显式 HTTP/SOCKS 代理，尚未支持系统代理接管".into());
+        return Err(tr_msg(
+            "当前平台仅支持显式 HTTP/SOCKS 代理，尚未支持系统代理接管",
+            "Only explicit HTTP/SOCKS proxy is supported on this platform; system proxy takeover is unavailable",
+        )
+        .into());
     }
     let enabled = state.sysproxy.status().enabled;
     if !enabled && state.core().status() != CoreStatus::Running {
@@ -444,7 +456,11 @@ pub(crate) fn toggle_sysproxy_state(state: &AppState) -> Result<(), String> {
         }
     } else {
         if state.core().status() != CoreStatus::Running {
-            return Err("内核未运行，无法开启系统代理".into());
+            return Err(tr_msg(
+                "内核未运行，无法开启系统代理",
+                "Core is not running; cannot enable system proxy",
+            )
+            .into());
         }
         if tun_enabled {
             state.sysproxy.enable_during_tun(port)?;
@@ -459,8 +475,15 @@ pub(crate) fn toggle_sysproxy_state(state: &AppState) -> Result<(), String> {
                 state.sysproxy.disable()
             };
             return match recovery {
-                Ok(()) => Err("管理员授权期间内核已停止，系统代理已恢复".into()),
-                Err(error) => Err(format!("管理员授权期间内核已停止；代理恢复失败：{error}")),
+                Ok(()) => Err(tr_msg(
+                    "管理员授权期间内核已停止，系统代理已恢复",
+                    "Core stopped during administrator authorization; system proxy restored",
+                )
+                .into()),
+                Err(error) => Err(trf!(
+                    "管理员授权期间内核已停止；代理恢复失败：{error}",
+                    "Core stopped during administrator authorization; failed to restore system proxy: {error}"
+                )),
             };
         }
         Ok(())
@@ -631,6 +654,7 @@ pub fn run() {
 
             let mut store = Store::open(&data_dir)
                 .map_err(|e| std::io::Error::other(format!("open store: {e}")))?;
+            crossbow_core::i18n::set_lang(&store.data().ui.lang);
             // #594：启动恢复反馈——主文件损坏经快照/默认恢复时如实告知
             // 来源与原因（通知系统已在上方 install，可直接发布）。
             if let Some(report) = &store.recovery {
@@ -640,7 +664,19 @@ pub fn run() {
                     "store-recovery",
                 );
                 notice.title_key = "store.recovered".to_string();
-                notice.description = report.reason.clone();
+                notice.description = if report.source == "default" {
+                    tr_msg(
+                        "主文件不可用，无可用快照，已从默认配置启动",
+                        "Primary file unavailable and no snapshot could be used; started with defaults",
+                    )
+                    .to_string()
+                } else {
+                    tr_msg(
+                        "主文件不可用，已从快照恢复",
+                        "Primary file unavailable; restored from a snapshot",
+                    )
+                    .to_string()
+                };
                 notice.details = format!(
                     "source={}\nquarantined={}",
                     report.source,
@@ -1267,5 +1303,31 @@ mod tests {
         assert_eq!(profile_name_from_path("配置.yml"), "配置");
         assert_eq!(profile_name_from_path("noext"), "noext");
         assert_eq!(profile_name_from_path("/a/b/.hidden"), ".hidden");
+    }
+
+    #[test]
+    fn desktop_backend_errors_omit_cjk_in_english_mode() {
+        let has_cjk = |s: &str| s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+        crossbow_core::i18n::with_lang(crossbow_core::i18n::Lang::En, || {
+            let exit = crate::lifecycle::shutdown::ExitState::default();
+            assert!(exit.begin());
+            let mut samples = vec![
+                crate::diagnostics::dns_probe::normalize_domain("").unwrap_err(),
+                crate::diagnostics::dns_probe::normalize_domain("127.0.0.1").unwrap_err(),
+                crate::engine::restart::restart_blocked().to_string(),
+                crate::engine::flow::missing_core_error("mihomo"),
+                crate::commands::rule_sets::superseded().to_string(),
+                exit.ensure_open().unwrap_err(),
+            ];
+            let bg = crate::lifecycle::authorization::BackgroundGuard::enter();
+            samples.push(crate::lifecycle::authorization::require_interactive().unwrap_err());
+            drop(bg);
+            for msg in &samples {
+                assert!(
+                    !has_cjk(msg),
+                    "expected English-only error without CJK characters, got: {msg}"
+                );
+            }
+        });
     }
 }

@@ -138,8 +138,8 @@ const copy = {
   ],
   "tun.manualRecovery": ["TUN 需要手动恢复", "TUN needs manual recovery"],
   "tun.manualRecovery.hint": [
-    "请在设置中手动关闭或重新开启 TUN，并完成系统要求的授权。",
-    "Turn TUN off or back on in settings and complete any authorization requested by the system.",
+    "请在概览页手动关闭或重新开启 TUN，并完成系统要求的授权。",
+    "Turn TUN off or back on from Overview and complete any authorization requested by the system.",
   ],
   "tun.externalProxy.hint": [
     "请在其他代理客户端或系统网络设置中关闭系统代理。处理后提示会自动解除。",

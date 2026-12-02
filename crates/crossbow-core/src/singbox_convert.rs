@@ -11,28 +11,62 @@
 //!
 //! 未覆盖的类型会报错并标明类型名——宁缺勿错，避免静默生成坏配置。
 
+use crate::i18n::tr;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum ConvertError {
-    #[error("不支持的代理类型：{0}")]
     UnsupportedProxy(String),
-    #[error("{0}")]
     InvalidGroup(String),
-    #[error("{0}")]
     UnsupportedGroup(String),
-    #[error("不支持的规则类型：{0}")]
     UnsupportedRule(String),
-    #[error("配置缺少 proxies 段")]
     NoProxies,
-    #[error("解析失败：{0}")]
     Parse(String),
     /// #593：顶层字段无法等价转换——明确拒绝，不静默丢语义。
-    #[error("切换到 sing-box 会丢失以下配置的解析语义：{fields}。{hint}")]
-    UnsupportedFields { fields: String, hint: String },
+    UnsupportedFields {
+        fields: String,
+        hint: String,
+    },
 }
+
+impl std::fmt::Display for ConvertError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnsupportedProxy(kind) => write!(
+                f,
+                "{}",
+                crate::trf!("不支持的代理类型：{kind}", "Unsupported proxy type: {kind}")
+            ),
+            Self::InvalidGroup(msg) | Self::UnsupportedGroup(msg) => f.write_str(msg),
+            Self::UnsupportedRule(rule) => write!(
+                f,
+                "{}",
+                crate::trf!("不支持的规则类型：{rule}", "Unsupported rule type: {rule}")
+            ),
+            Self::NoProxies => f.write_str(tr(
+                "配置缺少 proxies 段",
+                "Configuration is missing `proxies`",
+            )),
+            Self::Parse(msg) => write!(
+                f,
+                "{}",
+                crate::trf!("解析失败：{msg}", "Parse failed: {msg}")
+            ),
+            Self::UnsupportedFields { fields, hint } => write!(
+                f,
+                "{}",
+                crate::trf!(
+                    "切换到 sing-box 会丢失以下配置的解析语义：{fields}。{hint}",
+                    "Switching to sing-box would drop resolution semantics for: {fields}. {hint}"
+                )
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ConvertError {}
 
 impl From<serde_yaml::Error> for ConvertError {
     fn from(e: serde_yaml::Error) -> Self {
@@ -135,17 +169,28 @@ fn check_unsupported_top_level(doc: &Value) -> Result<(), ConvertError> {
     // （转换器生成固定 8.8.8.8/223.5.5.5——企业/家庭内网 DNS 会被绕开）。
     let dns = doc.get("dns");
     if dns.is_some_and(|v| !v.is_null()) {
-        unsupported.push("dns（自定义 DNS 上游与分域名解析）");
+        unsupported.push(tr(
+            "dns（自定义 DNS 上游与分域名解析）",
+            "dns (custom DNS upstreams & domain routing)",
+        ));
     }
     // 空 hosts 不携带映射；其余类型必须拒绝，避免把损坏配置当成空映射。
     if let Some(hosts) = doc.get("hosts").filter(|value| !value.is_null()) {
         if !hosts.as_object().is_some_and(|mapping| mapping.is_empty()) {
-            unsupported.push("hosts（本地域名映射）");
+            unsupported.push(tr("hosts（本地域名映射）", "hosts (local host mappings)"));
         }
     }
-    for (key, label) in [
-        ("sniffer", "sniffer（域名嗅探）"),
-        ("tun", "tun（内核自带 TUN 配置）"),
+    for (key, zh, en) in [
+        (
+            "sniffer",
+            "sniffer（域名嗅探）",
+            "sniffer (domain sniffing)",
+        ),
+        (
+            "tun",
+            "tun（内核自带 TUN 配置）",
+            "tun (inline core TUN config)",
+        ),
     ] {
         let inactive = match doc.get(key) {
             None | Some(Value::Null) => true,
@@ -155,7 +200,7 @@ fn check_unsupported_top_level(doc: &Value) -> Result<(), ConvertError> {
             _ => false,
         };
         if !inactive {
-            unsupported.push(label);
+            unsupported.push(tr(zh, en));
         }
     }
 
@@ -163,8 +208,12 @@ fn check_unsupported_top_level(doc: &Value) -> Result<(), ConvertError> {
         return Ok(());
     }
     Err(ConvertError::UnsupportedFields {
-        fields: unsupported.join("、"),
-        hint: "请保持 mihomo 内核，或在订阅中移除这些段后重试".to_string(),
+        fields: unsupported.join(tr("、", ", ")),
+        hint: tr(
+            "请保持 mihomo 内核，或在订阅中移除这些段后重试",
+            "Keep using mihomo, or remove these sections from the profile and retry",
+        )
+        .to_string(),
     })
 }
 
@@ -201,8 +250,9 @@ pub fn convert_to_singbox(
         proxies.iter().map(|p| p.name.clone()).collect();
     for g in &groups {
         if !declared.insert(g.name.clone()) {
-            return Err(ConvertError::InvalidGroup(format!(
+            return Err(ConvertError::InvalidGroup(crate::trf!(
                 "重复的策略组名「{}」",
+                "Duplicate policy group name \"{}\"",
                 g.name
             )));
         }
@@ -213,8 +263,9 @@ pub fn convert_to_singbox(
         None | Some(Value::Null) => &[][..],
         Some(Value::Array(items)) => items.as_slice(),
         Some(other) => {
-            return Err(ConvertError::Parse(format!(
+            return Err(ConvertError::Parse(crate::trf!(
                 "rules 段类型错误：期望列表，实际 {}",
+                "Invalid `rules` section type: expected list, got {}",
                 value_type(other)
             )));
         }
@@ -359,9 +410,11 @@ fn srs_def(tag: &str, detour: &str) -> Value {
 }
 
 fn proxy_option_error(p: &ClashProxy, field: &str) -> ConvertError {
-    ConvertError::Parse(format!(
+    ConvertError::Parse(crate::trf!(
         "节点「{}」（{}）的 {field} 无法等价转换，请使用 mihomo 内核",
-        p.name, p.kind
+        "Node \"{}\" ({}) field `{field}` cannot be converted equivalently; use mihomo",
+        p.name,
+        p.kind
     ))
 }
 
@@ -405,7 +458,12 @@ fn ws_transport(p: &ClashProxy) -> Result<Value, ConvertError> {
                 | "v2ray-http-upgrade-fast-open" => {
                     return Err(proxy_option_error(p, &format!("ws-opts.{key}")));
                 }
-                _ => return Err(proxy_option_error(p, "ws-opts（未知字段）")),
+                _ => {
+                    return Err(proxy_option_error(
+                        p,
+                        tr("ws-opts（未知字段）", "ws-opts (unknown field)"),
+                    ))
+                }
             }
         }
     }
@@ -633,8 +691,9 @@ fn convert_proxy(p: &ClashProxy) -> Result<Value, ConvertError> {
 
 /// #500：行为字段无法等价表达时的可定位拒绝（组名 + 字段 + 值 + 原因）。
 fn unsupported_field(g: &ClashGroup, field: &str, value: &str, why: &str) -> ConvertError {
-    ConvertError::UnsupportedGroup(format!(
+    ConvertError::UnsupportedGroup(crate::trf!(
         "策略组「{}」字段 {field} = {value}：sing-box 无等价表达（{why}）；请继续使用 mihomo 或修改源配置",
+        "Policy group \"{}\" field `{field} = {value}` has no sing-box equivalent ({why}); keep using mihomo or edit the profile",
         g.name
     ))
 }
@@ -651,7 +710,10 @@ fn convert_group(
             g,
             "use",
             &g.use_providers.join(","),
-            "节点提供者不在转换模型内，成员集合无法等价展开",
+            tr(
+                "节点提供者不在转换模型内，成员集合无法等价展开",
+                "proxy providers are outside the conversion model; member set cannot be expanded equivalently",
+            ),
         ));
     }
     if g.include_all {
@@ -659,7 +721,10 @@ fn convert_group(
             g,
             "include-all",
             "true",
-            "成员来源含提供者节点，转换器无法等价展开",
+            tr(
+                "成员来源含提供者节点，转换器无法等价展开",
+                "member list includes provider proxies that cannot be expanded equivalently",
+            ),
         ));
     }
     if let Some(filter) = g
@@ -671,7 +736,10 @@ fn convert_group(
             g,
             "filter",
             filter,
-            "成员过滤规则不在转换模型内",
+            tr(
+                "成员过滤规则不在转换模型内",
+                "member filter rules are outside the conversion model",
+            ),
         ));
     }
     if g.disable_udp == Some(true) {
@@ -679,7 +747,10 @@ fn convert_group(
             g,
             "disable-udp",
             "true",
-            "sing-box 策略组无逐组 UDP 开关",
+            tr(
+                "sing-box 策略组无逐组 UDP 开关",
+                "sing-box policy groups have no per-group UDP toggle",
+            ),
         ));
     }
     if let Some(expected) = g
@@ -691,7 +762,10 @@ fn convert_group(
             g,
             "expected-status",
             &expected.to_string(),
-            "sing-box urltest 无健康状态码判定字段",
+            tr(
+                "sing-box urltest 无健康状态码判定字段",
+                "sing-box urltest has no expected-status health check field",
+            ),
         ));
     }
     if g.lazy == Some(false) {
@@ -699,7 +773,10 @@ fn convert_group(
             g,
             "lazy",
             "false",
-            "sing-box urltest 无按需测速开关",
+            tr(
+                "sing-box urltest 无按需测速开关",
+                "sing-box urltest has no lazy probing toggle",
+            ),
         ));
     }
     // These fields affect provider membership, fallback or health checks in mihomo.
@@ -712,18 +789,27 @@ fn convert_group(
             "include-all-providers"
                 if value.as_bool() != Some(false) && value.as_u64() != Some(0) =>
             {
-                "转换器无法展开节点提供者"
+                tr(
+                    "转换器无法展开节点提供者",
+                    "converter cannot expand proxy providers",
+                )
             }
-            "exclude-filter" | "exclude-type" if value.as_str() != Some("") => {
-                "转换器无法保留成员排除规则"
-            }
-            "empty-fallback" if !matches!(value.as_str(), Some("" | "COMPATIBLE")) => {
-                "sing-box 策略组无空组回退字段"
-            }
-            "timeout" if value.as_u64() != Some(0) => "sing-box 策略组无逐组测速超时字段",
-            "max-failed-times" if value.as_u64() != Some(0) => {
-                "sing-box 策略组无失败次数触发重测字段"
-            }
+            "exclude-filter" | "exclude-type" if value.as_str() != Some("") => tr(
+                "转换器无法保留成员排除规则",
+                "converter cannot preserve member exclusion filters",
+            ),
+            "empty-fallback" if !matches!(value.as_str(), Some("" | "COMPATIBLE")) => tr(
+                "sing-box 策略组无空组回退字段",
+                "sing-box policy groups have no empty-fallback field",
+            ),
+            "timeout" if value.as_u64() != Some(0) => tr(
+                "sing-box 策略组无逐组测速超时字段",
+                "sing-box policy groups have no per-group test timeout field",
+            ),
+            "max-failed-times" if value.as_u64() != Some(0) => tr(
+                "sing-box 策略组无失败次数触发重测字段",
+                "sing-box policy groups have no max-failed-times field",
+            ),
             _ => continue,
         };
         return Err(unsupported_field(g, field, &value.to_string(), reason));
@@ -740,21 +826,27 @@ fn convert_group(
                 g,
                 "include-all-proxies",
                 "true",
-                "没有已声明节点时 mihomo 使用空组回退",
+                tr(
+                    "没有已声明节点时 mihomo 使用空组回退",
+                    "mihomo falls back on empty groups when no proxies are declared",
+                ),
             ));
         }
     }
     if members.is_empty() {
-        return Err(ConvertError::InvalidGroup(format!(
+        return Err(ConvertError::InvalidGroup(crate::trf!(
             "策略组「{}」没有成员",
+            "Policy group \"{}\" has no members",
             g.name
         )));
     }
     for member in &members {
         if !declared.contains(member) {
-            return Err(ConvertError::InvalidGroup(format!(
+            return Err(ConvertError::InvalidGroup(crate::trf!(
                 "策略组「{}」引用了不存在的成员「{}」",
-                g.name, member
+                "Policy group \"{}\" references unknown member \"{}\"",
+                g.name,
+                member
             )));
         }
     }
@@ -770,7 +862,10 @@ fn convert_group(
                     g,
                     "url",
                     url,
-                    "sing-box selector 无健康检查字段",
+                    tr(
+                        "sing-box selector 无健康检查字段",
+                        "sing-box selector has no health-check fields",
+                    ),
                 ));
             }
             if let Some(interval) = g.interval.as_ref().filter(|interval| interval.as_u64() != Some(0)) {
@@ -778,13 +873,17 @@ fn convert_group(
                     g,
                     "interval",
                     &interval.to_string(),
-                    "sing-box selector 无健康检查字段",
+                    tr(
+                        "sing-box selector 无健康检查字段",
+                        "sing-box selector has no health-check fields",
+                    ),
                 ));
             }
             let default = match &g.default_selected {
                 Some(raw) => raw.as_str().ok_or_else(|| {
-                    ConvertError::InvalidGroup(format!(
+                    ConvertError::InvalidGroup(crate::trf!(
                         "策略组「{}」的 default-selected={raw} 非法：必须是成员名称",
+                        "Policy group \"{}\" has invalid default-selected={raw}: must be a member name",
                         g.name
                     ))
                 })?,
@@ -807,8 +906,9 @@ fn convert_group(
                     .as_u64()
                     .filter(|seconds| *seconds <= MAX_INTERVAL_SECONDS)
                     .ok_or_else(|| {
-                        ConvertError::InvalidGroup(format!(
+                        ConvertError::InvalidGroup(crate::trf!(
                             "策略组「{}」的 interval={raw} 非法：必须是 0..{MAX_INTERVAL_SECONDS} 的整数（秒）",
+                            "Policy group \"{}\" has invalid interval={raw}: must be an integer in 0..{MAX_INTERVAL_SECONDS} seconds",
                             g.name
                         ))
                     })?,
@@ -831,11 +931,16 @@ fn convert_group(
         // fallback / load-balance 在 sing-box 无等价类型：降级 selector 会
         // 静默失去故障转移/负载分配语义（#489）。宁可拒绝转换——用户可以
         // 继续使用 mihomo 或修改源配置，而不是在切换内核时丢语义。
-        "fallback" | "load-balance" => Err(ConvertError::UnsupportedGroup(format!(
+        "fallback" | "load-balance" => Err(ConvertError::UnsupportedGroup(crate::trf!(
             "策略组「{}」类型 {}：sing-box 无等价转换，降级会失去自动选路语义；请继续使用 mihomo 或修改源配置",
-            g.name, g.kind
+            "Policy group \"{}\" type `{}` has no sing-box equivalent; fallback would drop automatic selection semantics — keep using mihomo or update the profile",
+            g.name,
+            g.kind
         ))),
-        other => Err(ConvertError::UnsupportedProxy(format!("组类型 {other}"))),
+        other => Err(ConvertError::UnsupportedProxy(crate::trf!(
+            "组类型 {other}",
+            "group type {other}"
+        ))),
     }
 }
 
@@ -848,8 +953,9 @@ fn convert_urltest_tolerance(g: &ClashGroup) -> Result<u16, ConvertError> {
             .as_u64()
             .and_then(|value| u16::try_from(value).ok())
             .ok_or_else(|| {
-                ConvertError::InvalidGroup(format!(
+                ConvertError::InvalidGroup(crate::trf!(
                     "策略组「{}」的 tolerance={raw} 非法：必须是 0..65535 的整数（毫秒）",
+                    "Policy group \"{}\" has invalid tolerance={raw}: must be an integer in 0..65535 ms",
                     g.name
                 ))
             })?,
@@ -858,10 +964,14 @@ fn convert_urltest_tolerance(g: &ClashGroup) -> Result<u16, ConvertError> {
         let source = if g.tolerance.is_some() {
             "tolerance=0"
         } else {
-            "tolerance 未配置（mihomo 默认 0ms）"
+            tr(
+                "tolerance 未配置（mihomo 默认 0ms）",
+                "unset tolerance (mihomo defaults to 0ms)",
+            )
         };
-        return Err(ConvertError::UnsupportedGroup(format!(
+        return Err(ConvertError::UnsupportedGroup(crate::trf!(
             "策略组「{}」的 {source}：sing-box {SINGBOX_VERSION} 会改用 50ms，无法等价保留零容差；请继续使用 mihomo，或在源配置中显式设置 1..65535ms 的正 tolerance",
+            "Policy group \"{}\" uses {source}, which sing-box {SINGBOX_VERSION} coerces to 50ms; keep using mihomo or set an explicit positive tolerance (1..65535ms)",
             g.name
         )));
     }
@@ -888,8 +998,9 @@ fn convert_rules(
         .enumerate()
         .map(|(index, item)| {
             item.as_str().ok_or_else(|| {
-                ConvertError::Parse(format!(
+                ConvertError::Parse(crate::trf!(
                     "rules 第 {} 条：期望字符串规则，实际 {}",
+                    "rules entry {}: expected string rule, got {}",
                     index + 1,
                     value_type(item)
                 ))
@@ -899,12 +1010,17 @@ fn convert_rules(
     let mut route = Vec::new();
     let mut final_out = "DIRECT";
     for (index, text) in rules.into_iter().enumerate() {
-        let error =
-            |detail: &str| ConvertError::Parse(format!("rules 第 {} 条：{detail}", index + 1));
+        let error = |detail: &str| {
+            ConvertError::Parse(crate::trf!(
+                "rules 第 {} 条：{detail}",
+                "rules entry {}: {detail}",
+                index + 1
+            ))
+        };
         let mut parts = text.split(',').map(str::trim);
         let kind = parts.next().unwrap_or_default();
         if kind.is_empty() {
-            return Err(error("缺少规则类型"));
+            return Err(error(tr("缺少规则类型", "missing rule type")));
         }
         let (payload, target) = if kind == "MATCH" {
             ("", parts.next().unwrap_or_default())
@@ -915,26 +1031,35 @@ fn convert_rules(
             )
         };
         if target.is_empty() {
-            return Err(error("缺少目标出站"));
+            return Err(error(tr("缺少目标出站", "missing target outbound")));
         }
         // mihomo 内置出站（DIRECT/REJECT）映射到 sing-box 对应出站，
         // 不要求订阅显式声明（#544 联调发现的真实订阅缺陷）。
         if !declared.contains(target) && !matches!(target, "DIRECT" | "REJECT") {
-            return Err(error("目标出站未定义"));
+            return Err(error(tr(
+                "目标出站未定义",
+                "target outbound is not defined",
+            )));
         }
         if parts.next().is_some() {
-            return Err(error("包含当前无法等价转换的额外参数（例如 no-resolve）"));
+            return Err(error(tr(
+                "包含当前无法等价转换的额外参数（例如 no-resolve）",
+                "contains unsupported extra parameters (such as no-resolve)",
+            )));
         }
         if kind == "MATCH" {
             // mihomo 按顺序匹配且可能因出站不支持 UDP 继续匹配。将提前出现的
             // MATCH 移到 sing-box final 会改变优先级，因此这里明确拒绝。
             if index + 1 != items.len() {
-                return Err(error("MATCH 必须位于最后，且只能出现一次"));
+                return Err(error(tr(
+                    "MATCH 必须位于最后，且只能出现一次",
+                    "MATCH must appear only once and at the end",
+                )));
             }
             final_out = target;
         } else {
             if payload.is_empty() {
-                return Err(error("缺少匹配参数"));
+                return Err(error(tr("缺少匹配参数", "missing rule payload")));
             }
             route.push(convert_rule(kind, payload, target, index + 1)?);
         }
@@ -962,12 +1087,20 @@ fn convert_rule(
         }
         "DST-PORT" => {
             let port: u16 = payload.parse().map_err(|_| {
-                ConvertError::Parse(format!("rules 第 {line} 条：DST-PORT 端口无效"))
+                ConvertError::Parse(crate::trf!(
+                    "rules 第 {line} 条：DST-PORT 端口无效",
+                    "rules entry {line}: invalid DST-PORT port"
+                ))
             })?;
             json!({ "port": [port], "outbound": outbound })
         }
         "PROCESS-NAME" => json!({ "process_name": [payload], "outbound": outbound }),
-        _ => return Err(ConvertError::UnsupportedRule(format!("rules 第 {line} 条"))),
+        _ => {
+            return Err(ConvertError::UnsupportedRule(crate::trf!(
+                "rules 第 {line} 条",
+                "rules entry {line}"
+            )))
+        }
     };
     Ok(rule)
 }

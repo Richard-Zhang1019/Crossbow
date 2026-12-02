@@ -98,13 +98,20 @@ fn build_findings(
     if let Some(iface) = tunnel {
         out.push(CoexistFinding {
             kind: "tunnel".into(),
-            detail: format!("接口 {iface} 正在接管默认路由（其他代理/VPN 的 TUN 已开启）"),
+            detail: crate::trf!(
+                "接口 {iface} 正在接管默认路由（其他代理/VPN 的 TUN 已开启）",
+                "Interface {iface} owns the default route (another proxy/VPN TUN is active)"
+            ),
         });
     }
     if !cores.is_empty() {
         out.push(CoexistFinding {
             kind: "core".into(),
-            detail: format!("检测到其他代理的内核进程：{}", cores.join(" ｜ ")),
+            detail: crate::trf!(
+                "检测到其他代理的内核进程：{}",
+                "Other proxy core process detected: {}",
+                cores.join(" | ")
+            ),
         });
     }
     let _ = service;
@@ -174,7 +181,11 @@ pub fn detect(state: &crate::AppState) -> Vec<CoexistFinding> {
         if tailscale_exit_node(&text) {
             findings.push(CoexistFinding {
                 kind: "tunnel".into(),
-                detail: "检测到 Tailscale 出口节点接管默认路由，与 TUN 互斥；请在 Tailscale 关闭出口节点".into(),
+                detail: crate::tr_msg(
+                    "检测到 Tailscale 出口节点接管默认路由，与 TUN 互斥；请在 Tailscale 关闭出口节点",
+                    "Tailscale exit node owns the default route and conflicts with TUN; turn off the exit node in Tailscale",
+                )
+                .into(),
             });
         }
     }
@@ -221,8 +232,9 @@ fn sysproxy_lost_finding(state: &crate::AppState) -> Option<CoexistFinding> {
     }
     Some(CoexistFinding {
         kind: "sysproxy-lost".into(),
-        detail: format!(
+        detail: crate::trf!(
             "系统代理设置已被清除（可能被其他工具覆盖），内核与端口 {} 仍正常。请在本页重新打开系统代理以恢复接管",
+            "System proxy settings were cleared (possibly by another app), while the core and port {} are still running. Re-enable System Proxy here to resume",
             port
         ),
     })
@@ -255,7 +267,11 @@ pub fn detect(_state: &crate::AppState) -> Vec<CoexistFinding> {
         if !cores.is_empty() {
             findings.push(CoexistFinding {
                 kind: "core".into(),
-                detail: format!("检测到其他代理的内核进程：{}", cores.join(" ｜ ")),
+                detail: crate::trf!(
+                    "检测到其他代理的内核进程：{}",
+                    "Other proxy core process detected: {}",
+                    cores.join(" | ")
+                ),
             });
         }
     }
@@ -267,7 +283,11 @@ pub fn detect(_state: &crate::AppState) -> Vec<CoexistFinding> {
         if !services.is_empty() {
             findings.push(CoexistFinding {
                 kind: "service".into(),
-                detail: format!("检测到其他代理的常驻服务：{}", services.join(" ｜ ")),
+                detail: crate::trf!(
+                    "检测到其他代理的常驻服务：{}",
+                    "Other proxy background service detected: {}",
+                    services.join(" | ")
+                ),
             });
         }
     }
@@ -286,7 +306,11 @@ pub fn detect(_state: &crate::AppState) -> Vec<CoexistFinding> {
         if !adapters.is_empty() {
             findings.push(CoexistFinding {
                 kind: "tunnel".into(),
-                detail: format!("检测到其他隧道适配器：{}", adapters.join(" ｜ ")),
+                detail: crate::trf!(
+                    "检测到其他隧道适配器：{}",
+                    "Other tunnel adapter detected: {}",
+                    adapters.join(" | ")
+                ),
             });
         }
     }
@@ -307,7 +331,11 @@ pub fn detect(_state: &crate::AppState) -> Vec<CoexistFinding> {
         {
             findings.push(CoexistFinding {
                 kind: "tunnel".into(),
-                detail: "检测到 Tailscale 出口节点接管默认路由，与 TUN 互斥；请在 Tailscale 关闭出口节点".into(),
+                detail: crate::tr_msg(
+                    "检测到 Tailscale 出口节点接管默认路由，与 TUN 互斥；请在 Tailscale 关闭出口节点",
+                    "Tailscale exit node owns the default route and conflicts with TUN; turn off the exit node in Tailscale",
+                )
+                .into(),
             });
         }
     }

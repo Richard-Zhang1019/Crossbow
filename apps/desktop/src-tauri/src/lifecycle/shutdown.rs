@@ -27,7 +27,11 @@ impl ExitState {
         if self.0.load(Ordering::SeqCst) == IDLE {
             Ok(())
         } else {
-            Err("应用正在准备退出，请在退出取消后重试".into())
+            Err(crate::tr_msg(
+                "应用正在准备退出，请在退出取消后重试",
+                "Application is preparing to exit; retry after canceling exit",
+            )
+            .into())
         }
     }
 

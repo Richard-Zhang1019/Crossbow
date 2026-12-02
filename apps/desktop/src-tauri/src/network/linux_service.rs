@@ -62,19 +62,29 @@ fn protected_owner_mode(uid: u32, mode: u32) -> bool {
 /// Both peers rely on an administrator-installed binary, never a workspace copy.
 fn protected_executable(path: &Path) -> Result<(), String> {
     if !path.is_absolute() {
-        return Err("服务程序必须使用固定绝对路径".into());
+        return Err(crate::tr_msg(
+            "服务程序必须使用固定绝对路径",
+            "Service binary must use a fixed absolute path",
+        )
+        .into());
     }
     for (index, component) in path.ancestors().enumerate() {
-        let metadata = fs::symlink_metadata(component)
-            .map_err(|_| format!("缺少受保护的服务文件：{}", component.display()))?;
+        let metadata = fs::symlink_metadata(component).map_err(|_| {
+            crate::trf!(
+                "缺少受保护的服务文件：{}",
+                "Protected service file is missing: {}",
+                component.display()
+            )
+        })?;
         let correct_type = if index == 0 {
             metadata.is_file() && metadata.mode() & 0o111 != 0
         } else {
             metadata.is_dir()
         };
         if !correct_type || !protected_owner_mode(metadata.uid(), metadata.mode()) {
-            return Err(format!(
+            return Err(crate::trf!(
                 "服务文件及目录必须由 root 持有，且不可由组或其他用户写入：{}",
+                "Service files and parent directories must be owned by root and not writable by group or others: {}",
                 component.display()
             ));
         }
@@ -104,10 +114,18 @@ fn peer_credentials(stream: &UnixStream) -> Result<libc::ucred, String> {
         )
     };
     if result != 0 || len as usize != std::mem::size_of::<libc::ucred>() {
-        return Err("无法验证 Linux 服务的连接身份".into());
+        return Err(crate::tr_msg(
+            "无法验证 Linux 服务的连接身份",
+            "Could not verify peer credentials of Linux service",
+        )
+        .into());
     }
     if credentials.pid <= 0 || credentials.uid != unsafe { libc::getuid() } {
-        return Err("Linux 服务不属于当前用户".into());
+        return Err(crate::tr_msg(
+            "Linux 服务不属于当前用户",
+            "Linux service does not belong to current user",
+        )
+        .into());
     }
     Ok(credentials)
 }
@@ -135,7 +153,11 @@ fn verify_peer(stream: &UnixStream) -> Result<u32, String> {
     let peer = peer_credentials(stream)?;
     match fs::read_link(format!("/proc/{}/exe", peer.pid)) {
         Ok(executable) if executable == Path::new(SERVICE) => Ok(peer.pid as u32),
-        Ok(_) => Err("连接端点不是已安装的 Crossbow 服务".into()),
+        Ok(_) => Err(crate::tr_msg(
+            "连接端点不是已安装的 Crossbow 服务",
+            "Connected peer is not the installed Crossbow service",
+        )
+        .into()),
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
             // CAP_NET_ADMIN can make procfs identity checks inaccessible to the
             // unprivileged GUI. Ask the system manager which process it started;
@@ -154,21 +176,38 @@ fn verify_peer(stream: &UnixStream) -> Result<u32, String> {
             if unit_matches(&output, peer.pid as u32, peer.uid) {
                 Ok(peer.pid as u32)
             } else {
-                Err("systemd 未确认此连接属于 Crossbow 服务".into())
+                Err(crate::tr_msg(
+                    "systemd 未确认此连接属于 Crossbow 服务",
+                    "systemd did not confirm this connection belongs to the Crossbow service",
+                )
+                .into())
             }
         }
-        Err(_) => Err("无法读取 Linux 服务的程序身份".into()),
+        Err(_) => Err(crate::tr_msg(
+            "无法读取 Linux 服务的程序身份",
+            "Could not read Linux service executable identity",
+        )
+        .into()),
     }
 }
 
 fn connect() -> Result<Session, String> {
     validate_installation()?;
-    let socket = Socket::new(Domain::UNIX, Type::STREAM, None)
-        .map_err(|error| format!("创建服务连接失败：{error}"))?;
+    let socket = Socket::new(Domain::UNIX, Type::STREAM, None).map_err(|error| {
+        crate::trf!(
+            "创建服务连接失败：{error}",
+            "Failed to create service socket: {error}"
+        )
+    })?;
     let address = SockAddr::unix(SOCKET).map_err(|error| error.to_string())?;
     socket
         .connect_timeout(&address, Duration::from_secs(3))
-        .map_err(|error| format!("Linux TUN 服务未就绪：{error}"))?;
+        .map_err(|error| {
+            crate::trf!(
+                "Linux TUN 服务未就绪：{error}",
+                "Linux TUN service not ready: {error}"
+            )
+        })?;
     let stream = UnixStream::from(socket);
     let service_pid = verify_peer(&stream)?;
     Ok(Session {
@@ -196,7 +235,9 @@ fn exchange(
 ) -> Result<(Value, bool), String> {
     let mut frame = serde_json::to_vec(payload).map_err(|error| error.to_string())?;
     if frame.len() >= MAX_FRAME {
-        return Err("Linux 服务请求过长".into());
+        return Err(
+            crate::tr_msg("Linux 服务请求过长", "Linux service request is too large").into(),
+        );
     }
     frame.push(b'\n');
     let deadline = Instant::now() + timeout;
@@ -222,7 +263,12 @@ fn exchange(
         {
             Some(error)
         }
-        Err(error) => return Err(format!("Linux 服务通信失败：{error}")),
+        Err(error) => {
+            return Err(crate::trf!(
+                "Linux 服务通信失败：{error}",
+                "Linux service communication failed: {error}"
+            ))
+        }
     };
     let response = read_response(stream, deadline);
     if let Some(error) = write_error {
@@ -232,7 +278,12 @@ fn exchange(
             .ok()
             .filter(terminal_failure_frame)
             .map(|response| (response, true))
-            .ok_or_else(|| format!("Linux 服务通信失败：{error}"));
+            .ok_or_else(|| {
+                crate::trf!(
+                    "Linux 服务通信失败：{error}",
+                    "Linux service communication failed: {error}"
+                )
+            });
     }
     response.map(|response| (response, false))
 }
@@ -256,10 +307,24 @@ fn read_response(stream: &mut UnixStream, deadline: Instant) -> Result<Value, St
             response.push(byte[0]);
         }
     };
-    let response = read().map_err(|error| format!("Linux 服务通信失败：{error}"))?;
-    let value: Value = serde_json::from_slice(&response).map_err(|_| "Linux 服务返回了无效响应")?;
+    let response = read().map_err(|error| {
+        crate::trf!(
+            "Linux 服务通信失败：{error}",
+            "Linux service communication failed: {error}"
+        )
+    })?;
+    let value: Value = serde_json::from_slice(&response).map_err(|_| {
+        crate::tr_msg(
+            "Linux 服务返回了无效响应",
+            "Linux service returned an invalid response",
+        )
+    })?;
     if value.get("ok").and_then(Value::as_bool).is_none() {
-        return Err("Linux 服务响应缺少结果状态".into());
+        return Err(crate::tr_msg(
+            "Linux 服务响应缺少结果状态",
+            "Linux service response is missing `ok` status",
+        )
+        .into());
     }
     Ok(value)
 }
@@ -267,7 +332,11 @@ fn read_response(stream: &mut UnixStream, deadline: Instant) -> Result<Value, St
 impl Session {
     fn request(&mut self, payload: Value, timeout: Duration) -> Result<Value, String> {
         if self.broken {
-            return Err("Linux 服务连接已断开，清理结果尚未确认".into());
+            return Err(crate::tr_msg(
+                "Linux 服务连接已断开，清理结果尚未确认",
+                "Linux service connection lost; cleanup status unconfirmed",
+            )
+            .into());
         }
         let result = exchange(&mut self.stream, &payload, timeout);
         if !matches!(result, Ok((_, false))) {
@@ -288,13 +357,23 @@ impl Session {
         let program = ["/usr/sbin/ip", "/usr/bin/ip", "/sbin/ip"]
             .into_iter()
             .find_map(|path| fs::canonicalize(path).ok())
-            .ok_or("需要 iproute2 才能确认网络恢复")?;
+            .ok_or_else(|| {
+                crate::tr_msg(
+                    "需要 iproute2 才能确认网络恢复",
+                    "iproute2 is required to confirm network cleanup",
+                )
+            })?;
         protected_executable(&program)?;
         let read = |arguments: &[&str]| -> Result<Vec<Value>, String> {
             let mut command = Command::new(&program);
             command.args(arguments).env("LC_ALL", "C");
-            serde_json::from_str(&command_output(command, REQUEST_TIMEOUT)?)
-                .map_err(|_| "无法确认 Linux 网络资源清理结果".into())
+            serde_json::from_str(&command_output(command, REQUEST_TIMEOUT)?).map_err(|_| {
+                crate::tr_msg(
+                    "无法确认 Linux 网络资源清理结果",
+                    "Could not verify Linux network resource cleanup",
+                )
+                .into()
+            })
         };
         let links = read(&["-j", "link", "show"])?;
         let mut rules = read(&["-N", "-j", "-4", "rule", "show"])?;
@@ -343,7 +422,12 @@ fn response_error(response: &Value) -> String {
     response
         .get("error")
         .and_then(Value::as_str)
-        .unwrap_or("Linux 服务未完成操作")
+        .unwrap_or_else(|| {
+            crate::tr_msg(
+                "Linux 服务未完成操作",
+                "Linux service did not complete the operation",
+            )
+        })
         .to_string()
 }
 
@@ -368,7 +452,12 @@ fn positive_u32(response: &Value, field: &str) -> Result<u32, String> {
         .and_then(Value::as_u64)
         .and_then(|value| u32::try_from(value).ok())
         .filter(|value| *value != 0)
-        .ok_or_else(|| format!("Linux 服务响应缺少有效的 {field}"))
+        .ok_or_else(|| {
+            crate::trf!(
+                "Linux 服务响应缺少有效的 {field}",
+                "Linux service response is missing a valid {field}"
+            )
+        })
 }
 
 /// Only an explicit TUN enable action may invoke this authorization flow.
@@ -387,7 +476,12 @@ pub fn authorize(wireguard_coexist: bool) -> Result<(), String> {
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| format!("无法请求 Linux 服务授权：{error}"))?;
+        .map_err(|error| {
+            crate::trf!(
+                "无法请求 Linux 服务授权：{error}",
+                "Could not request Linux service authorization: {error}"
+            )
+        })?;
     let deadline = Instant::now() + Duration::from_secs(120);
     let result = loop {
         match child.try_wait() {
@@ -400,7 +494,11 @@ pub fn authorize(wireguard_coexist: bool) -> Result<(), String> {
             Ok(None) if Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("Linux 服务授权超时，TUN 未开启".into());
+                return Err(crate::tr_msg(
+                    "Linux 服务授权超时，TUN 未开启",
+                    "Linux service authorization timed out; TUN not enabled",
+                )
+                .into());
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
         }
@@ -410,8 +508,9 @@ pub fn authorize(wireguard_coexist: bool) -> Result<(), String> {
         if let Some(stderr) = child.stderr.take() {
             let _ = stderr.take(4096).read_to_string(&mut details);
         }
-        return Err(format!(
+        return Err(crate::trf!(
             "Linux 服务授权或启动失败（退出码 {}），TUN 未开启：{}",
+            "Linux service authorization or start failed (exit code {}); TUN not enabled: {}",
             result
                 .code()
                 .map(|code| code.to_string())
@@ -438,16 +537,21 @@ fn probe_idle_service() -> Result<(u32, bool), String> {
             response["wireguard_coexist_supported"] == true,
         ))
     } else {
-        Err("Linux 服务尚未确认可供本次会话使用".into())
+        Err(crate::tr_msg(
+            "Linux 服务尚未确认可供本次会话使用",
+            "Linux service has not confirmed availability for this session",
+        )
+        .into())
     }
 }
 
 fn require_wireguard_support(requested: bool, supported: bool) -> Result<(), String> {
     if requested && !supported {
-        Err(
-            "已安装的 Linux 网络服务版本不支持 WireGuard 共存，请从当前版本安装包更新网络服务"
-                .into(),
+        Err(crate::tr_msg(
+            "已安装的 Linux 网络服务版本不支持 WireGuard 共存，请从当前版本安装包更新网络服务",
+            "The installed Linux network service version does not support WireGuard coexistence; update it from the current release package",
         )
+        .into())
     } else {
         Ok(())
     }
@@ -460,11 +564,15 @@ pub fn make_core_spawner(
     Ok(move |config: &Path, log: &Path| {
         let path_text = |path: &Path| -> Result<String, String> {
             if !path.is_absolute() {
-                return Err("服务配置及日志路径必须是绝对路径".into());
+                return Err(crate::tr_msg(
+                    "服务配置及日志路径必须是绝对路径",
+                    "Service config and log paths must be absolute",
+                )
+                .into());
             }
-            path.to_str()
-                .map(str::to_string)
-                .ok_or_else(|| "服务路径不是有效 UTF-8".into())
+            path.to_str().map(str::to_string).ok_or_else(|| {
+                crate::tr_msg("服务路径不是有效 UTF-8", "Service path is not valid UTF-8").into()
+            })
         };
         let mut payload =
             json!({"cmd":"start", "config":path_text(config)?, "log":path_text(log)?});
@@ -474,7 +582,11 @@ pub fn make_core_spawner(
         let mut client = CLIENT.lock().unwrap_or_else(|error| error.into_inner());
         let guard = &mut client.session;
         if guard.is_some() {
-            return Err("上次 Linux 服务会话尚未确认清理，请先停止后重试".into());
+            return Err(crate::tr_msg(
+                "上次 Linux 服务会话尚未确认清理，请先停止后重试",
+                "Previous Linux service session cleanup is unconfirmed; stop and retry",
+            )
+            .into());
         }
         // An older service ignores extra start fields. Verify support before it
         // can start ordinary TUN, and only send the request to the probed peer.
@@ -487,7 +599,11 @@ pub fn make_core_spawner(
         };
         let mut session = connect()?;
         if verified_pid.is_some_and(|pid| pid != session.service_pid) {
-            return Err("Linux 服务身份在预检后发生变化，未开启 TUN".into());
+            return Err(crate::tr_msg(
+                "Linux 服务身份在预检后发生变化，未开启 TUN",
+                "Linux service identity changed after preflight; TUN not enabled",
+            )
+            .into());
         }
         session.wireguard_coexist = wireguard_coexist;
         *guard = Some(session);
@@ -499,7 +615,11 @@ pub fn make_core_spawner(
             return Err(response_error(&response));
         }
         if response["active"] != true {
-            return Err("Linux 服务尚未确认网络接管".into());
+            return Err(crate::tr_msg(
+                "Linux 服务尚未确认网络接管",
+                "Linux service has not confirmed network takeover",
+            )
+            .into());
         }
         let status = ServiceStatus {
             pid: positive_u32(&response, "pid")?,
@@ -558,13 +678,22 @@ impl ServiceClient {
             active: response
                 .get("active")
                 .and_then(Value::as_bool)
-                .ok_or("Linux 服务响应缺少接管状态")?,
+                .ok_or_else(|| {
+                    crate::tr_msg(
+                        "Linux 服务响应缺少接管状态",
+                        "Linux service response is missing active status",
+                    )
+                })?,
         };
         if session
             .core
             .is_some_and(|core| core.pid != status.pid || core.ifindex != status.ifindex)
         {
-            return Err("Linux 服务会话身份发生变化，未确认原会话已清理".into());
+            return Err(crate::tr_msg(
+                "Linux 服务会话身份发生变化，未确认原会话已清理",
+                "Linux service session identity changed; cleanup of previous session unconfirmed",
+            )
+            .into());
         }
         session.core = Some(status);
         Ok(Some(status))
@@ -645,7 +774,11 @@ pub fn stop_core() -> Result<bool, String> {
     if response["ok"] != true {
         return Err(response_error(&response));
     }
-    Err("Linux 服务尚未确认网络资源已清理".into())
+    Err(crate::tr_msg(
+        "Linux 服务尚未确认网络资源已清理",
+        "Linux service has not confirmed network resource cleanup",
+    )
+    .into())
 }
 
 fn command_output(mut command: Command, timeout: Duration) -> Result<String, String> {
@@ -658,11 +791,18 @@ fn command_output(mut command: Command, timeout: Duration) -> Result<String, Str
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|error| format!("读取服务状态失败：{error}"))?;
+        .map_err(|error| {
+            crate::trf!(
+                "读取服务状态失败：{error}",
+                "Failed to read service status: {error}"
+            )
+        })?;
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
-            Ok(Some(status)) if !status.success() => return Err("服务状态查询失败".into()),
+            Ok(Some(status)) if !status.success() => {
+                return Err(crate::tr_msg("服务状态查询失败", "Service status query failed").into())
+            }
             Ok(Some(_)) => break,
             Err(error) => {
                 let _ = child.kill();
@@ -672,7 +812,9 @@ fn command_output(mut command: Command, timeout: Duration) -> Result<String, Str
             Ok(None) if Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("服务状态查询超时".into());
+                return Err(
+                    crate::tr_msg("服务状态查询超时", "Service status query timed out").into(),
+                );
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
         }
@@ -681,14 +823,20 @@ fn command_output(mut command: Command, timeout: Duration) -> Result<String, Str
     child
         .stdout
         .take()
-        .ok_or("服务状态输出缺失")?
+        .ok_or_else(|| crate::tr_msg("服务状态输出缺失", "Service status output missing"))?
         .take(8193)
         .read_to_end(&mut output)
         .map_err(|error| error.to_string())?;
     if output.len() > 8192 {
-        return Err("服务状态输出过长".into());
+        return Err(crate::tr_msg("服务状态输出过长", "Service status output is too long").into());
     }
-    String::from_utf8(output).map_err(|_| "服务状态输出不是有效 UTF-8".into())
+    String::from_utf8(output).map_err(|_| {
+        crate::tr_msg(
+            "服务状态输出不是有效 UTF-8",
+            "Service status output is not valid UTF-8",
+        )
+        .into()
+    })
 }
 
 #[cfg(test)]

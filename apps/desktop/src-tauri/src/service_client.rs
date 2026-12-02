@@ -108,7 +108,11 @@ pub mod imp {
                 return Err(format!("service connection failed ({code})"));
             }
             if Instant::now() >= deadline {
-                return Err("Crossbow 服务未运行，请重新运行安装程序修复服务".into());
+                return Err(crate::tr_msg(
+                    "Crossbow 服务未运行，请重新运行安装程序修复服务",
+                    "Crossbow service is not running; re-run the installer to repair it",
+                )
+                .into());
             }
             unsafe {
                 WaitNamedPipeW(wide(PIPE_PATH).as_ptr(), 100);
@@ -191,9 +195,11 @@ pub mod imp {
             .ok_or("missing install dir")?
             .join("mihomo.exe");
         if !pinned.is_file() {
-            return Err(
-                "Windows TUN 需要完整安装包中随附的 mihomo 内核；当前缺少该文件，请修复安装".into(),
-            );
+            return Err(crate::tr_msg(
+                "Windows TUN 需要完整安装包中随附的 mihomo 内核；当前缺少该文件，请修复安装",
+                "Windows TUN requires the bundled mihomo core from the full installer; file is missing, please repair the installation",
+            )
+            .into());
         }
         pinned.canonicalize().map_err(|e| e.to_string())
     }
@@ -207,9 +213,11 @@ pub mod imp {
     ) -> Result<impl FnOnce(&Path, &Path) -> Result<u32, String> + Send, String> {
         let selected = binary.canonicalize().map_err(|e| e.to_string())?;
         if !crate::engine::download::is_core_bin(&selected, "mihomo") {
-            return Err(
-                "Windows TUN 仅支持 mihomo 内核；当前引擎是 sing-box，请先在设置中切换".into(),
-            );
+            return Err(crate::tr_msg(
+                "Windows TUN 仅支持 mihomo 内核；当前引擎是 sing-box，请先在设置中切换",
+                "Windows TUN only supports mihomo; switch back from sing-box in Settings first",
+            )
+            .into());
         }
         let pinned = pinned_core_path()?;
         running()?;
@@ -248,7 +256,11 @@ pub mod imp {
     /// Elevated service installation belongs to the signed installer, never an
     /// arbitrary portable/user-writable executable path from the GUI.
     pub fn install_elevated() -> Result<(), String> {
-        Err("Windows TUN 需要完整安装：请以管理员权限重新运行 Crossbow 安装程序完成安装".into())
+        Err(crate::tr_msg(
+            "Windows TUN 需要完整安装：请以管理员权限重新运行 Crossbow 安装程序完成安装",
+            "Windows TUN requires the full installation; re-run the Crossbow installer as administrator",
+        )
+        .into())
     }
 }
 

@@ -31,7 +31,7 @@ pub(crate) async fn core_install(
     let _request = state
         .core_install_op
         .try_lock()
-        .map_err(|_| "内核正在下载")?;
+        .map_err(|_| tr_msg("内核正在下载", "Core download is already in progress"))?;
     let mut notice = notifications::Notice::new(
         notifications::Kind::Progress,
         "core.install",
@@ -117,7 +117,11 @@ pub(crate) async fn core_stop(state: State<'_, AppState>) -> Result<(), String> 
     if state.core().stop() {
         Ok(())
     } else {
-        Err("内核未退出，请重试停止".into())
+        Err(tr_msg(
+            "内核未退出，请重试停止",
+            "Core did not exit; retry stopping",
+        )
+        .into())
     }
 }
 #[tauri::command]
@@ -125,7 +129,7 @@ pub(crate) async fn core_restart(app: AppHandle, state: State<'_, AppState>) -> 
     let _request = state
         .core_restart_op
         .try_lock()
-        .map_err(|_| "内核正在重启")?;
+        .map_err(|_| tr_msg("内核正在重启", "Core restart is already in progress"))?;
     notifications::publish(
         &app,
         notifications::Notice::new(
@@ -140,7 +144,11 @@ pub(crate) async fn core_restart(app: AppHandle, state: State<'_, AppState>) -> 
         let _operation = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
         state.exit.ensure_open()?;
         if !state.core().stop() {
-            return Err("旧内核未退出，已中止重启".into());
+            return Err(tr_msg(
+                "旧内核未退出，已中止重启",
+                "Previous core did not exit; restart aborted",
+            )
+            .into());
         }
         start_core_locked(&state).and_then(|()| wait_core_running(&state))
     })
@@ -225,7 +233,10 @@ pub(crate) async fn set_engine(
         crossbow_core::Engine::Mihomo => "mihomo",
     };
     if !crate::engine::download::resolve_core_for(&state.data_dir, Some(&engine)).is_some() {
-        return Err(format!("内核 {need_bin} 未安装，请先在设置页下载"));
+        return Err(trf!(
+            "内核 {need_bin} 未安装，请先在设置页下载",
+            "Core {need_bin} is not installed; download it in Settings first"
+        ));
     }
     // 新引擎写进存储的时机在内核确认就绪之后。失败会退回旧引擎并拉起旧核。
     commit_config_change(&state, |data| {

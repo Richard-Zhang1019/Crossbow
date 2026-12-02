@@ -8,6 +8,7 @@ pub mod config_package;
 pub mod custom_groups;
 pub mod dns_settings;
 pub mod emoji;
+pub mod i18n;
 pub mod model;
 pub mod override_patch;
 pub mod process_rules;

@@ -102,9 +102,9 @@ fn persistent_core_bin(state: &AppState, source: &Path) -> Result<PathBuf, Strin
             },
         )
         .output()
-        .map_err(|e| format!("读取内核版本失败：{e}"))?;
+        .map_err(|e| crate::trf!("读取内核版本失败：{e}", "Failed to read core version: {e}"))?;
     if !output.status.success() {
-        return Err("读取内核版本失败".into());
+        return Err(crate::tr_msg("读取内核版本失败", "Failed to read core version").into());
     }
     let version = String::from_utf8_lossy(&output.stdout)
         .lines()
@@ -114,23 +114,34 @@ fn persistent_core_bin(state: &AppState, source: &Path) -> Result<PathBuf, Strin
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect::<String>();
     if version.is_empty() {
-        return Err("内核未返回版本信息".into());
+        return Err(crate::tr_msg("内核未返回版本信息", "Core did not return version info").into());
     }
-    let name = source
-        .file_name()
-        .ok_or_else(|| "内核路径缺少文件名".to_string())?;
+    let name = source.file_name().ok_or_else(|| {
+        crate::tr_msg("内核路径缺少文件名", "Core path is missing a filename").to_string()
+    })?;
     let target = state.data_dir.join("tun-binaries").join(version).join(name);
     if !target.exists() {
-        let parent = target
-            .parent()
-            .ok_or_else(|| "TUN 内核目标路径无效".to_string())?;
+        let parent = target.parent().ok_or_else(|| {
+            crate::tr_msg("TUN 内核目标路径无效", "Invalid TUN core target path").to_string()
+        })?;
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        std::fs::copy(source, &target).map_err(|e| format!("复制 TUN 内核失败：{e}"))?;
+        std::fs::copy(source, &target).map_err(|e| {
+            crate::trf!(
+                "复制 TUN 内核失败：{e}",
+                "Failed to copy TUN core binary: {e}"
+            )
+        })?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))
-                .map_err(|e| format!("设置 TUN 内核权限失败：{e}"))?;
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).map_err(
+                |e| {
+                    crate::trf!(
+                        "设置 TUN 内核权限失败：{e}",
+                        "Failed to set permissions on TUN core binary: {e}"
+                    )
+                },
+            )?;
         }
     }
     Ok(target)
@@ -187,13 +198,18 @@ pub fn ensure_root_binary(state: &AppState, source: &Path) -> Result<PathBuf, St
             .output()
             .map_err(|e| format!("run osascript: {e}"))?;
         if !out.status.success() {
-            return Err(format!(
+            return Err(crate::trf!(
                 "管理员授权失败：{}",
+                "Administrator authorization failed: {}",
                 String::from_utf8_lossy(&out.stderr).trim()
             ));
         }
         if !is_setuid(&bin) {
-            return Err("提权后 setuid 位未生效".into());
+            return Err(crate::tr_msg(
+                "提权后 setuid 位未生效",
+                "setuid bit did not take effect after authorization",
+            )
+            .into());
         }
     }
     cleanup_stale_tun_binaries(&state.data_dir, &bin);
@@ -227,9 +243,9 @@ fn ipv4_routes() -> Result<Vec<(String, String)>, String> {
     let output = std::process::Command::new("netstat")
         .args(["-rn", "-f", "inet"])
         .output()
-        .map_err(|e| format!("检查 TUN 路由失败：{e}"))?;
+        .map_err(|e| crate::trf!("检查 TUN 路由失败：{e}", "Failed to check TUN routes: {e}"))?;
     if !output.status.success() {
-        return Err("检查 TUN 路由失败".into());
+        return Err(crate::tr_msg("检查 TUN 路由失败", "Failed to check TUN routes").into());
     }
     let table = String::from_utf8_lossy(&output.stdout);
     let mut routes = Vec::new();
@@ -266,8 +282,9 @@ fn ensure_route_available() -> Result<BTreeSet<(String, String)>, String> {
         // 只有 utun 接口上的默认路由才是"其他隧道"——en0 等物理网卡的
         // 默认网关是每台 Mac 的常态，不能当作冲突（否则开 TUN 必失败）。
         if is_default_route(destination) && interface.starts_with("utun") {
-            return Err(format!(
-                "已有其他隧道占用默认路由（{interface}）。请关闭其他代理或 VPN 的 TUN 模式后重试"
+            return Err(crate::trf!(
+                "已有其他隧道占用默认路由（{interface}）。请关闭其他代理或 VPN 的 TUN 模式后重试",
+                "Another tunnel owns the default route ({interface}). Turn off TUN in the other proxy/VPN and retry"
             ));
         }
     }
@@ -292,12 +309,21 @@ fn wait_tun_listener(
                 .find(|line| line.contains("Start TUN listening error"))
             {
                 let detail = line.split("msg=").last().unwrap_or(line).trim_matches('"');
-                return Err(format!("TUN 接管失败：{detail}"));
+                return Err(crate::trf!(
+                    "TUN 接管失败：{detail}",
+                    "TUN capture failed: {detail}"
+                ));
             }
         }
         match state.core().status() {
             crate::CoreStatus::Crashed(error) => return Err(error),
-            crate::CoreStatus::Stopped => return Err("TUN 内核在路由就绪前已停止".into()),
+            crate::CoreStatus::Stopped => {
+                return Err(crate::tr_msg(
+                    "TUN 内核在路由就绪前已停止",
+                    "TUN core stopped before routes became ready",
+                )
+                .into())
+            }
             _ => {}
         }
         // A ready controller does not prove that the virtual interface took
@@ -306,7 +332,11 @@ fn wait_tun_listener(
             return Ok(());
         }
         if Instant::now() >= deadline {
-            return Err("TUN 内核已启动，但未检测到新的 utun 路由；请检查内核日志".into());
+            return Err(crate::tr_msg(
+                "TUN 内核已启动，但未检测到新的 utun 路由；请检查内核日志",
+                "TUN core started, but no new utun route appeared; check core logs",
+            )
+            .into());
         }
         std::thread::sleep(crate::engine::timing::TUN_LISTENER_POLL);
     }
@@ -375,7 +405,11 @@ fn set_yaml_tun_enable(cfg: &str, enable: bool) -> Option<String> {
 /// 自检不能触发新授权，预检必须发生在关闭 TUN 或停止内核之前。
 fn ensure_unattended_root(state: &AppState) -> Result<(), String> {
     if !is_setuid(&state.core().binary_path()) {
-        return Err("TUN 内核需要重新授权，请手动操作 TUN 开关".into());
+        return Err(crate::tr_msg(
+            "TUN 内核需要重新授权，请手动操作 TUN 开关",
+            "TUN core requires re-authorization; toggle TUN manually",
+        )
+        .into());
     }
     Ok(())
 }
@@ -450,9 +484,10 @@ fn toggle_tun_locked(state: &AppState, enable: bool) -> Result<(), String> {
                                 state.sysproxy.restore_after_failed_tun(suspended).err()
                             });
                             return Err(match rollback_proxy {
-                                Some(proxy_err) => {
-                                    format!("{error}；恢复原系统代理失败：{proxy_err}")
-                                }
+                                Some(proxy_err) => crate::trf!(
+                                    "{error}；恢复原系统代理失败：{proxy_err}",
+                                    "{error}; failed to restore previous system proxy: {proxy_err}"
+                                ),
                                 None => error,
                             });
                         }
@@ -502,7 +537,11 @@ fn toggle_tun_locked(state: &AppState, enable: bool) -> Result<(), String> {
         if let Some(suspended) = suspended_proxy {
             state.sysproxy.restore_after_failed_tun(suspended)?;
         }
-        return Err("旧内核未退出，TUN 状态未改变；请重试切换".into());
+        return Err(crate::tr_msg(
+            "旧内核未退出，TUN 状态未改变；请重试切换",
+            "Previous core did not exit; TUN state unchanged; retry toggling",
+        )
+        .into());
     }
     {
         let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
@@ -546,11 +585,13 @@ fn toggle_tun_locked(state: &AppState, enable: bool) -> Result<(), String> {
                     state.sysproxy.recover_tun_without_core()
                 };
                 return Err(match proxy_result {
-                    Ok(()) => {
-                        format!("TUN 已关闭，但普通内核启动失败；已恢复原系统代理：{start_error}")
-                    }
-                    Err(error) => format!(
-                        "TUN 已关闭，但普通内核启动失败：{start_error}；恢复原系统代理失败：{error}"
+                    Ok(()) => crate::trf!(
+                        "TUN 已关闭，但普通内核启动失败；已恢复原系统代理：{start_error}",
+                        "TUN disabled, but regular core failed to start; previous system proxy restored: {start_error}"
+                    ),
+                    Err(error) => crate::trf!(
+                        "TUN 已关闭，但普通内核启动失败：{start_error}；恢复原系统代理失败：{error}",
+                        "TUN disabled, but regular core failed to start: {start_error}; failed to restore system proxy: {error}"
                     ),
                 });
             }
@@ -579,11 +620,15 @@ fn toggle_tun_locked(state: &AppState, enable: bool) -> Result<(), String> {
                 .flatten()
                 .collect::<Vec<_>>();
             if details.is_empty() {
-                return Err(format!("TUN 切换失败，已恢复之前的运行状态：{start_error}"));
+                return Err(crate::trf!(
+                    "TUN 切换失败，已恢复之前的运行状态：{start_error}",
+                    "TUN switch failed; restored previous running state: {start_error}"
+                ));
             }
-            return Err(format!(
+            return Err(crate::trf!(
                 "TUN 切换失败：{start_error}；恢复旧状态时遇到问题：{}",
-                details.join("；")
+                "TUN switch failed: {start_error}; issues while restoring previous state: {}",
+                details.join(crate::tr_msg("；", "; "))
             ));
         }
     }

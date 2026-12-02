@@ -905,7 +905,7 @@ pub(crate) fn spawn_tun_health_monitor(app: &AppHandle) {
                                         notice.details = error;
                                         notice.duration = Some(0);
                                         notice.actions = vec![
-                                            notifications::Action::Settings,
+                                            notifications::Action::ContinueSetup,
                                             notifications::Action::Diagnostics,
                                         ];
                                         notifications::publish(&handle, notice);
@@ -973,7 +973,10 @@ pub(crate) fn spawn_tun_health_monitor(app: &AppHandle) {
                     } else {
                         // Give the core's automatic restart time to recover.
                         // A persistent Crashed/Stopped state is a dead TUN.
-                        Err(format!("TUN 内核未运行：{core_status:?}"))
+                        Err(crate::trf!(
+                            "TUN 内核未运行：{core_status:?}",
+                            "TUN core is not running: {core_status:?}"
+                        ))
                     };
 
                     match probe {
@@ -1785,7 +1788,10 @@ pub(crate) fn copy_text_to_clipboard(text: &str) -> Result<(), String> {
         if status.success() {
             Ok(())
         } else {
-            Err(format!("剪贴板命令退出状态异常：{status}"))
+            Err(crate::trf!(
+                "剪贴板命令退出状态异常：{status}",
+                "Clipboard command exited abnormally: {status}"
+            ))
         }
     };
 

@@ -25,7 +25,11 @@ pub(crate) async fn diagnosis_enable_sysproxy(app: AppHandle) -> Result<(), Stri
         let _operation = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
         state.exit.ensure_open()?;
         if !platform::capabilities().system_proxy {
-            return Err("当前平台不支持系统代理接管".into());
+            return Err(tr_msg(
+                "当前平台不支持系统代理接管",
+                "System proxy takeover is not supported on this platform",
+            )
+            .into());
         }
         let (port, tun) = {
             let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
@@ -35,7 +39,11 @@ pub(crate) async fn diagnosis_enable_sysproxy(app: AppHandle) -> Result<(), Stri
             )
         };
         if tun || state.core().status() != CoreStatus::Running {
-            return Err("接管状态已变化，请重新诊断".into());
+            return Err(tr_msg(
+                "接管状态已变化，请重新诊断",
+                "Takeover state has changed; re-run diagnostics",
+            )
+            .into());
         }
         let was_enabled = state.sysproxy.status().enabled;
         state.sysproxy.enable_from_diagnosis(port)?;
@@ -43,11 +51,17 @@ pub(crate) async fn diagnosis_enable_sysproxy(app: AppHandle) -> Result<(), Stri
             && state.sysproxy.status().enabled
             && state.core().status() != CoreStatus::Running
         {
-            state
-                .sysproxy
-                .disable()
-                .map_err(|e| format!("内核已停止，代理恢复失败：{e}"))?;
-            return Err("内核已停止，系统代理已恢复".into());
+            state.sysproxy.disable().map_err(|e| {
+                trf!(
+                    "内核已停止，代理恢复失败：{e}",
+                    "Core stopped; failed to restore proxy: {e}"
+                )
+            })?;
+            return Err(tr_msg(
+                "内核已停止，系统代理已恢复",
+                "Core stopped; system proxy restored",
+            )
+            .into());
         }
         Ok(())
     })
@@ -81,7 +95,7 @@ pub(crate) async fn set_mixed_port(
     port: u16,
 ) -> Result<(), String> {
     if port < 1024 {
-        return Err("端口不能小于 1024".into());
+        return Err(tr_msg("端口不能小于 1024", "Port must be at least 1024").into());
     }
     commit_config_change(&state, |data| {
         data.engine.mixed_port = port;
@@ -104,7 +118,11 @@ pub(crate) async fn set_proxy_bypass(
         let _operation = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
         state.exit.ensure_open()?;
         if !platform::capabilities().system_proxy {
-            return Err("当前平台仅支持显式 HTTP/SOCKS 代理，尚未支持系统代理接管".into());
+            return Err(crate::tr_msg(
+                "当前平台仅支持显式 HTTP/SOCKS 代理，尚未支持系统代理接管",
+                "This platform only supports explicit HTTP/SOCKS proxy; system proxy takeover is not supported yet",
+            )
+            .into());
         }
         let previous = state
             .store
@@ -127,7 +145,10 @@ pub(crate) async fn set_proxy_bypass(
         };
         if let Err(error) = save_result {
             if let Err(rollback) = state.sysproxy.update_bypass(previous) {
-                return Err(format!("{error}；回滚系统代理绕过列表失败：{rollback}"));
+                return Err(crate::trf!(
+                    "{error}；回滚系统代理绕过列表失败：{rollback}",
+                    "{error}; failed to roll back system proxy bypass list: {rollback}"
+                ));
             }
             return Err(error);
         }
@@ -178,7 +199,11 @@ pub(crate) async fn set_linux_wireguard_coexist(
     #[cfg(not(target_os = "linux"))]
     let result: Result<(), String> = {
         let _ = (state, enabled);
-        Err("当前平台不支持 Linux WireGuard 共存设置".into())
+        Err(tr_msg(
+            "当前平台不支持 Linux WireGuard 共存设置",
+            "Linux WireGuard coexistence is not supported on this platform",
+        )
+        .into())
     };
     const OPERATION: &str = "linux-wireguard-coexist";
     match &result {
@@ -322,7 +347,11 @@ pub(crate) async fn set_tun(
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = enable;
-        let result = Err("当前平台暂不支持 TUN，请使用显式 HTTP/SOCKS 代理".into());
+        let result = Err(tr_msg(
+            "当前平台暂不支持 TUN，请使用显式 HTTP/SOCKS 代理",
+            "TUN is not yet supported on this platform; use explicit HTTP/SOCKS proxy",
+        )
+        .into());
         notifications::result(&app, "tun-switch", "tray.tun", result.clone());
         result
     }

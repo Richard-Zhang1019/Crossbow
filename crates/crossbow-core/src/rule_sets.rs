@@ -28,13 +28,18 @@ pub struct RuleSet {
     pub last_error: Option<String>,
 }
 pub fn canonical_url(raw: &str) -> Result<String, String> {
-    let mut url = url::Url::parse(raw.trim()).map_err(|_| "规则集 URL 无效")?;
+    let mut url = url::Url::parse(raw.trim())
+        .map_err(|_| crate::i18n::tr("规则集 URL 无效", "Invalid rule-set URL"))?;
     if !matches!(url.scheme(), "http" | "https")
         || url.host_str().is_none()
         || !url.username().is_empty()
         || url.password().is_some()
     {
-        return Err("规则集仅支持不含用户凭据的 HTTP(S) URL".into());
+        return Err(crate::i18n::tr(
+            "规则集仅支持不含用户凭据的 HTTP(S) URL",
+            "Rule sets require an HTTP(S) URL without embedded credentials",
+        )
+        .into());
     }
     url.set_fragment(None);
     Ok(url.to_string())
@@ -93,17 +98,26 @@ fn headless(behavior: Behavior, entry: &str) -> Result<Value, String> {
         if domain(entry) {
             return Ok(json!({"domain":[entry]}));
         }
-        return Err("域名或通配符无效".into());
+        return Err(crate::i18n::tr("域名或通配符无效", "Invalid domain or wildcard").into());
     }
     let (kind, value) = match behavior {
         Behavior::Ipcidr => ("IP-CIDR", entry),
-        Behavior::Classical => entry.split_once(',').ok_or("classical 缺少规则类型")?,
-        Behavior::Domain => return Err("域名无效".into()),
+        Behavior::Classical => entry.split_once(',').ok_or_else(|| {
+            crate::i18n::tr(
+                "classical 缺少规则类型",
+                "Missing rule type in classical rule set",
+            )
+        })?,
+        Behavior::Domain => return Err(crate::i18n::tr("域名无效", "Invalid domain").into()),
     };
     let kind = kind.trim();
     let value = value.trim();
     if value.is_empty() || value.contains(',') || value.chars().any(char::is_control) {
-        return Err("规则参数为空或包含不支持的附加参数".into());
+        return Err(crate::i18n::tr(
+            "规则参数为空或包含不支持的附加参数",
+            "Rule value is empty or contains unsupported extra parameters",
+        )
+        .into());
     }
     Ok(match kind {
         "DOMAIN" | "DOMAIN-SUFFIX" if domain(value) => {
@@ -122,7 +136,7 @@ fn headless(behavior: Behavior, entry: &str) -> Result<Value, String> {
                 .parse::<u16>()
                 .ok()
                 .filter(|p| *p > 0)
-                .ok_or("端口无效")?;
+                .ok_or_else(|| crate::i18n::tr("端口无效", "Invalid port"))?;
             let key = if kind == "DST-PORT" {
                 "port"
             } else {
@@ -134,27 +148,46 @@ fn headless(behavior: Behavior, entry: &str) -> Result<Value, String> {
         "PROCESS-NAME" if crate::process_rules::valid_process_name(value) => {
             json!({"process_name":[value]})
         }
-        _ => return Err("规则类型、通配符或匹配参数不能在两个内核间等价转换".into()),
+        _ => return Err(crate::i18n::tr(
+            "规则类型、通配符或匹配参数不能在两个内核间等价转换",
+            "Rule type, wildcard, or parameter cannot be converted equivalently across both cores",
+        )
+        .into()),
     })
 }
 pub fn parse_payload(body: &str, behavior: Behavior) -> Result<Vec<String>, String> {
     if body.len() > MAX_BYTES {
-        return Err("规则集超过 2 MiB".into());
+        return Err(crate::i18n::tr("规则集超过 2 MiB", "Rule set exceeds 2 MiB").into());
     }
     let text = body.trim().trim_start_matches('\u{feff}').trim();
     let entries = match serde_yaml::from_str::<Value>(text) {
         Ok(Value::Object(doc)) => doc
             .get("payload")
             .and_then(Value::as_array)
-            .ok_or("规则集 YAML 必须包含 payload 列表")?
+            .ok_or_else(|| {
+                crate::i18n::tr(
+                    "规则集 YAML 必须包含 payload 列表",
+                    "Rule-set YAML must contain a payload list",
+                )
+            })?
             .iter()
             .map(|v| {
-                v.as_str()
-                    .map(str::to_owned)
-                    .ok_or("payload 条目必须是字符串".to_owned())
+                v.as_str().map(str::to_owned).ok_or_else(|| {
+                    crate::i18n::tr(
+                        "payload 条目必须是字符串",
+                        "Payload entries must be strings",
+                    )
+                    .to_owned()
+                })
             })
             .collect::<Result<Vec<_>, _>>()?,
-        Ok(Value::Array(_)) => return Err("YAML 规则集需要 payload 包装".into()),
+        Ok(Value::Array(_)) => {
+            return Err(crate::i18n::tr(
+                "YAML 规则集需要 payload 包装",
+                "YAML rule sets must be wrapped in `payload`",
+            )
+            .into())
+        }
         _ => text
             .lines()
             .map(str::trim)
@@ -163,13 +196,18 @@ pub fn parse_payload(body: &str, behavior: Behavior) -> Result<Vec<String>, Stri
             .collect(),
     };
     if entries.is_empty() || entries.len() > 50_000 {
-        return Err("规则集需包含 1–50000 条规则".into());
+        return Err(crate::i18n::tr(
+            "规则集需包含 1–50000 条规则",
+            "Rule set must contain 1–50,000 entries",
+        )
+        .into());
     }
     let mut seen = HashSet::new();
     let mut payload = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
         let entry = entry.trim();
-        headless(behavior, entry).map_err(|e| format!("规则集第 {} 条：{e}", index + 1))?;
+        headless(behavior, entry)
+            .map_err(|e| crate::trf!("规则集第 {} 条：{e}", "Rule-set entry {}: {e}", index + 1))?;
         if seen.insert(entry.to_owned()) {
             payload.push(entry.to_owned());
         }
@@ -185,17 +223,28 @@ pub fn fetch(url: &str, behavior: Behavior) -> Result<Vec<String>, String> {
         .get(&url)
         .call()
         .map_err(|e| match e {
-            ureq::Error::Status(code, _) => format!("规则集下载失败：HTTP {code}"),
-            ureq::Error::Transport(e) => format!("规则集下载失败：{:?}", e.kind()),
+            ureq::Error::Status(code, _) => crate::trf!(
+                "规则集下载失败：HTTP {code}",
+                "Rule-set download failed: HTTP {code}"
+            ),
+            ureq::Error::Transport(e) => crate::trf!(
+                "规则集下载失败：{:?}",
+                "Rule-set download failed: {:?}",
+                e.kind()
+            ),
         })?;
     let mut bytes = Vec::new();
     response
         .into_reader()
         .take((MAX_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
-        .map_err(|_| "规则集读取失败")?;
-    let text = std::str::from_utf8(&bytes)
-        .map_err(|_| "规则集不是 UTF-8 文本（不支持 MRS/SRS 二进制）")?;
+        .map_err(|_| crate::i18n::tr("规则集读取失败", "Failed to read rule set"))?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| {
+        crate::i18n::tr(
+            "规则集不是 UTF-8 文本（不支持 MRS/SRS 二进制）",
+            "Rule set is not UTF-8 text (binary MRS/SRS formats are not supported)",
+        )
+    })?;
     parse_payload(text, behavior)
 }
 pub fn targets(doc: &Value) -> Vec<String> {
@@ -231,10 +280,18 @@ fn usable<'a>(doc: &Value, sets: &'a [RuleSet]) -> Result<Vec<&'a RuleSet>, Stri
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
             || !seen.insert(&set.id)
         {
-            return Err("规则集标识无效或重复".into());
+            return Err(crate::i18n::tr(
+                "规则集标识无效或重复",
+                "Invalid or duplicate rule-set ID",
+            )
+            .into());
         }
         if set.payload.is_empty() {
-            return Err("启用的规则集没有缓存".into());
+            return Err(crate::i18n::tr(
+                "启用的规则集没有缓存",
+                "Enabled rule set has no cached entries",
+            )
+            .into());
         }
         for entry in &set.payload {
             headless(set.behavior, entry)?;
@@ -250,50 +307,69 @@ pub fn inject_yaml(config: &str, sets: &[RuleSet]) -> Result<String, String> {
     if sets.is_empty() {
         return Ok(config.into());
     }
-    let mut doc: Value = serde_yaml::from_str(config).map_err(|_| "配置 YAML 无效")?;
+    let mut doc: Value = serde_yaml::from_str(config)
+        .map_err(|_| crate::i18n::tr("配置 YAML 无效", "Invalid config YAML"))?;
     if !doc.is_object() {
-        return Err("配置必须为对象".into());
+        return Err(crate::i18n::tr("配置必须为对象", "Config must be an object").into());
     }
     let enabled = usable(&doc, sets)?;
     if enabled.is_empty() {
         return Ok(config.into());
     }
     if doc.get("rule-providers").is_some_and(|v| !v.is_object()) {
-        return Err("rule-providers 必须为对象".into());
+        return Err(crate::i18n::tr(
+            "rule-providers 必须为对象",
+            "rule-providers must be an object",
+        )
+        .into());
     }
     let mut rules = Vec::new();
     for set in enabled {
         let name = tag(set);
         if doc["rule-providers"].get(&name).is_some() {
-            return Err("规则集名称与订阅 provider 冲突".into());
+            return Err(crate::i18n::tr(
+                "规则集名称与订阅 provider 冲突",
+                "Rule-set name conflicts with a profile provider",
+            )
+            .into());
         }
         doc["rule-providers"][&name] =
             json!({"type":"inline","behavior":set.behavior,"payload":set.payload});
         rules.push(json!(format!("RULE-SET,{name},{}", set.target)));
     }
     if let Some(existing) = doc.get("rules") {
-        rules.extend(existing.as_array().ok_or("rules 必须为列表")?.clone());
+        rules.extend(
+            existing
+                .as_array()
+                .ok_or_else(|| crate::i18n::tr("rules 必须为列表", "rules must be a list"))?
+                .clone(),
+        );
     }
     doc["rules"] = json!(rules);
-    serde_yaml::to_string(&doc).map_err(|_| "规则集配置编码失败".into())
+    serde_yaml::to_string(&doc).map_err(|_| {
+        crate::i18n::tr("规则集配置编码失败", "Failed to encode rule-set config").into()
+    })
 }
 pub fn inject_json(config: &str, sets: &[RuleSet]) -> Result<String, String> {
     if sets.is_empty() {
         return Ok(config.into());
     }
-    let mut doc: Value = serde_json::from_str(config).map_err(|_| "配置 JSON 无效")?;
+    let mut doc: Value = serde_json::from_str(config)
+        .map_err(|_| crate::i18n::tr("配置 JSON 无效", "Invalid config JSON"))?;
     if !doc.is_object() {
-        return Err("配置必须为对象".into());
+        return Err(crate::i18n::tr("配置必须为对象", "Config must be an object").into());
     }
     let enabled = usable(&doc, sets)?;
     if enabled.is_empty() {
         return Ok(config.into());
     }
     if doc.get("route").is_some_and(|v| !v.is_object()) {
-        return Err("route 必须为对象".into());
+        return Err(crate::i18n::tr("route 必须为对象", "route must be an object").into());
     }
     if doc["route"].get("rule_set").is_some_and(|v| !v.is_array()) {
-        return Err("route.rule_set 必须为列表".into());
+        return Err(
+            crate::i18n::tr("route.rule_set 必须为列表", "route.rule_set must be a list").into(),
+        );
     }
     let mut defs = doc["route"]["rule_set"]
         .as_array()
@@ -303,7 +379,11 @@ pub fn inject_json(config: &str, sets: &[RuleSet]) -> Result<String, String> {
     for set in enabled {
         let name = tag(set);
         if defs.iter().any(|v| v["tag"] == name) {
-            return Err("规则集名称与订阅 rule_set 冲突".into());
+            return Err(crate::i18n::tr(
+                "规则集名称与订阅 rule_set 冲突",
+                "Rule-set name conflicts with a profile rule_set",
+            )
+            .into());
         }
         let payload = set
             .payload
@@ -321,16 +401,25 @@ pub fn inject_json(config: &str, sets: &[RuleSet]) -> Result<String, String> {
         {
             doc["outbounds"]
                 .as_array_mut()
-                .ok_or("outbounds 必须为列表")?
+                .ok_or_else(|| crate::i18n::tr("outbounds 必须为列表", "outbounds must be a list"))?
                 .push(json!({"type":"block","tag":"REJECT"}));
         }
     }
     if let Some(existing) = doc["route"].get("rules") {
-        rules.extend(existing.as_array().ok_or("route.rules 必须为列表")?.clone());
+        rules.extend(
+            existing
+                .as_array()
+                .ok_or_else(|| {
+                    crate::i18n::tr("route.rules 必须为列表", "route.rules must be a list")
+                })?
+                .clone(),
+        );
     }
     doc["route"]["rule_set"] = json!(defs);
     doc["route"]["rules"] = json!(rules);
-    serde_json::to_string(&doc).map_err(|_| "规则集配置编码失败".into())
+    serde_json::to_string(&doc).map_err(|_| {
+        crate::i18n::tr("规则集配置编码失败", "Failed to encode rule-set config").into()
+    })
 }
 
 #[cfg(test)]

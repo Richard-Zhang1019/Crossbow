@@ -66,7 +66,11 @@ pub fn validate(settings: &DnsSettings) -> Result<(), String> {
         return Ok(());
     }
     if settings.proxy_nameservers.is_empty() && settings.direct_nameservers.is_empty() {
-        return Err("自定义 DNS 至少需要一个上游（代理业务或直连业务）".into());
+        return Err(crate::i18n::tr(
+            "自定义 DNS 至少需要一个上游（代理业务或直连业务）",
+            "Custom DNS requires at least one upstream (proxy or direct)",
+        )
+        .into());
     }
     for list in [
         &settings.proxy_nameservers,
@@ -74,7 +78,11 @@ pub fn validate(settings: &DnsSettings) -> Result<(), String> {
         &settings.bootstrap_nameservers,
     ] {
         if list.len() > 8 {
-            return Err("每类 DNS 上游最多 8 条".into());
+            return Err(crate::i18n::tr(
+                "每类 DNS 上游最多 8 条",
+                "At most 8 DNS upstreams per category",
+            )
+            .into());
         }
         for upstream in list {
             parse_upstream(upstream)?;
@@ -89,7 +97,7 @@ pub fn validate(settings: &DnsSettings) -> Result<(), String> {
 pub(crate) fn parse_upstream(raw: &str) -> Result<Upstream, String> {
     let s = raw.trim();
     if s.is_empty() {
-        return Err("DNS 上游不能为空".into());
+        return Err(crate::i18n::tr("DNS 上游不能为空", "DNS upstream cannot be empty").into());
     }
     let (scheme, rest) = match s.split_once("://") {
         Some((scheme, rest)) if matches!(scheme, "https" | "tls" | "udp") => {
@@ -102,32 +110,63 @@ pub(crate) fn parse_upstream(raw: &str) -> Result<Upstream, String> {
             };
             (scheme, rest)
         }
-        Some(_) => return Err("不支持的 DNS 上游协议（支持 https/tls/udp）".into()),
+        Some(_) => {
+            return Err(crate::i18n::tr(
+                "不支持的 DNS 上游协议（支持 https/tls/udp）",
+                "Unsupported DNS upstream protocol (supported: https/tls/udp)",
+            )
+            .into())
+        }
         None => ("udp", s),
     };
     // A controlled common subset: never let one engine silently discard URL parts.
     if s.len() > 2048 || s.chars().any(char::is_whitespace) || rest.contains(['#', '?', '@']) {
-        return Err("DNS 上游包含不支持的空白、凭据、查询参数或片段".into());
+        return Err(crate::i18n::tr(
+            "DNS 上游包含不支持的空白、凭据、查询参数或片段",
+            "DNS upstream contains unsupported whitespace, credentials, query parameters, or fragments",
+        )
+        .into());
     }
-    let url = url::Url::parse(&format!("{scheme}://{rest}"))
-        .map_err(|_| "DNS 上游地址或端口无效".to_string())?;
+    let url = url::Url::parse(&format!("{scheme}://{rest}")).map_err(|_| {
+        crate::i18n::tr(
+            "DNS 上游地址或端口无效",
+            "Invalid DNS upstream address or port",
+        )
+        .to_string()
+    })?;
     let server = match url.host() {
         Some(url::Host::Ipv4(ip)) => ip.to_string(),
         Some(url::Host::Ipv6(ip)) => ip.to_string(),
         Some(url::Host::Domain(host)) if !host.is_empty() && !host.contains(':') => {
             host.to_string()
         }
-        _ => return Err("DNS 上游缺少有效服务器地址（IPv6 请使用方括号）".into()),
+        _ => {
+            return Err(crate::i18n::tr(
+                "DNS 上游缺少有效服务器地址（IPv6 请使用方括号）",
+                "DNS upstream is missing a valid server address (wrap IPv6 in brackets)",
+            )
+            .into())
+        }
     };
     let port = url.port().unwrap_or_else(|| Upstream::default_port(scheme));
     if port == 0 {
-        return Err("DNS 上游端口必须在 1–65535 范围内".into());
+        return Err(crate::i18n::tr(
+            "DNS 上游端口必须在 1–65535 范围内",
+            "DNS upstream port must be within 1–65535",
+        )
+        .into());
     }
     let path = match url.path() {
         "" => None,
         _ if scheme == "https" && !rest.contains('/') => None,
         path if scheme == "https" => Some(path.to_string()),
-        _ => return Err("仅 HTTPS DNS 支持路径".into()),
+        _ => {
+            return Err(crate::i18n::tr(
+                "仅 HTTPS DNS 支持路径",
+                "Paths are only supported for HTTPS DNS",
+            )
+            .into())
+        }
     };
     Ok(Upstream {
         scheme,
@@ -146,18 +185,34 @@ pub fn validate_for_engine(settings: &DnsSettings, engine: crate::Engine) -> Res
         && settings.direct_nameservers.is_empty()
         && settings.bootstrap_nameservers.is_empty()
     {
-        return Err("代理 DNS 需要直连或节点引导上游，避免循环依赖".into());
+        return Err(crate::i18n::tr(
+            "代理 DNS 需要直连或节点引导上游，避免循环依赖",
+            "Proxy DNS requires a direct or bootstrap upstream to avoid resolution loops",
+        )
+        .into());
     }
     if settings.mode == DnsMode::Custom && engine == crate::Engine::SingBox {
         if !settings.bootstrap_nameservers.is_empty() {
-            return Err("sing-box 暂不支持独立节点引导上游；请先清空该项或沿用订阅".into());
+            return Err(crate::i18n::tr(
+                "sing-box 暂不支持独立节点引导上游；请先清空该项或沿用订阅",
+                "sing-box does not support separate bootstrap upstreams yet; clear bootstrap DNS or inherit profile DNS",
+            )
+            .into());
         }
         if settings.proxy_nameservers.len() != 1 || settings.direct_nameservers.len() != 1 {
-            return Err("sing-box 自定义 DNS 需要代理和直连上游各一条，暂不支持多上游".into());
+            return Err(crate::i18n::tr(
+                "sing-box 自定义 DNS 需要代理和直连上游各一条，暂不支持多上游",
+                "sing-box custom DNS requires one proxy upstream and one direct upstream; multiple upstreams are not supported yet",
+            )
+            .into());
         }
         let direct = parse_upstream(&settings.direct_nameservers[0])?;
         if direct.server.parse::<std::net::IpAddr>().is_err() {
-            return Err("sing-box 直连 DNS 必须使用 IP 地址，避免解析上游自身的循环依赖".into());
+            return Err(crate::i18n::tr(
+                "sing-box 直连 DNS 必须使用 IP 地址，避免解析上游自身的循环依赖",
+                "sing-box direct DNS must use an IP address to avoid resolution loops",
+            )
+            .into());
         }
     }
     Ok(())
@@ -207,8 +262,9 @@ pub fn apply_mihomo_dns_patch(config: String, dns: &DnsSettings) -> Result<Strin
     } else {
         &dns.proxy_nameservers
     };
-    let document: serde_yaml::Value =
-        serde_yaml::from_str(&config).map_err(|_| "DNS 配置语法无效".to_string())?;
+    let document: serde_yaml::Value = serde_yaml::from_str(&config).map_err(|_| {
+        crate::i18n::tr("DNS 配置语法无效", "Invalid DNS configuration syntax").to_string()
+    })?;
     let target = document
         .get("rules")
         .and_then(serde_yaml::Value::as_sequence)
@@ -224,7 +280,11 @@ pub fn apply_mihomo_dns_patch(config: String, dns: &DnsSettings) -> Result<Strin
         .unwrap_or("DIRECT")
         .trim();
     if target.is_empty() || target.contains(['#', '&', ',', '\n', '\r']) {
-        return Err("无法为 DNS 确定有效的 MATCH 出站策略".into());
+        return Err(crate::i18n::tr(
+            "无法为 DNS 确定有效的 MATCH 出站策略",
+            "Could not determine a valid MATCH outbound target for DNS",
+        )
+        .into());
     }
     let mut dns_map = serde_yaml::Mapping::new();
     let to_seq = |list: &[String]| {

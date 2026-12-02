@@ -5,6 +5,7 @@
 
 use serde_yaml::Value;
 
+use crate::i18n::tr;
 use crate::model::OverrideKind;
 
 /// 按覆写类型执行单个覆写。
@@ -35,7 +36,11 @@ pub(crate) fn run_override_before(
         OverrideKind::Merge => {
             let patch: Value = serde_yaml::from_str(content).map_err(|e| e.to_string())?;
             if !matches!(patch, Value::Null | Value::Mapping(_)) {
-                return Err("merge 覆写顶层必须是 YAML 键值映射".into());
+                return Err(tr(
+                    "merge 覆写顶层必须是 YAML 键值映射",
+                    "Top level of a merge override must be a YAML mapping",
+                )
+                .into());
             }
             apply_merge_value(base_yaml, &patch).map_err(|e| e.to_string())
         }

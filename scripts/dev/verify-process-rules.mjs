@@ -49,7 +49,8 @@ try {
     });
   });
   await page.locator(".cb-primary-nav button", { hasText: "配置" }).click();
-  await page.getByRole("button", { name: "进程规则", exact: true }).click();
+  await page.locator(".cb-subnav button", { hasText: "分流规则" }).click();
+  await page.getByRole("radio", { name: "进程规则", exact: true }).click();
   await page.getByText("BankClient", { exact: true }).waitFor();
   await page.waitForTimeout(300);
   if (out) await page.screenshot({ path: `${out}/light.png` });

@@ -142,7 +142,11 @@ pub(crate) async fn validate_overrides(state: State<'_, AppState>) -> Result<(),
     if failures.is_empty() {
         Ok(())
     } else {
-        Err(format!("{} 个覆写校验失败", failures.len()))
+        Err(trf!(
+            "{} 个覆写校验失败",
+            "{} override(s) failed validation",
+            failures.len()
+        ))
     }
 }
 #[tauri::command]

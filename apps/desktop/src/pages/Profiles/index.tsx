@@ -21,6 +21,7 @@ import { Icon } from "@/components/Icon";
 import PopoverPanel from "@/components/PopoverPanel";
 import { ProgressRing } from "@/components/ProgressRing";
 import { PageHead } from "@/pages/Home";
+import SegmentedControl from "@/components/SegmentedControl";
 import { writeSetupProgress } from "@/pages/Home/firstConnection";
 
 function fmtBytesLocal(n: number): string {
@@ -51,13 +52,15 @@ function fmtTime(
 
 /** 配置页：订阅导入（URL）、更新、激活、删除；覆写链在 M0-S3 接入。 */
 export default function ProfilesPage({
-  tab = "sources", focusProfileId, navigationRequest,
+  tab = "sources", focusProfileId, navigationRequest, onClearNavigation,
 }: {
-  tab?: "sources" | "overrides" | "process" | "rulesets" | "user";
+  tab?: "sources" | "rules" | "overrides";
   focusProfileId?:string;
   navigationRequest?:NavigationTarget|null;
+  onClearNavigation?: () => void;
 }) {
   const t = useT();
+  const [ruleKind, setRuleKind] = useState<"user" | "process" | "rulesets">("user");
   const [recovering,setRecovering]=useState(false);
   const [creatingOverride,setCreatingOverride]=useState(false);
   const [statuses,setStatuses]=useState<ProfileStatus[]>([]);
@@ -89,6 +92,8 @@ export default function ProfilesPage({
     if (focusProfileId) setSelectedId(focusProfileId);
     if (navigationRequest?.control === "cb-config-recovery") setRecovering(true);
     if (navigationRequest?.control === "cb-import-profile") setImporting(true);
+    if (navigationRequest?.control === "cb-user-rule") setRuleKind("user");
+    if (navigationRequest?.control === "cb-process-rule") setRuleKind("process");
   }, [focusProfileId, navigationRequest]);
 
   const refresh = useCallback(async () => {
@@ -263,13 +268,39 @@ export default function ProfilesPage({
         title={t(
           tab === "overrides"
             ? "studio.overrides"
-            : tab === "process"
-              ? "studio.processRules"
-              : tab === "user" ? "ur.title" : tab === "rulesets" ? "rs.title" : "studio.sources",
+            : tab === "rules"
+              ? "studio.routingRules"
+              : "studio.sources",
         )}
-        meta={tab === "user" ? undefined : t(tab === "overrides" ? "ov.hint" : tab === "process" ? "pr.hint" : tab === "rulesets" ? "rs.hint" : "studio.configHint")}
+        meta={t(
+          tab === "overrides"
+            ? "ov.hint"
+            : tab === "rules"
+              ? ruleKind === "user"
+                ? "ur.hint"
+                : ruleKind === "process"
+                  ? "pr.hint"
+                  : "rs.hint"
+              : "studio.configHint",
+        )}
       >
         {tab === "overrides" && <Button variant="primary" onClick={()=>setCreatingOverride(true)}>{t("ov.create")}</Button>}
+        {tab === "rules" && (
+          <SegmentedControl
+            size="compact"
+            label={t("studio.routingRules")}
+            value={ruleKind}
+            onChange={(next) => {
+              onClearNavigation?.();
+              setRuleKind(next);
+            }}
+            options={[
+              { value: "user", label: t("ur.title") },
+              { value: "process", label: t("studio.processRules") },
+              { value: "rulesets", label: t("rs.title") },
+            ]}
+          />
+        )}
         {tab === "sources" && (
           <>
             {/* #538：低频操作（换机迁移 ×2、历史回滚）收进「备份与迁移」，
@@ -388,14 +419,20 @@ export default function ProfilesPage({
           activeId={activeId}
           onChanged={refresh}
         />
-      ) : tab === "user" ? <UserRules preset={navigationRequest?.control==="cb-user-rule"?navigationRequest.source:undefined} /> : tab === "rulesets" ? <RuleSets /> : tab === "process" ? (
-        <ProcessRules
-          presetProcess={
-            navigationRequest?.control === "cb-process-rule"
-              ? navigationRequest?.source
-              : undefined
-          }
-        />
+      ) : tab === "rules" ? (
+        ruleKind === "user" ? (
+          <UserRules preset={navigationRequest?.control === "cb-user-rule" ? navigationRequest.source : undefined} />
+        ) : ruleKind === "process" ? (
+          <ProcessRules
+            presetProcess={
+              navigationRequest?.control === "cb-process-rule"
+                ? navigationRequest?.source
+                : undefined
+            }
+          />
+        ) : (
+          <RuleSets />
+        )
       ) : profiles.length === 0 ? (
         <div className="cb-empty">
           <Icon name="document" size={26} />

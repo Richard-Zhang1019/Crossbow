@@ -27,7 +27,7 @@ export default function SettingsPage({
   capabilities,
   focusTarget,
 }: {
-  section?: "network" | "appearance" | "logs" | "app";
+  section?: "network" | "appearance" | "app";
   capabilities: PlatformCapabilities | null;
   focusTarget: NavigationTarget | null;
 }) {
@@ -66,13 +66,9 @@ export default function SettingsPage({
   const selectedEngineRef = useRef<"mihomo" | "singbox">("mihomo");
   const engineTouched = useRef(false);
   selectedEngineRef.current = selectedEngine;
-  const [flags, setFlags] = useState(true);
-  const [unified, setUnified] = useState(true);
   const [tun, setTun] = useState<{ enabled: boolean; ready: boolean } | null>(
     null,
   );
-  const [tunBusy, setTunBusy] = useState(false);
-  const isMacos = navigator.userAgent.includes("Macintosh");
   const isLinux = navigator.userAgent.includes("Linux");
   const [logsSave, setLogsSave] = useState(true);
   const [logsRetention, setLogsRetention] = useState(7);
@@ -96,7 +92,7 @@ export default function SettingsPage({
 
   const [settingsKnown, setSettingsKnown] = useState<Set<string>>(new Set());
   const [settingsErrors, setSettingsErrors] = useState<Set<string>>(new Set());
-  const requiredSettings = { network: ["engine", "tun", "binary"], appearance: ["ui"], logs: ["logs"], app: ["ui", "autostart", "activity", "updates"] }[section];
+  const requiredSettings = { network: ["engine", "tun", "binary"], appearance: ["ui"], app: ["ui", "logs", "autostart", "activity", "updates"] }[section];
   const settingsReady = requiredSettings.every(key => settingsKnown.has(key) && !settingsErrors.has(key));
   const settingsReadFailed = requiredSettings.some(key => settingsErrors.has(key));
   const consumedFocus = useRef<NavigationTarget | null>(null);
@@ -145,7 +141,7 @@ export default function SettingsPage({
     };
     await Promise.all([
       read("engine", ipc.getEngineConfig, e => {
-        setEngine(e); engineRef.current = e; setFlags(e.flag_emoji); setUnified(e.unified_delay);
+        setEngine(e); engineRef.current = e;
         if (!dirtyPort.current) setPortDraft(String(e.mixed_port));
         if (!engineTouched.current) { setSelectedEngine(e.engine); selectedEngineRef.current = e.engine; }
       }),
@@ -271,7 +267,6 @@ export default function SettingsPage({
               retention: "settings.logsRetention",
               "auto-check": "settings.autoCheck",
               "auto-download": "settings.autoDownload",
-              "unified-delay": "settings.unifiedDelay",
             } as Record<string, string>
           )[key] ?? `settings.${key}`,
       });
@@ -503,85 +498,16 @@ export default function SettingsPage({
               {editingPort && <p id="mixed-port-help" className="cb-control-note" role="status">{t(portInvalid ? "settings.invalidPort" : portBusy ? "settings.portApplying" : "settings.portApplyHint")}</p>}
             </div>
           </Row>
-          <Row label={t("settings.flags")} hint={t("settings.flagsHint")}>
-            <Switch
-              checked={flags}
-              onChange={async (v) => {
-                await saveSetting(
-                  "flags",
-                  t("settings.flags"),
-                  () => ipc.setFlagEmoji(v),
-                  () => setFlags(v),
-                );
-              }}
-            />
-          </Row>
-          <Row label={t("settings.unifiedDelay")} hint={t("settings.unifiedDelayHint")}>
-            <Switch
-              checked={unified}
-              onChange={async (v) => {
-                await saveSetting(
-                  "unified-delay",
-                  t("settings.unifiedDelay"),
-                  () => ipc.setUnifiedDelay(v),
-                  () => setUnified(v),
-                );
-              }}
-            />
-          </Row>
-          <Row
-            label={t("settings.tun")}
-            hint={!capabilities?.tun ? t("linux.takeoverUnavailable") : tunBusy ? t("settings.tunSwitching") : t(isLinux ? "linux.tunHint" : "settings.tunHint")}
-          >
-            <div className="flex items-center gap-2">
-              {tunBusy && (
-                <svg
-                  className="h-3 w-3 animate-spin"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  aria-hidden="true"
-                >
-                  <path d="M21 12a9 9 0 1 1-9-9" strokeLinecap="round" />
-                </svg>
-              )}
-              {tunBusy && (
-                <span className="cb-legacy-text-xs text-[var(--cb-text-dim)]">
-                  {t("settings.tunSwitching")}
-                </span>
-              )}
-              <Switch
-                id="cb-tun-control"
-                checked={tun?.enabled ?? false}
-                disabled={tunBusy || !capabilities?.tun}
-                onChange={async (v) => {
-                  if (tunBusy) return;
-                  setTunBusy(true);
-                  try {
-                    await ipc.setTun(v);
-                    setTun(await ipc.tunStatus());
-                  } catch {
-                    // setTun publishes its result in the backend.
-                  } finally {
-                    await load();
-                    setTunBusy(false);
-                  }
-                }}
-              />
-            </div>
-          </Row>
-          {((isMacos && tun?.enabled) || isLinux) && (
+          {isLinux && (
             <Row
               label={t("settings.tunState")}
-              hint={t(isLinux ? "linux.tunHint" : "settings.tunStateHint")}
+              hint={t("linux.tunHint")}
             >
               <span
                 className="cb-legacy-text-xs"
                 style={{ color: tun?.ready ? "var(--cb-ok)" : "var(--cb-warn)" }}
               >
-                {isLinux ? t(tun?.ready ? "linux.serviceReady" : "linux.serviceMissing")
-                  : tun?.ready ? t("settings.tunReady") : t("settings.tunNeedAuth")}
+                {t(tun?.ready ? "linux.serviceReady" : "linux.serviceMissing")}
               </span>
             </Row>
           )}
@@ -592,7 +518,7 @@ export default function SettingsPage({
             >
               <Switch
                 checked={engine?.linux_wireguard_coexist ?? false}
-                disabled={tunBusy || !tun || tun.enabled}
+                disabled={!tun || tun.enabled}
                 onChange={async (enabled) => {
                   const key = "linux-wireguard-coexist";
                   if (saving.current.has(key)) return;
@@ -681,55 +607,6 @@ export default function SettingsPage({
         </Group>
       )}
 
-      {section === "logs" && (
-        <Group title={t("settings.logsSection")}>
-          <Row label={t("settings.logsSave")} hint={t("settings.logsSaveHint")}>
-            <Switch
-              checked={logsSave}
-              onChange={async (v) => {
-                await saveSetting(
-                  "logs",
-                  t("settings.logsSave"),
-                  () => ipc.setLogsSave(v),
-                  () => setLogsSave(v),
-                );
-              }}
-            />
-          </Row>
-          <Row
-            label={t("settings.logsRetention")}
-            hint={t("settings.logsRetentionHint")}
-          >
-            <Select
-              label={t("settings.logsRetention")}
-              value={String(logsRetention)}
-              options={[1, 3, 5, 7, 15, 30].map((d) => ({
-                value: String(d),
-                label: `${d} ${t("settings.logsDays")}`,
-              }))}
-              onChange={async (v) => {
-                const d = Number(v);
-                await saveSetting(
-                  "retention",
-                  t("settings.logsRetention"),
-                  () => ipc.setLogsRetention(d),
-                  () => setLogsRetention(d),
-                );
-              }}
-            />
-          </Row>
-          <Row label={t("settings.logsOpen")} hint={t("settings.logsOpenHint")}>
-            <Button
-              onClick={() =>
-                ipc.openLogsDir().catch((e) => notify.error(e, "open-logs"))
-              }
-            >
-              {t("settings.logsOpenBtn")}
-            </Button>
-          </Row>
-        </Group>
-      )}
-
       {section === "app" && (
         <><Group title={t("settings.systemSection")}>
           <Row
@@ -793,6 +670,51 @@ export default function SettingsPage({
                 )
               }
             />
+          </Row>
+        </Group><Group title={t("settings.logsSection")}>
+          <Row label={t("settings.logsSave")} hint={t("settings.logsSaveHint")}>
+            <Switch
+              checked={logsSave}
+              onChange={async (v) => {
+                await saveSetting(
+                  "logs",
+                  t("settings.logsSave"),
+                  () => ipc.setLogsSave(v),
+                  () => setLogsSave(v),
+                );
+              }}
+            />
+          </Row>
+          <Row
+            label={t("settings.logsRetention")}
+            hint={t("settings.logsRetentionHint")}
+          >
+            <Select
+              label={t("settings.logsRetention")}
+              value={String(logsRetention)}
+              options={[1, 3, 5, 7, 15, 30].map((d) => ({
+                value: String(d),
+                label: `${d} ${t("settings.logsDays")}`,
+              }))}
+              onChange={async (v) => {
+                const d = Number(v);
+                await saveSetting(
+                  "retention",
+                  t("settings.logsRetention"),
+                  () => ipc.setLogsRetention(d),
+                  () => setLogsRetention(d),
+                );
+              }}
+            />
+          </Row>
+          <Row label={t("settings.logsOpen")} hint={t("settings.logsOpenHint")}>
+            <Button
+              onClick={() =>
+                ipc.openLogsDir().catch((e) => notify.error(e, "open-logs"))
+              }
+            >
+              {t("settings.logsOpenBtn")}
+            </Button>
           </Row>
         </Group><Group title={t("layout.maintenance")}>
           <Row

@@ -1,4 +1,5 @@
 //! Local, all-or-nothing conversion of share-link subscriptions. Never log input.
+use crate::i18n::tr;
 use crate::{Error, Result};
 use base64::{
     engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD},
@@ -7,18 +8,24 @@ use base64::{
 use serde_json::{json, Value};
 
 fn bad(reason: &str) -> Error {
-    Error::Network(format!(
-        "分享订阅：{reason}（支持 ss/vmess/trojan/vless/hy2/tuic；TCP/WS/gRPC 仅限对应协议；不支持的参数不会被忽略）"
+    Error::Network(crate::trf!(
+        "分享订阅：{reason}（支持 ss/vmess/trojan/vless/hy2/tuic；TCP/WS/gRPC 仅限对应协议；不支持的参数不会被忽略）",
+        "Share subscription: {reason} (supported: ss/vmess/trojan/vless/hy2/tuic; TCP/WS/gRPC per protocol; unsupported parameters are not ignored)"
     ))
 }
 fn decode(s: &str) -> Result<String> {
     let data: String = s.chars().filter(|c| !c.is_ascii_whitespace()).collect();
     for engine in [&STANDARD, &STANDARD_NO_PAD, &URL_SAFE, &URL_SAFE_NO_PAD] {
         if let Ok(bytes) = engine.decode(&data) {
-            return String::from_utf8(bytes).map_err(|_| bad("Base64 内容不是 UTF-8"));
+            return String::from_utf8(bytes).map_err(|_| {
+                bad(tr(
+                    "Base64 内容不是 UTF-8",
+                    "Base64 payload is not valid UTF-8",
+                ))
+            });
         }
     }
-    Err(bad("无效 Base64 编码"))
+    Err(bad(tr("无效 Base64 编码", "invalid Base64 encoding")))
 }
 fn unescape(s: &str) -> Result<String> {
     let bytes = s.as_bytes();
@@ -29,13 +36,13 @@ fn unescape(s: &str) -> Result<String> {
                     .iter()
                     .all(u8::is_ascii_hexdigit))
         {
-            return Err(bad("无效 URL 转义"));
+            return Err(bad(tr("无效 URL 转义", "invalid URL escape sequence")));
         }
     }
     percent_encoding::percent_decode_str(s)
         .decode_utf8()
         .map(|s| s.into_owned())
-        .map_err(|_| bad("无效 UTF-8 转义"))
+        .map_err(|_| bad(tr("无效 UTF-8 转义", "invalid UTF-8 escape sequence")))
 }
 fn uuid(s: &str) -> bool {
     if s.len() == 36 && ![8, 13, 18, 23].iter().all(|&i| s.as_bytes()[i] == b'-') {
@@ -50,13 +57,21 @@ fn required<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
     v.get(key)
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| bad(&format!("vmess 缺少字段 {key}")))
+        .ok_or_else(|| {
+            bad(&crate::trf!(
+                "vmess 缺少字段 {key}",
+                "vmess missing field {key}"
+            ))
+        })
 }
 fn transport(node: &mut Value, network: &str, path: &str, host: &str) -> Result<()> {
     match network {
         "" | "tcp" => {
             if !path.is_empty() || !host.is_empty() {
-                return Err(bad("TCP 携带未支持的 Host/path 伪装"));
+                return Err(bad(tr(
+                    "TCP 携带未支持的 Host/path 伪装",
+                    "TCP carries unsupported Host/path obfuscation",
+                )));
             }
         }
         "ws" => {
@@ -70,15 +85,21 @@ fn transport(node: &mut Value, network: &str, path: &str, host: &str) -> Result<
             node["network"] = json!("grpc");
             node["grpc-opts"] = json!({"grpc-service-name":path});
         }
-        _ => return Err(bad("传输类型暂不支持")),
+        _ => return Err(bad(tr("传输类型暂不支持", "unsupported transport type"))),
     }
     Ok(())
 }
 fn vmess(raw: &str) -> Result<Value> {
     let body = raw.split('#').next().unwrap_or(raw);
-    let v: Value =
-        serde_json::from_str(&decode(body)?).map_err(|_| bad("vmess Base64 不是有效 JSON"))?;
-    let object = v.as_object().ok_or_else(|| bad("vmess JSON 必须是对象"))?;
+    let v: Value = serde_json::from_str(&decode(body)?).map_err(|_| {
+        bad(tr(
+            "vmess Base64 不是有效 JSON",
+            "vmess Base64 is not valid JSON",
+        ))
+    })?;
+    let object = v
+        .as_object()
+        .ok_or_else(|| bad(tr("vmess JSON 必须是对象", "vmess JSON must be an object")))?;
     for key in object.keys() {
         if ![
             "v",
@@ -99,37 +120,49 @@ fn vmess(raw: &str) -> Result<Value> {
         ]
         .contains(&key.as_str())
         {
-            return Err(bad("vmess 含暂不支持的扩展字段"));
+            return Err(bad(tr(
+                "vmess 含暂不支持的扩展字段",
+                "vmess contains unsupported extension fields",
+            )));
         }
     }
     for key in ["ps", "scy", "net", "type", "host", "path", "tls", "sni"] {
         if v.get(key).is_some_and(|value| !value.is_string()) {
-            return Err(bad("vmess 文本字段类型错误"));
+            return Err(bad(tr(
+                "vmess 文本字段类型错误",
+                "vmess string field has invalid type",
+            )));
         }
     }
     let id = required(&v, "id")?;
     if !uuid(id) {
-        return Err(bad("vmess UUID 无效"));
+        return Err(bad(tr("vmess UUID 无效", "invalid vmess UUID")));
     }
     let port = v["port"]
         .as_u64()
         .or_else(|| v["port"].as_str()?.parse().ok())
         .filter(|p| *p > 0 && *p <= 65535)
-        .ok_or_else(|| bad("vmess 端口无效"))?;
+        .ok_or_else(|| bad(tr("vmess 端口无效", "invalid vmess port")))?;
     let header = v["type"].as_str().unwrap_or("");
     if !matches!(header, "" | "none") {
-        return Err(bad("vmess 传输伪装 type 暂不支持"));
+        return Err(bad(tr(
+            "vmess 传输伪装 type 暂不支持",
+            "unsupported vmess transport header type",
+        )));
     }
     let aid = match v.get("aid") {
         None => 0,
         Some(x) => x
             .as_u64()
             .or_else(|| x.as_str()?.parse().ok())
-            .ok_or_else(|| bad("vmess alterId 无效"))?,
+            .ok_or_else(|| bad(tr("vmess alterId 无效", "invalid vmess alterId")))?,
     };
     let tls = v["tls"].as_str().unwrap_or("");
     if !matches!(tls, "" | "none" | "tls") {
-        return Err(bad("vmess TLS 类型暂不支持"));
+        return Err(bad(tr(
+            "vmess TLS 类型暂不支持",
+            "unsupported vmess TLS mode",
+        )));
     }
     let mut node = json!({"name":v["ps"].as_str().unwrap_or("VMess"),"type":"vmess","server":required(&v,"add")?,"port":port,"uuid":id,"alterId":aid,"cipher":v["scy"].as_str().unwrap_or("auto"),"tls":tls=="tls"});
     for (source, target) in [("allowInsecure", "skip-cert-verify"), ("udp", "udp")] {
@@ -141,7 +174,12 @@ fn vmess(raw: &str) -> Result<Value> {
                     Some("0" | "false") => Some(false),
                     _ => None,
                 })
-                .ok_or_else(|| bad("vmess 布尔字段类型错误"))?;
+                .ok_or_else(|| {
+                    bad(tr(
+                        "vmess 布尔字段类型错误",
+                        "vmess boolean field has invalid type",
+                    ))
+                })?;
             node[target] = json!(value);
         }
     }
@@ -150,7 +188,10 @@ fn vmess(raw: &str) -> Result<Value> {
     }
     if v["net"].as_str() == Some("grpc") && v["host"].as_str().is_some_and(|host| !host.is_empty())
     {
-        return Err(bad("vmess gRPC Host 暂不支持"));
+        return Err(bad(tr(
+            "vmess gRPC Host 暂不支持",
+            "vmess gRPC Host is unsupported",
+        )));
     }
     transport(
         &mut node,
@@ -163,7 +204,7 @@ fn vmess(raw: &str) -> Result<Value> {
 fn uri(line: &str) -> Result<Value> {
     let (scheme, raw) = line
         .split_once("://")
-        .ok_or_else(|| bad("节点不是分享链接"))?;
+        .ok_or_else(|| bad(tr("节点不是分享链接", "line is not a share link")))?;
     if scheme == "vmess" {
         return vmess(raw);
     }
@@ -171,9 +212,10 @@ fn uri(line: &str) -> Result<Value> {
         scheme,
         "ss" | "trojan" | "vless" | "hy2" | "hysteria2" | "tuic"
     ) {
-        return Err(bad(
+        return Err(bad(tr(
             "未支持的 URI 协议；当前支持 ss/vmess/trojan/vless/hy2(hysteria2)/tuic",
-        ));
+            "unsupported URI scheme (supported: ss/vmess/trojan/vless/hy2(hysteria2)/tuic)",
+        )));
     }
     // Legacy SS encodes the entire method:password@host:port payload.
     let full;
@@ -184,20 +226,23 @@ fn uri(line: &str) -> Result<Value> {
     } else {
         line
     };
-    let u = url::Url::parse(input).map_err(|_| bad("URI 结构无效"))?;
+    let u = url::Url::parse(input).map_err(|_| bad(tr("URI 结构无效", "invalid URI syntax")))?;
     let server = u
         .host_str()
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| bad("缺少服务器地址"))?
+        .ok_or_else(|| bad(tr("缺少服务器地址", "missing server host")))?
         .trim_start_matches('[')
         .trim_end_matches(']');
     let port = match u.port() {
         Some(port) if port > 0 => port,
         None if matches!(scheme, "hy2" | "hysteria2") => 443,
-        _ => return Err(bad("缺少端口或端口无效")),
+        _ => return Err(bad(tr("缺少端口或端口无效", "missing or invalid port"))),
     };
     if !matches!(u.path(), "" | "/") {
-        return Err(bad("URI 路径未通过 path 查询参数指定"));
+        return Err(bad(tr(
+            "URI 路径未通过 path 查询参数指定",
+            "URI path must be passed via the `path` query parameter",
+        )));
     }
     let known: &[&str] = match scheme {
         "hy2" | "hysteria2" => &["sni", "insecure", "obfs", "obfs-password", "pinSHA256"],
@@ -258,12 +303,18 @@ fn uri(line: &str) -> Result<Value> {
             // names; never reflect arbitrary query data in user-facing errors.
             let field = match key.as_str() {
                 "type" | "zero_rtt" | "unknownParam" => key.as_str(),
-                _ => "未知查询参数",
+                _ => tr("未知查询参数", "unknown query parameter"),
             };
-            return Err(bad(&format!("该协议参数 {field} 暂不支持")));
+            return Err(bad(&crate::trf!(
+                "该协议参数 {field} 暂不支持",
+                "protocol parameter {field} is not supported"
+            )));
         }
         if params.insert(key.to_string(), value.to_string()).is_some() {
-            return Err(bad("重复的 URI 查询参数"));
+            return Err(bad(tr(
+                "重复的 URI 查询参数",
+                "duplicate URI query parameter",
+            )));
         }
     }
     let get = |k: &str| params.get(k).map(String::as_str).unwrap_or("");
@@ -272,7 +323,10 @@ fn uri(line: &str) -> Result<Value> {
     match scheme {
         "ss" => {
             if !params.is_empty() {
-                return Err(bad("ss 插件/传输参数暂不支持"));
+                return Err(bad(tr(
+                    "ss 插件/传输参数暂不支持",
+                    "ss plugin/transport parameters are not supported",
+                )));
             }
             let auth = if let Some(pass) = u.password() {
                 format!("{}:{}", unescape(u.username())?, unescape(pass)?)
@@ -282,38 +336,47 @@ fn uri(line: &str) -> Result<Value> {
             let (cipher, password) = auth
                 .split_once(':')
                 .filter(|(c, p)| !c.is_empty() && !p.is_empty())
-                .ok_or_else(|| bad("ss 缺少加密方法或密码"))?;
+                .ok_or_else(|| bad(tr("ss 缺少加密方法或密码", "ss missing cipher or password")))?;
             node["cipher"] = json!(cipher);
             node["password"] = json!(password);
         }
         "trojan" => {
             if params.contains_key("encryption") || params.contains_key("flow") {
-                return Err(bad("trojan 不支持 encryption/flow 参数"));
+                return Err(bad(tr(
+                    "trojan 不支持 encryption/flow 参数",
+                    "trojan does not support encryption/flow parameters",
+                )));
             }
             if u.password().is_some() {
-                return Err(bad("trojan 密码中的冒号需要 URL 转义"));
+                return Err(bad(tr(
+                    "trojan 密码中的冒号需要 URL 转义",
+                    "colon in trojan password must be URL-escaped",
+                )));
             }
             let pass = unescape(u.username())?;
             if pass.is_empty() {
-                return Err(bad("trojan 缺少密码"));
+                return Err(bad(tr("trojan 缺少密码", "trojan missing password")));
             }
             node["password"] = json!(pass);
             if !matches!(get("security"), "" | "tls") {
-                return Err(bad("trojan 仅支持 TLS"));
+                return Err(bad(tr("trojan 仅支持 TLS", "trojan only supports TLS")));
             }
         }
         "vless" => {
             let id = unescape(u.username())?;
             if !uuid(&id) || u.password().is_some() {
-                return Err(bad("vless UUID 无效"));
+                return Err(bad(tr("vless UUID 无效", "invalid vless UUID")));
             }
             if !matches!(get("encryption"), "" | "none") {
-                return Err(bad("vless encryption 暂不支持"));
+                return Err(bad(tr(
+                    "vless encryption 暂不支持",
+                    "vless encryption is not supported",
+                )));
             }
             node["uuid"] = json!(id);
         }
         "hy2" | "hysteria2" | "tuic" => {}
-        _ => return Err(bad("未支持的 URI 协议")),
+        _ => return Err(bad(tr("未支持的 URI 协议", "unsupported URI scheme"))),
     }
     // ---- Hy2 / TUIC：UDP 类协议，无传输层参数（ws/grpc 等不存在）----
     if matches!(scheme, "hy2" | "hysteria2" | "tuic") {
@@ -328,14 +391,17 @@ fn uri(line: &str) -> Result<Value> {
                 } else {
                     let (id, password) = auth
                         .split_once(':')
-                        .ok_or_else(|| bad("tuic 缺少 password"))?;
+                        .ok_or_else(|| bad(tr("tuic 缺少 password", "tuic missing password")))?;
                     (id, password.to_string())
                 };
                 if !uuid(id) {
-                    return Err(bad("tuic UUID 无效"));
+                    return Err(bad(tr("tuic UUID 无效", "invalid tuic UUID")));
                 }
                 if password.is_empty() {
-                    return Err(bad("tuic 密码不能为空"));
+                    return Err(bad(tr(
+                        "tuic 密码不能为空",
+                        "tuic password cannot be empty",
+                    )));
                 }
                 node["uuid"] = json!(id);
                 node["password"] = json!(password);
@@ -349,7 +415,10 @@ fn uri(line: &str) -> Result<Value> {
                     auth
                 };
                 if auth.is_empty() {
-                    return Err(bad("hy2 缺少认证密码"));
+                    return Err(bad(tr(
+                        "hy2 缺少认证密码",
+                        "hy2 missing authentication password",
+                    )));
                 }
                 node["type"] = json!("hysteria2");
                 node["password"] = json!(auth);
@@ -364,12 +433,22 @@ fn uri(line: &str) -> Result<Value> {
             match get("congestion_control") {
                 "" => {}
                 v @ ("bbr" | "cubic") => node["congestion-controller"] = json!(v),
-                _ => return Err(bad("tuic congestion_control 暂不支持")),
+                _ => {
+                    return Err(bad(tr(
+                        "tuic congestion_control 暂不支持",
+                        "tuic congestion_control is not supported",
+                    )))
+                }
             }
             match get("udp_relay_mode") {
                 "" => {}
                 v @ ("native" | "quic") => node["udp-relay-mode"] = json!(v),
-                _ => return Err(bad("tuic udp_relay_mode 暂不支持")),
+                _ => {
+                    return Err(bad(tr(
+                        "tuic udp_relay_mode 暂不支持",
+                        "tuic udp_relay_mode is not supported",
+                    )))
+                }
             }
             let alpn = get("alpn");
             if !alpn.is_empty() {
@@ -379,7 +458,7 @@ fn uri(line: &str) -> Result<Value> {
                     .filter(|s| !s.is_empty())
                     .collect();
                 if items.is_empty() {
-                    return Err(bad("tuic alpn 为空"));
+                    return Err(bad(tr("tuic alpn 为空", "tuic alpn is empty")));
                 }
                 node["alpn"] = json!(items);
             }
@@ -389,10 +468,18 @@ fn uri(line: &str) -> Result<Value> {
                     let value = match value.as_str() {
                         "1" | "true" => true,
                         "0" | "false" => false,
-                        _ => return Err(bad("证书校验参数无效")),
+                        _ => {
+                            return Err(bad(tr(
+                                "证书校验参数无效",
+                                "invalid certificate verification parameter",
+                            )))
+                        }
                     };
                     if insecure.is_some_and(|previous| previous != value) {
-                        return Err(bad("URI 证书校验别名参数互相冲突"));
+                        return Err(bad(tr(
+                            "URI 证书校验别名参数互相冲突",
+                            "conflicting certificate verification alias parameters in URI",
+                        )));
                     }
                     insecure = Some(value);
                 }
@@ -407,27 +494,41 @@ fn uri(line: &str) -> Result<Value> {
                 node["skip-cert-verify"] = json!(match insecure {
                     "1" | "true" => true,
                     "0" | "false" => false,
-                    _ => return Err(bad("证书校验参数无效")),
+                    _ => {
+                        return Err(bad(tr(
+                            "证书校验参数无效",
+                            "invalid certificate verification parameter",
+                        )));
+                    }
                 });
             }
             match get("obfs") {
                 "" => {
                     if !get("obfs-password").is_empty() {
-                        return Err(bad("hy2 obfs-password 需要 obfs=salamander"));
+                        return Err(bad(tr(
+                            "hy2 obfs-password 需要 obfs=salamander",
+                            "hy2 obfs-password requires obfs=salamander",
+                        )));
                     }
                 }
                 "salamander" => {
                     let obfs_pass = get("obfs-password");
                     if obfs_pass.is_empty() {
-                        return Err(bad("hy2 obfs=salamander 缺少 obfs-password"));
+                        return Err(bad(tr(
+                            "hy2 obfs=salamander 缺少 obfs-password",
+                            "hy2 obfs=salamander missing obfs-password",
+                        )));
                     }
                     node["obfs"] = json!("salamander");
                     node["obfs-password"] = json!(obfs_pass);
                 }
-                _ => return Err(bad("hy2 obfs 暂不支持")),
+                _ => return Err(bad(tr("hy2 obfs 暂不支持", "unsupported hy2 obfs"))),
             }
             if params.contains_key("pinSHA256") {
-                return Err(bad("hy2 pinSHA256（证书指纹固定）暂不支持"));
+                return Err(bad(tr(
+                    "hy2 pinSHA256（证书指纹固定）暂不支持",
+                    "hy2 pinSHA256 (certificate pinning) is not supported",
+                )));
             }
         }
         return Ok(node);
@@ -435,7 +536,10 @@ fn uri(line: &str) -> Result<Value> {
     if scheme != "ss" {
         for (a, b) in [("sni", "peer"), ("allowInsecure", "skip-cert-verify")] {
             if params.contains_key(a) && params.contains_key(b) && get(a) != get(b) {
-                return Err(bad("URI 别名参数互相冲突"));
+                return Err(bad(tr(
+                    "URI 别名参数互相冲突",
+                    "conflicting URI alias parameters",
+                )));
             }
         }
         if scheme == "vless" {
@@ -444,15 +548,24 @@ fn uri(line: &str) -> Result<Value> {
                     .iter()
                     .any(|key| params.contains_key(*key))
             {
-                return Err(bad("pbk/sid/spx 仅支持 REALITY"));
+                return Err(bad(tr(
+                    "pbk/sid/spx 仅支持 REALITY",
+                    "pbk/sid/spx are only supported for REALITY",
+                )));
             }
             if !matches!(get("security"), "tls" | "reality")
                 && (!get("flow").is_empty() || params.contains_key("fp"))
             {
-                return Err(bad("vless flow/fp 需要 TLS 或 REALITY"));
+                return Err(bad(tr(
+                    "vless flow/fp 需要 TLS 或 REALITY",
+                    "vless flow/fp requires TLS or REALITY",
+                )));
             }
             if !get("flow").is_empty() && !matches!(get("type"), "" | "tcp") {
-                return Err(bad("vless vision 仅支持 TCP 传输"));
+                return Err(bad(tr(
+                    "vless vision 仅支持 TCP 传输",
+                    "vless vision only supports TCP transport",
+                )));
             }
         }
         // vless flow：仅 xtls-rprx-vision 有明确 mihomo 语义
@@ -460,7 +573,7 @@ fn uri(line: &str) -> Result<Value> {
             match get("flow") {
                 "" => {}
                 v @ "xtls-rprx-vision" => node["flow"] = json!(v),
-                _ => return Err(bad("vless flow 暂不支持")),
+                _ => return Err(bad(tr("vless flow 暂不支持", "unsupported vless flow"))),
             }
         }
         match (scheme, get("security")) {
@@ -469,24 +582,36 @@ fn uri(line: &str) -> Result<Value> {
                 // REALITY：pbk 必须、sid 可选、spx（spiderX）无 mihomo 映射
                 let pbk = get("pbk");
                 if pbk.is_empty() {
-                    return Err(bad("vless REALITY 缺少 pbk（public-key）"));
+                    return Err(bad(tr(
+                        "vless REALITY 缺少 pbk（public-key）",
+                        "vless REALITY missing pbk (public-key)",
+                    )));
                 }
                 if !get("spx").is_empty() {
-                    return Err(bad("vless REALITY spx 参数暂不支持"));
+                    return Err(bad(tr(
+                        "vless REALITY spx 参数暂不支持",
+                        "vless REALITY spx parameter is not supported",
+                    )));
                 }
                 let key = URL_SAFE_NO_PAD
                     .decode(pbk)
                     .or_else(|_| URL_SAFE.decode(pbk))
-                    .map_err(|_| bad("vless REALITY pbk 无效"))?;
+                    .map_err(|_| bad(tr("vless REALITY pbk 无效", "invalid vless REALITY pbk")))?;
                 if key.len() != 32 {
-                    return Err(bad("vless REALITY pbk 长度无效"));
+                    return Err(bad(tr(
+                        "vless REALITY pbk 长度无效",
+                        "invalid vless REALITY pbk length",
+                    )));
                 }
                 let sid = get("sid");
                 if sid.len() > 16
                     || sid.len() % 2 != 0
                     || !sid.bytes().all(|byte| byte.is_ascii_hexdigit())
                 {
-                    return Err(bad("vless REALITY sid 无效"));
+                    return Err(bad(tr(
+                        "vless REALITY sid 无效",
+                        "invalid vless REALITY sid",
+                    )));
                 }
                 node["tls"] = json!(true);
                 let mut reality = json!({ "public-key": URL_SAFE_NO_PAD.encode(&key) });
@@ -496,7 +621,10 @@ fn uri(line: &str) -> Result<Value> {
                 node["reality-opts"] = reality;
             }
             _ => {
-                return Err(bad("security 暂不支持（REALITY 仅 vless），不会降级为明文"));
+                return Err(bad(tr(
+                    "security 暂不支持（REALITY 仅 vless），不会降级为明文",
+                    "unsupported security mode (REALITY requires vless); refusing plaintext fallback",
+                )));
             }
         }
         if scheme == "vless" {
@@ -524,14 +652,25 @@ fn uri(line: &str) -> Result<Value> {
             node["skip-cert-verify"] = json!(match insecure {
                 "1" | "true" => true,
                 "0" | "false" => false,
-                _ => return Err(bad("证书校验参数无效")),
+                _ => {
+                    return Err(bad(tr(
+                        "证书校验参数无效",
+                        "invalid certificate verification parameter",
+                    )));
+                }
             });
         }
         if get("type") != "grpc" && !get("serviceName").is_empty() {
-            return Err(bad("serviceName 仅支持 gRPC"));
+            return Err(bad(tr(
+                "serviceName 仅支持 gRPC",
+                "serviceName is only supported for gRPC",
+            )));
         }
         if get("type") == "grpc" && (!get("host").is_empty() || !get("path").is_empty()) {
-            return Err(bad("gRPC Host/path 暂不支持，请使用 serviceName"));
+            return Err(bad(tr(
+                "gRPC Host/path 暂不支持，请使用 serviceName",
+                "gRPC Host/path is not supported; use serviceName",
+            )));
         }
         let path = if get("type") == "grpc" {
             get("serviceName")
@@ -545,7 +684,7 @@ fn uri(line: &str) -> Result<Value> {
 /// Preserve complete configurations verbatim. Lists are normalized exactly once.
 pub fn normalize(content: &str) -> Result<String> {
     if content.len() > 8 * 1024 * 1024 {
-        return Err(bad("内容超过 8 MiB"));
+        return Err(bad(tr("内容超过 8 MiB", "content exceeds 8 MiB")));
     }
     let text = content.trim().trim_start_matches('\u{feff}').trim();
     if let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(text) {
@@ -558,9 +697,10 @@ pub fn normalize(content: &str) -> Result<String> {
                 .and_then(|v| v.as_sequence())
                 .is_some_and(|o| o.iter().any(|v| v.get("protocol").is_some()))
             {
-                return Err(bad(
+                return Err(bad(tr(
                     "检测到 V2Ray 原生 JSON，暂不支持其配置语义；请使用分享链接列表",
-                ));
+                    "Detected native V2Ray JSON, which is not supported; use a share-link list instead",
+                )));
             }
             return Ok(content.to_owned());
         }
@@ -570,7 +710,10 @@ pub fn normalize(content: &str) -> Result<String> {
     } else {
         (
             decode(text).map_err(|_| {
-                bad("无法识别格式；支持 Clash YAML、sing-box JSON、Base64 和分享链接列表")
+                bad(tr(
+                    "无法识别格式；支持 Clash YAML、sing-box JSON、Base64 和分享链接列表",
+                    "unrecognized format; supported: Clash YAML, sing-box JSON, Base64, and share-link lists",
+                ))
             })?,
             "Base64",
         )
@@ -583,10 +726,15 @@ pub fn normalize(content: &str) -> Result<String> {
             continue;
         }
         if nodes.len() >= 4096 {
-            return Err(bad("节点数量超过 4096"));
+            return Err(bad(tr("节点数量超过 4096", "node count exceeds 4096")));
         }
-        let mut node = uri(line)
-            .map_err(|error| bad(&format!("{format} 第 {} 行解析失败：{error}", i + 1)))?;
+        let mut node = uri(line).map_err(|error| {
+            bad(&crate::trf!(
+                "{format} 第 {} 行解析失败：{error}",
+                "{format} line {} failed to parse: {error}",
+                i + 1
+            ))
+        })?;
         let base = node["name"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -604,7 +752,7 @@ pub fn normalize(content: &str) -> Result<String> {
         nodes.push(node);
     }
     if nodes.is_empty() {
-        return Err(bad("列表没有节点"));
+        return Err(bad(tr("列表没有节点", "list contains no nodes")));
     }
     let names: Vec<_> = nodes.iter().map(|n| n["name"].clone()).collect();
     serde_yaml::to_string(&json!({"proxies":nodes,"proxy-groups":[{"name":"节点选择","type":"select","proxies":names}],"rules":["MATCH,节点选择"]})).map_err(Into::into)

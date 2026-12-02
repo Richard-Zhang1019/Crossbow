@@ -669,9 +669,17 @@ impl Controller {
     ) -> Result<DelaySample, NodeDelayError> {
         let check = || {
             if !current() {
-                Err(NodeDelayError::Cancelled("测速已取消或配置已变化".into()))
+                Err(NodeDelayError::Cancelled(
+                    crate::tr_msg(
+                        "测速已取消或配置已变化",
+                        "Delay test canceled or configuration changed",
+                    )
+                    .into(),
+                ))
             } else if std::time::Instant::now() >= deadline {
-                Err(NodeDelayError::Skipped("批次总预算已耗尽".into()))
+                Err(NodeDelayError::Skipped(
+                    crate::tr_msg("批次总预算已耗尽", "Batch time budget exhausted").into(),
+                ))
             } else {
                 Ok(())
             }
@@ -682,7 +690,9 @@ impl Controller {
                 .saturating_duration_since(std::time::Instant::now())
                 .min(NODE_DELAY_REQUEST_BUDGET);
             if timeout.is_zero() {
-                return Err(NodeDelayError::Skipped("批次总预算已耗尽".into()));
+                return Err(NodeDelayError::Skipped(
+                    crate::tr_msg("批次总预算已耗尽", "Batch time budget exhausted").into(),
+                ));
             }
             let result = self.measure_via_with_timeout(node, url, timeout);
             check()?;

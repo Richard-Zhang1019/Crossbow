@@ -75,7 +75,11 @@ pub(crate) async fn remove_profile(
                         CoreStatus::Running | CoreStatus::Starting
                     );
                     if was_running && !state.core().stop() {
-                        return Err("旧内核未退出，已中止删除当前配置".into());
+                        return Err(tr_msg(
+                            "旧内核未退出，已中止删除当前配置",
+                            "Previous core did not exit; profile removal aborted",
+                        )
+                        .into());
                     }
                     let persist = {
                         let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
@@ -108,7 +112,10 @@ pub(crate) async fn remove_profile(
                     refresh_tray(&app);
                     let _ = app.emit("profile://switched", "");
                     if let Err(error) = recovery {
-                        return Err(format!("配置已删除，但网络代理恢复失败：{error}"));
+                        return Err(trf!(
+                            "配置已删除，但网络代理恢复失败：{error}",
+                            "Profile removed, but restoring network proxy failed: {error}"
+                        ));
                     }
                     return Ok(());
                 }
@@ -181,7 +188,7 @@ pub(crate) fn rename_profile(
 ) -> Result<(), String> {
     let name = name.trim();
     if name.is_empty() {
-        return Err("名称不能为空".into());
+        return Err(tr_msg("名称不能为空", "Name cannot be empty").into());
     }
     {
         let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
@@ -218,8 +225,12 @@ pub(crate) async fn import_profile_file(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<Profile, String> {
-    let content =
-        std::fs::read_to_string(&path).map_err(|e| format!("读取文件失败 {path}: {e}"))?;
+    let content = std::fs::read_to_string(&path).map_err(|e| {
+        trf!(
+            "读取文件失败 {path}: {e}",
+            "Failed to read file {path}: {e}"
+        )
+    })?;
     let profile = import_content_blocking(&state, profile_name_from_path(&path), content)
         .map_err(|e| format!("{path}: {e}"))?;
     refresh_tray(&app);
@@ -283,7 +294,7 @@ pub(crate) async fn inspect_profile_import(
     );
     tauri::async_runtime::spawn_blocking(move || inspect_import(&data, &content, version))
         .await
-        .map_err(|_| "导入检查任务失败".to_string())
+        .map_err(|_| tr_msg("导入检查任务失败", "Import inspection task failed").to_string())
 }
 fn inspect_import(
     data: &crossbow_core::StoreSchema,

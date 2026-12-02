@@ -37,20 +37,22 @@ pub(crate) fn import_url_blocking(
     if !url.starts_with("https://") && !url.starts_with("http://") {
         return import_content_blocking(
             state,
-            name.unwrap_or("分享节点").to_owned(),
+            name.unwrap_or(tr_msg("分享节点", "Shared nodes"))
+                .to_owned(),
             url.to_owned(),
         );
     }
     let fetched = fetch_subscription(url, 30).map_err(|e| e.to_string())?;
     validate_profile_content(&fetched.content).map_err(|e| e.to_string())?;
+    let fallback_name = tr_msg("订阅", "Subscription");
     let fallback = url
         .split('/')
         .next_back()
-        .unwrap_or("订阅")
+        .unwrap_or(fallback_name)
         .split('?')
         .next()
         .filter(|s| !s.is_empty())
-        .unwrap_or("订阅")
+        .unwrap_or(fallback_name)
         .to_string();
     let mut profile = make_profile(
         gen_id(),
@@ -77,7 +79,7 @@ pub(crate) fn profile_name_from_path(path: &str) -> String {
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "本地配置".into())
+        .unwrap_or_else(|| tr_msg("本地配置", "Local profile").into())
 }
 
 /// 本地内容导入的共享实现。
@@ -121,12 +123,14 @@ pub(crate) fn validate_import_candidate(
         .map(|_| ())
         .map_err(|_| {
             match data.engine.engine {
-                crossbow_core::Engine::SingBox => {
-                    "当前 sing-box 转换能力无法保留此配置；请使用 mihomo 或移除不支持的功能"
-                }
-                crossbow_core::Engine::Mihomo => {
-                    "配置与当前 mihomo 设置不兼容，未导入；请检查配置和 DNS 设置"
-                }
+                crossbow_core::Engine::SingBox => tr_msg(
+                    "当前 sing-box 转换能力无法保留此配置；请使用 mihomo 或移除不支持的功能",
+                    "Current sing-box converter cannot preserve this profile; switch to mihomo or remove unsupported features",
+                ),
+                crossbow_core::Engine::Mihomo => tr_msg(
+                    "配置与当前 mihomo 设置不兼容，未导入；请检查配置和 DNS 设置",
+                    "Profile is incompatible with current mihomo settings and was not imported; check the profile and DNS settings",
+                ),
             }
             .to_string()
         })

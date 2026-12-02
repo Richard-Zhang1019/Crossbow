@@ -185,7 +185,7 @@ fn tick(app: &AppHandle) {
                 clear_retry(&key);
                 crate::notifications::resolve(app, &key);
             }
-            Err(e) if e == crate::commands::rule_sets::SUPERSEDED => {}
+            Err(e) if crate::commands::rule_sets::is_superseded(&e) => {}
             Err(e) => {
                 // Order notification/backoff publication with user transactions.
                 // A successful manual refresh/disable/remove must fence this

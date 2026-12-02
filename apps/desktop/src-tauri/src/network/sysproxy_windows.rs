@@ -59,7 +59,10 @@ impl WinInet {
                 GlobalFree(ptr.cast());
             }
             if ok == 0 {
-                return Err(format!("读取 Windows 代理设置失败：{error}"));
+                return Err(crate::trf!(
+                    "读取 Windows 代理设置失败：{error}",
+                    "Failed to read Windows proxy settings: {error}"
+                ));
             }
             Ok(WindowsProxyConfig {
                 flags: options[0].Value.dwValue,
@@ -120,15 +123,17 @@ impl WinInet {
                 list.dwSize,
             ) == 0
             {
-                return Err(format!(
+                return Err(crate::trf!(
                     "设置 Windows 代理失败：{}",
+                    "Failed to set Windows proxy: {}",
                     std::io::Error::last_os_error()
                 ));
             }
             for option in [INTERNET_OPTION_SETTINGS_CHANGED, INTERNET_OPTION_REFRESH] {
                 if InternetSetOptionW(null(), option, null(), 0) == 0 {
-                    return Err(format!(
+                    return Err(crate::trf!(
                         "刷新 Windows 代理失败：{}",
+                        "Failed to refresh Windows proxy: {}",
                         std::io::Error::last_os_error()
                     ));
                 }
@@ -172,9 +177,11 @@ impl SysProxyBackend for WinInet {
             || actual.endpoint("https") != expected
             || actual.flags & (PROXY_TYPE_AUTO_PROXY_URL | PROXY_TYPE_AUTO_DETECT) != 0
         {
-            return Err(
-                "Windows 代理设置未生效或被其他策略覆盖，请检查系统策略及其他代理程序".into(),
-            );
+            return Err(crate::tr_msg(
+                "Windows 代理设置未生效或被其他策略覆盖，请检查系统策略及其他代理程序",
+                "Windows proxy settings did not take effect or were overridden; check system policies and other proxy apps",
+            )
+            .into());
         }
         Ok(())
     }
@@ -200,7 +207,11 @@ impl SysProxyBackend for WinInet {
         if let Some(config) = &snapshot.windows {
             Self::apply(config)?;
             if Self::current()? != *config {
-                return Err("Windows 系统代理恢复结果与快照不一致".into());
+                return Err(crate::tr_msg(
+                    "Windows 系统代理恢复结果与快照不一致",
+                    "Windows proxy recovery result did not match the saved snapshot",
+                )
+                .into());
             }
             return Ok(());
         }

@@ -219,8 +219,12 @@ fn inject_private_direct_rules(merged: String) -> Result<String, String> {
 }
 
 fn apply_runtime_singbox(base_json: &str, rt: &RuntimeConfig) -> Result<String, String> {
-    let mut v: serde_json::Value =
-        serde_json::from_str(base_json).map_err(|e| format!("sing-box 配置非法 JSON: {e}"))?;
+    let mut v: serde_json::Value = serde_json::from_str(base_json).map_err(|e| {
+        crate::trf!(
+            "sing-box 配置非法 JSON: {e}",
+            "Invalid sing-box config JSON: {e}"
+        )
+    })?;
 
     let bind = if rt.allow_lan { "::" } else { "127.0.0.1" };
     if let Some(inbounds) = v

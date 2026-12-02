@@ -49,7 +49,7 @@ pub(crate) fn recover_for_health(
         let restart = if state.core().stop() {
             start_and_wait(state, true).and_then(|()| crate::tray::wiring::probe_tun_network())
         } else {
-            Err("无法停止 TUN 内核".into())
+            Err(crate::tr_msg("无法停止 TUN 内核", "Could not stop TUN core").into())
         };
         match restart {
             Ok(()) => return Ok(HealthRecovery::Restarted),
@@ -115,10 +115,14 @@ fn toggle_tun_locked(
                 None
             }
         });
-        return Err(format!(
+        return Err(crate::trf!(
             "旧内核未退出，TUN 状态未改变；请重试切换{}",
+            "Previous core did not exit; TUN state unchanged; retry toggling{}",
             proxy_error
-                .map(|error| format!("；系统代理恢复失败：{error}"))
+                .map(|error| crate::trf!(
+                    "；系统代理恢复失败：{error}",
+                    "; failed to restore system proxy: {error}"
+                ))
                 .unwrap_or_default()
         ));
     }
@@ -140,15 +144,28 @@ fn toggle_tun_locked(
                     &mut errors,
                 );
             } else if let Err(error) = restore_proxy_without_core(state) {
-                errors.push(format!("系统代理恢复失败：{error}"));
+                errors.push(crate::trf!(
+                    "系统代理恢复失败：{error}",
+                    "Failed to restore system proxy: {error}"
+                ));
             }
-            let message = format!("保存 TUN 设置失败：{error}");
+            let message = crate::trf!(
+                "保存 TUN 设置失败：{error}",
+                "Failed to save TUN setting: {error}"
+            );
             return Err(if restore_previous_on_failure {
                 describe_rollback(message, errors)
             } else if errors.is_empty() {
-                format!("{message}；故障内核已停止，TUN 设置未能关闭")
+                crate::trf!(
+                    "{message}；故障内核已停止，TUN 设置未能关闭",
+                    "{message}; failed core stopped, TUN setting could not be disabled"
+                )
             } else {
-                format!("{message}；{}", errors.join("；"))
+                format!(
+                    "{message}{}{}",
+                    crate::tr_msg("；", "; "),
+                    errors.join(crate::tr_msg("；", "; "))
+                )
             });
         }
     }
@@ -165,13 +182,20 @@ fn toggle_tun_locked(
                 let stop_error = if stopped {
                     ""
                 } else {
-                    "；未能确认失败的内核已停止"
+                    crate::tr_msg(
+                        "；未能确认失败的内核已停止",
+                        "; could not confirm failed core stopped",
+                    )
                 };
-                return Err(format!(
+                return Err(crate::trf!(
                     "TUN 已关闭，但普通内核启动失败：{start_error}{stop_error}{}",
+                    "TUN disabled, but regular core failed to start: {start_error}{stop_error}{}",
                     proxy_result
                         .err()
-                        .map(|error| format!("；系统代理恢复失败：{error}"))
+                        .map(|error| crate::trf!(
+                            "；系统代理恢复失败：{error}",
+                            "; failed to restore system proxy: {error}"
+                        ))
                         .unwrap_or_default()
                 ));
             }
@@ -182,7 +206,10 @@ fn toggle_tun_locked(
             };
             let mut recovery_errors = Vec::new();
             if let Some(error) = settings_error {
-                recovery_errors.push(format!("保存旧 TUN 设置失败：{error}"));
+                recovery_errors.push(crate::trf!(
+                    "保存旧 TUN 设置失败：{error}",
+                    "Failed to save previous TUN setting: {error}"
+                ));
             }
             restore_previous_session(
                 state,
@@ -193,25 +220,37 @@ fn toggle_tun_locked(
                 &mut recovery_errors,
             );
             return Err(describe_rollback(
-                format!("TUN 切换失败：{start_error}"),
+                crate::trf!(
+                    "TUN 切换失败：{start_error}",
+                    "TUN switch failed: {start_error}"
+                ),
                 recovery_errors,
             ));
         }
     }
     if !enable {
-        state
-            .sysproxy
-            .restore_after_tun()
-            .map_err(|error| format!("TUN 已关闭，但系统代理恢复失败：{error}"))?;
+        state.sysproxy.restore_after_tun().map_err(|error| {
+            crate::trf!(
+                "TUN 已关闭，但系统代理恢复失败：{error}",
+                "TUN disabled, but failed to restore system proxy: {error}"
+            )
+        })?;
     }
     Ok(())
 }
 
 fn describe_rollback(message: String, errors: Vec<String>) -> String {
     if errors.is_empty() {
-        format!("{message}；旧状态已恢复")
+        crate::trf!(
+            "{message}；旧状态已恢复",
+            "{message}; previous state restored"
+        )
     } else {
-        format!("{message}；恢复未完成：{}", errors.join("；"))
+        crate::trf!(
+            "{message}；恢复未完成：{}",
+            "{message}; recovery incomplete: {}",
+            errors.join(crate::tr_msg("；", "; "))
+        )
     }
 }
 
@@ -230,10 +269,16 @@ fn restore_previous_session(
         suspended_proxy.and_then(|snapshot| state.sysproxy.restore_after_failed_tun(snapshot).err())
     };
     if let Err(error) = recovery {
-        errors.push(format!("旧内核恢复失败：{error}"));
+        errors.push(crate::trf!(
+            "旧内核恢复失败：{error}",
+            "Failed to restore previous core: {error}"
+        ));
     }
     if let Some(error) = proxy_error {
-        errors.push(format!("系统代理恢复失败：{error}"));
+        errors.push(crate::trf!(
+            "系统代理恢复失败：{error}",
+            "Failed to restore system proxy: {error}"
+        ));
     }
 }
 
@@ -256,14 +301,17 @@ fn restore_previous_core(
         ))
         && !state.core().stop()
     {
-        return Err("未能停止失败的内核".into());
+        return Err(crate::tr_msg("未能停止失败的内核", "Could not stop failed core").into());
     }
     if !should_run {
         return Ok(());
     }
     if let Err(error) = start_and_wait(state, previous_tun) {
         let cleanup = if state.core().pid().is_some() && !state.core().stop() {
-            "；未能确认恢复中的内核已停止"
+            crate::tr_msg(
+                "；未能确认恢复中的内核已停止",
+                "; could not confirm recovering core stopped",
+            )
         } else {
             ""
         };
@@ -293,7 +341,12 @@ fn verify_mixed_listener(state: &AppState) -> Result<(), String> {
     let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     std::net::TcpStream::connect_timeout(&address, Duration::from_millis(250))
         .map(|_| ())
-        .map_err(|error| format!("混合端口 {port} 未就绪：{error}"))
+        .map_err(|error| {
+            crate::trf!(
+                "混合端口 {port} 未就绪：{error}",
+                "Mixed port {port} not ready: {error}"
+            )
+        })
 }
 
 /// 就绪判定：控制器报告 tun 已启用且适配器在位（wintun 建立通常 <1s，
@@ -313,11 +366,17 @@ fn wait_tun_active(state: &AppState) -> Result<(), String> {
                 }
             }
             crate::CoreStatus::Crashed(error) => return Err(error),
-            crate::CoreStatus::Stopped => return Err("TUN 内核已停止".into()),
+            crate::CoreStatus::Stopped => {
+                return Err(crate::tr_msg("TUN 内核已停止", "TUN core stopped").into())
+            }
             crate::CoreStatus::Starting => {}
         }
         if Instant::now() >= deadline {
-            return Err("TUN 适配器未在预期时间内建立（查看内核日志获取详情）".into());
+            return Err(crate::tr_msg(
+                "TUN 适配器未在预期时间内建立（查看内核日志获取详情）",
+                "TUN adapter did not come up in time (check core logs for details)",
+            )
+            .into());
         }
         std::thread::sleep(Duration::from_millis(300));
     }

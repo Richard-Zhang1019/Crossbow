@@ -38,6 +38,14 @@ test("notification navigation accepts known pages and controls only", () => {
     parseNavigation('{"page":"diagnostics","checkId":"core_running"}').checkId,
     "core_running",
   );
+  assert.equal(
+    parseNavigation('{"page":"settings","settingSection":"logs"}').settingSection,
+    "app",
+  );
+  assert.equal(
+    parseNavigation('{"page":"home","control":"cb-setup-tun"}').control,
+    "cb-setup-tun",
+  );
 });
 test("failure actions route to the operation rather than generic diagnostics", () => {
   assert.deepEqual(notificationDestination("setting-port"), ["settings"]);

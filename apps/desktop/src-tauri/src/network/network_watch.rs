@@ -378,7 +378,11 @@ mod runtime {
                     ),
                 );
                 let result = if !state.core().stop() {
-                    Err("旧内核未退出，已中止重启".into())
+                    Err(crate::tr_msg(
+                        "旧内核未退出，已中止重启",
+                        "Previous core did not exit; restart aborted",
+                    )
+                    .into())
                 } else {
                     crate::start_core_locked(&state).and_then(|()| crate::wait_core_running(&state))
                 };

@@ -24,7 +24,7 @@ pub(crate) fn render_current(
             store
                 .data_mut()
                 .set_override_error(&id, Some(detail.clone()));
-            Err(format!("覆写执行失败：{detail}"))
+            Err(trf!("覆写执行失败：{detail}", "Override failed: {detail}"))
         }
         Err(e) => Err(e.to_string()),
     }
@@ -60,11 +60,11 @@ pub(crate) fn wait_core_running(state: &AppState) -> Result<(), String> {
         match state.core().status() {
             CoreStatus::Running => return Ok(()),
             CoreStatus::Crashed(error) => return Err(error),
-            CoreStatus::Stopped => return Err("内核已停止".into()),
+            CoreStatus::Stopped => return Err(tr_msg("内核已停止", "Core is stopped").into()),
             CoreStatus::Starting => {}
         }
         if std::time::Instant::now() >= deadline {
-            return Err("等待内核启动超时".into());
+            return Err(tr_msg("等待内核启动超时", "Timed out waiting for core to start").into());
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
@@ -98,7 +98,11 @@ fn start_core_locked_checked(
             binary = crate::network::tun::ensure_root_binary(state, &binary)?;
             if binary != state.core().binary_path() {
                 if !state.core().stop() {
-                    return Err("旧内核未退出，已中止 TUN 内核切换".into());
+                    return Err(tr_msg(
+                        "旧内核未退出，已中止 TUN 内核切换",
+                        "Previous core did not exit; TUN core switch aborted",
+                    )
+                    .into());
                 }
                 let rooted_core = CoreManager::new(binary, state.data_dir.join("runtime"));
                 rooted_core.set_callback(core_status_callback(state.app.clone()));
@@ -136,14 +140,19 @@ fn start_core_locked_checked(
         #[cfg(target_os = "linux")]
         {
             if is_singbox {
-                return Err("Linux TUN 当前仅支持 mihomo".into());
+                return Err(tr_msg(
+                    "Linux TUN 当前仅支持 mihomo",
+                    "Linux TUN currently only supports mihomo",
+                )
+                .into());
             }
             // Linux TUN 服务端永远跑安装时钉定的副本（linux_service::binary_path 的
             // CORE 常量，当前固定 mihomo）；非 TUN 模式直接跑用户空间副本，不在此限制（#560）。
             let service_core = crate::network::linux_service::binary_path();
             if !crate::engine::download::is_core_bin(&service_core, need) {
-                return Err(format!(
+                return Err(trf!(
                     "Linux 系统服务当前固定运行 mihomo（{}），无法以 {need} 启动；请切回 mihomo 引擎后再启动",
+                    "The Linux system service currently runs mihomo only ({}) and cannot start as {need}; switch back to mihomo first",
                     service_core.display()
                 )
                 .into());
@@ -169,7 +178,11 @@ fn start_core_locked_checked(
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
         {
-            return Err("当前平台暂不支持 TUN，请使用显式 HTTP/SOCKS 代理".into());
+            return Err(tr_msg(
+                "当前平台暂不支持 TUN，请使用显式 HTTP/SOCKS 代理",
+                "TUN is not yet supported on this platform; use explicit HTTP/SOCKS proxy",
+            )
+            .into());
         }
     }
     #[cfg(target_os = "macos")]
@@ -180,7 +193,10 @@ fn start_core_locked_checked(
 }
 
 pub(crate) fn missing_core_error(need: &str) -> String {
-    format!("内核「{need}」未安装 — 到设置页下载对应内核后再启动")
+    trf!(
+        "内核「{need}」未安装 — 到设置页下载对应内核后再启动",
+        "Core \"{need}\" is not installed; download it in Settings before starting"
+    )
 }
 
 /// 管理器持有的二进制与目标引擎不一致时（引擎切换、冷启动回退），就地换核。
@@ -199,7 +215,11 @@ pub(crate) fn ensure_engine_binary(state: &AppState, need: &str) -> Result<PathB
         return Err(missing_core_error(need));
     };
     if !state.core().stop() {
-        return Err("旧内核未退出，已中止内核切换".into());
+        return Err(tr_msg(
+            "旧内核未退出，已中止内核切换",
+            "Previous core did not exit; core switch aborted",
+        )
+        .into());
     }
     let new_core = CoreManager::new(p.clone(), state.data_dir.join("runtime"));
     // 换核 = 新管理器：必须重挂状态回调（托盘速率/前端事件/崩溃守卫都靠它）
@@ -228,7 +248,11 @@ pub(crate) fn ensure_unprivileged_core_binary(
         return Err(missing_core_error(need));
     };
     if !state.core().stop() {
-        return Err("TUN 内核未退出，已中止普通内核启动".into());
+        return Err(tr_msg(
+            "TUN 内核未退出，已中止普通内核启动",
+            "TUN core did not exit; regular core startup aborted",
+        )
+        .into());
     }
     let new_core = CoreManager::new(binary.clone(), state.data_dir.join("runtime"));
     new_core.set_callback(core_status_callback(state.app.clone()));
@@ -284,7 +308,11 @@ pub(crate) fn commit_config_change_locked(
         }
         if store.data().engine.tun_enable != before.engine.tun_enable {
             *store.data_mut() = before;
-            return Err("TUN 开关不走配置切换".into());
+            return Err(tr_msg(
+                "TUN 开关不走配置切换",
+                "TUN switch does not use configuration transactions",
+            )
+            .into());
         }
     }
     if exit_safe_mode {
@@ -395,7 +423,11 @@ impl ConfigChange<'_> {
     fn restart(&mut self) -> Result<(), String> {
         self.restarted = true;
         if !self.state.core().stop() {
-            return Err("旧内核未退出，已中止切换".into());
+            return Err(tr_msg(
+                "旧内核未退出，已中止切换",
+                "Previous core did not exit; switch aborted",
+            )
+            .into());
         }
         self.stopped = true;
         self.touched_core = true;
@@ -404,7 +436,11 @@ impl ConfigChange<'_> {
 
     fn restore_runtime(&mut self) -> Result<(), String> {
         if self.restarted && !self.stopped {
-            return Err("无法确认旧内核已停止，保留现场供重试".into());
+            return Err(tr_msg(
+                "无法确认旧内核已停止，保留现场供重试",
+                "Could not confirm previous core stopped; preserving state for retry",
+            )
+            .into());
         }
         if !self.touched_core {
             return Ok(());
@@ -420,7 +456,10 @@ impl ConfigChange<'_> {
         }
         // Stop failed candidates and their restart watchers before restoring.
         self.restart().map_err(|error| match reload_error {
-            Some(reload) => format!("旧配置重载失败：{reload}；重启失败：{error}"),
+            Some(reload) => trf!(
+                "旧配置重载失败：{reload}；重启失败：{error}",
+                "Reloading previous config failed: {reload}; restart failed: {error}"
+            ),
             None => error,
         })
     }
@@ -459,8 +498,12 @@ impl crate::engine::config_transition::Transaction for ConfigChange<'_> {
                 self.state
                     .core()
                     .log_decision(&format!("hot reload failed, restarting: {error}"));
-                self.restart()
-                    .map_err(|restart| format!("热重载失败：{error}；重启失败：{restart}"))?;
+                self.restart().map_err(|restart| {
+                    trf!(
+                        "热重载失败：{error}；重启失败：{restart}",
+                        "Hot reload failed: {error}; restart failed: {restart}"
+                    )
+                })?;
             }
         } else {
             self.restart()?;
@@ -494,12 +537,18 @@ impl crate::engine::config_transition::Transaction for ConfigChange<'_> {
         let mut errors = Vec::new();
         // Disk failure must not prevent restoring the old runtime/network.
         if let Err(error) = restore_store(&self.state.store, &self.before) {
-            errors.push(format!("旧状态保存失败：{error}"));
+            errors.push(trf!(
+                "旧状态保存失败：{error}",
+                "Failed to save previous state: {error}"
+            ));
         }
         let runtime_ok = match self.restore_runtime() {
             Ok(()) => true,
             Err(error) => {
-                errors.push(format!("旧内核恢复失败：{error}"));
+                errors.push(trf!(
+                    "旧内核恢复失败：{error}",
+                    "Failed to restore previous core: {error}"
+                ));
                 false
             }
         };
@@ -507,7 +556,10 @@ impl crate::engine::config_transition::Transaction for ConfigChange<'_> {
             if let Err(error) =
                 restore_config_proxy(self.state, self.proxy, self.before.engine.tun_enable)
             {
-                errors.push(format!("系统代理恢复失败：{error}"));
+                errors.push(trf!(
+                    "系统代理恢复失败：{error}",
+                    "Failed to restore system proxy: {error}"
+                ));
             }
         } else if self.stopped && self.state.core().stop() {
             // Only restore third-party TUN proxy settings once our routes are gone.
@@ -518,16 +570,18 @@ impl crate::engine::config_transition::Transaction for ConfigChange<'_> {
         if errors.is_empty() {
             Ok(())
         } else {
-            Err(errors.join("；"))
+            Err(errors.join(tr_msg("；", "; ")))
         }
     }
 }
 
 pub(crate) fn reload_final_config(state: &AppState, config: &str) -> Result<(), String> {
-    let (port, secret) = state
-        .core()
-        .controller()
-        .ok_or("控制器不可用，无法热重载")?;
+    let (port, secret) = state.core().controller().ok_or_else(|| {
+        tr_msg(
+            "控制器不可用，无法热重载",
+            "Controller unavailable; cannot hot-reload",
+        )
+    })?;
     let core = state.core();
     core.write_config_file(config)?;
     crate::engine::api::Controller { port, secret }.reload_config(&core.config_path())?;
@@ -632,7 +686,10 @@ pub(crate) fn recover_config_network(state: &AppState) -> Result<(), String> {
     }
     match (proxy, tun_proxy) {
         (Ok(()), Ok(())) => Ok(()),
-        (Err(a), Err(b)) => Err(format!("系统代理恢复失败：{a}；TUN 代理恢复失败：{b}")),
+        (Err(a), Err(b)) => Err(trf!(
+            "系统代理恢复失败：{a}；TUN 代理恢复失败：{b}",
+            "System proxy restore failed: {a}; TUN proxy restore failed: {b}"
+        )),
         (Err(error), _) | (_, Err(error)) => Err(error),
     }
 }
@@ -653,7 +710,7 @@ pub(crate) fn require_controller(state: &AppState) -> Result<(u16, String), Stri
     state
         .core()
         .controller()
-        .ok_or_else(|| "内核未运行".to_string())
+        .ok_or_else(|| tr_msg("内核未运行", "Core is not running").to_string())
 }
 
 // ---------- 诊断 ----------
@@ -739,7 +796,7 @@ pub(crate) fn controller_client(
     let (port, secret) = state
         .core()
         .controller()
-        .ok_or_else(|| "内核未运行".to_string())?;
+        .ok_or_else(|| tr_msg("内核未运行", "Core is not running").to_string())?;
     Ok(crate::engine::api::Controller { port, secret })
 }
 

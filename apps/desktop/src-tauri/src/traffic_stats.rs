@@ -267,7 +267,11 @@ impl TrafficStats {
             path,
             writer: Mutex::new(()),
             load_warning: Mutex::new(oversized.then(|| {
-                "统计历史文件超过 64 MiB，已暂停记录并保留原文件；请备份后清除本地统计".into()
+                crate::tr_msg(
+                    "统计历史文件超过 64 MiB，已暂停记录并保留原文件；请备份后清除本地统计",
+                    "Traffic stats history exceeded 64 MiB; recording paused and original file preserved. Back up and clear local stats",
+                )
+                .into()
             })),
             #[cfg(test)]
             before_write: Mutex::new(None),
@@ -436,7 +440,11 @@ impl TrafficStats {
                 snapshot.basis.clear();
                 snapshot.rebaseline = true;
             } else {
-                return Err("统计文件超过容量上限".into());
+                return Err(crate::tr_msg(
+                    "统计文件超过容量上限",
+                    "Traffic stats file exceeded capacity limit",
+                )
+                .into());
             }
             payload = encode(&snapshot)?;
         }

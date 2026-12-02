@@ -8,7 +8,12 @@
 
 use std::path::Path;
 
-pub(crate) const RESTART_BLOCKED: &str = "无法确认上一次内核已退出，已中止新启动";
+pub(crate) fn restart_blocked() -> &'static str {
+    crate::tr_msg(
+        "无法确认上一次内核已退出，已中止新启动",
+        "Could not confirm previous core exited; new start aborted",
+    )
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Cleanup {
@@ -37,7 +42,7 @@ pub(crate) fn cleanup_before_restart(
         return Ok(Cleanup::Released);
     }
     if external_binary.is_none() && alive {
-        return Err(RESTART_BLOCKED.into());
+        return Err(restart_blocked().into());
     }
     Ok(Cleanup::Continue)
 }
@@ -163,7 +168,7 @@ mod tests {
                 Ok(cleanup) => assert_eq!(result.unwrap(), cleanup, "{}", case.name),
                 Err(()) => {
                     let err = result.expect_err(case.name);
-                    assert!(err.contains(RESTART_BLOCKED), "{}: {err}", case.name);
+                    assert!(err.contains(restart_blocked()), "{}: {err}", case.name);
                 }
             }
         }
