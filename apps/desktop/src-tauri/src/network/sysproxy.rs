@@ -61,7 +61,12 @@ pub trait SysProxyBackend: Send + Sync {
     /// 枚举可设置代理的网络服务。
     fn list_services(&self) -> Result<Vec<String>, String>;
     /// 为单个服务开启代理（HTTP/HTTPS/SOCKS → 127.0.0.1:port + bypass）。
-    fn enable_service(&self, service: &str, port: u16) -> Result<(), String>;
+    fn enable_service(
+        &self,
+        service: &str,
+        port: u16,
+        extra_bypass: &[String],
+    ) -> Result<(), String>;
     /// 为单个服务全量关闭三类代理（无快照时的兜底路径）。
     fn disable_service(&self, service: &str) -> Result<(), String>;
     /// 读取单个服务当前的三类代理设置（开启前快照用）。
@@ -79,7 +84,7 @@ pub trait SysProxyBackend: Send + Sync {
 
     /// 自动恢复绝不走交互授权入口。默认拒绝，平台/测试后端须显式实现。
     #[cfg(any(target_os = "macos", test))]
-    fn enable_service_unattended(&self, _: &str, _: u16) -> Result<(), String> {
+    fn enable_service_unattended(&self, _: &str, _: u16, _: &[String]) -> Result<(), String> {
         Err("后台系统代理恢复需要手动授权".into())
     }
     fn restore_service_unattended(&self, _: &str, _: &ServiceSnapshot) -> Result<(), String> {
@@ -100,9 +105,14 @@ pub trait SysProxyBackend: Send + Sync {
     }
 
     /// 一次开启全部服务；平台后端可合并管理员授权。
-    fn enable_services(&self, services: &[String], port: u16) -> Result<(), String> {
+    fn enable_services(
+        &self,
+        services: &[String],
+        port: u16,
+        extra_bypass: &[String],
+    ) -> Result<(), String> {
         for service in services {
-            self.enable_service(service, port)
+            self.enable_service(service, port, extra_bypass)
                 .map_err(|error| format!("{service}: {error}"))?;
         }
         Ok(())
@@ -295,7 +305,7 @@ impl NetworkSetup {
     }
 
     /// 生成单个服务的开启命令，供整批执行与单服务调用共用。
-    fn enable_commands(service: &str, port: u16) -> Vec<String> {
+    fn enable_commands(service: &str, port: u16, extra_bypass: &[String]) -> Vec<String> {
         let port = port.to_string();
         let mut commands: Vec<_> = [
             "-setwebproxy",
@@ -305,8 +315,9 @@ impl NetworkSetup {
         .iter()
         .map(|setter| Self::command(&[setter, service, "127.0.0.1", &port]))
         .collect();
+        let merged = crossbow_core::model::merge_bypass_domains(BYPASS_DOMAINS, extra_bypass);
         let mut bypass = vec!["-setproxybypassdomains", service];
-        bypass.extend(BYPASS_DOMAINS.iter().copied());
+        bypass.extend(merged.iter().map(String::as_str));
         commands.push(Self::command(&bypass));
         commands
     }
@@ -360,8 +371,13 @@ impl NetworkSetup {
 
 #[cfg(target_os = "macos")]
 impl SysProxyBackend for NetworkSetup {
-    fn enable_service_unattended(&self, service: &str, port: u16) -> Result<(), String> {
-        Self::run_unattended(&Self::enable_commands(service, port), false)
+    fn enable_service_unattended(
+        &self,
+        service: &str,
+        port: u16,
+        extra_bypass: &[String],
+    ) -> Result<(), String> {
+        Self::run_unattended(&Self::enable_commands(service, port, extra_bypass), false)
     }
     fn restore_service_unattended(
         &self,
@@ -396,18 +412,28 @@ impl SysProxyBackend for NetworkSetup {
         Ok(parse_services(&out))
     }
 
-    fn enable_service(&self, service: &str, port: u16) -> Result<(), String> {
-        self.enable_services(&[service.to_string()], port)
+    fn enable_service(
+        &self,
+        service: &str,
+        port: u16,
+        extra_bypass: &[String],
+    ) -> Result<(), String> {
+        self.enable_services(&[service.to_string()], port, extra_bypass)
     }
 
     fn disable_service(&self, service: &str) -> Result<(), String> {
         self.disable_services(&[service.to_string()])
     }
 
-    fn enable_services(&self, services: &[String], port: u16) -> Result<(), String> {
+    fn enable_services(
+        &self,
+        services: &[String],
+        port: u16,
+        extra_bypass: &[String],
+    ) -> Result<(), String> {
         let commands: Vec<_> = services
             .iter()
-            .flat_map(|service| Self::enable_commands(service, port))
+            .flat_map(|service| Self::enable_commands(service, port, extra_bypass))
             .collect();
         // #526：管理员用户免 sudo 的 networksetup 写可用（实测 exit 0），
         // 开关不再走 osascript 提权弹窗；失败走既有错误路径。
@@ -533,7 +559,7 @@ impl SysProxyBackend for UnsupportedBackend {
     fn list_services(&self) -> Result<Vec<String>, String> {
         Err("sysproxy: platform backend not implemented yet".into())
     }
-    fn enable_service(&self, _: &str, _: u16) -> Result<(), String> {
+    fn enable_service(&self, _: &str, _: u16, _: &[String]) -> Result<(), String> {
         Err("sysproxy: platform backend not implemented yet".into())
     }
     fn disable_service(&self, _: &str) -> Result<(), String> {
@@ -647,6 +673,8 @@ pub struct SysProxyManager<B: SysProxyBackend = PlatformBackend> {
     shutting_down: AtomicBool,
     /// Some(port) = 已开启。
     state: Mutex<Option<u16>>,
+    /// 用户自定义系统代理绕过列表（合并在平台内置列表之后）。
+    bypass: Mutex<Vec<String>>,
     journal_path: PathBuf,
 }
 
@@ -858,8 +886,80 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
             operation: Mutex::new(()),
             shutting_down: AtomicBool::new(false),
             state: Mutex::new(None),
+            bypass: Mutex::new(Vec::new()),
             journal_path,
         }
+    }
+
+    pub fn set_bypass(&self, entries: Vec<String>) {
+        let sanitized =
+            crossbow_core::model::normalize_proxy_bypass(&entries).unwrap_or_else(|_| {
+                entries
+                    .iter()
+                    .filter_map(|item| {
+                        crossbow_core::model::normalize_proxy_bypass(std::slice::from_ref(item))
+                            .ok()
+                            .and_then(|mut list| list.pop())
+                    })
+                    .take(crossbow_core::model::MAX_PROXY_BYPASS_ENTRIES)
+                    .collect()
+            });
+        *self.bypass.lock().unwrap_or_else(|e| e.into_inner()) = sanitized;
+    }
+
+    fn bypass_entries(&self) -> Vec<String> {
+        self.bypass
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// 更新用户绕过列表；系统代理当前由 Crossbow 持有时热更新对应服务，
+    /// 不覆写开启前恢复快照，写入失败时回滚已改服务并保持旧绕过配置。
+    pub fn update_bypass(&self, entries: Vec<String>) -> Result<(), String> {
+        let _operation = self
+            .operation
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        self.ensure_active()?;
+        let port = *self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(port) = port {
+            let services = self.backend.list_services()?;
+            let mut owned_services = Vec::new();
+            let mut owned_snapshots = BTreeMap::new();
+            for service in services {
+                let snapshot = self.backend.service_snapshot(&service)?;
+                if Self::service_owned_by_crossbow(&snapshot, port)
+                    && !self.backend.uses_automatic_proxy(&service, &snapshot)?
+                {
+                    owned_services.push(service.clone());
+                    owned_snapshots.insert(service, snapshot);
+                }
+            }
+            if !owned_services.is_empty() {
+                crate::diagnostics::fault_evidence::invalidate();
+                if let Err(error) = self
+                    .backend
+                    .enable_services(&owned_services, port, &entries)
+                    .and_then(|()| self.ensure_active())
+                {
+                    let rollback_errors: Vec<_> = self
+                        .backend
+                        .restore_services(&owned_snapshots)
+                        .err()
+                        .into_iter()
+                        .collect();
+                    let detail = if rollback_errors.is_empty() {
+                        String::new()
+                    } else {
+                        format!("；回滚未完成：{}", rollback_errors.join("；"))
+                    };
+                    return Err(format!("更新系统代理绕过列表失败：{error}{detail}"));
+                }
+            }
+        }
+        *self.bypass.lock().unwrap_or_else(|e| e.into_inner()) = entries;
+        Ok(())
     }
 
     /// #547：曾接管标记文件是否存在（设置丢失检测用）。
@@ -942,9 +1042,10 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
             .entry(service.to_string())
             .or_insert_with(|| before.clone());
         self.write_journal(port, &journal.snapshot)?;
+        let extra_bypass = self.bypass_entries();
         let result = self
             .backend
-            .enable_service_unattended(service, port)
+            .enable_service_unattended(service, port, &extra_bypass)
             .and_then(|()| self.ensure_active())
             .and_then(|()| {
                 let (state, _) = self.recovery_state_locked(service, port)?;
@@ -997,9 +1098,10 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
         }
         // 写盘必须发生在任何 networksetup 修改之前，异常退出也能恢复。
         self.write_journal(port, &snapshot)?;
+        let extra_bypass = self.bypass_entries();
         if let Err(error) = self
             .backend
-            .enable_services(&services, port)
+            .enable_services(&services, port, &extra_bypass)
             .and_then(|()| self.ensure_active())
         {
             let mut rollback_errors: Vec<_> = self
@@ -1072,9 +1174,10 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
             current.insert(service.clone(), self.backend.service_snapshot(service)?);
         }
         self.write_journal(port, &original)?;
+        let extra_bypass = self.bypass_entries();
         let result = self
             .backend
-            .enable_services(&services, port)
+            .enable_services(&services, port, &extra_bypass)
             .and_then(|()| self.ensure_active())
             .and_then(|()| {
                 std::fs::remove_file(&tun_journal)
@@ -2077,8 +2180,13 @@ mod tests {
     }
 
     impl SysProxyBackend for FakeBackend {
-        fn enable_service_unattended(&self, service: &str, port: u16) -> Result<(), String> {
-            self.enable_service(service, port)
+        fn enable_service_unattended(
+            &self,
+            service: &str,
+            port: u16,
+            extra_bypass: &[String],
+        ) -> Result<(), String> {
+            self.enable_service(service, port, extra_bypass)
         }
         fn restore_service_unattended(
             &self,
@@ -2104,11 +2212,21 @@ mod tests {
         fn list_services(&self) -> Result<Vec<String>, String> {
             Ok(self.inner.services.clone())
         }
-        fn enable_service(&self, service: &str, port: u16) -> Result<(), String> {
+        fn enable_service(
+            &self,
+            service: &str,
+            port: u16,
+            extra_bypass: &[String],
+        ) -> Result<(), String> {
             let endpoint = Some(ProxyEndpoint {
                 host: "127.0.0.1".into(),
                 port,
             });
+            let merged_bypass = crossbow_core::model::merge_bypass_domains(
+                &["127.0.0.1", "localhost"],
+                extra_bypass,
+            )
+            .join("\n");
             self.inner
                 .current
                 .lock()
@@ -2119,7 +2237,7 @@ mod tests {
                         web: endpoint.clone(),
                         secure: endpoint.clone(),
                         socks: endpoint,
-                        bypass: None,
+                        bypass: Some(merged_bypass),
                         windows: None,
                     },
                 );
@@ -2237,7 +2355,7 @@ mod tests {
                 ..ServiceSnapshot::default()
             },
         );
-        backend.enable_service("Wi-Fi", 7890).unwrap();
+        backend.enable_service("Wi-Fi", 7890, &[]).unwrap();
         let manager = manager_with(backend.clone(), &dir);
         for _ in 0..3 {
             assert!(manager.external_proxy_conflict_for_tun());
@@ -2337,7 +2455,7 @@ mod tests {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert("Office WLAN".into(), ServiceSnapshot::default());
-        backend.enable_service("Ethernet", 9000).unwrap();
+        backend.enable_service("Ethernet", 9000, &[]).unwrap();
         let foreign = backend.service_snapshot("Ethernet").unwrap();
         assert_eq!(
             manager.reapply_primary("Office WLAN", 7898).unwrap(),
@@ -2921,7 +3039,7 @@ mod tests {
         let manager = manager_with(backend.clone(), &dir);
         manager.suspend_for_tun().unwrap();
         let before = std::fs::read(manager.tun_journal_path()).unwrap();
-        backend.enable_service("Wi-Fi", 7890).unwrap();
+        backend.enable_service("Wi-Fi", 7890, &[]).unwrap();
         assert!(manager.ensure_unattended_tun_restore().is_ok());
         assert!(manager
             .ensure_unattended_tun_rebuild()
@@ -3642,6 +3760,93 @@ mod tests {
 
             assert!(mgr.restore_after_failed_tun(suspended).is_err());
             assert!(dir.path().join("tun-proxy-journal.json").exists());
+        }
+
+        #[test]
+        fn custom_bypass_applies_on_enable_updates_live_without_clobbering_journal_and_rolls_back()
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let original = ServiceSnapshot {
+                bypass: Some("preexisting.example".into()),
+                ..Default::default()
+            };
+            let backend =
+                FakeBackend::new(&["Wi-Fi", "Ethernet"]).with_preset("Wi-Fi", original.clone());
+            let mgr = manager_with(backend.clone(), &dir);
+
+            mgr.set_bypass(vec!["*.corp.local".into(), "10.20.0.0/16".into()]);
+            mgr.enable(7897).unwrap();
+            let journal_before = std::fs::read(dir.path().join("journal.json")).unwrap();
+            let wifi = backend.service_snapshot("Wi-Fi").unwrap();
+            assert_eq!(
+                wifi.bypass.as_deref(),
+                Some("127.0.0.1\nlocalhost\n*.corp.local\n10.20.0.0/16")
+            );
+
+            // Live update while enabled updates owned services without replacing the original journal snapshot.
+            mgr.update_bypass(vec!["git.internal".into()]).unwrap();
+            assert_eq!(
+                std::fs::read(dir.path().join("journal.json")).unwrap(),
+                journal_before
+            );
+            assert_eq!(
+                backend.service_snapshot("Wi-Fi").unwrap().bypass.as_deref(),
+                Some("127.0.0.1\nlocalhost\ngit.internal")
+            );
+
+            // Failure on second service rolls back the first service and keeps the previous bypass list.
+            backend
+                .inner
+                .fail_on
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push("Ethernet".into());
+            assert!(mgr.update_bypass(vec!["broken.internal".into()]).is_err());
+            assert_eq!(
+                backend.service_snapshot("Wi-Fi").unwrap().bypass.as_deref(),
+                Some("127.0.0.1\nlocalhost\ngit.internal")
+            );
+            assert_eq!(mgr.bypass_entries(), vec!["git.internal".to_string()]);
+
+            backend
+                .inner
+                .fail_on
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+            mgr.disable().unwrap();
+            assert_eq!(backend.service_snapshot("Wi-Fi").unwrap(), original);
+        }
+
+        #[test]
+        fn set_bypass_sanitizes_invalid_entries() {
+            let dir = tempfile::tempdir().unwrap();
+            let mgr = manager_with(FakeBackend::new(&["Wi-Fi"]), &dir);
+            mgr.set_bypass(vec![
+                " *.corp.local ".into(),
+                "-flag".into(),
+                "Empty".into(),
+                "bad host".into(),
+                "10.20.0.0/16".into(),
+            ]);
+            assert_eq!(
+                mgr.bypass_entries(),
+                vec!["*.corp.local".to_string(), "10.20.0.0/16".to_string()]
+            );
+        }
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn networksetup_enable_commands_merges_custom_bypass() {
+            let commands = NetworkSetup::enable_commands(
+                "Wi-Fi",
+                7897,
+                &["*.corp.local".into(), "localhost".into()],
+            );
+            let bypass_cmd = commands.last().unwrap();
+            assert!(bypass_cmd.contains("-setproxybypassdomains"));
+            assert!(bypass_cmd.contains("'*.corp.local'"));
+            assert_eq!(bypass_cmd.matches("'localhost'").count(), 1);
         }
     }
 }

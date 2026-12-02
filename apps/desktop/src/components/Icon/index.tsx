@@ -91,6 +91,11 @@ export function Icon({
         <path d="M4 7 L20 7 M9 7 L9 4 L15 4 L15 7 M6 7 L7 20 L17 20 L18 7" />
       </>
     ),
+    terminal: (
+      <>
+        <path d="M4 17 L10 11 L4 5 M12 19 L20 19" />
+      </>
+    ),
     upload: (
       <>
         <path d="M12 16 L12 4 M7 9 L12 4 L17 9" />

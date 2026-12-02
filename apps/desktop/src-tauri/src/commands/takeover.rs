@@ -90,6 +90,53 @@ pub(crate) async fn set_mixed_port(
     let _ = app.emit("sysproxy://status", state.sysproxy.status());
     Ok(())
 }
+
+/// 更新系统代理绕过规则：校验规范化 → 若系统代理已开启则热更新 → 持久化 store（失败回滚）。
+#[tauri::command]
+pub(crate) async fn set_proxy_bypass(
+    app: AppHandle,
+    entries: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let normalized = crossbow_core::model::normalize_proxy_bypass(&entries)?;
+    let handle = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let state = handle.state::<AppState>();
+        let _operation = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
+        state.exit.ensure_open()?;
+        if !platform::capabilities().system_proxy {
+            return Err("当前平台仅支持显式 HTTP/SOCKS 代理，尚未支持系统代理接管".into());
+        }
+        let previous = state
+            .store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .data()
+            .engine
+            .proxy_bypass
+            .clone();
+        if previous == normalized {
+            return Ok(normalized);
+        }
+        state.sysproxy.update_bypass(normalized.clone())?;
+        let save_result = {
+            let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+            store.transaction(|data| {
+                data.engine.proxy_bypass = normalized.clone();
+                Ok(())
+            })
+        };
+        if let Err(error) = save_result {
+            if let Err(rollback) = state.sysproxy.update_bypass(previous) {
+                return Err(format!("{error}；回滚系统代理绕过列表失败：{rollback}"));
+            }
+            return Err(error);
+        }
+        Ok(normalized)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(result)
+}
 #[tauri::command]
 pub(crate) async fn coexist_detect(app: AppHandle) -> Vec<crate::network::coexist::CoexistFinding> {
     tauri::async_runtime::spawn_blocking(move || {

@@ -695,6 +695,7 @@ pub fn run() {
             #[cfg(not(any(target_os = "macos", windows)))]
             let backend = crate::network::sysproxy::UnsupportedBackend;
             let sysproxy = SysProxyManager::new(backend, data_dir.join("sysproxy-journal.json"));
+            sysproxy.set_bypass(store.data().engine.proxy_bypass.clone());
             let adopted = core.adopt_external(restart_adopted_core_death(app.handle().clone()));
             if !adopted {
                 core.trim_startup_log();
@@ -960,6 +961,7 @@ pub fn run() {
             sysproxy_status,
             sysproxy_fault_evidence,
             sysproxy_toggle,
+            set_proxy_bypass,
             diagnosis_enable_sysproxy,
             diagnose_dns,
             core_mode,

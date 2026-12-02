@@ -969,6 +969,7 @@ fn navigation_target(page: &str, source: &str) -> String {
                 || source.contains("tun")
                 || source.contains("engine")
                 || source.contains("dns")
+                || source.contains("bypass")
             {
                 "network"
             } else if source.contains("theme") || source.contains("lang") {
@@ -983,6 +984,8 @@ fn navigation_target(page: &str, source: &str) -> String {
                 target["control"] = "mixed-port".into();
             } else if source.contains("tun") {
                 target["control"] = "cb-tun-control".into();
+            } else if source.contains("bypass") {
+                target["control"] = "cb-proxy-bypass".into();
             } else if source.contains("update") || source.contains("download") {
                 target["control"] = "cb-update-status".into();
             }
@@ -1576,6 +1579,10 @@ mod workflow_navigation_tests {
         let dns: serde_json::Value =
             serde_json::from_str(&super::navigation_target("settings", "dns-settings")).unwrap();
         assert_eq!(dns["settingSection"], "network");
+        let bypass: serde_json::Value =
+            serde_json::from_str(&super::navigation_target("settings", "proxy-bypass")).unwrap();
+        assert_eq!(bypass["settingSection"], "network");
+        assert_eq!(bypass["control"], "cb-proxy-bypass");
         for source in ["core-download", "system-proxy", "tray-proxy"] {
             let target: serde_json::Value =
                 serde_json::from_str(&super::navigation_target("settings", source)).unwrap();

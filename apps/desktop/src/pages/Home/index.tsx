@@ -1,6 +1,6 @@
 import SegmentedControl from "@/components/SegmentedControl";
 import { Switch } from "@/components/Controls";
-import { HelpPopover } from "@/components/PopoverPanel";
+import PopoverPanel, { HelpPopover } from "@/components/PopoverPanel";
 import { Button, ButtonBase } from "@/components/Button";
 import NodeName from "@/components/NodeName";
 import { nodeNameText } from "@/components/NodeName/nodeFlags";
@@ -25,6 +25,14 @@ import { Icon } from "@/components/Icon";
 import { ConnectionFlow } from "@/components/ConnectionFlow";
 
 import { cumulativeTotals, createReadGate } from "@/lib/stateReliability";
+import { useClipboardFeedback } from "@/hooks/useClipboardFeedback";
+import {
+  formatTerminalProxyCommand,
+  readPreferredShell,
+  TERMINAL_SHELLS,
+  writePreferredShell,
+  type TerminalShell,
+} from "@/lib/terminalProxy";
 import { navigateTo, type NavigationTarget } from "@/lib/workflow";
 import { isPortUnavailable, nextSetupStep, readSetupProgress, writeSetupProgress, type SetupProgress } from "./firstConnection";
 
@@ -55,6 +63,8 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
   });
   const [mode, setMode] = useState<CoreMode>("rule");
   const [busy, setBusy] = useState(false);
+  const [shell, setShell] = useState<TerminalShell>(() => readPreferredShell());
+  const { copied: copiedTerminal, copy: copyTerminal } = useClipboardFeedback<string>("terminal-proxy-copy");
   const [setupProgress, setSetupProgress] = useState(readSetupProgress);
   const [setupOperation, setSetupOperation] = useState<"download" | "start" | "verify" | null>(null);
   const [portConflict, setPortConflict] = useState<number | null>(null);
@@ -650,6 +660,79 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
                 <Icon name="cube" />
                 {t("studio.viewConnections")}
               </Button>
+              <div className="cb-terminal-copy-group">
+                <Button
+                  className="cb-terminal-copy-btn"
+                  disabled={mixedPort === undefined}
+                  title={
+                    mixedPort !== undefined
+                      ? formatTerminalProxyCommand(mixedPort, shell)
+                      : undefined
+                  }
+                  onClick={() => {
+                    if (mixedPort === undefined) return;
+                    void copyTerminal("cmd", () =>
+                      formatTerminalProxyCommand(mixedPort, shell),
+                    );
+                  }}
+                >
+                  <Icon name={copiedTerminal === "cmd" ? "check" : "terminal"} />
+                  {t(
+                    copiedTerminal === "cmd"
+                      ? "home.terminalProxyCopied"
+                      : "home.copyTerminalProxy",
+                  )}
+                </Button>
+                <PopoverPanel
+                  label={t("home.terminalShellMenu")}
+                  className="cb-terminal-shell-panel"
+                  trigger={
+                    <Button
+                      iconOnly
+                      className="cb-terminal-shell-trigger"
+                      disabled={mixedPort === undefined}
+                      title={t("home.terminalShellMenu")}
+                      aria-label={t("home.terminalShellMenu")}
+                    >
+                      <Icon name="chevron" size={12} />
+                    </Button>
+                  }
+                >
+                  {(close) => (
+                    <div className="cb-terminal-shell-menu">
+                      <p className="cb-terminal-shell-hint">{t("home.terminalProxyHint")}</p>
+                      {TERMINAL_SHELLS.map((option) => {
+                        const cmd =
+                          mixedPort !== undefined
+                            ? formatTerminalProxyCommand(mixedPort, option.id)
+                            : "";
+                        return (
+                          <ButtonBase
+                            key={option.id}
+                            className={`cb-terminal-shell-item${shell === option.id ? " active" : ""}`}
+                            onClick={() => {
+                              setShell(option.id);
+                              writePreferredShell(option.id);
+                              if (mixedPort !== undefined) {
+                                void copyTerminal("cmd", () =>
+                                  formatTerminalProxyCommand(mixedPort, option.id),
+                                );
+                              }
+                              close();
+                            }}
+                          >
+                            <span className="cb-terminal-shell-head">
+                              <b>{option.label}</b>
+                              {shell === option.id && <Icon name="check" size={12} />}
+                            </span>
+                            {cmd && <code className="cb-terminal-shell-code">{cmd}</code>}
+                          </ButtonBase>
+                        );
+                      })}
+                    </div>
+                  )}
+                </PopoverPanel>
+              </div>
             </div>
             <section className="cb-chart-only" aria-label={t("studio.trend")}>
               <div className="cb-chart-head">

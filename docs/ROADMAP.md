@@ -112,4 +112,4 @@
 - 后端错误信息未 i18n（前端已双语）
 - 连接页 5000+ 连接的极端性能验证
 - `free_port()` 端口竞态（S2 注释中已记）
-- 系统代理 bypass 列表可配置化
+- ✅ 系统代理 bypass 列表可配置化（`EngineConfig.proxy_bypass`，macOS/Windows 内置默认+用户自定义合并）
