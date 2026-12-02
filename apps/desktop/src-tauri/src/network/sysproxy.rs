@@ -863,7 +863,12 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
                     .or_else(|| *self.state.lock().unwrap_or_else(|e| e.into_inner()));
                 let services = match self.backend.list_services() {
                     Ok(services) => services,
-                    Err(error) => return Err(format!("列举网络服务失败：{error}")),
+                    Err(error) => {
+                        return Err(crate::trf!(
+                            "列举网络服务失败：{error}",
+                            "Failed to list network services: {error}"
+                        ))
+                    }
                 };
                 let mut errors = Vec::new();
                 for service in &services {
@@ -892,10 +897,18 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
                 }
             }
         };
-        result.map_err(|error| format!("还原系统代理失败：{error}"))?;
+        result.map_err(|error| {
+            crate::trf!(
+                "还原系统代理失败：{error}",
+                "Failed to restore system proxy: {error}"
+            )
+        })?;
         if let Err(error) = std::fs::remove_file(&self.journal_path) {
             if error.kind() != std::io::ErrorKind::NotFound {
-                return Err(format!("清理系统代理恢复日志失败：{error}"));
+                return Err(crate::trf!(
+                    "清理系统代理恢复日志失败：{error}",
+                    "Failed to clean up system proxy recovery journal: {error}"
+                ));
             }
         }
         *self.state.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -905,7 +918,11 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
     /// 读取退出状态，不在主事件循环上等待 core_op。
     fn ensure_active(&self) -> Result<(), String> {
         if self.shutting_down.load(Ordering::SeqCst) {
-            Err("应用正在退出，未开启系统代理".into())
+            Err(crate::tr_msg(
+                "应用正在退出，未开启系统代理",
+                "Application is exiting; system proxy not enabled",
+            )
+            .into())
         } else {
             Ok(())
         }
@@ -987,9 +1004,16 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
                     let detail = if rollback_errors.is_empty() {
                         String::new()
                     } else {
-                        format!("；回滚未完成：{}", rollback_errors.join("；"))
+                        crate::trf!(
+                            "；回滚未完成：{}",
+                            "; rollback incomplete: {}",
+                            rollback_errors.join(crate::tr_msg("；", "; "))
+                        )
                     };
-                    return Err(format!("更新系统代理绕过列表失败：{error}{detail}"));
+                    return Err(crate::trf!(
+                        "更新系统代理绕过列表失败：{error}{detail}",
+                        "Failed to update system proxy bypass list: {error}{detail}"
+                    ));
                 }
             }
         }
@@ -1023,10 +1047,16 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
     ) -> Result<(RecoveryProxyState, ServiceSnapshot), String> {
         self.ensure_active()?;
         if *self.state.lock().unwrap_or_else(|e| e.into_inner()) != Some(port) {
-            return Err("系统代理接管意图已变化".into());
+            return Err(crate::tr_msg(
+                "系统代理接管意图已变化",
+                "System proxy takeover state changed",
+            )
+            .into());
         }
         if !self.backend.list_services()?.iter().any(|s| s == service) {
-            return Err("主网络服务已变化".into());
+            return Err(
+                crate::tr_msg("主网络服务已变化", "Primary network service changed").into(),
+            );
         }
         let snapshot = self.backend.service_snapshot(service)?;
         let automatic = self.backend.uses_automatic_proxy(service, &snapshot)?;
@@ -1071,7 +1101,10 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
         let mut journal = self
             .read_journal()
             .filter(|j| j.port == port)
-            .ok_or("系统代理恢复快照不可用，请手动重新开启系统代理")?;
+            .ok_or(crate::tr_msg(
+            "系统代理恢复快照不可用，请手动重新开启系统代理",
+            "System proxy recovery snapshot unavailable; please re-enable system proxy manually",
+        ))?;
         journal
             .snapshot
             .entry(service.to_string())
@@ -1087,7 +1120,11 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
                 if state == RecoveryProxyState::Owned {
                     Ok(())
                 } else {
-                    Err("后台代理写入后状态不一致".into())
+                    Err(crate::tr_msg(
+                        "后台代理写入后状态不一致",
+                        "System proxy state mismatch after background write",
+                    )
+                    .into())
                 }
             });
         if let Err(error) = result {
@@ -1099,7 +1136,10 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
                 .any(|ep| ep.host != "127.0.0.1" || ep.port != port);
             if !foreign && !self.backend.uses_automatic_proxy(service, &current)? {
                 if let Err(rollback) = self.backend.restore_service_unattended(service, &before) {
-                    return Err(format!("{error}；回滚失败：{rollback}"));
+                    return Err(crate::trf!(
+                        "{error}；回滚失败：{rollback}",
+                        "{error}; rollback failed: {rollback}"
+                    ));
                 }
             }
             return Err(error);
@@ -1127,7 +1167,11 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
                 && (!Self::proxy_is_disabled(&current)
                     || self.backend.uses_automatic_proxy(svc, &current)?)
             {
-                return Err("代理设置已变化，请重新诊断".into());
+                return Err(crate::tr_msg(
+                    "代理设置已变化，请重新诊断",
+                    "Proxy settings changed; please diagnose again",
+                )
+                .into());
             }
             snapshot.insert(svc.clone(), current);
         }
@@ -1147,13 +1191,20 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
                 .collect();
             if rollback_errors.is_empty() {
                 if let Err(remove_error) = std::fs::remove_file(&self.journal_path) {
-                    rollback_errors.push(format!("清理恢复日志失败: {remove_error}"));
+                    rollback_errors.push(crate::trf!(
+                        "清理恢复日志失败: {remove_error}",
+                        "Failed to clean up recovery journal: {remove_error}"
+                    ));
                 }
             }
             let detail = if rollback_errors.is_empty() {
                 String::new()
             } else {
-                format!("；回滚未完成：{}", rollback_errors.join("；"))
+                crate::trf!(
+                    "；回滚未完成：{}",
+                    "; rollback incomplete: {}",
+                    rollback_errors.join(crate::tr_msg("；", "; "))
+                )
             };
             return Err(format!("{error}{detail}"));
         }
@@ -1182,20 +1233,34 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return self.enable_locked(port, false);
             }
-            Err(error) => return Err(format!("读取 TUN 代理恢复日志失败：{error}")),
+            Err(error) => {
+                return Err(crate::trf!(
+                    "读取 TUN 代理恢复日志失败：{error}",
+                    "Failed to read TUN proxy recovery journal: {error}"
+                ))
+            }
         };
         if self.journal_path.exists() {
-            return Err("系统代理恢复日志已存在，无法接管 TUN 暂停的代理".into());
+            return Err(crate::tr_msg(
+                "系统代理恢复日志已存在，无法接管 TUN 暂停的代理",
+                "System proxy recovery journal already exists; cannot take over proxy suspended by TUN",
+            )
+            .into());
         }
         let suspended: SuspendedSysProxy = serde_json::from_slice(&saved)
             .map_err(|error| format!("read TUN proxy journal: {error}"))?;
         let original = if suspended.enabled_port.is_some() {
-            let raw = suspended
-                .journal
-                .as_deref()
-                .ok_or("TUN 代理恢复日志缺少原始系统代理快照")?;
+            let raw = suspended.journal.as_deref().ok_or(crate::tr_msg(
+                "TUN 代理恢复日志缺少原始系统代理快照",
+                "TUN proxy recovery journal is missing the original system proxy snapshot",
+            ))?;
             serde_json::from_slice::<Journal>(raw)
-                .map_err(|error| format!("解析原始系统代理快照失败：{error}"))?
+                .map_err(|error| {
+                    crate::trf!(
+                        "解析原始系统代理快照失败：{error}",
+                        "Failed to parse original system proxy snapshot: {error}"
+                    )
+                })?
                 .snapshot
         } else {
             suspended.snapshot
@@ -1215,8 +1280,12 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
             .enable_services(&services, port, &extra_bypass)
             .and_then(|()| self.ensure_active())
             .and_then(|()| {
-                std::fs::remove_file(&tun_journal)
-                    .map_err(|error| format!("清理 TUN 代理恢复日志失败：{error}"))
+                std::fs::remove_file(&tun_journal).map_err(|error| {
+                    crate::trf!(
+                        "清理 TUN 代理恢复日志失败：{error}",
+                        "Failed to clean up TUN proxy recovery journal: {error}"
+                    )
+                })
             });
         if let Err(error) = result {
             let rollback_errors: Vec<_> = self
@@ -1231,9 +1300,16 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
             let rollback = if rollback_errors.is_empty() {
                 String::new()
             } else {
-                format!("；回滚未完成：{}", rollback_errors.join("；"))
+                crate::trf!(
+                    "；回滚未完成：{}",
+                    "; rollback incomplete: {}",
+                    rollback_errors.join(crate::tr_msg("；", "; "))
+                )
             };
-            return Err(format!("开启系统代理失败：{error}{rollback}"));
+            return Err(crate::trf!(
+                "开启系统代理失败：{error}{rollback}",
+                "Failed to enable system proxy: {error}{rollback}"
+            ));
         }
         *self.state.lock().unwrap_or_else(|e| e.into_inner()) = Some(port);
         Ok(())
@@ -1260,14 +1336,20 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
         {
             return Ok(());
         }
-        let journal = self
-            .read_journal()
-            .ok_or("系统代理恢复日志无法读取，未覆盖现有代理设置")?;
+        let journal = self.read_journal().ok_or(crate::tr_msg(
+            "系统代理恢复日志无法读取，未覆盖现有代理设置",
+            "System proxy recovery journal could not be read; existing proxy settings left intact",
+        ))?;
         let tun_journal = self.tun_journal_path();
         let previous_tun_journal = match std::fs::read(&tun_journal) {
             Ok(saved) => Some(saved),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(format!("读取 TUN 代理恢复日志失败：{error}")),
+            Err(error) => {
+                return Err(crate::trf!(
+                    "读取 TUN 代理恢复日志失败：{error}",
+                    "Failed to read TUN proxy recovery journal: {error}"
+                ))
+            }
         };
         let services = self.backend.list_services()?;
         let mut current = BTreeMap::new();
@@ -1293,11 +1375,20 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
                 &tun_journal,
                 &serde_json::to_vec(&suspended).map_err(|error| error.to_string())?,
             )
-            .map_err(|error| format!("保存 TUN 代理恢复日志失败：{error}"))?;
+            .map_err(|error| {
+                crate::trf!(
+                    "保存 TUN 代理恢复日志失败：{error}",
+                    "Failed to save TUN proxy recovery journal: {error}"
+                )
+            })?;
         }
         let result = self.backend.disable_services(&services).and_then(|()| {
-            std::fs::remove_file(&self.journal_path)
-                .map_err(|error| format!("清理系统代理恢复日志失败：{error}"))
+            std::fs::remove_file(&self.journal_path).map_err(|error| {
+                crate::trf!(
+                    "清理系统代理恢复日志失败：{error}",
+                    "Failed to clean up system proxy recovery journal: {error}"
+                )
+            })
         });
         if let Err(error) = result {
             let rollback_errors: Vec<_> = self
@@ -1312,9 +1403,16 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
             let rollback = if rollback_errors.is_empty() {
                 String::new()
             } else {
-                format!("；回滚未完成：{}", rollback_errors.join("；"))
+                crate::trf!(
+                    "；回滚未完成：{}",
+                    "; rollback incomplete: {}",
+                    rollback_errors.join(crate::tr_msg("；", "; "))
+                )
             };
-            return Err(format!("关闭系统代理失败：{error}{rollback}"));
+            return Err(crate::trf!(
+                "关闭系统代理失败：{error}{rollback}",
+                "Failed to disable system proxy: {error}{rollback}"
+            ));
         }
         *self.state.lock().unwrap_or_else(|e| e.into_inner()) = None;
         Ok(())
@@ -1401,7 +1499,11 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
         crate::diagnostics::fault_evidence::invalidate();
         let journal = self.read_journal();
         if self.journal_path.exists() && journal.is_none() {
-            return Err("系统代理恢复日志无法读取，未覆盖现有代理设置".into());
+            return Err(crate::tr_msg(
+                "系统代理恢复日志无法读取，未覆盖现有代理设置",
+                "System proxy recovery journal could not be read; existing proxy settings left intact",
+            )
+            .into());
         }
         if journal.is_none()
             && self
@@ -1466,10 +1568,18 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
             }
         };
         // 失败时保留恢复记录和内存状态，后续可重试。
-        result.map_err(|error| format!("还原系统代理失败：{error}"))?;
+        result.map_err(|error| {
+            crate::trf!(
+                "还原系统代理失败：{error}",
+                "Failed to restore system proxy: {error}"
+            )
+        })?;
         if let Err(error) = std::fs::remove_file(&self.journal_path) {
             if error.kind() != std::io::ErrorKind::NotFound {
-                return Err(format!("清理系统代理恢复日志失败：{error}"));
+                return Err(crate::trf!(
+                    "清理系统代理恢复日志失败：{error}",
+                    "Failed to clean up system proxy recovery journal: {error}"
+                ));
             }
         }
         *self.state.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -1508,7 +1618,11 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
     #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub(crate) fn ensure_unattended_tun_rebuild(&self) -> Result<(), String> {
         if self.external_proxy_conflict_for_tun() {
-            return Err("检测到外部系统代理，请手动操作 TUN 开关完成恢复".into());
+            return Err(crate::tr_msg(
+                "检测到外部系统代理，请手动操作 TUN 开关完成恢复",
+                "External system proxy detected; please toggle the TUN switch manually to recover",
+            )
+            .into());
         }
         self.ensure_unattended_tun_restore()
     }
@@ -1530,7 +1644,12 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
         let saved = match std::fs::read(self.tun_journal_path()) {
             Ok(saved) => saved,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(format!("读取 TUN 代理恢复日志失败：{error}")),
+            Err(error) => {
+                return Err(crate::trf!(
+                    "读取 TUN 代理恢复日志失败：{error}",
+                    "Failed to read TUN proxy recovery journal: {error}"
+                ))
+            }
         };
         let suspended: SuspendedSysProxy =
             serde_json::from_slice(&saved).map_err(|error| error.to_string())?;
@@ -1538,7 +1657,11 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
             .backend
             .restoration_requires_authorization(&suspended.snapshot)?
         {
-            return Err("恢复原系统代理需要管理员授权，请手动操作 TUN 开关".into());
+            return Err(crate::tr_msg(
+                "恢复原系统代理需要管理员授权，请手动操作 TUN 开关",
+                "Administrator authorization is required to restore the previous system proxy; please toggle the TUN switch manually",
+            )
+            .into());
         }
         Ok(())
     }
@@ -1558,7 +1681,12 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
                 return Ok(suspended);
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("读取 TUN 代理恢复日志失败：{error}")),
+            Err(error) => {
+                return Err(crate::trf!(
+                    "读取 TUN 代理恢复日志失败：{error}",
+                    "Failed to read TUN proxy recovery journal: {error}"
+                ))
+            }
         }
         let services = self.backend.list_services()?;
         if services.is_empty() {
@@ -1585,9 +1713,12 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
             }
             let detail = rollback
                 .err()
-                .map(|error| format!("；回滚未完成：{error}"))
+                .map(|error| crate::trf!("；回滚未完成：{error}", "; rollback incomplete: {error}"))
                 .unwrap_or_default();
-            return Err(format!("暂停系统代理失败：{error}{detail}"));
+            return Err(crate::trf!(
+                "暂停系统代理失败：{error}{detail}",
+                "Failed to suspend system proxy: {error}{detail}"
+            ));
         }
         *self.state.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let _ = std::fs::remove_file(&self.journal_path);
@@ -1618,14 +1749,16 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
         // 仍按快照还原，避免退出后指向失效端口。读取当前设置失败视为整体
         // 失败：保留双 journal 供重试，绝不静默丢弃用户原设置。
         let original = if core_down && suspended.enabled_port.is_some() {
-            let raw = suspended
-                .journal
-                .as_deref()
-                .ok_or("TUN 恢复日志缺少原系统代理快照")?;
-            Some(
-                serde_json::from_slice::<Journal>(raw)
-                    .map_err(|error| format!("读取原系统代理快照失败：{error}"))?,
-            )
+            let raw = suspended.journal.as_deref().ok_or(crate::tr_msg(
+                "TUN 恢复日志缺少原系统代理快照",
+                "TUN recovery journal is missing the original system proxy snapshot",
+            ))?;
+            Some(serde_json::from_slice::<Journal>(raw).map_err(|error| {
+                crate::trf!(
+                    "读取原系统代理快照失败：{error}",
+                    "Failed to read original system proxy snapshot: {error}"
+                )
+            })?)
         } else {
             None
         };
@@ -1718,13 +1851,21 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
         let _operation = self.operation.lock().unwrap_or_else(|e| e.into_inner());
         if core_running {
             if !after_tun {
-                return Err("内核已恢复运行，无需关闭系统代理".into());
+                return Err(crate::tr_msg(
+                    "内核已恢复运行，无需关闭系统代理",
+                    "Core is running again; no need to disable system proxy",
+                )
+                .into());
             }
             if !self.has_pending_tun_restore() {
                 return Ok(());
             }
             if self.status().enabled {
-                return Err("系统代理正在使用，请先关闭系统代理再恢复 TUN 前的设置".into());
+                return Err(crate::tr_msg(
+                    "系统代理正在使用，请先关闭系统代理再恢复 TUN 前的设置",
+                    "System proxy is currently in use; disable it before restoring pre-TUN settings",
+                )
+                .into());
             }
             return self.restore_after_tun_locked();
         }
@@ -1750,7 +1891,12 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
         let saved = match std::fs::read(path) {
             Ok(saved) => saved,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(format!("读取 TUN 代理恢复日志失败：{error}")),
+            Err(error) => {
+                return Err(crate::trf!(
+                    "读取 TUN 代理恢复日志失败：{error}",
+                    "Failed to read TUN proxy recovery journal: {error}"
+                ))
+            }
         };
         let suspended = serde_json::from_slice(&saved)
             .map_err(|error| format!("read TUN proxy journal: {error}"))?;
@@ -1774,7 +1920,12 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
         let saved = match std::fs::read(path) {
             Ok(saved) => saved,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(format!("读取 TUN 代理恢复日志失败：{error}")),
+            Err(error) => {
+                return Err(crate::trf!(
+                    "读取 TUN 代理恢复日志失败：{error}",
+                    "Failed to read TUN proxy recovery journal: {error}"
+                ))
+            }
         };
         let suspended: SuspendedSysProxy = serde_json::from_slice(&saved)
             .map_err(|error| format!("read TUN proxy journal: {error}"))?;
@@ -1787,7 +1938,12 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
         let saved = match std::fs::read(path) {
             Ok(saved) => saved,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(format!("读取 TUN 代理恢复日志失败：{error}")),
+            Err(error) => {
+                return Err(crate::trf!(
+                    "读取 TUN 代理恢复日志失败：{error}",
+                    "Failed to read TUN proxy recovery journal: {error}"
+                ))
+            }
         };
         let suspended: SuspendedSysProxy = serde_json::from_slice(&saved)
             .map_err(|error| format!("read TUN proxy journal: {error}"))?;
@@ -1803,7 +1959,11 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
     fn inspect_locked(&self, port: u16) -> Result<ProxyInspection, String> {
         let services = self.backend.list_services()?;
         if services.is_empty() {
-            return Err("未找到可检查的网络服务".into());
+            return Err(crate::tr_msg(
+                "未找到可检查的网络服务",
+                "No network services found to inspect",
+            )
+            .into());
         }
         let mut owned = 0;
         let mut disabled = 0;
@@ -1859,9 +2019,11 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
         match self.inspect_locked(port)? {
             ProxyInspection::Configured => Ok(()),
             ProxyInspection::Off => self.enable_locked(port, true),
-            ProxyInspection::Mismatch { .. } => {
-                Err("代理设置已变化，请检查系统代理归属后重新诊断".into())
-            }
+            ProxyInspection::Mismatch { .. } => Err(crate::tr_msg(
+                "代理设置已变化，请检查系统代理归属后重新诊断",
+                "Proxy settings changed; check system proxy ownership and diagnose again",
+            )
+            .into()),
         }
     }
 
@@ -1950,13 +2112,28 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
             snapshot: snapshot.clone(),
         };
         if let Some(parent) = self.journal_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("创建代理恢复目录失败: {e}"))?;
+            std::fs::create_dir_all(parent).map_err(|e| {
+                crate::trf!(
+                    "创建代理恢复目录失败: {e}",
+                    "Failed to create proxy recovery directory: {e}"
+                )
+            })?;
         }
         crate::platform::fs_perms::write_private(
             &self.journal_path,
-            &serde_json::to_vec(&j).map_err(|e| format!("序列化代理恢复日志失败: {e}"))?,
+            &serde_json::to_vec(&j).map_err(|e| {
+                crate::trf!(
+                    "序列化代理恢复日志失败: {e}",
+                    "Failed to serialize proxy recovery journal: {e}"
+                )
+            })?,
         )
-        .map_err(|e| format!("写入代理恢复日志失败: {e}"))
+        .map_err(|e| {
+            crate::trf!(
+                "写入代理恢复日志失败: {e}",
+                "Failed to write proxy recovery journal: {e}"
+            )
+        })
     }
 }
 
@@ -3882,6 +4059,27 @@ mod tests {
             assert!(bypass_cmd.contains("-setproxybypassdomains"));
             assert!(bypass_cmd.contains("'*.corp.local'"));
             assert_eq!(bypass_cmd.matches("'localhost'").count(), 1);
+        }
+
+        #[test]
+        fn english_errors_contain_no_cjk_characters() {
+            let has_cjk = |s: &str| s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+            crossbow_core::i18n::with_lang(crossbow_core::i18n::Lang::En, || {
+                let dir = tempfile::tempdir().unwrap();
+                let mgr = manager_with(FakeBackend::new(&[]), &dir);
+                let mut samples = vec![
+                    mgr.inspect(7897).unwrap_err(),
+                    mgr.retry_restore(true, false).unwrap_err(),
+                ];
+                mgr.begin_shutdown();
+                samples.push(mgr.enable(7897).unwrap_err());
+                for msg in &samples {
+                    assert!(
+                        !has_cjk(msg),
+                        "expected English-only error without CJK characters, got: {msg}"
+                    );
+                }
+            });
         }
     }
 }

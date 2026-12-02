@@ -149,8 +149,11 @@ pub fn normalize_proxy_bypass(entries: &[String]) -> Result<Vec<String>, String>
             continue;
         }
         if trimmed.len() > MAX_PROXY_BYPASS_ENTRY_LEN {
-            return Err(format!(
-                "绕过规则长度不能超过 {MAX_PROXY_BYPASS_ENTRY_LEN} 个字符：{trimmed}"
+            return Err(crate::trf!(
+                "绕过规则长度不能超过 {} 个字符：{}",
+                "Proxy bypass rule cannot exceed {} characters: {}",
+                MAX_PROXY_BYPASS_ENTRY_LEN,
+                trimmed
             ));
         }
         if trimmed.eq_ignore_ascii_case("<local>") {
@@ -158,7 +161,11 @@ pub fn normalize_proxy_bypass(entries: &[String]) -> Result<Vec<String>, String>
                 normalized.push("<local>".to_string());
             }
             if normalized.len() > MAX_PROXY_BYPASS_ENTRIES {
-                return Err(format!("绕过规则最多支持 {MAX_PROXY_BYPASS_ENTRIES} 条"));
+                return Err(crate::trf!(
+                    "绕过规则最多支持 {} 条",
+                    "At most {} proxy bypass rules are supported",
+                    MAX_PROXY_BYPASS_ENTRIES
+                ));
             }
             continue;
         }
@@ -169,13 +176,21 @@ pub fn normalize_proxy_bypass(entries: &[String]) -> Result<Vec<String>, String>
                     || matches!(b, b'.' | b'_' | b'-' | b':' | b'*' | b'[' | b']' | b'/')
             })
         {
-            return Err(format!("无效的系统代理绕过规则：{trimmed}"));
+            return Err(crate::trf!(
+                "无效的系统代理绕过规则：{}",
+                "Invalid system proxy bypass rule: {}",
+                trimmed
+            ));
         }
         if seen.insert(trimmed.to_ascii_lowercase()) {
             normalized.push(trimmed.to_string());
         }
         if normalized.len() > MAX_PROXY_BYPASS_ENTRIES {
-            return Err(format!("绕过规则最多支持 {MAX_PROXY_BYPASS_ENTRIES} 条"));
+            return Err(crate::trf!(
+                "绕过规则最多支持 {} 条",
+                "At most {} proxy bypass rules are supported",
+                MAX_PROXY_BYPASS_ENTRIES
+            ));
         }
     }
     Ok(normalized)

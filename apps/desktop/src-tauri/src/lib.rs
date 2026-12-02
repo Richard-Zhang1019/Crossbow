@@ -1309,7 +1309,7 @@ mod tests {
     fn desktop_backend_errors_omit_cjk_in_english_mode() {
         let has_cjk = |s: &str| s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
         crossbow_core::i18n::with_lang(crossbow_core::i18n::Lang::En, || {
-            let mut exit = crate::lifecycle::shutdown::ExitState::default();
+            let exit = crate::lifecycle::shutdown::ExitState::default();
             assert!(exit.begin());
             let mut samples = vec![
                 crate::diagnostics::dns_probe::normalize_domain("").unwrap_err(),

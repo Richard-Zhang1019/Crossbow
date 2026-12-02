@@ -159,6 +159,39 @@ mod tests {
                     .to_string(),
                 crate::render::RenderError::UnsupportedProfileFormat.to_string(),
                 crate::script_override::ScriptError::Timeout.to_string(),
+                crate::script_override::ScriptError::Json(
+                    tr("配置转换失败", "Configuration conversion failed").into(),
+                )
+                .to_string(),
+                crate::script_override::ScriptError::Runtime(
+                    tr(
+                        "脚本运行失败（检查语法或配置字段）",
+                        "Script execution failed (check syntax or config fields)",
+                    )
+                    .into(),
+                )
+                .to_string(),
+                crate::model::normalize_proxy_bypass(&["-bad".into()]).unwrap_err(),
+                crate::model::normalize_proxy_bypass(&[
+                    "a".repeat(crate::model::MAX_PROXY_BYPASS_ENTRY_LEN + 1)
+                ])
+                .unwrap_err(),
+                crate::model::normalize_proxy_bypass(
+                    &(0..=crate::model::MAX_PROXY_BYPASS_ENTRIES)
+                        .map(|i| format!("host-{i}.local"))
+                        .collect::<Vec<_>>(),
+                )
+                .unwrap_err(),
+                crate::dns_settings::apply_mihomo_dns_patch(
+                    ":\n  - [\n".into(),
+                    &crate::dns_settings::DnsSettings {
+                        mode: crate::dns_settings::DnsMode::Custom,
+                        proxy_nameservers: vec!["1.1.1.1".into()],
+                        direct_nameservers: vec!["223.5.5.5".into()],
+                        bootstrap_nameservers: vec![],
+                    },
+                )
+                .unwrap_err(),
             ];
             for msg in &samples {
                 assert!(

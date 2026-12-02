@@ -118,7 +118,11 @@ pub(crate) async fn set_proxy_bypass(
         let _operation = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
         state.exit.ensure_open()?;
         if !platform::capabilities().system_proxy {
-            return Err("当前平台仅支持显式 HTTP/SOCKS 代理，尚未支持系统代理接管".into());
+            return Err(crate::tr_msg(
+                "当前平台仅支持显式 HTTP/SOCKS 代理，尚未支持系统代理接管",
+                "This platform only supports explicit HTTP/SOCKS proxy; system proxy takeover is not supported yet",
+            )
+            .into());
         }
         let previous = state
             .store
@@ -141,7 +145,10 @@ pub(crate) async fn set_proxy_bypass(
         };
         if let Err(error) = save_result {
             if let Err(rollback) = state.sysproxy.update_bypass(previous) {
-                return Err(format!("{error}；回滚系统代理绕过列表失败：{rollback}"));
+                return Err(crate::trf!(
+                    "{error}；回滚系统代理绕过列表失败：{rollback}",
+                    "{error}; failed to roll back system proxy bypass list: {rollback}"
+                ));
             }
             return Err(error);
         }

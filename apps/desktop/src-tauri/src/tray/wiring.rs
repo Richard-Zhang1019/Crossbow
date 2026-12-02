@@ -1788,7 +1788,10 @@ pub(crate) fn copy_text_to_clipboard(text: &str) -> Result<(), String> {
         if status.success() {
             Ok(())
         } else {
-            Err(format!("剪贴板命令退出状态异常：{status}"))
+            Err(crate::trf!(
+                "剪贴板命令退出状态异常：{status}",
+                "Clipboard command exited abnormally: {status}"
+            ))
         }
     };
 

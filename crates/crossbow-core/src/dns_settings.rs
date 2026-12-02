@@ -262,8 +262,9 @@ pub fn apply_mihomo_dns_patch(config: String, dns: &DnsSettings) -> Result<Strin
     } else {
         &dns.proxy_nameservers
     };
-    let document: serde_yaml::Value =
-        serde_yaml::from_str(&config).map_err(|_| "DNS 配置语法无效".to_string())?;
+    let document: serde_yaml::Value = serde_yaml::from_str(&config).map_err(|_| {
+        crate::i18n::tr("DNS 配置语法无效", "Invalid DNS configuration syntax").to_string()
+    })?;
     let target = document
         .get("rules")
         .and_then(serde_yaml::Value::as_sequence)

@@ -432,9 +432,7 @@ export const ipc = {
     invoke<void>("set_override_enabled", { id, enabled }),
   validateOverrides: () => invoke<void>("validate_overrides"),
   applyOverrides: () => invoke<void>("apply_overrides"),
-  setFlagEmoji: (enabled: boolean) => invoke<void>("set_flag_emoji", { enabled }),
   openFeedbackPage: () => invoke<void>("open_feedback_page"),
-  setUnifiedDelay: (enabled: boolean) => invoke<void>("set_unified_delay", { enabled }),
   setEngine: (engine: "mihomo" | "singbox") => invoke<void>("set_engine", { engine }),
   enginePreflight: (engine: "mihomo" | "singbox") =>
     invoke<void>("engine_preflight", { engine }),

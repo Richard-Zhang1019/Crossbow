@@ -666,7 +666,11 @@ impl CoreManager {
         // 上一次尝试还在探测中（Starting）：先收掉再启动，避免新配置写入后
         // 被旧探测超时路径误杀/误报。
         if self.status() == CoreStatus::Starting && !self.stop_locked() {
-            return Err("无法确认上一次启动的内核已退出，已中止新启动".into());
+            return Err(crate::tr_msg(
+                "无法确认上一次启动的内核已退出，已中止新启动",
+                "Could not verify that the previous core exited; aborted new start",
+            )
+            .into());
         }
         if !matches!(self.status(), CoreStatus::Stopped | CoreStatus::Crashed(_)) {
             return Err(format!("core is {:?}, stop it first", self.status()).into());
@@ -719,8 +723,9 @@ impl CoreManager {
                     Some(&self.shared.work_dir),
                 )
             {
-                let msg = format!(
+                let msg = crate::trf!(
                     "无法确认旧内核进程 {} 已退出；描述文件已保留，请关闭旧内核后重试",
+                    "Could not verify that previous core process {} exited; descriptor preserved, close it and retry",
                     descriptor.pid
                 );
                 self.shared.notify(CoreStatus::Crashed(msg.clone()));
@@ -752,14 +757,16 @@ impl CoreManager {
             let mut stop_failed = false;
             for (pid, path) in find_leftover_core_pids(&candidates) {
                 if kill_external_checked(pid, Some(&path), Some(&self.shared.work_dir)) {
-                    note.push_str(&format!(
+                    note.push_str(&crate::trf!(
                         "已清理本应用残留内核 pid={pid}（{}）；",
+                        "Cleaned up leftover core pid={pid} ({}); ",
                         path.display()
                     ));
                 } else {
                     stop_failed = true;
-                    note.push_str(&format!(
+                    note.push_str(&crate::trf!(
                         "残留内核 pid={pid}（{}）清理失败（可能取消了管理员授权）；",
+                        "Failed to clean up leftover core pid={pid} ({}) (admin authorization may have been canceled); ",
                         path.display()
                     ));
                 }
@@ -771,7 +778,10 @@ impl CoreManager {
                 && !stop_failed
                 && escalate_clear_port(engine_rt.mixed_port, &candidates, &self.shared.work_dir)
             {
-                note.push_str("已通过管理员权限清理端口上的残留内核；");
+                note.push_str(crate::tr_msg(
+                    "已通过管理员权限清理端口上的残留内核；",
+                    "Cleaned up leftover core holding the port with admin privileges; ",
+                ));
             }
             // Windows：卸载流程不杀内核子进程，旧安装的内核（可能装在别的目录）
             // 常驻占端口——路径匹配会漏。netstat 定位端口监听者，镜像名精确
@@ -787,14 +797,21 @@ impl CoreManager {
                             .map(|o| o.status.success())
                             .unwrap_or(false);
                         if killed {
-                            note.push_str(&format!("已清理本应用残留内核 {image}（pid={pid}）；"));
+                            note.push_str(&crate::trf!(
+                                "已清理本应用残留内核 {image}（pid={pid}）；",
+                                "Cleaned up leftover core {image} (pid={pid}); "
+                            ));
                         } else {
-                            note.push_str(&format!(
-                                "残留内核 {image}（pid={pid}）清理失败（可能需要管理员权限）；"
+                            note.push_str(&crate::trf!(
+                                "残留内核 {image}（pid={pid}）清理失败（可能需要管理员权限）；",
+                                "Failed to clean up leftover core {image} (pid={pid}) (admin privileges may be required); "
                             ));
                         }
                     } else {
-                        note.push_str(&format!("占用者 {image}（pid={pid}）；"));
+                        note.push_str(&crate::trf!(
+                            "占用者 {image}（pid={pid}）；",
+                            "Occupied by {image} (pid={pid}); "
+                        ));
                     }
                 }
             }
@@ -809,10 +826,14 @@ impl CoreManager {
             if let Err(e) = wait_for_mixed_port(&try_bind, handover_wait) {
                 let listeners = port_listeners_via_lsof(engine_rt.mixed_port);
                 for (pid, cmd) in &listeners {
-                    note.push_str(&format!("占用者 pid={pid}（{cmd}）；"));
+                    note.push_str(&crate::trf!(
+                        "占用者 pid={pid}（{cmd}）；",
+                        "Occupied by pid={pid} ({cmd}); "
+                    ));
                 }
-                let message = format!(
+                let message = crate::trf!(
                     "混合端口 {} 无法绑定（{e}）。{note}若仍失败：请更换本应用的混合端口，或退出占用该端口的程序",
+                    "Mixed port {} cannot bind ({e}). {note}If this persists, change the mixed port or quit the app using it",
                     engine_rt.mixed_port
                 );
                 self.shared.notify(CoreStatus::Crashed(message.clone()));
@@ -870,8 +891,10 @@ impl CoreManager {
                 let pid = match spawner(&config_path, &log_path) {
                     Ok(pid) => pid,
                     Err(error) => {
-                        self.shared
-                            .notify(CoreStatus::Crashed(format!("服务拉起内核失败：{error}")));
+                        self.shared.notify(CoreStatus::Crashed(crate::trf!(
+                            "服务拉起内核失败：{error}",
+                            "Failed to launch core via service: {error}"
+                        )));
                         return Err(error.into());
                     }
                 };
@@ -992,7 +1015,11 @@ impl CoreManager {
         let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
         if inner.status != CoreStatus::Running {
             if inner.child.is_some() || inner.external_pid.is_some() {
-                return Err("内核尚未就绪，无法安全交接；请稍后重试更新".into());
+                return Err(crate::tr_msg(
+                    "内核尚未就绪，无法安全交接；请稍后重试更新",
+                    "Core is not ready for safe handoff; retry the update shortly",
+                )
+                .into());
             }
             return Ok(None);
         }
@@ -1001,18 +1028,26 @@ impl CoreManager {
             .as_ref()
             .map(|child| child.id())
             .or(inner.external_pid)
-            .ok_or("运行中的内核缺少进程信息，无法安全交接")?;
-        let (port, secret) = inner
-            .controller
-            .as_ref()
-            .ok_or("内核缺少控制器信息，无法安全交接")?;
+            .ok_or(crate::tr_msg(
+                "运行中的内核缺少进程信息，无法安全交接",
+                "Running core is missing process info for safe handoff",
+            ))?;
+        let (port, secret) = inner.controller.as_ref().ok_or(crate::tr_msg(
+            "内核缺少控制器信息，无法安全交接",
+            "Core is missing controller info for safe handoff",
+        ))?;
         let binary = inner
             .external_binary
             .as_deref()
             .unwrap_or(&self.shared.binary_path);
         self.shared
             .write_descriptor(pid, *port, secret, binary)
-            .map_err(|error| format!("保存内核交接信息失败：{error}"))?;
+            .map_err(|error| {
+                crate::trf!(
+                    "保存内核交接信息失败：{error}",
+                    "Failed to save core handoff info: {error}"
+                )
+            })?;
         inner.detached = true;
         Ok(Some(pid))
     }
@@ -1155,8 +1190,10 @@ impl CoreManager {
             }
             Ok(false) => {}
             Err(error) => {
-                self.shared
-                    .notify(CoreStatus::Crashed(format!("Linux TUN 清理失败：{error}")));
+                self.shared.notify(CoreStatus::Crashed(crate::trf!(
+                    "Linux TUN 清理失败：{error}",
+                    "Linux TUN cleanup failed: {error}"
+                )));
                 return false;
             }
         }
@@ -1188,7 +1225,11 @@ impl CoreManager {
             self.shared.notify(CoreStatus::Stopped);
         } else {
             self.shared.notify(CoreStatus::Crashed(
-                "无法确认内核进程已退出；已保留进程描述以便重试停止".into(),
+                crate::tr_msg(
+                    "无法确认内核进程已退出；已保留进程描述以便重试停止",
+                    "Could not verify core process exit; descriptor preserved for retry",
+                )
+                .into(),
             ));
         }
         stopped
@@ -1255,8 +1296,9 @@ fn spawn_and_watch(shared: Arc<Shared>, previous: Option<u32>) {
             .map(|child| child.id());
         if let Err(error) = ensure_geo_files(&shared.work_dir, &shared.binary_path, exclude) {
             shared.kill_child();
-            shared.notify(CoreStatus::Crashed(format!(
-                "GeoIP 数据库准备失败：{error}"
+            shared.notify(CoreStatus::Crashed(crate::trf!(
+                "GeoIP 数据库准备失败：{error}",
+                "Failed to prepare GeoIP database: {error}"
             )));
             return;
         }
@@ -2263,12 +2305,16 @@ fn watch(shared: Arc<Shared>, pid: u32, port: u16, secret: String) {
         // 无论打断原因，先收走子进程（stop 打断路径若不杀，刚拉起的内核会变孤儿）
         shared.kill_child();
         let summary = core_error_summary(&shared.work_dir, 200).unwrap_or_else(|| {
-            format!(
+            crate::trf!(
                 "就绪探针 {}s 未通过，内核无错误输出（详见监测→日志）",
+                "Readiness probe timed out after {}s with no core error output (see Activity → Logs)",
                 opts.readiness_timeout_secs
             )
         });
-        shared.notify(CoreStatus::Crashed(format!("内核启动失败/超时：{summary}")));
+        shared.notify(CoreStatus::Crashed(crate::trf!(
+            "内核启动失败/超时：{summary}",
+            "Core failed to start or timed out: {summary}"
+        )));
         return;
     }
     {
@@ -2330,11 +2376,22 @@ fn watch(shared: Arc<Shared>, pid: u32, port: u16, secret: String) {
                 &format!("tun health: pid={pid} exited cleanly; restarting"),
             );
         } else {
-            let summary = core_error_summary(&shared.work_dir, 200)
-                .unwrap_or_else(|| "内核无错误输出（详见监测→日志）".into());
+            let summary = core_error_summary(&shared.work_dir, 200).unwrap_or_else(|| {
+                crate::tr_msg(
+                    "内核无错误输出（详见监测→日志）",
+                    "No core error output (see Activity → Logs)",
+                )
+                .into()
+            });
             let reason = match exit.code() {
-                Some(code) => format!("内核异常退出（code {code}）：{summary}"),
-                None => format!("内核被信号终止：{summary}"),
+                Some(code) => crate::trf!(
+                    "内核异常退出（code {code}）：{summary}",
+                    "Core exited unexpectedly (code {code}): {summary}"
+                ),
+                None => crate::trf!(
+                    "内核被信号终止：{summary}",
+                    "Core terminated by signal: {summary}"
+                ),
             };
             shared.notify(CoreStatus::Crashed(reason));
         }
@@ -2489,8 +2546,9 @@ fn ensure_geo_files_with(
                 );
             }
             Err(e) => {
-                return Err(format!(
-                    "{name}: {e}。若多次失败：可临时用手机热点完成首次下载，或从其他可用设备复制该文件到 runtime 目录"
+                return Err(crate::trf!(
+                    "{name}: {e}。若多次失败：可临时用手机热点完成首次下载，或从其他可用设备复制该文件到 runtime 目录",
+                    "{name}: {e}. If downloads keep failing, temporarily use a mobile hotspot for the initial download or copy this file from another device into the runtime directory"
                 ))
             }
         }
@@ -2582,8 +2640,9 @@ fn install_geo_file_with(
         }
     }
     let e = last.expect("retry loop exhausted without an error");
-    Err(format!(
-        "文件被其他程序占用（可能有残留的内核进程或杀毒软件正在扫描）：{e}"
+    Err(crate::trf!(
+        "文件被其他程序占用（可能有残留的内核进程或杀毒软件正在扫描）：{e}",
+        "File is in use by another program (a leftover core process or antivirus scanner may hold it): {e}"
     ))
 }
 
@@ -2653,7 +2712,10 @@ fn fetch_first_ok(
             }
         }
     }
-    Err(format!("所有源均失败：{last_err}"))
+    Err(crate::trf!(
+        "所有源均失败：{last_err}",
+        "All sources failed: {last_err}"
+    ))
 }
 
 /// 启动链决策日志：独立追加文件，spawn 的日志截断碰不到它。
@@ -4671,5 +4733,25 @@ pub(crate) mod tests {
         );
         mgr.stop();
         assert_eq!(mgr.status(), CoreStatus::Stopped);
+    }
+
+    #[test]
+    fn english_errors_contain_no_cjk_characters() {
+        let has_cjk = |s: &str| s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+        crossbow_core::i18n::with_lang(crossbow_core::i18n::Lang::En, || {
+            let dir = tempfile::tempdir().unwrap();
+            let dest = dir.path().join("geoip.metadb");
+            let err = install_geo_file_with(&dest, &|| 0, &|| {
+                Err((
+                    std::io::Error::new(std::io::ErrorKind::PermissionDenied, "busy"),
+                    1,
+                ))
+            })
+            .unwrap_err();
+            assert!(
+                !has_cjk(&err),
+                "expected English-only error without CJK characters, got: {err}"
+            );
+        });
     }
 }

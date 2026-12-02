@@ -233,8 +233,16 @@ fn parse_worker_output(out: &str) -> Result<String, ScriptError> {
             Some("budget") => ScriptError::Budget,
             Some("timeout") => ScriptError::Timeout,
             Some("notobject") => ScriptError::NotAnObject,
-            Some("json") => ScriptError::Json("配置转换失败".into()),
-            Some("runtime") => ScriptError::Runtime("脚本运行失败（检查语法或配置字段）".into()),
+            Some("json") => ScriptError::Json(
+                crate::i18n::tr("配置转换失败", "Configuration conversion failed").into(),
+            ),
+            Some("runtime") => ScriptError::Runtime(
+                crate::i18n::tr(
+                    "脚本运行失败（检查语法或配置字段）",
+                    "Script execution failed (check syntax or config fields)",
+                )
+                .into(),
+            ),
             _ => ScriptError::Worker,
         }),
         None => Err(ScriptError::Worker),
@@ -324,7 +332,13 @@ fn classify(error: boa_engine::JsError) -> ScriptError {
     ) {
         ScriptError::Budget
     } else {
-        ScriptError::Runtime("脚本运行失败（检查语法或配置字段）".into())
+        ScriptError::Runtime(
+            crate::i18n::tr(
+                "脚本运行失败（检查语法或配置字段）",
+                "Script execution failed (check syntax or config fields)",
+            )
+            .into(),
+        )
     }
 }
 fn yaml_to_json(yaml: &str) -> Result<String, ScriptError> {
