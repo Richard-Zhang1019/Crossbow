@@ -177,7 +177,7 @@ impl<B: SysProxyBackend> SysProxyBackend for GuardBackend<B> {
     fn list_services(&self) -> Result<Vec<String>, String> {
         self.inner.list_services()
     }
-    fn enable_service(&self, _: &str, _: u16) -> Result<(), String> {
+    fn enable_service(&self, _: &str, _: u16, _: &[String]) -> Result<(), String> {
         Err("guard cannot enable proxy".into())
     }
     fn disable_service(&self, _: &str) -> Result<(), String> {
@@ -501,7 +501,7 @@ mod tests {
         fn list_services(&self) -> Result<Vec<String>, String> {
             Ok(vec!["test".into()])
         }
-        fn enable_service(&self, _: &str, _: u16) -> Result<(), String> {
+        fn enable_service(&self, _: &str, _: u16, _: &[String]) -> Result<(), String> {
             panic!("must not enable")
         }
         fn disable_service(&self, _: &str) -> Result<(), String> {

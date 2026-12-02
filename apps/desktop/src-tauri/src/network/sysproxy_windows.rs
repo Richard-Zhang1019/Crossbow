@@ -148,8 +148,8 @@ impl SysProxyBackend for WinInet {
         Ok(vec!["Windows".into()])
     }
 
-    fn enable_service(&self, _: &str, port: u16) -> Result<(), String> {
-        let mut bypass = vec![
+    fn enable_service(&self, _: &str, port: u16, extra_bypass: &[String]) -> Result<(), String> {
+        let mut defaults = vec![
             "<local>".to_string(),
             "localhost".into(),
             "127.*".into(),
@@ -158,7 +158,9 @@ impl SysProxyBackend for WinInet {
             "169.254.*".into(),
             "*.local".into(),
         ];
-        bypass.extend((16..=31).map(|part| format!("172.{part}.*")));
+        defaults.extend((16..=31).map(|part| format!("172.{part}.*")));
+        let default_refs: Vec<&str> = defaults.iter().map(String::as_str).collect();
+        let bypass = crossbow_core::model::merge_bypass_domains(&default_refs, extra_bypass);
         let config = WindowsProxyConfig {
             flags: PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY,
             server: format!("http=127.0.0.1:{port};https=127.0.0.1:{port};socks=127.0.0.1:{port}"),

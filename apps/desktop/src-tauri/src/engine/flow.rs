@@ -901,6 +901,7 @@ pub(crate) struct EngineView {
     pub(crate) flag_emoji: bool,
     pub(crate) unified_delay: bool,
     pub(crate) linux_wireguard_coexist: bool,
+    pub(crate) proxy_bypass: Vec<String>,
     /// 当前引擎对应内核是否已安装。
     pub(crate) core_installed: bool,
 }

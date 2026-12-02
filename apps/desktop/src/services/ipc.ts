@@ -144,6 +144,7 @@ export interface EngineConfigView {
   flag_emoji: boolean;
   unified_delay: boolean;
   linux_wireguard_coexist: boolean;
+  proxy_bypass?: string[];
   core_installed: boolean;
 }
 
@@ -476,6 +477,7 @@ export const ipc = {
   sysproxyFaultEvidence: () => invoke<FaultEvidenceHistory | null>("sysproxy_fault_evidence"),
   onFaultEvidenceUpdated: (cb: () => void) => listen("sysproxy://fault-updated", cb),
   sysproxyToggle: () => invoke<void>("sysproxy_toggle"),
+  setProxyBypass: (entries: string[]) => invoke<string[]>("set_proxy_bypass", { entries }),
   coreMode: () => invoke<CoreMode>("core_mode"),
   setCoreMode: (mode: CoreMode) => invoke<void>("set_core_mode", { mode }),
   getUiSettings: () => invoke<UiSettings>("get_ui_settings"),
