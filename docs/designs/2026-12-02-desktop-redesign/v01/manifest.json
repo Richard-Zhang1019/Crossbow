@@ -1,0 +1,25 @@
+{
+  "topic": "desktop-redesign",
+  "version": "v01",
+  "date": "2026-12-02",
+  "baselineCommit": "c2453f9",
+  "status": "proposal",
+  "summary": "From-scratch Crossbow desktop frontend redesign proposal featuring a single left-sidebar shell, unified Overview hero with quick outbound switching and relocated Site Connectivity strip, natural scrolling Proxies grid with active node subtitles per group, consolidated Rules/Activity/Profiles/Settings workspaces, and InspectorDrawers for details and text-heavy configs.",
+  "verification": {
+    "playwright_render_check": "passed (8 PNG previews captured at 2x, 0 pageerrors, 0 horizontal overflow across all 7 views at 1120x720 and 880x560)"
+  },
+  "files": [
+    "SPEC.md",
+    "manifest.json",
+    "prototype.html",
+    "source.zip",
+    "previews/01-overview-light.png",
+    "previews/02-overview-dark.png",
+    "previews/03-proxies-light.png",
+    "previews/04-rules-light.png",
+    "previews/05-activity-drawer-dark.png",
+    "previews/06-profiles-light.png",
+    "previews/07-settings-drawer-light.png",
+    "previews/08-overview-narrow-880.png"
+  ]
+}

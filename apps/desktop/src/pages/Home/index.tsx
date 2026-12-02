@@ -534,13 +534,47 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
 
   const go = (page: string) =>
     window.dispatchEvent(new CustomEvent("cb:goto", { detail: page }));
+  const showHealthCard = Boolean(setupStep || setupNote || currentVerification);
+  const rateStateLabel = !known.has("core")
+    ? t("home.statePending")
+    : core.state === "Running" && engineName
+      ? engineName
+      : coreTextShort(t, core);
   return (
     <div className="cb-home-page">
-      <PageHead title={t("studio.workbench")} />
       <div className="cb-home-layout">
         <section className="cb-home-main">
           <div className="cb-home-lead">
-            <h2>{statusTitle}</h2>
+            <div className="cb-home-lead-row">
+              <h1>{statusTitle}</h1>
+              {((!outbound?.node || outbound.chain[0] !== outbound.node) || showVerifyAction) && (
+                <div className="cb-home-lead-meta">
+                  {(!outbound?.node || outbound.chain[0] !== outbound.node) && (
+                    <span
+                      className="cb-home-group-pill"
+                      title={outbound?.chain.map(nodeNameText).join(" → ")}
+                    >
+                      <NodeName name={outbound?.chain[0] ?? t(`mode.${mode}`)} />
+                    </span>
+                  )}
+                  {showVerifyAction && (
+                    <ButtonBase
+                      ref={verifyAction}
+                      className="cb-path-test"
+                      title={t("setup.verifyHint")}
+                      aria-describedby="cb-verify-scope"
+                      aria-disabled={verifyDisabled || undefined}
+                      aria-busy={verifying || undefined}
+                      onClick={() => { if (!verifyDisabled) void runSetup("verify"); }}
+                    >
+                      <Icon name={verificationFailed ? "refresh" : "activity"} size={13} />
+                      <span>{t(verificationFailed ? "setup.retryVerify" : "setup.verifyAction")}</span>
+                    </ButtonBase>
+                  )}
+                  {showVerifyAction && <span id="cb-verify-scope" hidden>{t("setup.verifyHint")}</span>}
+                </div>
+              )}
+            </div>
             {(readErrors.size > 0 || !setupStep && (!canControl || !active || !running || !routingEnabled || explicitOnly)) &&
               <p role={readErrors.size ? "status" : undefined}>{statusHint}</p>}
             {readErrors.size > 0 && <Button size="small" onClick={() => void refresh()}>{t("home.retryState")}</Button>}
@@ -553,28 +587,6 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
             </div>}
           </div>
           <section className="cb-home-path" aria-label={t("studio.path")}>
-            <div className="cb-path-heading">
-              <h3>{t("studio.path")}</h3>
-              {(!outbound?.node || outbound.chain[0] !== outbound.node) && <span
-                className="cb-path-outbound"
-                title={outbound?.chain.map(nodeNameText).join(" → ")}
-              >
-                <NodeName name={outbound?.chain[0] ?? t(`mode.${mode}`)} />
-              </span>}
-              {showVerifyAction && <ButtonBase
-                ref={verifyAction}
-                className="cb-path-test"
-                title={t("setup.verifyHint")}
-                aria-describedby="cb-verify-scope"
-                aria-disabled={verifyDisabled || undefined}
-                aria-busy={verifying || undefined}
-                onClick={() => { if (!verifyDisabled) void runSetup("verify"); }}
-              >
-                <Icon name={verificationFailed ? "refresh" : "activity"} size={13} />
-                <span>{t(verificationFailed ? "setup.retryVerify" : "setup.verifyAction")}</span>
-              </ButtonBase>}
-              {showVerifyAction && <span id="cb-verify-scope" hidden>{t("setup.verifyHint")}</span>}
-            </div>
             <ConnectionFlow
               enabled={
                 core.state === "Running" && (routingEnabled || explicitOnly) && !!outbound?.node
@@ -795,58 +807,60 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
 
               </div>
             </section>
-            <section className="cb-connection-state" data-setup={!!setupStep || undefined} aria-label={t("home.healthSummary")}>
-              <div className="cb-home-card-title"><h3>{t("home.healthSummary")}</h3></div>
-              <dl className="cb-health-summary">
-                <div>
-                  <dt>{t("home.healthCore")}</dt>
-                  <dd>
-                    <span>{known.has("core") && !readErrors.has("core") ? coreTextShort(t, core) : t("home.statePending")}</span>
-                    {(setupStep === "download" || setupStep === "start") && <Button size="small"
-                      loading={setupOperation === setupStep || (setupStep === "download" ? downloadRunning : core.state === "Starting")}
-                      disabled={busy}
-                      onClick={() => void runSetup(setupStep)}>
-                      {t(downloadFailed ? "setup.retryDownload" : `setup.${setupStep}Action`)}
-                    </Button>}
-                  </dd>
-                </div>
-                <div>
-                  <dt>{t("home.healthTakeover")}</dt>
-                  <dd>
-                    <span>{!canControl ? t("home.statePending") : routingEnabled ? t("home.takeoverConfigured") : t(explicitProxy ? "home.manualTakeover" : "home.takeoverOff")}</span>
-                    {setupStep === "takeover" && <Button size="small" disabled={busy} onClick={() => {
-                      document.getElementById(capabilities?.system_proxy ? "cb-setup-system-proxy" : "cb-setup-tun")?.focus();
-                    }}>{t("setup.takeoverAction")}</Button>}
-                  </dd>
-                </div>
-                <div>
-                  <dt>{t("home.healthNetwork")}</dt>
-                  <dd>
-                    <span ref={verifyStatus} role="status" tabIndex={-1}
-                      className={currentVerification?.reachable ? "cb-health-verified"
-                        : verificationFailed && !verifying ? "cb-health-failed" : "cb-health-unverified"}
-                      title={t(setupStep === "verify" || currentVerification ? "setup.verifyHint" : "home.networkScope")}>
-                      {currentVerification?.reachable && <Icon name="check" size={13} />}
-                      {t(networkStatus)}
-                    </span>
-                  </dd>
-                </div>
-              </dl>
-              {setupNote && <div className="cb-health-note" data-attention={downloadFailed || portBlocked || undefined}>
-                <p role="status">{setupNote}</p>
-                {portBlocked && <Button size="small" onClick={() => navigateTo({
-                  page: "settings", settingSection: "network", control: "cb-port-setting",
-                })}>{t("setup.editPort")}</Button>}
-              </div>}
-            </section>
+            {showHealthCard && (
+              <section className="cb-connection-state" data-setup={!!setupStep || undefined} aria-label={t("home.healthSummary")}>
+                <div className="cb-home-card-title"><h3>{t("home.healthSummary")}</h3></div>
+                <dl className="cb-health-summary">
+                  <div>
+                    <dt>{t("home.healthCore")}</dt>
+                    <dd>
+                      <span>{known.has("core") && !readErrors.has("core") ? coreTextShort(t, core) : t("home.statePending")}</span>
+                      {(setupStep === "download" || setupStep === "start") && <Button size="small"
+                        loading={setupOperation === setupStep || (setupStep === "download" ? downloadRunning : core.state === "Starting")}
+                        disabled={busy}
+                        onClick={() => void runSetup(setupStep)}>
+                        {t(downloadFailed ? "setup.retryDownload" : `setup.${setupStep}Action`)}
+                      </Button>}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t("home.healthTakeover")}</dt>
+                    <dd>
+                      <span>{!canControl ? t("home.statePending") : routingEnabled ? t("home.takeoverConfigured") : t(explicitProxy ? "home.manualTakeover" : "home.takeoverOff")}</span>
+                      {setupStep === "takeover" && <Button size="small" disabled={busy} onClick={() => {
+                        document.getElementById(capabilities?.system_proxy ? "cb-setup-system-proxy" : "cb-setup-tun")?.focus();
+                      }}>{t("setup.takeoverAction")}</Button>}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t("home.healthNetwork")}</dt>
+                    <dd>
+                      <span ref={verifyStatus} role="status" tabIndex={-1}
+                        className={currentVerification?.reachable ? "cb-health-verified"
+                          : verificationFailed && !verifying ? "cb-health-failed" : "cb-health-unverified"}
+                        title={t(setupStep === "verify" || currentVerification ? "setup.verifyHint" : "home.networkScope")}>
+                        {currentVerification?.reachable && <Icon name="check" size={13} />}
+                        {t(networkStatus)}
+                      </span>
+                    </dd>
+                  </div>
+                </dl>
+                {setupNote && <div className="cb-health-note" data-attention={downloadFailed || portBlocked || undefined}>
+                  <p role="status">{setupNote}</p>
+                  {portBlocked && <Button size="small" onClick={() => navigateTo({
+                    page: "settings", settingSection: "network", control: "cb-port-setting",
+                  })}>{t("setup.editPort")}</Button>}
+                </div>}
+              </section>
+            )}
             <section className="cb-rate-card" aria-label={t("home.rate")}>
               <div className="cb-home-card-title">
                 <h3>{t("home.rate")}</h3>
                 <span className="cb-rate-state">
                   <i
-                    className={`cb-dot ${core.state === "Running" ? "ok" : "idle"}`}
+                    className={`cb-dot ${core.state === "Crashed" ? "bad" : core.state === "Running" ? "ok" : "idle"}`}
                   />
-                  {known.has("core") ? coreTextShort(t, core) : t("home.statePending")}
+                  {rateStateLabel}
                 </span>
               </div>
               <div className="cb-rate-pair">
@@ -872,6 +886,16 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
                   <span>{t("home.connections")}</span>
                   <b>{connCount?.toLocaleString() ?? "—"}</b>
                 </div>
+              </div>
+              <div className="cb-rate-links">
+                <ButtonBase className="cb-rate-link" onClick={() => go("stats")}>
+                  <span>{t("home.quickStats")}</span>
+                  <span aria-hidden="true">→</span>
+                </ButtonBase>
+                <ButtonBase className="cb-rate-link" onClick={() => go("diagnostics")}>
+                  <span>{t("home.quickDiagnostics")}</span>
+                  <span aria-hidden="true">→</span>
+                </ButtonBase>
               </div>
             </section>
           </aside>

@@ -45,9 +45,6 @@
   min-height: 120px;
   max-height: 200px;
 }
-.cb-home-lead h2 {
-  margin-top: var(--cb-space-8);
-}
 .cb-profile-switcher header {
   display: flex;
   justify-content: space-between;

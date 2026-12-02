@@ -43,7 +43,7 @@ export function parseNavigation(raw: string): NavigationTarget | null {
   try {
     const v = raw.startsWith("{") ? JSON.parse(raw) : { page: raw };
     if (
-      !["home", "proxies", "profiles", "connections", "logs", "settings", "diagnostics"].includes(
+      !["home", "proxies", "profiles", "connections", "logs", "stats", "settings", "diagnostics"].includes(
         v.page,
       )
     )
