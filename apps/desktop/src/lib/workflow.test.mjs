@@ -43,9 +43,18 @@ test("notification navigation accepts known pages and controls only", () => {
     "app",
   );
   assert.equal(
+    parseNavigation('{"page":"settings","settingSection":"appearance"}').settingSection,
+    "general",
+  );
+  assert.equal(
+    parseNavigation('{"page":"settings","settingSection":"general"}').settingSection,
+    "general",
+  );
+  assert.equal(
     parseNavigation('{"page":"home","control":"cb-setup-tun"}').control,
     "cb-setup-tun",
   );
+  assert.equal(parseNavigation("stats")?.page, "stats");
 });
 test("failure actions route to the operation rather than generic diagnostics", () => {
   assert.deepEqual(notificationDestination("setting-port"), ["settings"]);

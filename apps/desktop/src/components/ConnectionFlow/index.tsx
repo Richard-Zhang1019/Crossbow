@@ -1,10 +1,101 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 
-// Approved v03 design: #165. 840 ms travel, then 2560 ms between packets.
+// ECG waveform conduit: path-following optical signal across segment A -> core -> segment B.
 // Traffic frames normally arrive every second. A short grace period avoids
 // restarting the CSS timeline for brief zero-rate frames; stale streams expire.
 const TRAFFIC_FRESH_MS = 4000;
+
+function buildEcgPath(width: number): string {
+  const y = 14;
+  if (width < 44) return `M 0 ${y} L ${width.toFixed(1)} ${y}`;
+  const cx = width / 2;
+  return [
+    `M 0 ${y}`,
+    `L ${(cx - 13).toFixed(1)} ${y}`,
+    `L ${(cx - 10.5).toFixed(1)} ${(y - 2.2).toFixed(1)}`,
+    `L ${(cx - 8.2).toFixed(1)} ${y}`,
+    `L ${(cx - 5.5).toFixed(1)} ${y}`,
+    `L ${(cx - 3.8).toFixed(1)} ${(y + 3.2).toFixed(1)}`,
+    `L ${(cx - 1.2).toFixed(1)} ${(y - 10.5).toFixed(1)}`,
+    `L ${(cx + 1.4).toFixed(1)} ${(y + 8.5).toFixed(1)}`,
+    `L ${(cx + 3.6).toFixed(1)} ${y}`,
+    `L ${(cx + 6.2).toFixed(1)} ${y}`,
+    `L ${(cx + 8.5).toFixed(1)} ${(y - 2.2).toFixed(1)}`,
+    `L ${(cx + 11).toFixed(1)} ${y}`,
+    `L ${width.toFixed(1)} ${y}`,
+  ].join(" ");
+}
+
+export function ConnectionTrack({
+  segment,
+  state,
+}: {
+  segment: "a" | "b";
+  state?: "ok" | "warn" | "bad" | "idle";
+}) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [width, setWidth] = useState(0);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const next = Math.round(el.getBoundingClientRect().width);
+      if (next > 0) setWidth((cur) => (cur === next ? cur : next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const d = width > 0 ? buildEcgPath(width) : "";
+
+  return (
+    <span
+      ref={ref}
+      className={`cb-route-line cb-route-line-${segment}`}
+      data-route-segment
+      data-state={state}
+      aria-hidden="true"
+    >
+      {width > 0 && (
+        <svg
+          className="cb-ecg-svg"
+          width={width}
+          height={28}
+          viewBox={`0 0 ${width} 28`}
+          fill="none"
+        >
+          <path
+            className="cb-ecg-base"
+            d={d}
+            strokeWidth="1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            className={`cb-ecg-glow cb-ecg-seg-${segment}`}
+            d={d}
+            pathLength={100}
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            className={`cb-ecg-pulse cb-ecg-seg-${segment}`}
+            d={d}
+            pathLength={100}
+            strokeWidth="1.35"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      )}
+    </span>
+  );
+}
 
 export function ConnectionFlow({
   enabled,
@@ -15,10 +106,8 @@ export function ConnectionFlow({
   lastTrafficAt: number;
   children: ReactNode;
 }) {
-  const root = useRef<HTMLDivElement>(null);
   const [recentTraffic, setRecentTraffic] = useState(false);
   const [hidden, setHidden] = useState(() => document.hidden);
-  const [geometry, setGeometry] = useState<CSSProperties>();
 
   useEffect(() => {
     const remaining = lastTrafficAt + TRAFFIC_FRESH_MS - Date.now();
@@ -37,55 +126,13 @@ export function ConnectionFlow({
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, []);
 
-  useLayoutEffect(() => {
-    const element = root.current;
-    if (!element) return;
-    const segments = element.querySelectorAll<HTMLElement>("[data-route-segment]");
-    const [first, second] = Array.from(segments);
-    if (!first || !second) return;
-
-    const measure = () => {
-      const bounds = element.getBoundingClientRect();
-      const a = first.getBoundingClientRect();
-      const b = second.getBoundingClientRect();
-      const width = b.right - a.left;
-      if (a.width <= 0 || b.width <= 0 || width <= 0) {
-        setGeometry(undefined);
-        return;
-      }
-      const next = {
-        left: a.left - bounds.left,
-        top: a.top - bounds.top - 5.5,
-        width,
-        "--cb-flow-first-end": `${a.width}px`,
-        "--cb-flow-second-start": `${b.left - a.left}px`,
-      } as CSSProperties;
-      setGeometry((current) =>
-        JSON.stringify(current) === JSON.stringify(next) ? current : next,
-      );
-    };
-    measure();
-    // Only measure on layout changes, never for each animation frame. The
-    // actual gaps can vary with language, window size and long node names.
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    for (const child of Array.from(element.children)) observer.observe(child);
-    return () => observer.disconnect();
-  }, []);
-
   return (
     <div
       className="cb-route-flow"
-      ref={root}
       data-transferring={enabled && recentTraffic}
       data-paused={hidden}
     >
       {children}
-      {geometry && (
-        <span className="cb-route-motion" style={geometry} aria-hidden="true">
-          <i className="cb-route-packet" />
-        </span>
-      )}
     </div>
   );
 }

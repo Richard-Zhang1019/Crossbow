@@ -64,6 +64,7 @@ try {
   });
 
   await page.locator(".cb-primary-nav button", { hasText: "设置" }).click();
+  await page.locator(".cb-workspace-tabs button", { hasText: "网络与内核" }).click();
   const toggle = page.getByRole("switch", { name: "允许局域网连接" });
   const panel = page.locator(".cb-lan-access");
   await toggle.scrollIntoViewIfNeeded();

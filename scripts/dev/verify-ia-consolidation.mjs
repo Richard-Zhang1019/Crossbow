@@ -47,7 +47,7 @@ try {
 
   // 1. Config page consolidated to 3 top sub-tabs.
   await page.locator(".cb-primary-nav button", { hasText: "配置" }).click();
-  const subnavButtons = page.locator(".cb-subnav button");
+  const subnavButtons = page.locator(".cb-workspace-tabs button");
   assert.equal(await subnavButtons.count(), 3, "配置页二级导航应收敛为 3 项");
   assert.deepEqual(
     (await subnavButtons.allInnerTexts()).map((s) => s.trim()),
@@ -126,14 +126,15 @@ try {
   await page.waitForFunction(() => !document.documentElement.classList.contains("dark"));
   await page.setViewportSize({ width: 1120, height: 720 });
 
-  // 4. Settings page slimmed to 3 left sections and streamlined network options.
+  // 4. Settings page uses 3 top workspace tabs and streamlined network options.
   await page.locator(".cb-primary-nav button", { hasText: "设置" }).click();
-  const settingsNav = page.locator(".cb-settings-layout .cb-context-nav button");
-  assert.equal(await settingsNav.count(), 3, "设置页左侧导航应收敛为 3 项");
+  const settingsNav = page.locator(".cb-workspace-tabs button");
+  assert.equal(await settingsNav.count(), 3, "设置页顶栏标签应收敛为 3 项");
   assert.deepEqual(
     (await settingsNav.allInnerTexts()).map((s) => s.trim()),
-    ["网络与内核", "外观", "应用与更新"],
+    ["常规", "网络与内核", "日志与更新"],
   );
+  await settingsNav.nth(1).click();
   await page.getByText("混合监听端口", { exact: true }).waitFor();
   assert.equal(await page.locator("#cb-tun-control").count(), 0, "设置 -> 网络不应保留 TUN 开关");
   assert.equal(await page.getByText("节点旗帜补全", { exact: true }).count(), 0);
@@ -165,7 +166,7 @@ try {
   await page.getByText("Save logs locally", { exact: true }).waitFor();
   assert.deepEqual(
     (await settingsNav.allInnerTexts()).map((s) => s.trim()),
-    ["Network & core", "Appearance", "Application & updates"],
+    ["General", "Network & core", "Logs & updates"],
   );
   await page.locator(".cb-primary-nav button", { hasText: "Configuration" }).click();
   assert.deepEqual(

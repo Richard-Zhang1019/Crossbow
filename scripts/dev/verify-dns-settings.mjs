@@ -36,6 +36,8 @@ try {
     window.__cb.dnsFixture.stored.proxy_nameservers = ["https://changed.test:8443/dns-query"];
   });
   await page.locator(".cb-primary-nav button", { hasText: "设置" }).click();
+  await page.locator(".cb-workspace-tabs button", { hasText: "网络与内核" }).click();
+  await page.locator("#cb-dns-setting button").click();
   const card = page.locator(".cb-dns-card");
   const capture = async name => {
     await card.scrollIntoViewIfNeeded();
@@ -79,9 +81,11 @@ try {
     await page.screenshot({ path: `${out}/dark-small-footer.png`, animations: "disabled" });
   }
   if (!process.env.CB_DNS_SCREENSHOTS_ONLY) {
+    await page.keyboard.press("Escape");
     await page.getByRole("combobox", { name: "Core engine", exact: true }).click();
     await page.getByRole("option", { name: "sing-box", exact: true }).click();
     await page.getByRole("button", { name: "Enable", exact: true }).click();
+    await page.locator("#cb-dns-setting button").click();
     const bootstrap = card.getByRole("textbox", { name: "Bootstrap upstream", exact: true });
     await page.waitForFunction(() => document.querySelectorAll(".cb-dns-card input:disabled").length === 1);
     assert(await bootstrap.isDisabled());

@@ -16,7 +16,6 @@ import VirtualList from "@/components/VirtualList";
 import { fmtBytes, fmtDuration } from "@/lib/format";
 import { ipc, type ConnRow, type ConnSnapshot } from "@/services/ipc";
 import { useT } from "@/i18n/i18n";
-import { PageHead } from "@/pages/Home";
 
 const ROW_H = 48;
 // 末列「操作」：单轨放 ⋯ 触发下拉菜单（规则/断开收进菜单，行内不放两个
@@ -104,10 +103,6 @@ export default function ConnectionsPage() {
 
   return (
     <div className="cb-connections-page">
-      <PageHead
-        title={t("conn.title")}
-        meta={`${snapshot.truncated ? t("conn.rowCountTruncated", {n: snapshot.truncated, shown: rows.length}) : t("conn.rowCount", {n: rows.length})} · ↑${fmtBytes(snapshot.upload_total)} ↓${fmtBytes(snapshot.download_total)} · ${t("conn.mem")} ${fmtBytes(snapshot.memory)}`}
-      />
       <div className="cb-connection-toolbar">
         <SegmentedControl label={t("conn.title")} value={view} onChange={setView} options={[{value:"list",label:t("conn.viewList")},{value:"apps",label:t("conn.viewApps")}]} />
         <SearchField label={t("conn.filter")}
@@ -116,6 +111,9 @@ export default function ConnectionsPage() {
           placeholder={t("conn.filter")}
           className="cb-connection-search"
         />
+        <span className="cb-connections-meta">
+          {`${snapshot.truncated ? t("conn.rowCountTruncated", {n: snapshot.truncated, shown: rows.length}) : t("conn.rowCount", {n: rows.length})} · ↑${fmtBytes(snapshot.upload_total)} ↓${fmtBytes(snapshot.download_total)} · ${t("conn.mem")} ${fmtBytes(snapshot.memory)}`}
+        </span>
         <Select label={t("conn.sort")} value={sort} onChange={setSort} options={["default","down","up","age"].map(value=>({value,label:t(`conn.sort.${value}`)}))} />
         <Button aria-pressed={paused} onClick={togglePause}>
           {paused ? t("conn.paused") : t("conn.pause")}
@@ -195,9 +193,10 @@ export default function ConnectionsPage() {
           />
         )}
       </div>
-      {selected && <Modal open footer={<div className="actions">
-        <Button style={{marginInlineEnd:"auto"}} onClick={()=>navigateTo({page:"profiles",control:"cb-user-rule",source:selected.host})}>{t("ur.fromConnection")}</Button>
-        <span role="status">{copied?t("workflow.copied"):""}</span><Button onClick={()=>void copyDetails(JSON.stringify({...connectionDetails(selected),upload:selected.up,download:selected.down,elapsed_ms:selected.elapsed_ms},null,2))}>{t("workflow.copyAll")}</Button></div>} title={t("conn.details")} onCancel={() => { clearCopyFeedback(); setInspected(null); }}>
+      {selected && <Modal width={520} open footer={<div className="actions">
+        <Button onClick={()=>navigateTo({page:"profiles",control:"cb-user-rule",source:selected.host})}>{t("ur.fromConnection")}</Button>
+        {selected.process && <Button onClick={()=>navigateTo({page:"profiles",control:"cb-process-rule",source:selected.process})}>{t("pr.fromConnection")}</Button>}
+        <span role="status" style={{marginInlineStart:"auto"}}>{copied?t("workflow.copied"):""}</span><Button variant="primary" onClick={()=>void copyDetails(JSON.stringify({...connectionDetails(selected),upload:selected.up,download:selected.down,elapsed_ms:selected.elapsed_ms},null,2))}>{t("workflow.copyAll")}</Button></div>} title={t("conn.details")} onCancel={() => { clearCopyFeedback(); setInspected(null); }}>
         {!snapshot.rows.some(r=>r.id===selected.id) && <p className="cb-control-note">{t("conn.closedDetail")}</p>}
         <dl className="cb-connection-details">{Object.entries(connectionDetails(selected)).map(([key,value])=><div key={key} style={{gridTemplateColumns:"84px minmax(0,1fr)"}}><dt>{t(({Target:"col.target",Network:"workflow.network",Type:"workflow.type",Rule:"col.rule",Chain:"col.chains",Process:"col.process",ID:"workflow.id"} as Record<string,string>)[key])}</dt><dd className="cb-selectable">{value||"—"}<IconAction style={{marginInlineStart:"var(--cb-space-4)"}} icon="copy" success={copied===key} disabled={!value} onClick={()=>void copyDetails(value,key)} label={copied===key ? t("workflow.copied") : `${t("workflow.copy")} ${t(({Target:"col.target",Network:"workflow.network",Type:"workflow.type",Rule:"col.rule",Chain:"col.chains",Process:"col.process",ID:"workflow.id"} as Record<string,string>)[key])}`} /></dd></div>)}</dl>
         <p className="cb-control-note">{t("ur.priority")}</p>
@@ -251,7 +250,9 @@ function Row({ row, onClose, onInspect, onRule }: { row: ConnRow; onClose: () =>
         {row.rule}
       </span>
       <span className="truncate" title={nodeNameText(row.chains)}>
-        <NodeName name={row.chains} />
+        <span className="cb-conn-chain-pill" data-direct={row.chains === "DIRECT" || undefined}>
+          <NodeName name={row.chains} />
+        </span>
       </span>
       <span className="flex items-center gap-1.5 truncate">
         <ProcessAvatar name={row.process} size={14} />

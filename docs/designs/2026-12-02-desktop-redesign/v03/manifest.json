@@ -1,0 +1,25 @@
+{
+  "topic": "desktop-redesign",
+  "version": "v03",
+  "date": "2026-12-02",
+  "baselineCommit": "c2453f9",
+  "status": "proposal",
+  "summary": "v03 Crossbow desktop redesign preserving Crossbow's Top-Navigation Frame Studio layout and asymmetric 2-column Overview with centered 3-station ConnectionFlow while eliminating double subnavs, redundant status cards, forced node pagination, and inline text-heavy forms.",
+  "verification": {
+    "playwright_render_check": "passed (8 PNG previews captured at 2x, 0 pageerrors, 0 horizontal overflow across all 5 top-level views at 1120x720 and 880x560)"
+  },
+  "files": [
+    "SPEC.md",
+    "manifest.json",
+    "prototype.html",
+    "source.zip",
+    "previews/01-overview-light.png",
+    "previews/02-overview-dark.png",
+    "previews/03-overview-exit-popover.png",
+    "previews/04-proxies-4col-light.png",
+    "previews/05-activity-drawer-dark.png",
+    "previews/06-config-profiles-light.png",
+    "previews/07-settings-drawer-light.png",
+    "previews/08-overview-narrow-880.png"
+  ]
+}

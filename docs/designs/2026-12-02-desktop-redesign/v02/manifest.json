@@ -1,0 +1,23 @@
+{
+  "topic": "desktop-redesign",
+  "version": "v02",
+  "date": "2026-12-02",
+  "baselineCommit": "c2453f9",
+  "status": "proposal",
+  "summary": "v02 Crossbow desktop redesign elevating the user's preferred centered 3-station ConnectionFlow centerpiece inside the single-sidebar shell, making the exit station an interactive node quick-switcher with inline SVG flags, integrating site connectivity and terminal proxy actions into the stage footer, and keeping the entire two-card Overview visible above the fold at 880x560.",
+  "verification": {
+    "playwright_render_check": "passed (6 PNG previews captured at 2x, 0 pageerrors, 0 horizontal overflow across all 7 views at 1120x720 and 880x560)"
+  },
+  "files": [
+    "SPEC.md",
+    "manifest.json",
+    "prototype.html",
+    "source.zip",
+    "previews/01-overview-light.png",
+    "previews/02-overview-dark.png",
+    "previews/03-overview-exit-popover.png",
+    "previews/04-overview-standby.png",
+    "previews/05-proxies-flags-light.png",
+    "previews/06-overview-narrow-880.png"
+  ]
+}

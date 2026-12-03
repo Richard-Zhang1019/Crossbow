@@ -102,6 +102,21 @@ export function Icon({
         <path d="M4 16 L4 20 L20 20 L20 16" />
       </>
     ),
+    preferences: (
+      <>
+        <rect x="3" y="4.5" width="18" height="6" rx="3" />
+        <circle cx="15.5" cy="7.5" r="1.2" />
+        <rect x="3" y="13.5" width="18" height="6" rx="3" />
+        <circle cx="8.5" cy="16.5" r="1.2" />
+      </>
+    ),
+    history: (
+      <>
+        <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+        <path d="M3 3v5h5" />
+        <path d="M12 7v5l3 2" />
+      </>
+    ),
   };
   return (
     <svg

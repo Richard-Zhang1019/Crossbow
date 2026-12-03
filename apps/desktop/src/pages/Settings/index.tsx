@@ -13,9 +13,9 @@ import {
   type PlatformCapabilities,
 } from "@/services/ipc";
 import Select from "@/components/Select";
+import Modal from "@/components/Modal";
 import type { NavigationTarget } from "@/lib/workflow";
 import { useT } from "@/i18n/i18n";
-import { PageHead } from "@/pages/Home";
 import { LanSharing } from "./LanSharing";
 import { DnsSettingsCard } from "./DnsSettings";
 import { ProxyBypass } from "./ProxyBypass";
@@ -23,11 +23,11 @@ import { ProxyBypass } from "./ProxyBypass";
 
 /** 设置页（M0-S4）：内核端口/局域网、外观主题、开机自启、内核版本。 */
 export default function SettingsPage({
-  section = "network",
+  section = "general",
   capabilities,
   focusTarget,
 }: {
-  section?: "network" | "appearance" | "app";
+  section?: "general" | "network" | "app";
   capabilities: PlatformCapabilities | null;
   focusTarget: NavigationTarget | null;
 }) {
@@ -80,6 +80,9 @@ export default function SettingsPage({
   const updateCheckInFlight = useRef(false);
   const [lightweight, setLightweight] = useState(false);
   const [deeplinkConfirm, setDeeplinkConfirm] = useState(true);
+  const [bypassDrawerOpen, setBypassDrawerOpen] = useState(false);
+  const [dnsDrawerOpen, setDnsDrawerOpen] = useState(false);
+  const [dnsSummary, setDnsSummary] = useState<{ mode: "inherit" | "custom"; count: number }>({ mode: "inherit", count: 0 });
   const [installing, setInstalling] = useState<"downloading" | "activating" | null>(null);
   const installInFlight = useRef(false);
   const installNotice = useOperationNotice("core-download");
@@ -92,7 +95,11 @@ export default function SettingsPage({
 
   const [settingsKnown, setSettingsKnown] = useState<Set<string>>(new Set());
   const [settingsErrors, setSettingsErrors] = useState<Set<string>>(new Set());
-  const requiredSettings = { network: ["engine", "tun", "binary"], appearance: ["ui"], app: ["ui", "logs", "autostart", "activity", "updates"] }[section];
+  const requiredSettings = {
+    network: ["engine", "tun", "binary"],
+    general: ["ui", "autostart", "activity"],
+    app: ["logs", "updates"],
+  }[section];
   const settingsReady = requiredSettings.every(key => settingsKnown.has(key) && !settingsErrors.has(key));
   const settingsReadFailed = requiredSettings.some(key => settingsErrors.has(key));
   const consumedFocus = useRef<NavigationTarget | null>(null);
@@ -175,6 +182,13 @@ export default function SettingsPage({
     if (failed) notify.error(t("settings.readFailed"), "settings-read");
     else void notify.resolve("settings-read");
     void ipc.updateStateGet().then(setUpdateState).catch(e => notify.error(e, "update-state-read"));
+    void ipc.getDnsSettings().then((dns) => {
+      if (!settingsGate.current.current("load", revision)) return;
+      setDnsSummary({
+        mode: dns.mode,
+        count: dns.proxy_nameservers.length + dns.direct_nameservers.length + dns.bootstrap_nameservers.length,
+      });
+    }).catch(() => {});
   };
 
   const actualEngine = engine?.engine ?? "mihomo";
@@ -347,9 +361,12 @@ export default function SettingsPage({
 
   return (
     <div className={`cb-settings-page cb-settings-${section}`}>
-      <PageHead title={t("settings.title")} meta={!settingsReady ? t(settingsReadFailed ? "settings.readFailed" : "home.statePendingHint") : undefined}>
-        {settingsReadFailed && <Button onClick={() => void load()}>{t("home.retryState")}</Button>}
-      </PageHead>
+      {!settingsReady && (
+        <div className="cb-settings-status-bar" role="status">
+          <span>{t(settingsReadFailed ? "settings.readFailed" : "home.statePendingHint")}</span>
+          {settingsReadFailed && <Button size="small" onClick={() => void load()}>{t("home.retryState")}</Button>}
+        </div>
+      )}
       <fieldset className="cb-settings-fields" disabled={!settingsReady || savingCount > 0} aria-busy={savingCount > 0 || (!settingsReady && !settingsReadFailed)}>
 
       {section === "network" && (
@@ -554,17 +571,34 @@ export default function SettingsPage({
             }
           />
           {capabilities?.system_proxy && (
-            <ProxyBypass entries={engine?.proxy_bypass ?? []} onSaved={load} />
+            <Row
+              id="cb-proxy-bypass"
+              label={t("settings.bypass.title")}
+              hint={(engine?.proxy_bypass?.length ?? 0) > 0
+                ? t("settings.bypass.summary", { n: engine?.proxy_bypass?.length ?? 0 })
+                : t("settings.bypass.hint")}
+            >
+              <Button size="small" onClick={() => setBypassDrawerOpen(true)}>
+                {t("settings.configure")}
+              </Button>
+            </Row>
           )}
-          <DnsSettingsCard
-            engine={engine?.engine}
-            onSaved={() => setPreflightNonce((n) => n + 1)}
-          />
+          <Row
+            id="cb-dns-setting"
+            label={t("dns.mode")}
+            hint={dnsSummary.mode === "custom"
+              ? t("dns.summaryCustom", { n: dnsSummary.count })
+              : t("dns.summaryInherit")}
+          >
+            <Button size="small" onClick={() => setDnsDrawerOpen(true)}>
+              {t("settings.configure")}
+            </Button>
+          </Row>
         </Group></>
       )}
 
-      {section === "appearance" && (
-        <Group title={t("settings.appearance")}>
+      {section === "general" && (
+        <><Group title={t("settings.appearance")}>
           <Row label={t("settings.theme")}>
             <Select
               label={t("settings.theme")}
@@ -604,11 +638,7 @@ export default function SettingsPage({
               }}
             />
           </Row>
-        </Group>
-      )}
-
-      {section === "app" && (
-        <><Group title={t("settings.systemSection")}>
+        </Group><Group title={t("settings.systemSection")}>
           <Row
             label={t("settings.lightweight")}
             hint={t("settings.lightweightHint")}
@@ -671,7 +701,11 @@ export default function SettingsPage({
               }
             />
           </Row>
-        </Group><Group title={t("settings.logsSection")}>
+        </Group></>
+      )}
+
+      {section === "app" && (
+        <><Group title={t("settings.logsSection")}>
           <Row label={t("settings.logsSave")} hint={t("settings.logsSaveHint")}>
             <Switch
               checked={logsSave}
@@ -835,6 +869,30 @@ export default function SettingsPage({
         </Group></>
       )}
       </fieldset>
+      <Modal
+        width={520}
+        open={bypassDrawerOpen}
+        title={t("settings.bypass.title")}
+        footer={null}
+        onCancel={() => setBypassDrawerOpen(false)}
+      >
+        <ProxyBypass entries={engine?.proxy_bypass ?? []} onSaved={load} />
+      </Modal>
+      <Modal
+        width={560}
+        open={dnsDrawerOpen}
+        title={t("dns.mode")}
+        footer={null}
+        onCancel={() => setDnsDrawerOpen(false)}
+      >
+        <DnsSettingsCard
+          engine={engine?.engine}
+          onSaved={() => {
+            setPreflightNonce((n) => n + 1);
+            void load();
+          }}
+        />
+      </Modal>
     </div>
   );
 }
@@ -849,12 +907,7 @@ function Group({
   return (
     // 不能加 overflow-hidden：会把组内 Select 的绝对定位弹层在卡片边界裁掉
     <section className="cb-settings-group">
-      <div
-        className="border-b px-4 py-2.5 cb-micro"
-        style={{ borderColor: "var(--cb-line)" }}
-      >
-        {title}
-      </div>
+      <div className="cb-settings-group-title">{title}</div>
       <div className="cb-rows">{children}</div>
     </section>
   );
