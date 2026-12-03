@@ -235,7 +235,7 @@ const dict: Record<Lang, Record<string, string>> = {
     "home.takeoverConfigured": "接管开关已开启",
     "home.takeoverOff": "未开启",
     "home.manualTakeover": "需手动设置应用代理",
-    "home.networkScope": "内核运行和接管开启不代表已联网；请在顶部「诊断」查看连通性检查结果",
+    "home.networkScope": "内核运行和接管开启不代表已联网；请在「网络诊断」查看连通性检查结果",
     "home.quickStats": "流量统计",
     "home.quickDiagnostics": "网络诊断",
     "settings.applyPort": "应用",

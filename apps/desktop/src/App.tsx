@@ -287,9 +287,15 @@ export default function App() {
     <div className={`cb-frame ${isWindows ? "is-windows" : isMacos ? "is-mac" : "is-linux"}`}>
       <header
         className="cb-global-nav"
-        data-tauri-drag-region={isMacos || undefined}
         onMouseDown={isMacos ? (e) => {
-          if (!(e.target as Element).closest("button, a, input, select, [role='button']")) {
+          const target = e.target;
+          if (
+            target instanceof Element &&
+            e.currentTarget.contains(target) &&
+            !target.closest(
+              "button, a, input, select, [role='button'], #notification-history-panel, .cb-popover-panel",
+            )
+          ) {
             dragWindow(e);
           }
         } : undefined}
@@ -444,6 +450,8 @@ function WorkspaceTabs<T extends string>({
   const [indicatorX, setIndicatorX] = useState<number | null>(null);
   const [ready, setReady] = useState(false);
 
+  const itemsKey = items.map(([id, label]) => `${id}:${label}`).join("|");
+
   useLayoutEffect(() => {
     const update = () => {
       const el = btnRefs.current[activeId];
@@ -457,7 +465,7 @@ function WorkspaceTabs<T extends string>({
     const activeEl = btnRefs.current[activeId];
     if (activeEl) observer.observe(activeEl);
     return () => observer.disconnect();
-  }, [activeId, items]);
+  }, [activeId, itemsKey]);
 
   useEffect(() => {
     if (indicatorX === null || ready) return;

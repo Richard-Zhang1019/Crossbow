@@ -96,7 +96,7 @@ export function ProxyBypass({
   };
 
   return (
-    <div id="cb-proxy-bypass" className="cb-proxy-bypass">
+    <div className="cb-proxy-bypass">
       <ControlRow label={t("settings.bypass.title")} hint={t("settings.bypass.hint")} />
       <div className="cb-proxy-bypass-body">
         <textarea

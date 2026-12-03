@@ -596,30 +596,6 @@ export default function SettingsPage({
           </Row>
         </Group></>
       )}
-      <Modal
-        width={520}
-        open={bypassDrawerOpen}
-        title={t("settings.bypass.title")}
-        footer={null}
-        onCancel={() => setBypassDrawerOpen(false)}
-      >
-        <ProxyBypass entries={engine?.proxy_bypass ?? []} onSaved={load} />
-      </Modal>
-      <Modal
-        width={560}
-        open={dnsDrawerOpen}
-        title={t("dns.mode")}
-        footer={null}
-        onCancel={() => setDnsDrawerOpen(false)}
-      >
-        <DnsSettingsCard
-          engine={engine?.engine}
-          onSaved={() => {
-            setPreflightNonce((n) => n + 1);
-            void load();
-          }}
-        />
-      </Modal>
 
       {section === "general" && (
         <><Group title={t("settings.appearance")}>
@@ -893,6 +869,30 @@ export default function SettingsPage({
         </Group></>
       )}
       </fieldset>
+      <Modal
+        width={520}
+        open={bypassDrawerOpen}
+        title={t("settings.bypass.title")}
+        footer={null}
+        onCancel={() => setBypassDrawerOpen(false)}
+      >
+        <ProxyBypass entries={engine?.proxy_bypass ?? []} onSaved={load} />
+      </Modal>
+      <Modal
+        width={560}
+        open={dnsDrawerOpen}
+        title={t("dns.mode")}
+        footer={null}
+        onCancel={() => setDnsDrawerOpen(false)}
+      >
+        <DnsSettingsCard
+          engine={engine?.engine}
+          onSaved={() => {
+            setPreflightNonce((n) => n + 1);
+            void load();
+          }}
+        />
+      </Modal>
     </div>
   );
 }

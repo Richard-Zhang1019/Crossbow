@@ -364,37 +364,47 @@ export default function ProxiesPage() {
               <SearchField className="cb-group-search" label={t("layout.searchGroups")} placeholder={t("layout.searchGroups")} value={groupQuery} onChange={e=>setGroupQuery(e.target.value)}/>
             )}
             <div className="cb-context-scroll">
-              {groups.filter(group=>group.name.toLowerCase().includes(groupQuery.trim().toLowerCase())).map((group) => {
-                const nowNode = group.now ? group.nodes.find((n) => n.name === group.now) : undefined;
-                const nowResult = group.now ? results.get(nodeTestKey(group.name, group.now)) : undefined;
-                const nowDelay = nowNode ? nodeDelayValue(nowNode, nowResult) : null;
-                const nowCls = delayClass(nowDelay);
-                const dotColor = nowDelay == null ? "var(--cb-faint)" : nowCls === "g" ? "var(--cb-ok)" : nowCls === "y" ? "var(--cb-warn)" : "var(--cb-bad)";
+              {(() => {
+                const activeGroupQuery = groups.length > 6 ? groupQuery.trim().toLowerCase() : "";
+                const filteredGroups = activeGroupQuery
+                  ? groups.filter((group) => group.name.toLowerCase().includes(activeGroupQuery))
+                  : groups;
                 return (
-                  <ButtonBase
-                    key={group.name}
-                    title={`${nodeNameText(group.name)} · ${friendlyKind(group.kind,t)}`}
-                    className={`cb-group-item ${selectedGroup?.name === group.name ? "active" : ""}`}
-                    aria-current={
-                      selectedGroup?.name === group.name ? "page" : undefined
-                    }
-                    onClick={() => setGroupName(group.name)}
-                  >
-                    <span className="cb-group-item-head">
-                      <span className="cb-group-item-name"><NodeName name={group.name} /></span>
-                      <small className="cb-group-item-kind">{group.kind === "URLTest" && group.fixed ? t("proxies.manuallyFixed") : friendlyKind(group.kind, t)}</small>
-                    </span>
-                    <span className="cb-group-item-now">
-                      <i aria-hidden="true" style={{ background: dotColor }} />
-                      <span className="cb-group-item-target"><NodeName name={group.now ?? "—"} /></span>
-                      {nowDelay != null && nowDelay > 0 && (
-                        <small className="cb-group-item-ms">{nowDelay} ms</small>
-                      )}
-                    </span>
-                  </ButtonBase>
+                  <>
+                    {filteredGroups.map((group) => {
+                      const nowNode = group.now ? group.nodes.find((n) => n.name === group.now) : undefined;
+                      const nowResult = group.now ? results.get(nodeTestKey(group.name, group.now)) : undefined;
+                      const nowDelay = nowNode ? nodeDelayValue(nowNode, nowResult) : null;
+                      const nowCls = delayClass(nowDelay);
+                      const dotColor = nowDelay == null ? "var(--cb-faint)" : nowCls === "g" ? "var(--cb-ok)" : nowCls === "y" ? "var(--cb-warn)" : "var(--cb-bad)";
+                      return (
+                        <ButtonBase
+                          key={group.name}
+                          title={`${nodeNameText(group.name)} · ${friendlyKind(group.kind,t)}`}
+                          className={`cb-group-item ${selectedGroup?.name === group.name ? "active" : ""}`}
+                          aria-current={
+                            selectedGroup?.name === group.name ? "page" : undefined
+                          }
+                          onClick={() => setGroupName(group.name)}
+                        >
+                          <span className="cb-group-item-head">
+                            <span className="cb-group-item-name"><NodeName name={group.name} /></span>
+                            <small className="cb-group-item-kind">{group.kind === "URLTest" && group.fixed ? t("proxies.manuallyFixed") : friendlyKind(group.kind, t)}</small>
+                          </span>
+                          <span className="cb-group-item-now">
+                            <i aria-hidden="true" style={{ background: dotColor }} />
+                            <span className="cb-group-item-target"><NodeName name={group.now ?? "—"} /></span>
+                            {nowDelay != null && nowDelay > 0 && (
+                              <small className="cb-group-item-ms">{nowDelay} ms</small>
+                            )}
+                          </span>
+                        </ButtonBase>
+                      );
+                    })}
+                    {activeGroupQuery && filteredGroups.length === 0 && <p className="cb-group-empty">{t("proxies.noMatch")}</p>}
+                  </>
                 );
-              })}
-              {groupQuery && !groups.some(g=>g.name.toLowerCase().includes(groupQuery.trim().toLowerCase())) && <p className="cb-group-empty">{t("proxies.noMatch")}</p>}
+              })()}
             </div>
           </nav>
           <div className="cb-nodes-workspace">
@@ -611,7 +621,7 @@ function GroupCard({
       {visible.length === 0 ? <div className="cb-node-filter-empty" role="status"><p>{t("proxies.noMatch")}</p>
         <Button size="small" onClick={() => { setQuery(""); setRegion("all"); setOnlyAlive(false); setSortByLatency(false); }}>{t("proxies.resetFilters")}</Button></div> :
       <div className="cb-node-results">
-        <div className="cb-node-grid" role="list" aria-label={nodeNameText(group.name)}>
+        <div className="cb-node-grid" role="group" aria-label={nodeNameText(group.name)}>
           {visible.map((n) => {
             const sel = group.now === n.name;
             const key = nodeTestKey(group.name, n.name);
