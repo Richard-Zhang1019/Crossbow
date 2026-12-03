@@ -362,6 +362,35 @@ pub(crate) fn spawn_logs_sweeper(app: &AppHandle) {
     });
 }
 
+/// TUN 路径探测目标（#719）：优先探经 TUN 走 DIRECT 出站的国内 204 目标，
+/// 避免规则/直连模式下出口节点抖动误触发 TUN 看门狗；仅当国内目标均不可
+/// 达时再回退海外 204 目标（兼容屏蔽国内 HTTP 的海外网络）。严格要求
+/// HTTP 204，防止 captive portal 或中间页返回 200/302 造成假绿。
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+const TUN_PROBE_TARGETS: [&str; 3] = [
+    "http://connect.rom.miui.com/generate_204",
+    "http://wifi.vivo.com.cn/generate_204",
+    "https://cp.cloudflare.com/generate_204",
+];
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn probe_tun_targets(agent: &ureq::Agent, targets: &[&str]) -> Result<(), String> {
+    let mut last_error = String::new();
+    for url in targets {
+        match agent.head(url).call() {
+            Ok(response) if response.status() == 204 => return Ok(()),
+            Ok(response) => {
+                last_error = format!("{url}: unexpected status {}", response.status());
+            }
+            Err(ureq::Error::Status(code, _)) => {
+                last_error = format!("{url}: HTTP {code}");
+            }
+            Err(error) => last_error = error.to_string(),
+        }
+    }
+    Err(last_error)
+}
+
 /// Probe actual traffic through the default route. A node-delay benchmark can
 /// fail even while normal websites work, so it must not disable a healthy TUN.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -369,15 +398,9 @@ pub(crate) fn probe_tun_network() -> Result<(), String> {
     let agent = ureq::AgentBuilder::new()
         .try_proxy_from_env(false)
         .timeout(TUN_PROBE_TIMEOUT)
+        .redirects(0)
         .build();
-    let mut last_error = String::new();
-    for url in ["https://www.gstatic.com/generate_204", "https://github.com"] {
-        match agent.head(url).call() {
-            Ok(_) | Err(ureq::Error::Status(_, _)) => return Ok(()),
-            Err(error) => last_error = error.to_string(),
-        }
-    }
-    Err(last_error)
+    probe_tun_targets(&agent, &TUN_PROBE_TARGETS)
 }
 
 // The only caller is the macOS tray. Keep the TUN watchdog's probes separate:
@@ -506,6 +529,8 @@ pub(crate) enum HealthRecovery {
     Superseded,
     Restarted,
     Disabled,
+    #[cfg(target_os = "macos")]
+    UnableToRestart,
 }
 
 /// 判定内核是否仍在响应控制接口的超时（#661/#662）。
@@ -553,20 +578,17 @@ fn probe_failure_class(error: &str) -> &'static str {
     }
 }
 
-/// 隧道探测连续失败达到预算、内核仍在运行时的故障分层（#661/#662）。
-/// 先确认内核控制接口是否应答：不应答说明内核僵死，按隧道故障恢复；
-/// 应答后用两条绕过 TUN 的对照通道定位，并写入生命周期日志。
-///
-/// 返回 true 表示是上游或节点故障：此时重启内核、关闭 TUN 都无济于事，
-/// 调用方按住不动，等网络或节点恢复后隧道探测自然转绿。内核僵死与
-/// 隧道自身不通返回 false，交由 `recover_for_health` 按既有预算恢复。
+/// 隧道探测连续失败达到预算、内核仍在运行时的故障分层与恢复决策（#661/#662/#719）。
+/// 先确认内核控制接口是否应答：不应答说明内核僵死，立即走 `RestartCore`；
+/// 应答后用两条绕过 TUN 的对照通道定位，并按连续确认与重启防循环状态机
+/// 返回动作。
 #[cfg(target_os = "macos")]
-fn hold_for_non_tunnel_failure(
+fn classify_tun_failure(
     state: &AppState,
     tun_failures: &mut crate::network::tun_health::FailureState,
     core_pid: Option<u32>,
-) -> bool {
-    use crate::network::tun_health::FailureLayer;
+) -> crate::network::tun_health::RecoveryAction {
+    use crate::network::tun_health::{FailureLayer, RecoveryAction};
     let mixed_port = state
         .store
         .lock()
@@ -589,13 +611,32 @@ fn hold_for_non_tunnel_failure(
         compared.physical,
         compared.node,
     );
-    // 故障层持续期间只记第一条，避免长时间断网时刷屏
-    if tun_failures.note_layer(layer) {
-        let verdict = match layer {
-            FailureLayer::Upstream => "system has no network; holding",
-            FailureLayer::Node => "node unreachable; holding",
-            FailureLayer::Core => "core not answering; restarting",
-            FailureLayer::Tunnel => "only the tunnel path failed",
+    let required = timing::TUN_RECOVERY_CONFIRMATIONS;
+    let (changed, action, streak) = tun_failures.decide(layer, required);
+    let should_log = changed
+        || matches!(
+            action,
+            RecoveryAction::NotifyNodeUnstable
+                | RecoveryAction::RestartCore
+                | RecoveryAction::RestartTunnel
+        );
+    if should_log {
+        let verdict = match (layer, action) {
+            (FailureLayer::Upstream, _) => "system has no network; holding".to_string(),
+            (FailureLayer::Node, RecoveryAction::NotifyNodeUnstable) => {
+                format!("node unreachable persisted ({streak}/{required}); notifying user to switch node")
+            }
+            (FailureLayer::Node, _) => "node unreachable; holding".to_string(),
+            (FailureLayer::Core, _) => "core not answering; restarting".to_string(),
+            (FailureLayer::Tunnel, RecoveryAction::RestartTunnel) => {
+                format!("only the tunnel path failed (confirmed {streak}/{required}); restarting")
+            }
+            (FailureLayer::Tunnel, RecoveryAction::NotifyNodeUnstable) => {
+                "tunnel-only failure recurred after restart; suppressing further restart and notifying user to switch node".to_string()
+            }
+            (FailureLayer::Tunnel, _) => {
+                format!("only the tunnel path failed; confirming ({streak}/{required})")
+            }
         };
         state.core().log_decision(&format!(
             "tun health: layer={} physical={} node={} pid={}: {verdict}",
@@ -605,7 +646,38 @@ fn hold_for_non_tunnel_failure(
             pid_label(core_pid)
         ));
     }
-    matches!(layer, FailureLayer::Upstream | FailureLayer::Node)
+    action
+}
+
+#[cfg(target_os = "macos")]
+fn node_unstable_notice() -> notifications::Notice {
+    let mut notice = notifications::Notice::new(
+        notifications::Kind::Warning,
+        "tun.nodeUnstable",
+        "tun-health",
+    );
+    notice.duration = Some(0);
+    notice.actions = vec![
+        notifications::Action::Nodes,
+        notifications::Action::Diagnostics,
+    ];
+    notice
+}
+
+#[cfg(any(target_os = "macos", windows))]
+fn tun_restart_notice(core_unresponsive: bool) -> notifications::Notice {
+    let code = if cfg!(windows) {
+        let _ = core_unresponsive;
+        "tun.wedgeRecovered"
+    } else if core_unresponsive {
+        "tun.coreUnresponsive"
+    } else {
+        "tun.wedgeRestart"
+    };
+    let mut notice = notifications::Notice::new(notifications::Kind::Warning, code, "tun-health");
+    notice.duration = Some(0);
+    notice.actions = vec![notifications::Action::Diagnostics];
+    notice
 }
 
 #[cfg(target_os = "macos")]
@@ -614,6 +686,7 @@ fn recover_for_health(
     expected_pid: Option<u32>,
     expected_status: &CoreStatus,
     may_restart: bool,
+    allow_disable: bool,
 ) -> Result<HealthRecovery, String> {
     let _operation = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
     state.exit.ensure_open()?;
@@ -635,6 +708,9 @@ fn recover_for_health(
         && state.core().signal_graceful_restart()
     {
         return Ok(HealthRecovery::Restarted);
+    }
+    if !allow_disable {
+        return Ok(HealthRecovery::UnableToRestart);
     }
     crate::network::tun::disable_for_health_locked(state)?;
     Ok(HealthRecovery::Disabled)
@@ -984,12 +1060,20 @@ pub(crate) fn spawn_tun_health_monitor(app: &AppHandle) {
                             if !skip_probe && !drifted && !cooling {
                                 notifications::resolve(&handle, "tun-health");
                                 reported_recovery_failure = false;
-                                wedge_restarts = 0;
+                                #[cfg(not(target_os = "macos"))]
+                                {
+                                    wedge_restarts = 0;
+                                }
                             }
                             failures = 0;
                             #[cfg(target_os = "macos")]
-                            if probed {
-                                if let Some(layer) = tun_failures.recovered() {
+                            if probed && !drifted && !cooling {
+                                let (prev_layer, sustained) = tun_failures
+                                    .record_healthy(cycle_started, timing::TUN_HEALTHY_RESET);
+                                if sustained {
+                                    wedge_restarts = 0;
+                                }
+                                if let Some(layer) = prev_layer {
                                     state.core().log_decision(&format!(
                                         "tun health: recovered from layer={}",
                                         layer.label()
@@ -1017,6 +1101,8 @@ pub(crate) fn spawn_tun_health_monitor(app: &AppHandle) {
                             // #663：每次失败都写入决策日志（分类 + 截断错误）；
                             // 稳定期内的预期失败不写，避免热开 TUN 时刷屏。
                             if !in_grace {
+                                #[cfg(target_os = "macos")]
+                                tun_failures.note_probe_failure();
                                 state.core().log_decision(&format!(
                                     "tun health: probe failed ({failures}/{}): class={} {}",
                                     timing::FAILURE_BUDGET,
@@ -1026,56 +1112,109 @@ pub(crate) fn spawn_tun_health_monitor(app: &AppHandle) {
                             }
                             if failures >= timing::FAILURE_BUDGET {
                                 failures = 0;
-                                // 内核仍在运行时先定位故障层（#661/#662）：系统没有
-                                // 网络或节点不通时按住不动，此时重启内核、关闭 TUN
-                                // 都无济于事，等它恢复后隧道探测自然转绿。
+                                // 内核仍在运行时先定位故障层（#661/#662/#719）：
+                                // - 上游断网或待二次确认：按住不动；
+                                // - 节点持续不可达或重启后同类失败再现：仅发切节点提示，不重启不关 TUN；
+                                // - 连续确认的仅隧道失败：重启内核一次（不自动关 TUN）；
+                                // - 内核无响应或未运行：走既有重启预算与兜底关闭 TUN。
                                 #[cfg(target_os = "macos")]
-                                let held = core_status == CoreStatus::Running
-                                    && hold_for_non_tunnel_failure(
-                                        &state,
-                                        &mut tun_failures,
-                                        core_pid,
-                                    );
-                                #[cfg(not(target_os = "macos"))]
-                                let held = false;
-                                if held {
-                                    // 上游或节点故障：不恢复
+                                let recovery_plan = if core_status == CoreStatus::Running {
+                                    classify_tun_failure(&state, &mut tun_failures, core_pid)
                                 } else {
+                                    crate::network::tun_health::RecoveryAction::RestartCore
+                                };
+                                #[cfg(target_os = "macos")]
+                                let execute_recovery = match recovery_plan {
+                                    crate::network::tun_health::RecoveryAction::Hold => None,
+                                    crate::network::tun_health::RecoveryAction::NotifyNodeUnstable => {
+                                        notifications::publish(&handle, node_unstable_notice());
+                                        None
+                                    }
+                                    crate::network::tun_health::RecoveryAction::RestartTunnel => {
+                                        Some((true, false, false))
+                                    }
+                                    crate::network::tun_health::RecoveryAction::RestartCore => Some((
+                                        wedge_restarts < timing::WEDGE_RESTART_BUDGET,
+                                        true,
+                                        true,
+                                    )),
+                                };
+                                #[cfg(not(target_os = "macos"))]
+                                let execute_recovery = Some((
+                                    wedge_restarts < timing::WEDGE_RESTART_BUDGET,
+                                    true,
+                                    false,
+                                ));
+
+                                if let Some((may_restart, allow_disable, core_unresponsive)) =
+                                    execute_recovery
+                                {
+                                    #[cfg(target_os = "macos")]
                                     let outcome = recover_for_health(
                                         &state,
                                         core_pid,
                                         &core_status,
-                                        wedge_restarts < timing::WEDGE_RESTART_BUDGET,
+                                        may_restart,
+                                        allow_disable,
                                     );
+                                    #[cfg(windows)]
+                                    let outcome = {
+                                        let _ = allow_disable;
+                                        recover_for_health(
+                                            &state,
+                                            core_pid,
+                                            &core_status,
+                                            may_restart,
+                                        )
+                                    };
                                     match outcome {
                                         Ok(HealthRecovery::Superseded) => {}
+                                        #[cfg(target_os = "macos")]
+                                        Ok(HealthRecovery::UnableToRestart) => {
+                                            state.core().log_decision(&format!(
+                                                "tun health: tunnel restart unavailable (pid={}); keeping TUN enabled",
+                                                pid_label(core_pid)
+                                            ));
+                                            if tun_failures.claim_node_unstable_notice() {
+                                                notifications::publish(
+                                                    &handle,
+                                                    node_unstable_notice(),
+                                                );
+                                            }
+                                        }
                                         Ok(HealthRecovery::Restarted) => {
-                                            wedge_restarts = wedge_restarts.saturating_add(1);
                                             wedge_cooldown_until =
                                                 std::time::Instant::now() + timing::WEDGE_COOLDOWN;
                                             #[cfg(target_os = "macos")]
                                             {
-                                                state.core().log_decision(&format!(
-                                                    "tun health: tunnel-only failure; core restart signalled (used {}/{}, pid={})",
-                                                    wedge_restarts,
-                                                    timing::WEDGE_RESTART_BUDGET,
-                                                    pid_label(core_pid)
-                                                ));
+                                                if core_unresponsive {
+                                                    wedge_restarts =
+                                                        wedge_restarts.saturating_add(1);
+                                                    state.core().log_decision(&format!(
+                                                        "tun health: core unresponsive; core restart signalled (used {}/{}, pid={})",
+                                                        wedge_restarts,
+                                                        timing::WEDGE_RESTART_BUDGET,
+                                                        pid_label(core_pid)
+                                                    ));
+                                                } else {
+                                                    tun_failures.mark_tunnel_restarted(
+                                                        std::time::Instant::now(),
+                                                    );
+                                                    state.core().log_decision(&format!(
+                                                        "tun health: tunnel-only failure (confirmed); core restart signalled (pid={})",
+                                                        pid_label(core_pid)
+                                                    ));
+                                                }
+                                            }
+                                            #[cfg(not(target_os = "macos"))]
+                                            {
+                                                wedge_restarts = wedge_restarts.saturating_add(1);
                                             }
                                             reported_recovery_failure = false;
-                                            let mut notice = notifications::Notice::new(
-                                                notifications::Kind::Warning,
-                                                if cfg!(windows) {
-                                                    "tun.wedgeRecovered"
-                                                } else {
-                                                    "tun.wedgeRestart"
-                                                },
-                                                "tun-health",
+                                            notifications::publish(
+                                                &handle,
+                                                tun_restart_notice(core_unresponsive),
                                             );
-                                            notice.duration = Some(0);
-                                            notice.actions =
-                                                vec![notifications::Action::Diagnostics];
-                                            notifications::publish(&handle, notice);
                                         }
                                         Ok(HealthRecovery::Disabled) => {
                                             reported_recovery_failure = false;
@@ -1845,6 +1984,75 @@ pub(crate) fn refresh_tray(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn probe_tun_targets_requires_204_and_falls_back_on_failure() {
+        use std::io::{Read, Write};
+
+        let spawn_status = |status_line: &'static str| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/generate_204", listener.local_addr().unwrap());
+            let handle = std::thread::spawn(move || {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut buf = [0u8; 1024];
+                    let _ = stream.read(&mut buf);
+                    let resp = format!(
+                        "HTTP/1.1 {status_line}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+            });
+            (url, handle)
+        };
+
+        let agent = ureq::AgentBuilder::new()
+            .try_proxy_from_env(false)
+            .timeout(Duration::from_secs(2))
+            .redirects(0)
+            .build();
+
+        // 200 / 302 门户劫持均不算通过，直到命中真正的 204 回退目标
+        let (u200, h1) = spawn_status("200 OK");
+        let (u302, h2) = spawn_status("302 Found\r\nLocation: http://127.0.0.1:1/");
+        let (u204, h3) = spawn_status("204 No Content");
+        assert!(probe_tun_targets(&agent, &[&u200, &u302, &u204]).is_ok());
+        h1.join().unwrap();
+        h2.join().unwrap();
+        h3.join().unwrap();
+
+        // 全部非 204 时必须判失败，防 captive portal 假绿
+        let (u200b, h4) = spawn_status("200 OK");
+        let (u502, h5) = spawn_status("502 Bad Gateway");
+        let err = probe_tun_targets(&agent, &[&u200b, &u502]).unwrap_err();
+        assert!(err.contains("502"), "got: {err}");
+        h4.join().unwrap();
+        h5.join().unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn tun_notices_distinguish_node_unstable_and_core_unresponsive() {
+        let node = node_unstable_notice();
+        assert_eq!(node.kind, notifications::Kind::Warning);
+        assert_eq!(node.code, "tun.nodeUnstable");
+        assert_eq!(node.source, "tun-health");
+        assert_eq!(node.duration, Some(0));
+        assert!(node
+            .actions
+            .iter()
+            .any(|a| matches!(a, notifications::Action::Nodes)));
+        assert!(node
+            .actions
+            .iter()
+            .any(|a| matches!(a, notifications::Action::Diagnostics)));
+
+        let core = tun_restart_notice(true);
+        assert_eq!(core.code, "tun.coreUnresponsive");
+        let tunnel = tun_restart_notice(false);
+        assert_eq!(tunnel.code, "tun.wedgeRestart");
+    }
 
     #[test]
     #[cfg(any(target_os = "macos", target_os = "windows"))]

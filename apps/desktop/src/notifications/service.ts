@@ -149,6 +149,18 @@ const copy = {
     "TUN 通道无响应，正在重启内核恢复",
     "TUN unresponsive; restarting core to recover",
   ],
+  "tun.coreUnresponsive": [
+    "内核无响应，正在重启恢复 TUN",
+    "Core unresponsive; restarting to restore TUN",
+  ],
+  "tun.nodeUnstable": [
+    "当前节点不稳定，建议切换节点",
+    "Current node is unstable; try switching nodes",
+  ],
+  "tun.nodeUnstable.hint": [
+    "TUN 已保持开启，未继续重启内核。请先切换节点或打开诊断确认线路状态。",
+    "TUN remains on without further restarts. Switch nodes or open Diagnostics to check the route.",
+  ],
   "tun.wedgeRecovered": [
     "TUN 已恢复，连通性检查通过",
     "TUN recovered; connectivity check passed",
@@ -214,8 +226,8 @@ const copy = {
     "Overrides prevented startup and were disabled temporarily. Fix them before applying again.",
   ],
   "tun.disabled.hint": [
-    "连续多次健康检测失败，已关闭 TUN。请检查网络或更换节点。",
-    "Repeated health checks failed. TUN was turned off. Check the network or change nodes.",
+    "内核持续无响应且自动恢复失败，已关闭 TUN 以恢复直连。请检查网络或打开诊断。",
+    "Core stayed unresponsive and automatic recovery failed. TUN was turned off to restore direct access.",
   ],
   "sysproxy.restorePending": [
     "TUN 已关闭，但系统代理未能恢复到之前的状态",

@@ -1,18 +1,21 @@
-//! TUN 健康看门狗的故障分层（#661/#662）。
+//! TUN 健康看门狗的故障分层与防抖状态机（#661/#662/#719）。
 //!
-//! 看门狗的隧道探测（不经代理直连境外目标）在 TUN 开启时测的是「TUN 加
-//! 当前出口节点」整条链路：栈失效、节点不通、系统没有网络，结果都是失败。
-//! 把三者混为一谈会误动作——睡眠暗唤醒时系统没有网络，看门狗连续两次
-//! 重启内核后关闭了 TUN；节点抖动时同样会重启内核。
+//! 隧道探测（`probe_tun_network`）优先测经 TUN 走 DIRECT 出站的国内 204
+//! 目标，仅在全部失败时回退海外目标，避免规则/直连模式下出口节点抖动误
+//! 触发 TUN 看门狗。
 //!
-//! 分层的依据是三条互不相同的通道：
-//! - 隧道：看门狗现有探测，流量被 TUN 捕获。
-//! - 物理：经混合端口访问国内目标，按规则走 DIRECT 出站。内核自身的出站
-//!   绑定物理网卡、不经过 TUN，这条通道因此绕开了隧道。
-//! - 节点：经混合端口访问境外目标，走当前出口节点。
+//! 隧道连续失败达到预算时，用两条绕过 TUN 的混合端口对照通道定位故障层：
+//! - 物理：经混合端口访问国内目标（走 DIRECT，内核绑定物理网卡）。
+//! - 节点：经混合端口访问境外目标（走当前出口节点）。
 //!
-//! 隧道失败时用后两条通道定位故障层，只有「物理与节点都可达、唯独隧道
-//! 不通」才是 TUN 自身的问题。
+//! 针对间歇性抖动节点（例如全局模式下出口节点约 40–50% 丢包）：
+//! - 内核存活时的 `FailureLayer::Tunnel` 必须连续确认多轮（默认 2 轮）才
+//!   触发重启；中间出现其他故障层或探测恢复即清零确认计数。
+//! - 单次 `Ok` 不清零重启记忆，必须持续健康满 `TUN_HEALTHY_RESET`（或手
+//!   动开关 TUN）才复位；重启后同类失败再现时不再重复重启、也不关闭
+//!   TUN，改为提示用户切换节点或运行诊断。
+//! - 仅当内核进程死亡或控制接口无响应（`FailureLayer::Core`）时保留兜
+//!   底关闭 TUN，防止死内核形成流量黑洞。
 //!
 //! 仅 macOS 启用：实证场景都在 macOS，Windows 的 TUN 由服务托管，栈与
 //! 路由行为不同，待有实测案例再扩展（与 #331 的范围划分一致）。
@@ -140,8 +143,23 @@ fn expected_status(outcome: Result<ureq::Response, ureq::Error>) -> bool {
     outcome.is_ok_and(|response| response.status() == EXPECTED_STATUS)
 }
 
-/// 看门狗循环里的分层状态：TUN 进入开启状态后的稳定期，以及隧道失败时
-/// 最近一次定位到的故障层。
+/// 故障分层之后看门狗应执行的动作（#719）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecoveryAction {
+    /// 上游断网、节点刚抖动、或隧道故障尚待下一轮确认：按住不动。
+    Hold,
+    /// 节点持续不可达，或重启一次后隧道类失败在恢复窗口内再现：
+    /// 不再重启内核、不关闭 TUN，提示用户切换节点或运行诊断。
+    NotifyNodeUnstable,
+    /// 内核控制接口无响应：按重启预算重启内核，失败或耗尽时关闭 TUN。
+    RestartCore,
+    /// 经连续多轮确认的仅隧道失败（且本恢复窗口内尚未重启过）：
+    /// 重启内核一次以恢复 TUN 栈，不直接关闭 TUN。
+    RestartTunnel,
+}
+
+/// 看门狗循环里的分层状态：稳定期、连续确认计数、重启防循环记忆以及
+/// 持续健康复位计时。
 #[derive(Debug, Default)]
 pub(crate) struct FailureState {
     tun_enabled: bool,
@@ -149,6 +167,16 @@ pub(crate) struct FailureState {
     /// 当前稳定期的起点；TUN 未开启时为 None。
     since: Option<std::time::Instant>,
     layer: Option<FailureLayer>,
+    /// 连续判定为同一故障层的轮次；切换到其他层或恢复健康时清零。
+    layer_streak: u8,
+    /// 本轮 TUN 开启周期内是否已为 `FailureLayer::Tunnel` 重启过一次内核。
+    /// 跨内核 PID 变化保留（重启本身必然换 PID）；仅在 TUN 关闭或持续健
+    /// 康满 `TUN_HEALTHY_RESET` 时清零。
+    tunnel_restarted_at: Option<std::time::Instant>,
+    /// 连续健康探测的起点；任何一次非稳定期探测失败都会清零。
+    healthy_since: Option<std::time::Instant>,
+    /// 是否已发出「节点不稳定」提示（避免每轮重复弹窗；探测恢复后清空）。
+    node_unstable_notified: bool,
 }
 
 impl FailureState {
@@ -168,11 +196,28 @@ impl FailureState {
         if !tun_enabled {
             self.since = None;
             self.layer = None;
+            self.layer_streak = 0;
+            self.tunnel_restarted_at = None;
+            self.healthy_since = None;
+            self.node_unstable_notified = false;
             return false;
         }
-        if turned_on || core_changed || self.since.is_none() {
+        if turned_on || self.since.is_none() {
             self.since = Some(now);
             self.layer = None;
+            self.layer_streak = 0;
+            self.tunnel_restarted_at = None;
+            self.healthy_since = None;
+            self.node_unstable_notified = false;
+            return true;
+        }
+        if core_changed {
+            // 重启内核会换新 PID：重新开始稳定期，但保留 tunnel_restarted_at
+            // 与 node_unstable_notified，防止重启后同类抖动再次触发无限重启。
+            self.since = Some(now);
+            self.layer = None;
+            self.layer_streak = 0;
+            self.healthy_since = None;
             return true;
         }
         false
@@ -184,16 +229,92 @@ impl FailureState {
             .is_some_and(|since| now.duration_since(since) < grace)
     }
 
-    /// 记录一次定位结果，返回它与上一次相比是否变化（决策日志据此去抖）。
-    pub(crate) fn note_layer(&mut self, layer: FailureLayer) -> bool {
-        let changed = self.layer != Some(layer);
-        self.layer = Some(layer);
-        changed
+    /// 非稳定期内任何一次隧道探测失败都会打断持续健康窗口，防止抖动节点
+    /// 凭断续成功提前重置重启记忆。
+    pub(crate) fn note_probe_failure(&mut self) {
+        self.healthy_since = None;
     }
 
-    /// 隧道恢复时调用，返回此前所处的故障层。
-    pub(crate) fn recovered(&mut self) -> Option<FailureLayer> {
-        self.layer.take()
+    /// 记录一次故障层判定并返回 `(是否换层, 应执行动作, 本层连续轮次)`。
+    pub(crate) fn decide(
+        &mut self,
+        layer: FailureLayer,
+        confirmations: u8,
+    ) -> (bool, RecoveryAction, u8) {
+        self.healthy_since = None;
+        let changed = self.layer != Some(layer);
+        if changed {
+            self.layer = Some(layer);
+            self.layer_streak = 1;
+        } else {
+            self.layer_streak = self.layer_streak.saturating_add(1);
+        }
+        let streak = self.layer_streak;
+        let required = confirmations.max(1);
+        let action = match layer {
+            FailureLayer::Upstream => RecoveryAction::Hold,
+            FailureLayer::Core => RecoveryAction::RestartCore,
+            FailureLayer::Node => {
+                if streak >= required && !self.node_unstable_notified {
+                    self.node_unstable_notified = true;
+                    RecoveryAction::NotifyNodeUnstable
+                } else {
+                    RecoveryAction::Hold
+                }
+            }
+            FailureLayer::Tunnel => {
+                if self.tunnel_restarted_at.is_some() {
+                    if streak >= required && !self.node_unstable_notified {
+                        self.node_unstable_notified = true;
+                        RecoveryAction::NotifyNodeUnstable
+                    } else {
+                        RecoveryAction::Hold
+                    }
+                } else if streak >= required {
+                    RecoveryAction::RestartTunnel
+                } else {
+                    RecoveryAction::Hold
+                }
+            }
+        };
+        (changed, action, streak)
+    }
+
+    /// 确认内核已因 `FailureLayer::Tunnel` 发出优雅重启信号后记录：
+    /// 后续恢复窗口内同类失败再现时不再重复重启。
+    pub(crate) fn mark_tunnel_restarted(&mut self, now: std::time::Instant) {
+        self.tunnel_restarted_at = Some(now);
+        self.layer_streak = 0;
+        self.healthy_since = None;
+    }
+
+    /// 若本次未能发出节点不稳定提示但上层需要主动提示（例如托管内核无法
+    /// 优雅重启时改提示用户），去重后返回 true 表示应发布通知。
+    pub(crate) fn claim_node_unstable_notice(&mut self) -> bool {
+        if self.node_unstable_notified {
+            false
+        } else {
+            self.node_unstable_notified = true;
+            true
+        }
+    }
+
+    /// 真实隧道探测成功时调用：清掉当前故障层与提示去重，并累计持续健康
+    /// 时长；返回 `(此前故障层, 是否已满复位窗口)`。
+    pub(crate) fn record_healthy(
+        &mut self,
+        now: std::time::Instant,
+        reset_after: std::time::Duration,
+    ) -> (Option<FailureLayer>, bool) {
+        let prev = self.layer.take();
+        self.layer_streak = 0;
+        self.node_unstable_notified = false;
+        let start = *self.healthy_since.get_or_insert(now);
+        let sustained = now.duration_since(start) >= reset_after;
+        if sustained {
+            self.tunnel_restarted_at = None;
+        }
+        (prev, sustained)
     }
 }
 
@@ -422,24 +543,151 @@ mod tests {
         assert!(FailureState::default().observe(true, Some(9), t0));
     }
 
-    /// 故障层去抖与恢复：同一层只在首次记录时算变化，恢复后清空。
+    /// 故障层去抖与恢复：同一层只在首次记录时算换层，恢复后清空。
     #[test]
     fn layer_changes_are_deduplicated_and_cleared_on_recovery() {
+        let t0 = std::time::Instant::now();
+        let reset = Duration::from_secs(600);
         let mut state = FailureState::default();
-        assert_eq!(state.recovered(), None, "从未失败：没有可报告的恢复");
-
-        assert!(state.note_layer(FailureLayer::Upstream), "首次定位算变化");
-        assert!(
-            !state.note_layer(FailureLayer::Upstream),
-            "同一层持续：不算变化"
+        assert_eq!(
+            state.record_healthy(t0, reset).0,
+            None,
+            "从未失败：没有可报告的恢复"
         );
-        assert!(state.note_layer(FailureLayer::Node), "换了一层：算变化");
-        assert_eq!(state.recovered(), Some(FailureLayer::Node));
-        assert_eq!(state.recovered(), None, "只报告一次");
 
-        // TUN 关闭会清掉此前的故障层
-        state.note_layer(FailureLayer::Tunnel);
-        state.observe(false, Some(1), std::time::Instant::now());
-        assert_eq!(state.recovered(), None);
+        let (changed, action, streak) = state.decide(FailureLayer::Upstream, 2);
+        assert!(changed);
+        assert_eq!(action, RecoveryAction::Hold);
+        assert_eq!(streak, 1);
+
+        let (changed, action, streak) = state.decide(FailureLayer::Upstream, 2);
+        assert!(!changed);
+        assert_eq!(action, RecoveryAction::Hold);
+        assert_eq!(streak, 2);
+
+        let (changed, action, streak) = state.decide(FailureLayer::Node, 2);
+        assert!(changed);
+        assert_eq!(action, RecoveryAction::Hold);
+        assert_eq!(streak, 1);
+
+        assert_eq!(
+            state.record_healthy(t0 + Duration::from_secs(5), reset).0,
+            Some(FailureLayer::Node)
+        );
+        assert_eq!(
+            state.record_healthy(t0 + Duration::from_secs(10), reset).0,
+            None,
+            "只报告一次"
+        );
+
+        // TUN 关闭会清掉此前的故障层与重启记忆
+        state.decide(FailureLayer::Tunnel, 2);
+        state.mark_tunnel_restarted(t0 + Duration::from_secs(20));
+        state.observe(false, Some(1), t0 + Duration::from_secs(25));
+        assert_eq!(
+            state.record_healthy(t0 + Duration::from_secs(30), reset).0,
+            None
+        );
+        assert!(state.tunnel_restarted_at.is_none());
+    }
+
+    /// 抖动节点场景（#719）：
+    /// 1. 仅隧道失败须连续 2 轮确认才重启；中间穿插 Node/Upstream 会打断确认；
+    /// 2. 重启换 PID 后保留已重启记忆，单次 Ok 不复位；
+    /// 3. 重启后同类失败再现改发 NotifyNodeUnstable（去重），不再重启内核；
+    /// 4. 只有持续健康满 reset 窗口才复位重启记忆。
+    #[test]
+    fn flapping_node_requires_two_confirmations_and_never_restarts_twice() {
+        let t0 = std::time::Instant::now();
+        let reset = Duration::from_secs(600);
+        let mut state = FailureState::default();
+        state.observe(true, Some(100), t0);
+
+        // 第 1 次判 Tunnel：按住待确认
+        let (changed, action, streak) = state.decide(FailureLayer::Tunnel, 2);
+        assert!(changed);
+        assert_eq!(action, RecoveryAction::Hold);
+        assert_eq!(streak, 1);
+
+        // 中间出现一次 Node：确认计数打断
+        let (changed, action, streak) = state.decide(FailureLayer::Node, 2);
+        assert!(changed);
+        assert_eq!(action, RecoveryAction::Hold);
+        assert_eq!(streak, 1);
+
+        // 连续两次 Node：提示切换节点，但不重启；第 3 次去重
+        let (_, action, streak) = state.decide(FailureLayer::Node, 2);
+        assert_eq!(action, RecoveryAction::NotifyNodeUnstable);
+        assert_eq!(streak, 2);
+        let (_, action, _) = state.decide(FailureLayer::Node, 2);
+        assert_eq!(action, RecoveryAction::Hold);
+
+        // 短暂恢复一次后，连续两轮 Tunnel：第 1 轮确认中，第 2 轮触发重启
+        let (prev, sustained) = state.record_healthy(t0 + Duration::from_secs(40), reset);
+        assert_eq!(prev, Some(FailureLayer::Node));
+        assert!(!sustained);
+        assert_eq!(
+            state.decide(FailureLayer::Tunnel, 2).1,
+            RecoveryAction::Hold
+        );
+        assert_eq!(
+            state.decide(FailureLayer::Tunnel, 2).1,
+            RecoveryAction::RestartTunnel
+        );
+        state.mark_tunnel_restarted(t0 + Duration::from_secs(70));
+
+        // 重启后新 PID 上线：稳定期重置，但已重启记忆必须保留
+        assert!(state.observe(true, Some(200), t0 + Duration::from_secs(75)));
+        // 冷却后单次健康探测不得清零重启记忆
+        let (_, sustained) = state.record_healthy(t0 + Duration::from_secs(170), reset);
+        assert!(!sustained);
+        state.note_probe_failure();
+
+        // 同类 Tunnel 失败再现：第 1 轮待确认，第 2 轮改发节点不稳定通知而非再次重启
+        assert_eq!(
+            state.decide(FailureLayer::Tunnel, 2).1,
+            RecoveryAction::Hold
+        );
+        assert_eq!(
+            state.decide(FailureLayer::Tunnel, 2).1,
+            RecoveryAction::NotifyNodeUnstable
+        );
+        // 后续继续失败：去重，不刷通知也不重启
+        assert_eq!(
+            state.decide(FailureLayer::Tunnel, 2).1,
+            RecoveryAction::Hold
+        );
+
+        // 持续健康满 10 分钟后才复位重启记忆（中间断续失败会重新计时）
+        let t_ok = t0 + Duration::from_secs(300);
+        assert!(!state.record_healthy(t_ok, reset).1);
+        assert!(
+            !state
+                .record_healthy(t_ok + Duration::from_secs(599), reset)
+                .1
+        );
+        assert!(
+            state
+                .record_healthy(t_ok + Duration::from_secs(600), reset)
+                .1
+        );
+        // 复位后再次确认两轮 Tunnel，才允许新一轮重启
+        assert_eq!(
+            state.decide(FailureLayer::Tunnel, 2).1,
+            RecoveryAction::Hold
+        );
+        assert_eq!(
+            state.decide(FailureLayer::Tunnel, 2).1,
+            RecoveryAction::RestartTunnel
+        );
+    }
+
+    /// 内核控制接口无响应属于确定性本地故障，不需要两轮确认，立即重启。
+    #[test]
+    fn core_layer_restarts_immediately() {
+        let mut state = FailureState::default();
+        let (_, action, streak) = state.decide(FailureLayer::Core, 2);
+        assert_eq!(action, RecoveryAction::RestartCore);
+        assert_eq!(streak, 1);
     }
 }
