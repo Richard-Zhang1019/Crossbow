@@ -81,10 +81,10 @@
 }
 
 /* v03 策略组列表：与右侧选中节点卡片同一套选中语言（强调色描边 + 淡底） */
-/* #716：侧栏卡片相对左右边界居中（页面内边距偏左，用 5/15 抵消），标题与正文左对齐。 */
+/* #716：卡片左侧无内缩、右侧补与页面相同的水平内边距，使卡片到左右边界的留白一致。 */
 .cb-node-toolbar-page .cb-context-nav {
-  padding-left: var(--cb-space-5);
-  padding-right: var(--cb-space-15);
+  padding-left: 0;
+  padding-right: var(--cb-page-pad-x);
 }
 .cb-node-toolbar-page .cb-context-nav .cb-group-item {
   display: flex;
