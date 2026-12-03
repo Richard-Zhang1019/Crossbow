@@ -84,14 +84,13 @@
 /* #716：卡片左侧无内缩、右侧补与页面相同的水平内边距，使卡片到左右边界的留白一致。 */
 .cb-node-toolbar-page .cb-context-nav {
   padding-left: 0;
-  padding-right: var(--cb-page-pad-x);
+  padding-right: calc(var(--cb-page-pad-x) + var(--cb-space-9));
 }
 .cb-node-toolbar-page .cb-context-nav .cb-group-item {
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: var(--cb-space-6);
-  width: 100%;
   height: auto;
   min-height: 56px;
   padding: var(--cb-space-10) var(--cb-space-12);
