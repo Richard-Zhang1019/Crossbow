@@ -81,12 +81,16 @@
 }
 
 /* v03 策略组列表：与右侧选中节点卡片同一套选中语言（强调色描边 + 淡底） */
+/* #716：卡片左侧无内缩、右侧补与页面相同的水平内边距，使卡片到左右边界的留白一致。 */
+.cb-node-toolbar-page .cb-context-nav {
+  padding-left: 0;
+  padding-right: calc(var(--cb-page-pad-x) + var(--cb-space-9));
+}
 .cb-node-toolbar-page .cb-context-nav .cb-group-item {
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: var(--cb-space-6);
-  width: 100%;
   height: auto;
   min-height: 56px;
   padding: var(--cb-space-10) var(--cb-space-12);
@@ -259,15 +263,20 @@
 .dark .cb-node-toolbar-page .cb-node-kind {
   background: var(--cb-surface-2);
 }
+/* #716：协议标签居左；延迟 + 测速作为右侧一组，不再各占一个 auto 外边距。 */
+.cb-node-toolbar-page .cb-node-kind {
+  margin-right: 0;
+}
 .cb-node-toolbar-page .cb-node-delay {
   flex: none;
+  margin-left: auto;
   white-space: nowrap;
 }
 .cb-node-toolbar-page .cb-node-delay-text {
   font-size: var(--cb-type-caption);
 }
 .cb-node-toolbar-page .cb-node-test {
-  margin-left: auto;
+  margin-left: var(--cb-space-2);
   flex: none;
 }
 

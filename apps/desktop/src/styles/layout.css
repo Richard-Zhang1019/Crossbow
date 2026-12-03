@@ -48,8 +48,10 @@ summary:focus-visible {
   padding: 0 var(--cb-space-8);
   min-width: 0;
 }
-.cb-frame.is-mac .cb-global-nav {
-  padding-left: var(--cb-space-78);
+/* 原生红绿灯占 28px 标题条；导航行再下移 22px（实机对比 28px 偏空），
+   避免与按钮错位；导航回到默认 8px 留白，与内容卡左边框对齐。 */
+.cb-frame.is-mac {
+  padding-top: var(--cb-space-22);
 }
 .cb-wordmark {
   display: flex;
@@ -1502,9 +1504,6 @@ summary:focus-visible {
   .cb-global-nav {
     padding: 0 var(--cb-space-16);
     gap: var(--cb-space-22);
-  }
-  .cb-frame.is-mac .cb-global-nav {
-    padding-left: var(--cb-space-78);
   }
   .cb-primary-nav {
     gap: var(--cb-space-20);
