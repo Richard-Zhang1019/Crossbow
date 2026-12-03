@@ -81,6 +81,11 @@
 }
 
 /* v03 策略组列表：与右侧选中节点卡片同一套选中语言（强调色描边 + 淡底） */
+/* #716：侧栏卡片相对左右边界居中（页面内边距偏左，用 5/15 抵消），标题与正文左对齐。 */
+.cb-node-toolbar-page .cb-context-nav {
+  padding-left: var(--cb-space-5);
+  padding-right: var(--cb-space-15);
+}
 .cb-node-toolbar-page .cb-context-nav .cb-group-item {
   display: flex;
   flex-direction: column;
@@ -259,15 +264,20 @@
 .dark .cb-node-toolbar-page .cb-node-kind {
   background: var(--cb-surface-2);
 }
+/* #716：协议标签居左；延迟 + 测速作为右侧一组，不再各占一个 auto 外边距。 */
+.cb-node-toolbar-page .cb-node-kind {
+  margin-right: 0;
+}
 .cb-node-toolbar-page .cb-node-delay {
   flex: none;
+  margin-left: auto;
   white-space: nowrap;
 }
 .cb-node-toolbar-page .cb-node-delay-text {
   font-size: var(--cb-type-caption);
 }
 .cb-node-toolbar-page .cb-node-test {
-  margin-left: auto;
+  margin-left: var(--cb-space-2);
   flex: none;
 }
 
