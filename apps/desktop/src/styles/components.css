@@ -82,15 +82,6 @@
   }
 }
 
-/* 大写微标签（区块标题） */
-.cb-micro {
-  font-size: var(--cb-type-caption);
-  color: var(--cb-faint);
-  letter-spacing: var(--cb-tracking-2);
-  text-transform: uppercase;
-  font-weight: var(--cb-weight-medium);
-}
-
 /* 表格列头（连接页列表/聚合双视图共用） */
 .cb-th {
   font-size: var(--cb-type-caption);
@@ -224,45 +215,20 @@
   background: var(--cb-switch-thumb);
 }
 
-/* 悬停提示（设计系统风格，替代原生 title 灰框） */
-.cb-tip {
-  position: relative;
-  display: inline-flex;
-  outline: none;
-}
-.cb-tip .cb-tip-pop {
-  display: none;
-  position: absolute;
-  bottom: calc(100% + 6px);
-  left: 0;
-  z-index: var(--z-overlay);
-  width: max-content;
-  max-width: 460px;
-  white-space: pre-wrap;
-  text-align: left;
-  background: var(--cb-surface-2);
-  border: var(--cb-stroke-1) solid var(--cb-line-strong);
-  color: var(--cb-text);
-  border-radius: var(--cb-radius-8);
-  padding: var(--cb-space-8) var(--cb-space-10);
-  font-size: var(--cb-type-caption);
-  line-height: var(--cb-leading-1_5);
-  font-family: var(--cb-mono);
-  box-shadow: var(--cb-shadow-legacy-popup);
-}
-.cb-tip:hover .cb-tip-pop,
-.cb-tip:focus-within .cb-tip-pop {
-  display: block;
-}
 
 /* 滚动条弱化 */
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 9px;
+  height: 9px;
 }
 ::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--cb-text) 16%, transparent);
+  background-color: color-mix(in srgb, var(--cb-text) 16%, transparent);
+  background-clip: content-box;
+  border: var(--cb-stroke-2) solid transparent;
   border-radius: var(--cb-radius-pill-99);
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--cb-text) 28%, transparent);
 }
 ::-webkit-scrollbar-track {
   background: transparent;
@@ -273,10 +239,6 @@ input[type="checkbox"] {
   accent-color: var(--cb-accent);
 }
 
-/* 侧栏导航项（未选中项的 hover 反馈；选中态由内联样式覆盖） */
-.cb-nav-item:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--cb-text) 4%, transparent);
-}
 
 /* 日志页：表头 + 结构化行（五列网格，表头吸顶） */
 .cb-log-grid {
@@ -413,5 +375,3 @@ input[type="checkbox"] {
 /* Compatibility typography utilities retain the old Tailwind metrics during extraction.
    New screens use semantic roles in DESIGN-SYSTEM.md. */
 .cb-legacy-text-xs { font-size:var(--cb-type-secondary); line-height:var(--cb-leading-16-px); }
-.cb-legacy-text-sm { font-size:var(--cb-type-compat-14); line-height:var(--cb-leading-20-px); }
-.cb-legacy-text-xl { font-size:var(--cb-type-page); line-height:var(--cb-leading-28-px); }

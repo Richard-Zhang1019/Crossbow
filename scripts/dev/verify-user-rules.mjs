@@ -11,7 +11,7 @@ try{
  await page.evaluate(()=>{const f=window.__cb.userFixture={fail:false,rules:[{id:'a',kind:'DOMAIN_SUFFIX',value:'example.com',target:'DIRECT',enabled:true},{id:'b',kind:'IP_CIDR',value:'2001:db8::/64',target:'Work policy',enabled:false}]};window.__cb.setCommands({user_rules_get:()=>({rules:structuredClone(f.rules),targets:['DIRECT','REJECT','Work policy']}),user_rules_set:({rules,expected})=>{if(f.fail)throw Error('Synthetic persistence failure');if(JSON.stringify(expected)!==JSON.stringify(f.rules))throw Error('Stale rules');f.rules=structuredClone(rules);}});});
  await page.locator('.cb-primary-nav button',{hasText:'配置'}).click();
  if(process.env.CB_USER_BEFORE){await page.screenshot({path:out+'/before.png'});}else{
- await page.locator('.cb-subnav button',{hasText:'分流规则'}).click();await page.getByRole('radio',{name:'用户规则',exact:true}).click();await page.getByRole('table',{name:'用户规则'}).waitFor();await page.waitForTimeout(250);await page.screenshot({path:out+'/light.png'});
+ await page.locator('.cb-workspace-tabs button',{hasText:'分流规则'}).click();await page.getByRole('radio',{name:'用户规则',exact:true}).click();await page.getByRole('table',{name:'用户规则'}).waitFor();await page.waitForTimeout(250);await page.screenshot({path:out+'/light.png'});
  await page.getByRole('button',{name:'下移',exact:true}).first().click();await page.waitForFunction(()=>window.__cb.userFixture.rules[0].id==='b');
  await page.getByRole('button',{name:'已停用',exact:true}).click();await page.waitForFunction(()=>window.__cb.userFixture.rules[0].enabled);
  await page.getByRole('button',{name:'编辑',exact:true}).first().click();const dialog=page.getByRole('dialog');await dialog.getByRole('textbox').fill('2001:db8:1234::/48');

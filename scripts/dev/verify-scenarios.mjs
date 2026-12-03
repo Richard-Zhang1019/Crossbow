@@ -280,7 +280,8 @@ async function scenarioDiagnostics(page) {
     };
   }, { report: reportIssue, reportOk, faultRecovered, faultOngoing, steps });
 
-  await page.locator(".cb-diagnostics-button").click();
+  await page.locator(".cb-primary-nav button", { hasText: "监测" }).click();
+  await page.locator(".cb-workspace-tabs button", { hasText: "诊断" }).click();
   await page.locator(".cb-view-diagnostics").waitFor({ state: "visible" });
 
   // 故障证据：最新一条带恢复探针（恢复样本），上一条无恢复（原样本）
@@ -383,6 +384,7 @@ async function scenarioWindowControls(page) {
         assert(withinViewport(await page.locator(".cb-system-foot").boundingBox(), size),
           `${label} 下页脚越界`);
 
+        await page.locator(".cb-workspace-tabs button").nth(1).click();
         const portButton = page.locator("#cb-port-setting .cb-port-readout button");
         await eventually(page, `混合端口编辑已就绪 ${label}`, () => portButton.isEnabled());
         await page.locator(".cb-primary-nav button", { hasText: labels.at(-1) }).focus();
@@ -440,7 +442,8 @@ async function scenarioAsyncErrors(page) {
   await eventually(page, "覆写读取成功解除旧失败", () => page.evaluate(() =>
     window.__cb.resolved.includes("override-load")));
 
-  await page.locator(".cb-diagnostics-button").click();
+  await page.locator(".cb-primary-nav button", { hasText: "监测" }).click();
+  await page.locator(".cb-workspace-tabs button", { hasText: "诊断" }).click();
   const steps = ["core_running", "controller", "config_renders", "listener", "sysproxy", "proxied_traffic", "dns_direct"];
   for (const [fix, command, id] of [
     ["restart_core", "core_restart", "listener"],

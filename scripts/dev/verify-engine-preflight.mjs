@@ -88,6 +88,7 @@ async function openSettings(mode) {
   await page.goto(vite.url);
   await page.locator(".cb-system-foot").waitFor();
   await page.locator(".cb-global-nav button", { hasText: "设置" }).click();
+  await page.locator(".cb-workspace-tabs button", { hasText: "网络与内核" }).click();
   await page.locator(".cb-settings-network").waitFor();
   await page.waitForFunction(() => document.body.innerText.includes("mihomo v1.19.32 (stub)"));
   await page.locator('.cb-select-trigger[aria-label="内核引擎"]').click();
@@ -186,9 +187,11 @@ try {
     await page.waitForFunction(() => document.body.innerText.includes("当前配置不能切换到 sing-box"));
     const beforeSave = await snapshot(page);
     assert.equal(beforeSave.enableButtons, 0, "DNS 不兼容时不应提供启用按钮");
+    await page.locator("#cb-dns-setting button").click();
     const card = page.locator(".cb-dns-card");
     await card.getByRole("radio", { name: "沿用订阅", exact: true }).click();
     await card.getByRole("button", { name: "保存并应用", exact: true }).click();
+    await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.body.innerText.includes("已就绪 — 点击启用 sing-box"));
     const afterSave = await snapshot(page);
     assert.equal(afterSave.enableButtons, 1, "同页修正 DNS 后应重跑预检并出现启用按钮");

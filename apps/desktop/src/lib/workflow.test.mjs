@@ -43,6 +43,14 @@ test("notification navigation accepts known pages and controls only", () => {
     "app",
   );
   assert.equal(
+    parseNavigation('{"page":"settings","settingSection":"appearance"}').settingSection,
+    "general",
+  );
+  assert.equal(
+    parseNavigation('{"page":"settings","settingSection":"general"}').settingSection,
+    "general",
+  );
+  assert.equal(
     parseNavigation('{"page":"home","control":"cb-setup-tun"}').control,
     "cb-setup-tun",
   );

@@ -82,7 +82,8 @@ const scrollTop = () => page.locator(".cb-diag-scroll").evaluate(el => { el.scro
 try {
   await page.goto(vite.url);
   await page.locator(".cb-system-foot", { hasText: "Crossbow v" }).waitFor();
-  await page.locator(".cb-diagnostics-button").click();
+  await page.locator(".cb-primary-nav button", { hasText: "监测" }).click();
+  await page.locator(".cb-workspace-tabs button", { hasText: "诊断" }).click();
   const root = page.locator(".cb-diagnostics-page");
   await root.locator(".cb-fault-evidence").waitFor();
   await shot("idle-light");
@@ -189,7 +190,8 @@ try {
       window.__cb.diagFixture.fail = true;
       window.__cb.setCommands({ sysproxy_fault_evidence: () => ({ latest: null, previous: null }) });
     });
-    await page.locator(".cb-diagnostics-button").click();
+    await page.locator(".cb-primary-nav button", { hasText: "监测" }).click();
+    await page.locator(".cb-workspace-tabs button", { hasText: "诊断" }).click();
     await root.locator(".cb-diag-run").click();
     await root.locator(".cb-diag-summary h2", { hasText: "检查未完成" }).waitFor();
     await measure("initial-failure-without-history");

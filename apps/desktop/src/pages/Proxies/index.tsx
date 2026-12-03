@@ -15,8 +15,8 @@ import { ipc, type NodeDelayOutcome, type NodeDelayContext, type GroupView, type
 import { useT } from "@/i18n/i18n";
 import { PageHead } from "@/pages/Home";
 import SiteConnectivity from "@/components/SiteConnectivity";
-import FitItems from "@/components/FitItems";
 import { Icon } from "@/components/Icon";
+import Modal from "@/components/Modal";
 import { navigateTo } from "@/lib/workflow";
 import { comparableNodeDelay, nodeDelayValue, runNodeDelayQueue, type NodeDelayDisplay } from "./nodeDelay";
 
@@ -106,6 +106,7 @@ function testOutcome(kind: NodeDelayOutcome["class"]): NodeDelayDisplay {
 /** 代理组页（v3，#141）：地区聚类 + 过滤工具栏 + 悬停单节点测速。 */
 export default function ProxiesPage() {
   const [manageGroups,setManageGroups]=useState(false);
+  const [sitesOpen, setSitesOpen] = useState(false);
   const t = useT();
   const [groupName, setGroupName] = useState("");
   const [groupQuery, setGroupQuery] = useState("");
@@ -358,24 +359,41 @@ export default function ProxiesPage() {
       ) : (
         <div className="cb-context-layout">
           <nav className="cb-context-nav" aria-label={t("studio.groups")}>
-            <h2 className="cb-node-page-title">{t("studio.nodes")}</h2>
-            <p className="cb-node-nav-caption">{t("studio.groups")}</p>
-            <SearchField className="cb-group-search" label={t("layout.searchGroups")} placeholder={t("layout.searchGroups")} value={groupQuery} onChange={e=>setGroupQuery(e.target.value)}/>
+            <p className="cb-node-nav-caption">{t("studio.groups")}<span className="cb-node-nav-count">{groups.length}</span></p>
+            {groups.length > 6 && (
+              <SearchField className="cb-group-search" label={t("layout.searchGroups")} placeholder={t("layout.searchGroups")} value={groupQuery} onChange={e=>setGroupQuery(e.target.value)}/>
+            )}
             <div className="cb-context-scroll">
-              {groups.filter(group=>group.name.toLowerCase().includes(groupQuery.trim().toLowerCase())).map((group) => (
-                <ButtonBase
-                  key={group.name}
-                  title={`${nodeNameText(group.name)} · ${friendlyKind(group.kind,t)}`}
-                  className={selectedGroup?.name === group.name ? "active" : ""}
-                  aria-current={
-                    selectedGroup?.name === group.name ? "page" : undefined
-                  }
-                  onClick={() => setGroupName(group.name)}
-                >
-                  <span><NodeName name={group.name} /></span>
-                  <small>{group.kind === "URLTest" && group.fixed ? t("proxies.manuallyFixed") : friendlyKind(group.kind, t)}</small>
-                </ButtonBase>
-              ))}
+              {groups.filter(group=>group.name.toLowerCase().includes(groupQuery.trim().toLowerCase())).map((group) => {
+                const nowNode = group.now ? group.nodes.find((n) => n.name === group.now) : undefined;
+                const nowResult = group.now ? results.get(nodeTestKey(group.name, group.now)) : undefined;
+                const nowDelay = nowNode ? nodeDelayValue(nowNode, nowResult) : null;
+                const nowCls = delayClass(nowDelay);
+                const dotColor = nowDelay == null ? "var(--cb-faint)" : nowCls === "g" ? "var(--cb-ok)" : nowCls === "y" ? "var(--cb-warn)" : "var(--cb-bad)";
+                return (
+                  <ButtonBase
+                    key={group.name}
+                    title={`${nodeNameText(group.name)} · ${friendlyKind(group.kind,t)}`}
+                    className={`cb-group-item ${selectedGroup?.name === group.name ? "active" : ""}`}
+                    aria-current={
+                      selectedGroup?.name === group.name ? "page" : undefined
+                    }
+                    onClick={() => setGroupName(group.name)}
+                  >
+                    <span className="cb-group-item-head">
+                      <span className="cb-group-item-name"><NodeName name={group.name} /></span>
+                      <small className="cb-group-item-kind">{group.kind === "URLTest" && group.fixed ? t("proxies.manuallyFixed") : friendlyKind(group.kind, t)}</small>
+                    </span>
+                    <span className="cb-group-item-now">
+                      <i aria-hidden="true" style={{ background: dotColor }} />
+                      <span className="cb-group-item-target"><NodeName name={group.now ?? "—"} /></span>
+                      {nowDelay != null && nowDelay > 0 && (
+                        <small className="cb-group-item-ms">{nowDelay} ms</small>
+                      )}
+                    </span>
+                  </ButtonBase>
+                );
+              })}
               {groupQuery && !groups.some(g=>g.name.toLowerCase().includes(groupQuery.trim().toLowerCase())) && <p className="cb-group-empty">{t("proxies.noMatch")}</p>}
             </div>
           </nav>
@@ -395,16 +413,25 @@ export default function ProxiesPage() {
                 onTest={() => testNodes(selectedGroup.name, selectedGroup.nodes.filter(n => !INFO_NAME.test(n.name)).map(n => n.name))}
                 onCancelTest={() => { if (testing) cancelTest(testing); }}
                 onManageGroups={() => setManageGroups(true)}
+                onOpenSites={() => setSitesOpen(true)}
                 onTestNode={(node) => testNodes(selectedGroup.name, [node])}
                 onSelect={(node) => select(selectedGroup.name, node)}
               />
             )}
+          </div>
+          <Modal
+            width={560}
+            open={sitesOpen}
+            title={t("sites.title")}
+            footer={null}
+            onCancel={() => setSitesOpen(false)}
+          >
             <SiteConnectivity
               contextKey={groups
                 .map((group) => `${group.name}:${group.now ?? ""}`)
                 .join(";")}
             />
-          </div>
+          </Modal>
         </div>
       )}
     </div>
@@ -426,6 +453,7 @@ function GroupCard({
   onSelect,
   onRestoreAutomatic,
   onManageGroups,
+  onOpenSites,
 }: {
   group: GroupView;
   automaticGroup?: GroupView;
@@ -441,6 +469,7 @@ function GroupCard({
   onSelect: (node: string) => void;
   onRestoreAutomatic: () => void;
   onManageGroups: () => void;
+  onOpenSites: () => void;
 }) {
   const t = useT();
   const [query, setQuery] = useState("");
@@ -520,6 +549,10 @@ function GroupCard({
         </div>
         <div className="cb-node-heading-actions">
           {/* #634：管理入口放在页面右上角动作区，不再占用侧栏标题行。 */}
+          <Button onClick={onOpenSites}>
+            <Icon name="globe" size={14} />
+            {t("sites.title")}
+          </Button>
           <Button onClick={onManageGroups}>{t("cg.title")}</Button>
           {infoNodes.length > 0 && <PopoverPanel label={t("proxies.subscriptionInfo")} trigger={<Button size="small">{t("proxies.subscriptionInfo")}</Button>}>{()=> <div className="cb-help-copy">{infoNodes.map(n=><p key={n.name}><NodeName name={n.name}/></p>)}</div>}</PopoverPanel>}
           <Button iconOnly className="cb-node-refresh" title={t("proxies.refresh")} aria-label={t("proxies.refresh")} onClick={onRefresh} disabled={busy || selecting !== null}><Icon name="refresh" /></Button>
@@ -578,114 +611,96 @@ function GroupCard({
       {visible.length === 0 ? <div className="cb-node-filter-empty" role="status"><p>{t("proxies.noMatch")}</p>
         <Button size="small" onClick={() => { setQuery(""); setRegion("all"); setOnlyAlive(false); setSortByLatency(false); }}>{t("proxies.resetFilters")}</Button></div> :
       <div className="cb-node-results">
-      <FitItems
-        key={`${query}:${region}:${onlyAlive}:${sortByLatency}`}
-        items={visible}
-        minWidth={200}
-        maxColumns={4}
-        rowHeight={68}
-        maxRowHeight={100}
-        maxRows={3}
-        label={nodeNameText(group.name)}
-        render={(n) => {
-          const sel = group.now === n.name;
-          const key = nodeTestKey(group.name, n.name);
-          const result = results.get(key);
-          const delay = nodeDelayValue(n, result);
-          const cls = delayClass(delay);
-          const nodeTesting = testingNodes.has(key);
-          const testLabel = result?.class === "ok"
-            ? `${delayText(delay, t)}${result.reviewed ? ` · ${t("proxies.reviewed")}` : ""}`
-            : result ? t(`proxies.testState.${result.class}`) : delayText(delay, t);
-          const testDetails = result?.class === "ok"
-            ? `${testLabel} · ${result.target} · ${new Date(result.testedAtMs).toLocaleString()} · ${t("proxies.testSamples", { n: result.sampleCount })}`
-            : result?.previousMs != null && result.previousMs > 0
-              ? `${testLabel} · ${t("proxies.previousDelay", { ms: result.previousMs })}`
-              : testLabel;
-          return (
-            <div
-              key={n.name}
-              role="button"
-              tabIndex={0}
-              onClick={() => { if (selecting === null) onSelect(n.name); }}
-              onKeyDown={(e) => {
-                if (
-                  e.target === e.currentTarget &&
-                  (e.key === "Enter" || e.key === " ")
-                ) {
-                  e.preventDefault();
-                  if (selecting === null) onSelect(n.name);
-                }
-              }}
-              aria-disabled={selecting !== null}
-              aria-pressed={sel}
-              data-selected={sel || undefined}
-              className={`cb-node-card group relative rounded-[10px] px-3 py-2.5 text-left cursor-pointer transition-colors ${
-                selecting === `${group.name}:${n.name}` ? "opacity-60" : ""
-              }`}
-              style={{
-                border: `1px solid ${sel ? "var(--cb-accent-line)" : "var(--cb-line)"}`,
-                background: sel
-                  ? "var(--cb-accent-soft)"
-                  : "var(--cb-node-surface)",
-              }}
-              title={[group.kind === "URLTest" ? t("proxies.pinHint") : n.kind, testDetails].join("\n")}
-            >
-              {sel && (
-                <span className="cb-node-selected" aria-hidden="true">
-                  <Icon name="check" size={17} strokeWidth={2} />
-                </span>
-              )}
+        <div className="cb-node-grid" role="list" aria-label={nodeNameText(group.name)}>
+          {visible.map((n) => {
+            const sel = group.now === n.name;
+            const key = nodeTestKey(group.name, n.name);
+            const result = results.get(key);
+            const delay = nodeDelayValue(n, result);
+            const cls = delayClass(delay);
+            const nodeTesting = testingNodes.has(key);
+            const testLabel = result?.class === "ok"
+              ? `${delayText(delay, t)}${result.reviewed ? ` · ${t("proxies.reviewed")}` : ""}`
+              : result ? t(`proxies.testState.${result.class}`) : delayText(delay, t);
+            const testDetails = result?.class === "ok"
+              ? `${testLabel} · ${result.target} · ${new Date(result.testedAtMs).toLocaleString()} · ${t("proxies.testSamples", { n: result.sampleCount })}`
+              : result?.previousMs != null && result.previousMs > 0
+                ? `${testLabel} · ${t("proxies.previousDelay", { ms: result.previousMs })}`
+                : testLabel;
+            return (
               <div
-                className="cb-node-title pointer-events-none truncate text-[var(--cb-type-body)] font-[var(--cb-weight-medium)]"
-                title={nodeNameText(n.name)}
+                key={n.name}
+                role="button"
+                tabIndex={0}
+                onClick={() => { if (selecting === null) onSelect(n.name); }}
+                onKeyDown={(e) => {
+                  if (
+                    e.target === e.currentTarget &&
+                    (e.key === "Enter" || e.key === " ")
+                  ) {
+                    e.preventDefault();
+                    if (selecting === null) onSelect(n.name);
+                  }
+                }}
+                aria-disabled={selecting !== null}
+                aria-pressed={sel}
+                data-selected={sel || undefined}
+                className={`cb-node-card ${selecting === `${group.name}:${n.name}` ? "is-busy" : ""}`}
+                title={[group.kind === "URLTest" ? t("proxies.pinHint") : n.kind, testDetails].join("\n")}
               >
-                <NodeName name={n.name} />
-              </div>
-              <div className="cb-node-bottom mt-1.5 flex items-center gap-1.5">
-                <span className="cb-node-kind" title={n.kind}>{friendlyKind(n.kind,t)}</span>
-                <span className="cb-node-delay" title={t("proxies.delayHint")}>
-                  <i
-                    aria-hidden="true"
-                    style={{
-                      background:
-                        delay == null
-                          ? "var(--cb-faint)"
-                          : cls === "g"
-                            ? "var(--cb-ok)"
-                            : cls === "y"
-                              ? "var(--cb-warn)"
-                              : "var(--cb-bad)",
-                    }}
-                  />
-                  <span
-                    className="cb-mono text-[var(--cb-type-compat-10_5)]"
-                    style={{
-                      color: nodeTesting
-                        ? "var(--cb-accent)"
-                        : "var(--cb-text-dim)",
-                    }}
-                  >
-                    {nodeTesting ? t("proxies.testing") : testLabel}
+                {sel && (
+                  <span className="cb-node-selected" aria-hidden="true">
+                    <Icon name="check" size={16} strokeWidth={2} />
                   </span>
-                </span>
-                <Button iconOnly size="small"
-                  className="cb-node-test"
-                  title={`${t("proxies.testNode")} ${nodeNameText(n.name)}`}
-                  aria-label={`${t("proxies.testNode")} ${nodeNameText(n.name)}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onTestNode(n.name);
-                  }}
-                  disabled={nodeTesting || busy} loading={nodeTesting}
-                >
-                  <Icon name="bolt" size={13} />
-                </Button>
+                )}
+                <div className="cb-node-title" title={nodeNameText(n.name)}>
+                  <NodeName name={n.name} />
+                </div>
+                <div className="cb-node-bottom">
+                  <span className="cb-node-kind" title={n.kind}>{friendlyKind(n.kind,t)}</span>
+                  <span className="cb-node-delay" title={t("proxies.delayHint")}>
+                    <i
+                      aria-hidden="true"
+                      style={{
+                        background:
+                          delay == null
+                            ? "var(--cb-faint)"
+                            : cls === "g"
+                              ? "var(--cb-ok)"
+                              : cls === "y"
+                                ? "var(--cb-warn)"
+                                : "var(--cb-bad)",
+                      }}
+                    />
+                    <span
+                      className="cb-mono cb-node-delay-text"
+                      style={{
+                        color: nodeTesting
+                          ? "var(--cb-accent)"
+                          : "var(--cb-text-dim)",
+                      }}
+                    >
+                      {nodeTesting ? t("proxies.testing") : testLabel}
+                    </span>
+                  </span>
+                  <Button iconOnly size="small"
+                    className="cb-node-test"
+                    title={`${t("proxies.testNode")} ${nodeNameText(n.name)}`}
+                    aria-label={`${t("proxies.testNode")} ${nodeNameText(n.name)}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onTestNode(n.name);
+                    }}
+                    disabled={nodeTesting || busy} loading={nodeTesting}
+                  >
+                    <Icon name="bolt" size={13} />
+                  </Button>
+                </div>
               </div>
-            </div>
-          );
-        }}
-      /></div>}
+            );
+          })}
+        </div>
+      </div>}
     </section>
   );
 }

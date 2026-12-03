@@ -2,9 +2,10 @@ import ProfileSwitcher from "@/components/ProfileSwitcher";
 import { UpdateEntry } from "@/components/UpdateEntry";
 import { parseNavigation, type NavigationTarget } from "@/lib/workflow";
 import { subscriptionCleanup, unsubscribe } from "@/lib/unlisten";
-import { ButtonBase, Button } from "@/components/Button";
+import { ButtonBase } from "@/components/Button";
+import { Icon } from "@/components/Icon";
 import { notify, resolveRestartHints } from "@/notifications/service";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import HomePage, { coreTextShort } from "@/pages/Home";
 import ProxiesPage from "@/pages/Proxies";
 import ProfilesPage from "@/pages/Profiles";
@@ -16,7 +17,6 @@ import SettingsPage from "@/pages/Settings";
 import { initLang, useT } from "@/i18n/i18n";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import logoGlyph from "./assets/logo-glyph.png";
-import { Icon } from "@/components/Icon";
 
 /** Overlay 标题栏拖拽：显式 startDragging（data-tauri-drag-region 在
  *  Overlay 样式下不可靠），主键按下才触发，不影响子元素交互。 */
@@ -82,14 +82,15 @@ export default function App() {
   const isMacos = navigator.userAgent.includes("Macintosh");
   const [destination,setDestination]=useState<NavigationTarget|null>(null);
   const [page, setPage] = useState<PageId>("home");
-  const [settingSection, setSettingSection] = useState<"network" | "appearance" | "app">(
-    "network",
+  const [settingSection, setSettingSection] = useState<"general" | "network" | "app">(
+    "general",
   );
   const [configTab, setConfigTab] = useState<"sources" | "rules" | "overrides">("sources");
   const [profileName, setProfileName] = useState("");
   const [appVersion, setAppVersion] = useState("");
   const [coreStatus, setCoreStatus] = useState<CoreStatus | null>(null);
   const [coreLabel, setCoreLabel] = useState<string>("");
+  const [mixedPort, setMixedPort] = useState<number | null>(null);
   const [capabilities, setCapabilities] = useState<PlatformCapabilities | null>(null);
   const diagnosisRevision = useRef(0);
   const [diagnosisListeners, setDiagnosisListeners] = useState<Promise<void> | null>(null);
@@ -186,15 +187,16 @@ export default function App() {
   const refreshCoreLabel = () => {
     ipc
       .getEngineConfig()
-      .then((e) =>
-        ipc
+      .then((e) => {
+        setMixedPort(e.mixed_port ?? null);
+        return ipc
           .coreBinaryInfoFor(e.engine)
           .then((info) =>
             setCoreLabel(
               `${e.engine === "singbox" ? "sing-box" : "mihomo"} ${shortVersion(info?.version)}`,
             ),
-          ),
-      )
+          );
+      })
       .catch((error) => notify.error(error, "app-settings-read"));
   };
 
@@ -283,15 +285,15 @@ export default function App() {
   };
   return (
     <div className={`cb-frame ${isWindows ? "is-windows" : isMacos ? "is-mac" : "is-linux"}`}>
-      {isMacos && (
-        <div
-          className="cb-window-drag"
-          data-tauri-drag-region
-          onMouseDown={dragWindow}
-          aria-hidden="true"
-        />
-      )}
-      <header className="cb-global-nav">
+      <header
+        className="cb-global-nav"
+        data-tauri-drag-region={isMacos || undefined}
+        onMouseDown={isMacos ? (e) => {
+          if (!(e.target as Element).closest("button, a, input, select, [role='button']")) {
+            dragWindow(e);
+          }
+        } : undefined}
+      >
         <ButtonBase className="cb-wordmark" onClick={() => go("home")} aria-label="Crossbow">
           <span
             className="cb-logo-glyph"
@@ -332,60 +334,61 @@ export default function App() {
             }} />
           )}
           <ProfileSwitcher currentName={profileName} onManage={()=>{setConfigTab("sources");go("profiles")}}/>
-          <Button
-            context="toolbar"
-            className="cb-diagnostics-button"
-            onClick={() => go("diagnostics")}
-          >
-            <Icon name="pulse" />
-            {t("nav.diagnostics")}
-          </Button>
           <NotificationHistory />
         </div>
       </header>
       <main className="cb-paper" id="main-content">
         {workspace === "monitor" && (
-          <nav className="cb-subnav" aria-label={t("studio.monitor")}>
-            {(
+          <WorkspaceTabs
+            key="monitor"
+            ariaLabel={t("studio.monitor")}
+            activeId={page}
+            items={
               [
-                ["connections", "nav.connections"],
-                ["logs", "nav.logs"],
-                ["diagnostics", "nav.diagnostics"],
-                ["stats", "nav.stats"],
+                ["connections", t("nav.connections"), "cube"],
+                ["logs", t("nav.logs"), "lines"],
+                ["stats", t("nav.stats"), "activity"],
+                ["diagnostics", t("nav.diagnostics"), "pulse"],
               ] as const
-            ).map(([id, label]) => (
-              <ButtonBase
-                key={id}
-                className={page === id ? "active" : ""}
-                aria-current={page === id ? "page" : undefined}
-                onClick={() => go(id)}
-              >
-                {t(label)}
-              </ButtonBase>
-            ))}
-          </nav>
+            }
+            onSelect={(id) => go(id as PageId)}
+          />
         )}
         {page === "profiles" && (
-          <nav className="cb-subnav" aria-label={t("studio.config")}>
-            <ButtonBase
-              className={configTab === "sources" ? "active" : ""}
-              onClick={() => {setDestination(null);setConfigTab("sources");}}
-            >
-              {t("studio.sources")}
-            </ButtonBase>
-            <ButtonBase
-              className={configTab === "rules" ? "active" : ""}
-              onClick={() => {setDestination(null);setConfigTab("rules");}}
-            >
-              {t("studio.routingRules")}
-            </ButtonBase>
-            <ButtonBase
-              className={configTab === "overrides" ? "active" : ""}
-              onClick={() => {setDestination(null);setConfigTab("overrides");}}
-            >
-              {t("studio.overrides")}
-            </ButtonBase>
-          </nav>
+          <WorkspaceTabs
+            key="profiles"
+            ariaLabel={t("studio.config")}
+            activeId={configTab}
+            items={
+              [
+                ["sources", t("studio.sources"), "document"],
+                ["rules", t("studio.routingRules"), "sliders"],
+                ["overrides", t("studio.overrides"), "edit"],
+              ] as const
+            }
+            onSelect={(id) => {
+              setDestination(null);
+              setConfigTab(id);
+            }}
+          />
+        )}
+        {page === "settings" && (
+          <WorkspaceTabs
+            key="settings"
+            ariaLabel={t("studio.settings")}
+            activeId={settingSection}
+            items={
+              [
+                ["general", t("studio.general"), "preferences"],
+                ["network", t("studio.network"), "globe"],
+                ["app", t("studio.logsUpdates"), "history"],
+              ] as const
+            }
+            onSelect={(id) => {
+              setDestination(null);
+              setSettingSection(id);
+            }}
+          />
         )}
         <div className={`cb-page-content cb-view-${page}`}>
           {page === "home" && <HomePage capabilities={capabilities} connectionRevision={diagnosisRevision}
@@ -404,27 +407,7 @@ export default function App() {
           {page === "diagnostics" && <DiagnosticsPage revision={diagnosisRevision} listeners={diagnosisListeners} appVersion={appVersion} />}
           {page === "logs" && <LogsPage />}
           {page === "settings" && (
-            <div className="cb-context-layout cb-settings-layout">
-              <nav className="cb-context-nav" aria-label={t("studio.settings")}>
-                {(
-                  [
-                    ["network", "studio.network"],
-                    ["appearance", "settings.appearance"],
-                    ["app", "studio.application"],
-                  ] as const
-                ).map(([id, label]) => (
-                  <ButtonBase
-                    key={id}
-                    className={settingSection === id ? "active" : ""}
-                    aria-current={settingSection === id ? "page" : undefined}
-                    onClick={() => {setDestination(null);setSettingSection(id);}}
-                  >
-                    {t(label)}
-                  </ButtonBase>
-                ))}
-              </nav>
-              <SettingsPage section={settingSection} capabilities={capabilities} focusTarget={destination} />
-            </div>
+            <SettingsPage section={settingSection} capabilities={capabilities} focusTarget={destination} />
           )}
         </div>
       </main>
@@ -434,9 +417,82 @@ export default function App() {
             className={`cb-dot ${coreStatus?.state === "Running" ? "ok" : coreStatus?.state === "Crashed" ? "bad" : "idle"}`}
           />
           {coreStatus ? coreTextShort(t, coreStatus) : t("home.statePending")} · {coreLabel || "—"}
+          {mixedPort !== null && coreStatus?.state === "Running" ? ` · :${mixedPort}` : ""}
         </span>
         <span>Crossbow {appVersion && `v${appVersion}`}</span>
       </footer>
+    </div>
+  );
+}
+
+const WORKSPACE_INDICATOR_WIDTH = 36;
+
+/** 子工作区顶栏：激活态底部指示线在底层细线上顺滑横向追踪移动。 */
+function WorkspaceTabs<T extends string>({
+  ariaLabel,
+  activeId,
+  items,
+  onSelect,
+}: {
+  ariaLabel: string;
+  activeId: T;
+  items: readonly (readonly [T, string, string])[];
+  onSelect: (id: T) => void;
+}) {
+  const navRef = useRef<HTMLElement>(null);
+  const btnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [indicatorX, setIndicatorX] = useState<number | null>(null);
+  const [ready, setReady] = useState(false);
+
+  useLayoutEffect(() => {
+    const update = () => {
+      const el = btnRefs.current[activeId];
+      if (!el) return;
+      const next = el.offsetLeft + (el.offsetWidth - WORKSPACE_INDICATOR_WIDTH) / 2;
+      setIndicatorX((cur) => (cur === next ? cur : next));
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    if (navRef.current) observer.observe(navRef.current);
+    const activeEl = btnRefs.current[activeId];
+    if (activeEl) observer.observe(activeEl);
+    return () => observer.disconnect();
+  }, [activeId, items]);
+
+  useEffect(() => {
+    if (indicatorX === null || ready) return;
+    const frame = requestAnimationFrame(() => setReady(true));
+    return () => cancelAnimationFrame(frame);
+  }, [indicatorX, ready]);
+
+  return (
+    <div className="cb-workspace-bar">
+      <nav ref={navRef} className="cb-workspace-tabs" aria-label={ariaLabel}>
+        {items.map(([id, label, icon]) => (
+          <ButtonBase
+            key={id}
+            ref={(el) => {
+              btnRefs.current[id] = el;
+            }}
+            className={activeId === id ? "active" : ""}
+            aria-current={activeId === id ? "page" : undefined}
+            onClick={() => onSelect(id)}
+          >
+            <Icon name={icon} size={14} />
+            <span>{label}</span>
+          </ButtonBase>
+        ))}
+        {indicatorX !== null && (
+          <span
+            className="cb-workspace-indicator"
+            data-ready={ready}
+            aria-hidden="true"
+            style={{
+              transform: `translate3d(${indicatorX}px, 0, 0)`,
+            }}
+          />
+        )}
+      </nav>
     </div>
   );
 }

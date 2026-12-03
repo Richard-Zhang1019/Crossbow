@@ -7,6 +7,11 @@
 .cb-modal-header > button { flex:none; }
 .cb-modal-body { min-height:0; overflow:auto; overscroll-behavior:contain; padding:var(--cb-space-20) var(--cb-space-24); overflow-wrap:anywhere; }
 .cb-modal-body label { display:block; font-size:var(--cb-type-body); margin:var(--cb-space-18) 0 var(--cb-space-8); }
+.cb-modal-body > :first-child,
+.cb-modal-body > form > :first-child { margin-top:0; }
+.cb-modal-body > :last-child,
+.cb-modal-body > form > :last-child { margin-bottom:0; }
+.cb-modal-body .cb-setting-row { min-height:0; }
 .cb-modal-body .cb-input { width:100%; }
 .cb-modal-footer { flex:none; display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:var(--cb-space-8); padding:var(--cb-space-16) var(--cb-space-24); border-top:var(--cb-stroke-1) solid var(--cb-line); }
 .cb-modal-footer > :is(.actions,.cb-process-form-actions,.cb-rulesets-form-actions) { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:var(--cb-space-8); width:100%; margin:0; padding:0; border:0; }

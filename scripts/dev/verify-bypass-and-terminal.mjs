@@ -94,6 +94,8 @@ try {
 
   // 3. Settings -> Network -> System proxy bypass validation, save, failure retention, and clear
   await page.locator(".cb-primary-nav button", { hasText: "设置" }).click();
+  await page.locator(".cb-workspace-tabs button", { hasText: "网络与内核" }).click();
+  await page.locator("#cb-proxy-bypass button").click();
   const bypassArea = page.getByRole("textbox", { name: "系统代理绕过列表", exact: true });
   await bypassArea.scrollIntoViewIfNeeded();
 
@@ -120,9 +122,12 @@ try {
   await page.screenshot({ path: `${out}/settings-bypass-light.png`, animations: "disabled" });
 
   // Regression check: remounting Settings while get_engine_config loads async hydrates saved bypass entries
+  await page.keyboard.press("Escape");
   await page.locator(".cb-primary-nav button", { hasText: "概览" }).click();
   await page.getByRole("button", { name: "复制终端代理", exact: true }).waitFor();
   await page.locator(".cb-primary-nav button", { hasText: "设置" }).click();
+  await page.locator(".cb-workspace-tabs button", { hasText: "网络与内核" }).click();
+  await page.locator("#cb-proxy-bypass button").click();
   const remountedBypass = page.getByRole("textbox", { name: "系统代理绕过列表", exact: true });
   await remountedBypass.scrollIntoViewIfNeeded();
   await page.waitForFunction(() => {

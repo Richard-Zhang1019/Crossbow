@@ -224,7 +224,7 @@ export default function OverridePanel({
           <nav className="cb-context-nav" aria-label={t("ov.title")}>
             <FitItems
               items={overrides}
-              rowHeight={58}
+              rowHeight={68}
               label={t("ov.title")}
               render={(override) => (
                 <ButtonBase

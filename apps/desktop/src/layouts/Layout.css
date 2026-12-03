@@ -6,14 +6,14 @@
   flex-direction: column;
   align-self: start;
   width: 100%;
-  height: min(100cqh, 700px);
-  max-height: 700px;
+  height: min(100cqh, 600px);
+  max-height: 600px;
 }
 .cb-home-main::before,
 .cb-home-main::after {
   content: "";
   flex: 1 0 18px;
-  max-height: 72px;
+  max-height: 140px;
 }
 .cb-home-main > .cb-home-lead {
   order: 0;
@@ -36,14 +36,14 @@
 .cb-home-bottom::before {
   content: "";
   order: 5;
-  flex: 0.5 0 14px;
-  max-height: 24px;
+  flex: 0 0 16px;
+  max-height: 16px;
 }
 .cb-home-bottom .cb-chart-only {
   order: 6;
-  flex: 5 0 120px;
+  flex: 0 0 40%;
+  height: 40%;
   min-height: 120px;
-  max-height: 200px;
 }
 .cb-profile-switcher header {
   display: flex;
@@ -113,11 +113,8 @@
 .cb-source-pick[data-popup-open] .cb-button-label > svg {
   transform: rotate(-90deg);
 }
-.cb-node-toolbar-page .cb-node-page-title {
-  margin: 0 var(--cb-space-10) var(--cb-space-14);
-}
 .cb-node-toolbar-page .cb-node-nav-caption {
-  margin-bottom: var(--cb-space-8);
+  margin-bottom: var(--cb-space-12);
 }
 .cb-group-search {
   margin: 0 var(--cb-space-4) var(--cb-space-10);
@@ -150,20 +147,12 @@
   color: var(--cb-text-dim);
 }
 .cb-node-toolbar-page .cb-nodes-workspace {
-  overflow: auto;
-  padding-right: var(--cb-space-2);
+  overflow: visible;
+  min-width: 0;
   gap: var(--cb-space-18);
 }
 .cb-node-toolbar-page .cb-node-group {
-  min-height: min-content;
-}
-.cb-node-results {
-  flex: 1;
-  /* Two 68px rows, an 8px gap and up to 40px for pagination. */
-  min-height: 184px;
-  /* Rendered rows must not become the minimum height during a resize. */
-  contain: size;
-  display: flex;
+  min-height: 0;
 }
 @media (max-height: 620px) {
   .cb-node-toolbar-page .cb-nodes-workspace {
@@ -193,15 +182,6 @@
   min-height: 76px;
   gap: var(--cb-space-8);
   align-content: center;
-}
-.cb-node-alive-label {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--cb-space-5);
-  white-space: nowrap;
-  font-size: var(--cb-type-secondary);
-  color: var(--cb-text-dim);
 }
 .cb-node-toolbar-page .cb-node-card {
   display: flex;
@@ -243,10 +223,6 @@
   margin-top: var(--cb-space-20);
 }
 @container node-group (max-width:600px) {
-  .cb-node-alive-label {
-    gap: var(--cb-space-4);
-    font-size: var(--cb-type-caption);
-  }
   .cb-node-heading h1 {
     font-size: var(--cb-type-compat-18);
   }
@@ -266,7 +242,7 @@
   }
 }
 
-@container home-controls (max-height:419px) {
+@container home-controls (max-height: 399px) {
   .cb-takeover-panel,
   .cb-rate-card {
     padding-block: var(--cb-space-8);
@@ -287,13 +263,15 @@
     line-height: var(--cb-leading-18-px);
   }
 }
-.cb-settings-page { overflow-y:auto; padding-right:var(--cb-space-2); }
 .cb-port-editor { flex:0 1 auto; }
 
-.cb-connection-toolbar { display:flex; align-items:center; gap:var(--cb-space-8); flex:none; min-width:0; }
-.cb-connection-toolbar .cb-connection-search { margin-left:auto; min-width:140px; flex:1 1 220px; }
+.cb-connection-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:var(--cb-space-8); flex:none; min-width:0; }
+.cb-connection-toolbar .cb-connection-search { min-width:140px; flex:1 1 200px; }
+.cb-connections-meta { margin-left:auto; font-size:var(--cb-type-caption); line-height:var(--cb-leading-16-px); color:var(--cb-text-dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .cb-connection-toolbar .cb-select { flex:0 1 144px; min-width:112px; }
 .cb-connection-toolbar > .cb-button[aria-pressed="true"] { background:var(--cb-primary); color:var(--cb-on-primary); }
+.cb-conn-chain-pill { display:inline-flex; align-items:center; gap:var(--cb-space-4); max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; padding:var(--cb-space-2) var(--cb-space-8); border-radius:var(--cb-radius-pill-999); border:var(--cb-stroke-1) solid var(--cb-accent-line); background:var(--cb-accent-soft); color:var(--cb-accent); font-size:var(--cb-type-caption); line-height:var(--cb-leading-16-px); }
+.cb-conn-chain-pill[data-direct] { border-color:color-mix(in srgb,var(--cb-ok) 35%,transparent); background:color-mix(in srgb,var(--cb-ok) 12%,var(--cb-bg)); color:var(--cb-ok); }
 /* Readout and editing actions both end at the row's right edge. */
 #cb-port-setting { align-items:center; }
 #cb-port-setting .cb-port-editor { flex:none; width:auto; max-width:50%; }
@@ -319,15 +297,32 @@
 .cb-override-create-form > label { font-size:var(--cb-type-secondary); }
 .cb-override-create-form > input { width:100%; }
 @media(max-width:950px) { .cb-override-state-controls {gap:var(--cb-space-10)} .cb-override-state-controls label {font-size:var(--cb-type-caption);gap:var(--cb-space-5)} }
-/* Testing stays at the bottom when the card workspace has spare height. */
-.cb-node-toolbar-page .cb-nodes-workspace > .cb-site-section { margin-top:auto; }
-/* Space sits inside each scroll surface, ahead of the reserved scrollbar gutter. */
-.cb-settings-page,.cb-node-toolbar-page .cb-nodes-workspace,.cb-diag-results,.cb-profile-detail { padding-inline-end:var(--cb-space-12); scrollbar-gutter:stable; }
-.cb-profile-detail { overflow:auto; }
-.cb-context-scroll { padding-inline-end:var(--cb-space-10); }
-
-/* Extend the scroll surface into the outer inset, while keeping row content aligned. */
+/* Full-bleed scroll surfaces hug .cb-paper's right edge while keeping content symmetrically aligned. */
+.cb-page-content.cb-view-settings {
+  padding: 0;
+  max-width: none;
+}
 .cb-settings-page {
-  margin-inline-end: var(--cb-space-neg-12);
-  padding-inline-end: var(--cb-space-24);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  margin-inline-end: 0;
+  padding: var(--cb-page-pad-y) calc(var(--cb-page-pad-x) - var(--cb-space-9)) var(--cb-page-pad-y) var(--cb-page-pad-x);
+}
+.cb-profile-detail {
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  margin-inline-end: calc(-1 * var(--cb-page-pad-x));
+  padding-inline-end: calc(var(--cb-page-pad-x) - var(--cb-space-9));
+  margin-block-end: calc(-1 * var(--cb-page-pad-y));
+  padding-block-end: var(--cb-page-pad-y);
+}
+.cb-context-scroll {
+  padding-inline-end: var(--cb-space-6);
+}
+@media (min-width: 721px) {
+  .cb-context-scroll {
+    margin-inline-end: calc(-1 * var(--cb-space-20));
+    padding-inline-end: calc(var(--cb-space-20) - var(--cb-space-9));
+  }
 }

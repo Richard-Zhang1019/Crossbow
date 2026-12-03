@@ -40,6 +40,8 @@ try {
     await page.goto(vite.url);
     await page.locator(".cb-system-foot").waitFor();
     await page.locator(".cb-global-nav button", { hasText: "设置" }).click();
+    await page.locator(".cb-workspace-tabs button", { hasText: "网络与内核" }).click();
+    await page.locator("#cb-dns-setting button").click();
     const card = page.locator(".cb-dns-card");
     await card.scrollIntoViewIfNeeded();
 
@@ -231,7 +233,7 @@ try {
     await page.goto(vite.url);
     await page.locator(".cb-system-foot").waitFor();
     await page.locator(".cb-global-nav button", { hasText: "配置" }).click();
-    await page.locator(".cb-subnav button", { hasText: "分流规则" }).click();
+    await page.locator(".cb-workspace-tabs button", { hasText: "分流规则" }).click();
     await page.getByRole("radio", { name: "进程规则", exact: true }).click();
     await page.getByRole("button", { name: "添加规则" }).click();
     const dialog = page.getByRole("dialog");

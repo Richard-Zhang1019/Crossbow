@@ -91,7 +91,7 @@ try {
   if (process.argv.includes("--before")) {
     await page.screenshot({ path: path.join(out, "before.png") });
   } else {
-    await page.locator(".cb-subnav button", { hasText: "分流规则" }).click();
+    await page.locator(".cb-workspace-tabs button", { hasText: "分流规则" }).click();
     await page.getByRole("radio", { name: "规则集", exact: true }).click();
     const rows = page.locator(".cb-rulesets-row");
     await rows.first().waitFor();

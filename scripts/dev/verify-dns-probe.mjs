@@ -43,7 +43,8 @@ try {
     });
   }, probe());
 
-  await page.locator(".cb-diagnostics-button").click();
+  await page.locator(".cb-primary-nav button", { hasText: "监测" }).click();
+  await page.locator(".cb-workspace-tabs button", { hasText: "诊断" }).click();
   await page.locator(".cb-diagnostics-page").waitFor({ state: "visible" });
   const card = page.locator(".cb-dnsprobe-check");
   await card.waitFor({ state: "visible", timeout: 8000 });
