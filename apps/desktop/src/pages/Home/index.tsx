@@ -69,9 +69,6 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
   const [setupOperation, setSetupOperation] = useState<"download" | "start" | "verify" | null>(null);
   const [portConflict, setPortConflict] = useState<number | null>(null);
   const [verification, setVerification] = useState<{ revision: number; profileId: string | null; reachable: boolean } | null>(null);
-  const verifyAction = useRef<HTMLButtonElement>(null);
-  const verifyStatus = useRef<HTMLSpanElement>(null);
-  const focusVerifyStatus = useRef(false);
   const installNotice = useOperationNotice("core-download");
   const [rates, setRates] = useState<{ up: number; down: number }[]>([]);
   const [lastTrafficAt, setLastTrafficAt] = useState(0);
@@ -395,23 +392,10 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
   const portBlocked = setupStep === "start" && portConflict === mixedPort;
   const verificationFailed = setupStep === "verify" && currentVerification?.reachable === false;
   const verifying = setupOperation === "verify";
-  const showVerifyAction = setupStep === "verify";
+  const verified = currentVerification?.reachable === true;
+  // 测试入口在首次连接的最后一步出现；通过后留在标题行显示结果，直到连接关系变化。
+  const showVerifyAction = setupStep === "verify" || !!currentVerification;
   const verifyDisabled = busy || !listeners || verifying;
-  const networkStatus = currentVerification?.reachable ? "setup.verified"
-    : setupStep !== "verify" ? "home.networkDiagnosis"
-    : verifying ? "setup.verifying"
-    : verificationFailed ? "setup.verifyFailed"
-    : "setup.verifyPending";
-  useEffect(() => {
-    if (showVerifyAction || !focusVerifyStatus.current) return;
-    focusVerifyStatus.current = false;
-    if (currentVerification?.reachable) verifyStatus.current?.focus({ preventScroll: true });
-  }, [showVerifyAction, currentVerification]);
-  const setupNote = downloadFailed ? t("setup.downloadFailed")
-    : portBlocked ? t("setup.portConflict")
-    : setupStep === "download" && downloadRunning
-      ? notificationText(`stage.${installNotice.description || "preparing"}`)
-      : "";
   const runSetup = async (operation: "download" | "start" | "verify") => {
     if (setupOperation || busy || !engine || (operation === "verify" && !listeners)) return;
     setSetupOperation(operation);
@@ -443,7 +427,6 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
           undefined, { feedback: "error-only", titleKey: "setup.verifyAction" });
         if (!mounted.current || revision !== connectionRevision.current) return;
         const reachable = outcome.ok && outcome.value.status === "ok";
-        focusVerifyStatus.current = reachable && document.activeElement === verifyAction.current;
         setVerification({ revision, profileId: activeId, reachable });
         if (reachable) setProgress("complete");
       }
@@ -534,7 +517,6 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
 
   const go = (page: string) =>
     window.dispatchEvent(new CustomEvent("cb:goto", { detail: page }));
-  const showHealthCard = Boolean(setupStep || setupNote || currentVerification);
   const rateStateLabel = !known.has("core")
     ? t("home.statePending")
     : core.state === "Running" && engineName
@@ -550,7 +532,6 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
               {showVerifyAction && (
                 <div className="cb-home-lead-meta">
                   <ButtonBase
-                    ref={verifyAction}
                     className="cb-path-test"
                     title={t("setup.verifyHint")}
                     aria-describedby="cb-verify-scope"
@@ -558,16 +539,25 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
                     aria-busy={verifying || undefined}
                     onClick={() => { if (!verifyDisabled) void runSetup("verify"); }}
                   >
-                    <Icon name={verificationFailed ? "refresh" : "activity"} size={13} />
-                    <span>{t(verificationFailed ? "setup.retryVerify" : "setup.verifyAction")}</span>
+                    <Icon name={verified ? "check" : verificationFailed ? "refresh" : "activity"} size={13} />
+                    {/* 标签即结果；live 让读屏在按钮保持焦点时也能读到变化。 */}
+                    <span aria-live="polite">{t(verifying ? "setup.verifying" : verified ? "setup.verified" : verificationFailed ? "setup.retryVerify" : "setup.verifyAction")}</span>
                   </ButtonBase>
                   <span id="cb-verify-scope" hidden>{t("setup.verifyHint")}</span>
                 </div>
               )}
             </div>
-            {(readErrors.size > 0 || !setupStep && (!canControl || !active || !running || !routingEnabled || explicitOnly)) &&
+            {/* 导入步骤有自己的说明；下载 / 启动步骤的下一步是连接路径里内核卡上的按钮。 */}
+            {(readErrors.size > 0 || setupStep !== "import" && setupStep !== "download" && setupStep !== "start" &&
+              (!canControl || !active || !running || !routingEnabled || explicitOnly)) &&
               <p role={readErrors.size ? "status" : undefined}>{statusHint}</p>}
             {readErrors.size > 0 && <Button size="small" onClick={() => void refresh()}>{t("home.retryState")}</Button>}
+            {portBlocked && <div className="cb-home-note">
+              <p role="status">{t("setup.portConflict")}</p>
+              <Button size="small" onClick={() => navigateTo({
+                page: "settings", settingSection: "network", control: "cb-port-setting",
+              })}>{t("setup.editPort")}</Button>
+            </div>}
             {setupStep === "import" && <div className="cb-home-import">
               <Button variant="primary" size="small" onClick={() => navigateTo({ page: "profiles", control: "cb-import-profile" })}>
                 <Icon name="download" size={13} />
@@ -626,6 +616,13 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
                   </span>
                 </b>
                 <small>{coreSub}</small>
+                {/* 首次连接的内核步骤：下载 / 启动入口放在内核卡内，与第一张卡的待机一键开启同一做法。 */}
+                {(setupStep === "download" || setupStep === "start") && <Button size="small"
+                  loading={setupOperation === setupStep || (setupStep === "download" ? downloadRunning : core.state === "Starting")}
+                  disabled={busy}
+                  onClick={() => void runSetup(setupStep)}>
+                  {t(downloadFailed ? "setup.retryDownload" : `setup.${setupStep}Action`)}
+                </Button>}
               </div>
               <ConnectionTrack segment="b" />
               <div>
@@ -754,7 +751,7 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
           </div>
         </section>
         <div className="cb-home-side-slot">
-          <aside className="cb-home-side" data-setup-rail={showHealthCard || undefined}>
+          <aside className="cb-home-side">
             <section className="cb-takeover-panel">
               <div className="cb-home-card-title">
                 <h3>{t("studio.takeover")}</h3>
@@ -788,52 +785,6 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
 
               </div>
             </section>
-            {showHealthCard && (
-              <section className="cb-connection-state" data-setup={!!setupStep || undefined} aria-label={t("home.healthSummary")}>
-                <div className="cb-home-card-title"><h3>{t("home.healthSummary")}</h3></div>
-                <dl className="cb-health-summary">
-                  <div>
-                    <dt>{t("home.healthCore")}</dt>
-                    <dd>
-                      <span>{known.has("core") && !readErrors.has("core") ? coreTextShort(t, core) : t("home.statePending")}</span>
-                      {(setupStep === "download" || setupStep === "start") && <Button size="small"
-                        loading={setupOperation === setupStep || (setupStep === "download" ? downloadRunning : core.state === "Starting")}
-                        disabled={busy}
-                        onClick={() => void runSetup(setupStep)}>
-                        {t(downloadFailed ? "setup.retryDownload" : `setup.${setupStep}Action`)}
-                      </Button>}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>{t("home.healthTakeover")}</dt>
-                    <dd>
-                      <span>{!canControl ? t("home.statePending") : routingEnabled ? t("home.takeoverConfigured") : t(explicitProxy ? "home.manualTakeover" : "home.takeoverOff")}</span>
-                      {setupStep === "takeover" && <Button size="small" disabled={busy} onClick={() => {
-                        document.getElementById(capabilities?.system_proxy ? "cb-setup-system-proxy" : "cb-setup-tun")?.focus();
-                      }}>{t("setup.takeoverAction")}</Button>}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>{t("home.healthNetwork")}</dt>
-                    <dd>
-                      <span ref={verifyStatus} role="status" tabIndex={-1}
-                        className={currentVerification?.reachable ? "cb-health-verified"
-                          : verificationFailed && !verifying ? "cb-health-failed" : "cb-health-unverified"}
-                        title={t(setupStep === "verify" || currentVerification ? "setup.verifyHint" : "home.networkScope")}>
-                        {currentVerification?.reachable && <Icon name="check" size={13} />}
-                        {t(networkStatus)}
-                      </span>
-                    </dd>
-                  </div>
-                </dl>
-                {setupNote && <div className="cb-health-note" data-attention={downloadFailed || portBlocked || undefined}>
-                  <p role="status">{setupNote}</p>
-                  {portBlocked && <Button size="small" onClick={() => navigateTo({
-                    page: "settings", settingSection: "network", control: "cb-port-setting",
-                  })}>{t("setup.editPort")}</Button>}
-                </div>}
-              </section>
-            )}
             <section className="cb-rate-card" aria-label={t("home.rate")}>
               <div className="cb-home-card-title">
                 <h3>{t("home.rate")}</h3>

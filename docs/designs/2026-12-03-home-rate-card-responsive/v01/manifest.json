@@ -1,0 +1,46 @@
+{
+  "topic": "home-rate-card-responsive",
+  "version": "v01",
+  "date": "2026-12-03",
+  "rounds": [
+    {"date": "2026-12-03", "feedback": "proposed: fluid rail + single-shape rate card"},
+    {"date": "2026-12-04", "feedback": "user: effect is acceptable, but the first-connection guidance state is not wanted because it adds a third card; rail now keeps two cards in every state"}
+  ],
+  "issue": 720,
+  "baselineCommit": "660c7f0c55fadc6bd3767423e09620c4d5f286cc",
+  "status": "confirmed-implemented",
+  "pullRequest": null,
+  "summary": "Overview right rail: one continuous --room variable drives every vertical spacing of both cards (takeover card + live rate card) so they relax together with window height; the rate card keeps a single three-row shape and shares its spare height by flex weights (3 below the numbers, 4 across the row heights), so the links row stays pinned without a void. The first-connection guidance card is removed: the rail is two cards in every state, the core download/start action moves into the path's core card, the GitHub test result is shown on the title-row action itself, and the port-conflict hint moves under the title.",
+  "verification": {
+    "verify_home_rate_card": "passed (112 size/language/theme budgets, 240-step continuity sweep 561-800, below-minimum 540/520/500/470, first-connection start and download keep two cards at 560/640/720); fails on the old CSS at the first check",
+    "verify_desktop": "passed (10 scenarios; scenario 7 clicks the start-core action and checks the port-conflict hint unchanged)",
+    "verify_ia_consolidation": "passed",
+    "verify_core_restart_hint": "passed",
+    "verify_choice_node_actions": "passed",
+    "verify_bypass_and_terminal": "passed",
+    "design_tokens_gate": "passed (89 sources, 234 definitions)",
+    "design_system_gate": "passed",
+    "tsc": "passed",
+    "native_window": "pending",
+    "windows_ci": "pending"
+  },
+  "measurements": {
+    "before": {"560": "takeover 208 / card 216 / 43px void", "600": "266 / 194 / cramped", "640": "266 / 234 / 37px void", "688": "266 / 278 / filled", "720": "266 / 310 / 29px void", "900": "266 / 318 / 37px void", "first-connection": "three cards overflow the rail by 31px at 720 and 81px at 560"},
+    "after": {"560": "takeover 200 / card 224 / rows 24.3", "600": "217.8 / 244 / 27.1", "640": "235.6 / 264 / 29.3", "688": "257 / 288 / 31.9", "720": "266 / 310 / 35.2", "900": "266 / 318 / 36.8", "first-connection": "two cards, no overflow at 560/640/720"}
+  },
+  "files": [
+    "SPEC.md",
+    "manifest.json",
+    "source.zip",
+    "previews/compare-all-heights.png",
+    "previews/compare.pdf",
+    "previews/before-560.png", "previews/before-600.png", "previews/before-640.png",
+    "previews/before-688.png", "previews/before-720.png", "previews/before-900.png",
+    "previews/after-560.png", "previews/after-600.png", "previews/after-640.png",
+    "previews/after-688.png", "previews/after-720.png", "previews/after-900.png",
+    "previews/after-page-640.png", "previews/after-page-688.png",
+    "previews/after-min-880x560.png", "previews/after-640-dark.png", "previews/after-640-en.png",
+    "previews/first-connection-1-takeover.png", "previews/first-connection-2-start.png",
+    "previews/first-connection-3-download.png", "previews/first-connection-4-verified.png"
+  ]
+}

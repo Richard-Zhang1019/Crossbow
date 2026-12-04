@@ -756,17 +756,17 @@ summary:focus-visible {
   min-width: 0;
   min-height: 0;
 }
+/* #720 右栏高度预算。--room = 右栏比最小支持高度（880×560 窗口 → 432px）多出的高度，
+   580px 封顶。两张卡的全部纵向间距都是 --room 的一次函数（注释 a → b 是两端取值）：
+   窗口越高两张卡一起放松，不再各设容器断点去抢同一份高度。 */
 .cb-home-side {
+  --room: clamp(0px, calc(100cqh - 432px), 148px);
   display: flex;
   flex-direction: column;
-  gap: var(--cb-space-16);
+  gap: calc(var(--cb-space-8) + var(--room) * 8 / 148); /* 8 → 16 */
   height: min(100cqh, 600px);
   max-height: 600px;
   min-width: 0;
-}
-.cb-home-side[data-setup-rail] {
-  height: auto;
-  max-height: none;
 }
 .cb-home-side > section {
   width: 100%;
@@ -779,7 +779,7 @@ summary:focus-visible {
   display: flex;
   flex-direction: column;
   flex: none;
-  padding: var(--cb-space-20);
+  padding: calc(var(--cb-space-12) + var(--room) * 8 / 148) calc(var(--cb-space-16) + var(--room) * 4 / 148); /* 纵 12 → 20，横 16 → 20 */
   position: relative;
 }
 .cb-home-card-title {
@@ -800,7 +800,7 @@ summary:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: var(--cb-space-16);
-  min-height: 64px;
+  min-height: calc(42px + var(--room) * 22 / 148); /* 42 → 64 */
   flex: 1;
   border-bottom: var(--cb-stroke-1) solid var(--cb-line);
 }
@@ -815,16 +815,16 @@ summary:focus-visible {
   font-size: var(--cb-type-secondary);
   line-height: var(--cb-leading-18-px);
   color: var(--cb-text-dim);
-  margin: var(--cb-space-4) 0 0;
+  margin: calc(var(--cb-space-2) + var(--room) * 2 / 148) 0 0; /* 2 → 4 */
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .cb-mode-control {
-  padding-top: var(--cb-space-12);
+  padding-top: calc(var(--cb-space-8) + var(--room) * 4 / 148); /* 8 → 12 */
 }
 .cb-mode-control > p {
-  margin: 0 0 var(--cb-space-8);
+  margin: 0 0 calc(var(--cb-space-6) + var(--room) * 2 / 148); /* 6 → 8 */
   font-size: var(--cb-type-secondary);
   line-height: var(--cb-leading-18-px);
   color: var(--cb-text-dim);
@@ -838,18 +838,15 @@ summary:focus-visible {
   padding: var(--cb-space-4);
   min-height: 30px;
 }
+/* 速率卡吃掉右栏余量，且在所有高度保持同一形态（字号不随高度变）。余量按权重分配：
+   3 份给数字下方的留白（标题与数字始终成组），4 份给三行统计的行高；行高到上限后
+   余量才落到入口行上方，入口行始终贴底。与左栏 .cb-home-main 同一套高度预算做法。 */
 .cb-rate-card {
   display: flex;
   flex-direction: column;
-  gap: 0;
   flex: 1 1 0;
-  min-height: 0;
-  padding: var(--cb-space-20);
+  padding: calc(var(--cb-space-12) + var(--room) * 8 / 148) calc(var(--cb-space-16) + var(--room) * 4 / 148); /* 纵 12 → 20，横 16 → 20 */
   font-variant-numeric: tabular-nums;
-}
-.cb-home-side[data-setup-rail] .cb-rate-card {
-  flex: none;
-  padding: var(--cb-space-14) var(--cb-space-16);
 }
 .cb-rate-state {
   display: flex;
@@ -872,10 +869,12 @@ summary:focus-visible {
 .cb-rate-pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
   gap: var(--cb-space-16);
-  flex: none;
+  flex: 3 0 auto;
+  max-height: 100px;
   margin: 0;
-  padding: var(--cb-space-14) 0 var(--cb-space-16);
+  padding: calc(var(--cb-space-6) + var(--room) * 6 / 148) 0 var(--cb-space-6); /* 上 6 → 12 */
 }
 .cb-rate-tile {
   display: flex;
@@ -890,12 +889,6 @@ summary:focus-visible {
 .cb-rate-tile + .cb-rate-tile {
   padding-left: var(--cb-space-16);
   border-left: var(--cb-stroke-1) solid var(--cb-line);
-}
-.cb-home-side[data-setup-rail] .cb-rate-pair {
-  padding: var(--cb-space-8) 0 var(--cb-space-10);
-}
-.cb-home-side[data-setup-rail] .cb-rate-pair b {
-  line-height: var(--cb-leading-24-px);
 }
 .cb-rate-label {
   display: inline-flex;
@@ -939,14 +932,14 @@ summary:focus-visible {
 .cb-rate-foot {
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: 4 0 auto;
 }
 .cb-session-strip {
   display: flex;
   flex-direction: column;
+  flex: 1 0 auto;
   border-top: var(--cb-stroke-1) solid var(--cb-line);
-  padding: var(--cb-space-4) 0 0;
+  padding: calc(var(--cb-space-4) + var(--room) * 4 / 148) 0 0; /* 4 → 8 */
 }
 .cb-session-strip > div {
   min-width: 0;
@@ -954,7 +947,8 @@ summary:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: var(--cb-space-8);
-  padding: var(--cb-space-7) 0;
+  flex: 1 0 24px; /* 行高 24 → 40 */
+  max-height: 40px;
 }
 .cb-session-strip > div + div {
   border-top: var(--cb-stroke-1) solid color-mix(in srgb, var(--cb-line) 70%, transparent);
@@ -974,43 +968,21 @@ summary:focus-visible {
   color: var(--cb-text);
   white-space: nowrap;
 }
-.cb-home-side[data-setup-rail] .cb-session-strip {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--cb-space-8);
-  padding: var(--cb-space-10) 0 var(--cb-space-8);
-}
-.cb-home-side[data-setup-rail] .cb-session-strip > div {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--cb-space-2);
-  padding: 0;
-}
-.cb-home-side[data-setup-rail] .cb-session-strip > div + div {
-  border-top: none;
-}
-.cb-home-side[data-setup-rail] .cb-session-strip span {
-  font-size: var(--cb-type-caption);
-  line-height: var(--cb-leading-16-px);
-}
-.cb-home-side[data-setup-rail] .cb-session-strip b {
-  font-size: var(--cb-type-secondary);
-  line-height: var(--cb-leading-16-px);
-}
 .cb-rate-links {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--cb-space-12);
-  margin-top: auto;
-  padding-top: var(--cb-space-12);
+  flex: none;
+  margin-top: var(--cb-space-4);
+  padding-top: calc(var(--cb-space-8) + var(--room) * 4 / 148); /* 8 → 12 */
   border-top: var(--cb-stroke-1) solid var(--cb-line);
 }
 .cb-rate-link {
   display: inline-flex;
   align-items: center;
   gap: var(--cb-space-4);
-  min-height: 24px;
+  min-height: calc(22px + var(--room) * 2 / 148); /* 22 → 24 */
   padding: var(--cb-space-2) 0;
   border-radius: var(--cb-radius-5);
   background: transparent;
@@ -1021,14 +993,6 @@ summary:focus-visible {
   line-height: var(--cb-leading-18-px);
   white-space: nowrap;
   transition: color var(--cb-duration-140) var(--cb-ease-out);
-}
-.cb-home-side[data-setup-rail] .cb-rate-links {
-  padding-top: var(--cb-space-8);
-}
-.cb-home-side[data-setup-rail] .cb-rate-link {
-  min-height: 22px;
-  padding: var(--cb-space-2) 0;
-  font-size: var(--cb-type-caption);
 }
 .cb-rate-link:hover {
   background: transparent;
@@ -1056,110 +1020,8 @@ summary:focus-visible {
     transform: none;
   }
 }
-@container home-controls (max-height: 539px) {
-  .cb-home-side {
-    gap: var(--cb-space-12);
-  }
-  .cb-rate-card {
-    padding: var(--cb-space-14) var(--cb-space-16);
-  }
-  .cb-rate-pair {
-    padding: var(--cb-space-8) 0 var(--cb-space-10);
-  }
-  .cb-rate-pair b {
-    line-height: var(--cb-leading-24-px);
-  }
-  .cb-session-strip {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: var(--cb-space-8);
-    padding: var(--cb-space-10) 0 var(--cb-space-8);
-  }
-  .cb-session-strip > div {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--cb-space-2);
-    padding: 0;
-  }
-  .cb-session-strip > div + div {
-    border-top: none;
-  }
-  .cb-session-strip span {
-    font-size: var(--cb-type-caption);
-    line-height: var(--cb-leading-16-px);
-  }
-  .cb-session-strip b {
-    font-size: var(--cb-type-secondary);
-    line-height: var(--cb-leading-16-px);
-  }
-  .cb-rate-links {
-    padding-top: var(--cb-space-8);
-  }
-  .cb-rate-link {
-    min-height: 22px;
-    padding: var(--cb-space-2) 0;
-    font-size: var(--cb-type-caption);
-  }
-}
-@container home-controls (max-height: 459px) {
-  .cb-home-side {
-    gap: var(--cb-space-8);
-  }
-  .cb-takeover-panel {
-    padding: var(--cb-space-12) var(--cb-space-16);
-  }
-  .cb-takeover-row {
-    min-height: 46px;
-  }
-  .cb-takeover-row p {
-    font-size: var(--cb-type-caption);
-    line-height: var(--cb-leading-16-px);
-    margin-top: var(--cb-space-2);
-  }
-  .cb-mode-control {
-    padding-top: var(--cb-space-8);
-  }
-  .cb-mode-control > p {
-    margin-bottom: var(--cb-space-6);
-  }
-  .cb-rate-card {
-    padding: var(--cb-space-10) var(--cb-space-14);
-  }
-  .cb-home-card-title {
-    min-height: 20px;
-  }
-  .cb-home-card-title h3 {
-    font-size: var(--cb-type-body);
-    line-height: var(--cb-leading-18-px);
-  }
-  .cb-rate-pair {
-    padding: var(--cb-space-6) 0 var(--cb-space-8);
-  }
-  .cb-rate-pair b {
-    font-size: var(--cb-type-section);
-    line-height: var(--cb-leading-20-px);
-  }
-  .cb-session-strip {
-    padding: var(--cb-space-6) 0;
-    gap: var(--cb-space-6);
-  }
-  .cb-session-strip > div {
-    gap: var(--cb-space-1);
-  }
-  .cb-session-strip b {
-    font-size: var(--cb-type-caption);
-    line-height: var(--cb-leading-16-px);
-  }
-  .cb-rate-links {
-    padding-top: var(--cb-space-6);
-    gap: var(--cb-space-4);
-  }
-  .cb-rate-link {
-    min-height: 22px;
-    font-size: var(--cb-type-caption);
-  }
-}
-@container home-controls (max-height: 399px) {
+/* 兜底：低于最小支持窗口（右栏 < 428px）才收起接管卡的说明，给速率卡让位。 */
+@container home-controls (max-height: 427px) {
   .cb-takeover-row {
     min-height: 36px;
   }
@@ -2463,34 +2325,18 @@ textarea:focus-visible,
   -webkit-mask-position: center;
 }
 
-/* Health dimensions describe different facts: core, configured takeover and a scoped probe. */
-.cb-connection-state { display:flex; flex-direction:column; justify-content:space-between; gap:var(--cb-space-10); padding:var(--cb-space-16) var(--cb-space-20); max-height:148px; }
-.cb-health-summary { display:grid; gap:var(--cb-space-7); margin:0; font-size: var(--cb-type-secondary); line-height:var(--cb-leading-18-px); }
-.cb-health-summary > div { display:flex; align-items:center; justify-content:space-between; gap:var(--cb-space-8); min-width:0; }
-.cb-health-summary dt { color:var(--cb-text-dim); flex:none; font-size: var(--cb-type-caption); }
-.cb-health-summary dd { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:var(--cb-space-4) var(--cb-space-8); margin:0; color:var(--cb-text); font-weight:var(--cb-weight-medium); min-width:0; text-align:right; }
-.cb-health-unverified { color:var(--cb-text-dim); font-weight:var(--cb-weight-regular); }
-.cb-health-verified { display:inline-flex; align-items:center; gap:var(--cb-space-4); color:var(--cb-ok); }
-.cb-health-failed { color:var(--cb-warn); }
-.cb-connection-state[data-setup] { max-height:none; }
-.cb-health-note {
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:var(--cb-space-8);
-  padding-top:var(--cb-space-8);
-  border-top:var(--cb-stroke-1) solid var(--cb-line);
-  color:var(--cb-text-dim);
-  font-size:var(--cb-type-caption);
-  line-height:var(--cb-leading-16-px);
+/* 端口冲突引导：标题下的一行提示加「修改端口」入口（内核启动按钮在连接路径的内核卡内）。 */
+.cb-home-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--cb-space-4) var(--cb-space-10);
+  margin: var(--cb-space-6) 0 0;
+  font-size: var(--cb-type-secondary);
+  line-height: var(--cb-leading-18-px);
+  color: var(--cb-warn);
 }
-.cb-health-note p { margin:0; }
-.cb-health-note[data-attention] p { color:var(--cb-warn); }
-@container home-controls (max-height:479px) {
-  .cb-health-note { padding-top:var(--cb-space-5); }
-}
-@container home-controls (max-height:579px) { .cb-connection-state { padding:var(--cb-space-12) var(--cb-space-16); gap:var(--cb-space-8); } .cb-health-summary { gap:var(--cb-space-5); font-size: var(--cb-type-caption); line-height:var(--cb-leading-16-px); } }
-@container home-controls (max-height:479px) { .cb-connection-state { padding:var(--cb-space-10) var(--cb-space-16); gap:var(--cb-space-6); } .cb-health-summary { gap:var(--cb-space-3); } .cb-health-summary dt { font-size: var(--cb-type-caption); } }
+.cb-home-note p { margin: 0; }
 
 .cb-settings-fields { border:0; padding:0; margin:0; min-width:0; }
 .cb-port-editor { max-width:100%; }

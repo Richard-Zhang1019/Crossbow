@@ -242,7 +242,7 @@
   }
 }
 
-@container home-controls (max-height: 399px) {
+@container home-controls (max-height: 427px) {
   .cb-takeover-panel,
   .cb-rate-card {
     padding-block: var(--cb-space-8);
@@ -250,17 +250,6 @@
   .cb-home-card-title .cb-help-button {
     width: 20px;
     height: 20px;
-  }
-  .cb-connection-state {
-    padding-block: var(--cb-space-8);
-    gap: var(--cb-space-4);
-  }
-  .cb-home-side .cb-health-summary {
-    gap: var(--cb-space-2);
-    line-height: var(--cb-leading-14-px);
-  }
-  .cb-connection-state h3 {
-    line-height: var(--cb-leading-18-px);
   }
 }
 .cb-port-editor { flex:0 1 auto; }
