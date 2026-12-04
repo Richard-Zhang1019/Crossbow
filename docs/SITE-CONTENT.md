@@ -40,6 +40,15 @@
 4. `npm run build --prefix apps/site` 同时执行网站单元回归；`node scripts/dev/verify-site-docs.mjs` 验证实际静态页面及交互。子路径验收需以同一 SITE_BASE 构建并运行脚本。
 5. 设计变化另存版本化源稿、说明、manifest和实际预览；本次见 `docs/designs/2026-11-23-site-docs/v01/`。不要把旧长页截图当成新路由效果。
 
+### 首页应用截图（2026-12-04，#723）
+
+`apps/site/public/app-{overview,nodes,diagnostics,override}-{zh,en}-{light,dark}.png` 由脚本生成，不手工拼图：
+
+- 重出：`node scripts/dev/capture-site-shots.mjs`，须在 macOS 上运行（系统字体与标题条红绿灯）。`--out <dir>` 先出到别处核对，`--only overview-zh-light,…` 只出指定几张；合并后由 `site-deploy` 自动部署。
+- 界面改动涉及概览、节点、诊断、覆写链四页时，在同一 PR 内重出。脚本渲染生产组件并注入合成 IPC（`scripts/dev/verify-lib.mjs`），选择器失效会直接报错。
+- 演示数据都在脚本的 `demo()`：订阅、节点、诊断报告、覆写脚本均为编造，须与首页状态文案（「这台电脑 → 规则分流 → 演示 · 东京 01 · 84 ms」）一致；不得写入真实订阅、节点名或凭据。
+- 页脚不带应用版本号（版本由下载卡片负责）。视口 1166×720 @2x = 2332×1440，与 `HomeBody.astro` 的 `width/height` 和 `.v4-window` 宽高比一致，改尺寸需同步。
+
 ## 历史记录：v0.13 系列官网补充
 
 
