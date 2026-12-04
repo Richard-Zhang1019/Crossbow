@@ -9,7 +9,7 @@
   "issue": 720,
   "baselineCommit": "660c7f0c55fadc6bd3767423e09620c4d5f286cc",
   "status": "confirmed-implemented",
-  "pullRequest": null,
+  "pullRequest": 722,
   "summary": "Overview right rail: one continuous --room variable drives every vertical spacing of both cards (takeover card + live rate card) so they relax together with window height; the rate card keeps a single three-row shape and shares its spare height by flex weights (3 below the numbers, 4 across the row heights), so the links row stays pinned without a void. The first-connection guidance card is removed: the rail is two cards in every state, the core download/start action moves into the path's core card, the GitHub test result is shown on the title-row action itself, and the port-conflict hint moves under the title.",
   "verification": {
     "verify_home_rate_card": "passed (112 size/language/theme budgets, 240-step continuity sweep 561-800, below-minimum 540/520/500/470, first-connection start and download keep two cards at 560/640/720); fails on the old CSS at the first check",

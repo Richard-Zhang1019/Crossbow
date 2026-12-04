@@ -1,7 +1,7 @@
 # 概览页右栏：高度自适应重设计 + 首次连接保持两张卡 v01
 
 - 状态：**已确认（2026-12-04），已实现**；本地检查通过，原生 / CI 待验
-- 关联：#720 · PR 待补记
+- 关联：#720 · PR #722
 - 基线：`main` @ `660c7f0`（v0.15.5）
 - 正式实现位置：`apps/desktop/src/pages/Home/index.tsx`、`apps/desktop/src/styles/layout.css`（`.cb-home-side-slot` 起的右栏样式段）、`apps/desktop/src/layouts/Layout.css`（兜底断点）、`apps/desktop/src/i18n/i18n.ts`、`docs/UI-DESIGN.md`
 - 验证：`scripts/dev/verify-home-rate-card.mjs`（已接入 `build.yml` 的 `frontend` 与 `linux-foundation` 两个 CI 任务）
