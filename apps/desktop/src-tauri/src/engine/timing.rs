@@ -31,6 +31,16 @@ pub const WEDGE_COOLDOWN: Duration = Duration::from_secs(90);
 #[cfg(target_os = "macos")]
 pub const TUN_STARTUP_GRACE: Duration = Duration::from_secs(30);
 
+/// 隧道故障触发内核重启前的连续确认轮次（#719）：避免出口节点抖动时
+/// 单次对照探测恰好落在好的瞬间就误判为仅隧道失败。
+#[cfg(target_os = "macos")]
+pub const TUN_RECOVERY_CONFIRMATIONS: u8 = 2;
+
+/// 重启记忆与预算复位所需的持续健康时长（#719）：单次探测成功不能清零
+/// 重启计数，避免抖动节点在冷却后形成无限重启循环。
+#[cfg(target_os = "macos")]
+pub const TUN_HEALTHY_RESET: Duration = Duration::from_secs(10 * 60);
+
 /// 接管漂移关开重建立冷却（#154）。
 #[cfg(any(target_os = "macos", windows))]
 pub const REESTABLISH_COOLDOWN: Duration = Duration::from_secs(120);
