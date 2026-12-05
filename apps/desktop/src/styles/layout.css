@@ -763,15 +763,14 @@ summary:focus-visible {
   min-height: 0;
 }
 /* #720 右栏高度预算。--room = 右栏比最小支持高度（880×560 窗口 → 432px）多出的高度，
-   580px 封顶。两张卡的全部纵向间距都是 --room 的一次函数（注释 a → b 是两端取值）：
-   窗口越高两张卡一起放松，不再各设容器断点去抢同一份高度。 */
+   580px 封顶；--extra = 超过 600px 后的高窗口余量，按比例温和分配给两张卡，不写死总高上限。 */
 .cb-home-side {
   --room: clamp(0px, calc(100cqh - 432px), 148px);
+  --extra: clamp(0px, calc(100cqh - 600px), 240px);
   display: flex;
   flex-direction: column;
-  gap: calc(var(--cb-space-8) + var(--room) * 8 / 148); /* 8 → 16 */
-  height: min(100cqh, 600px);
-  max-height: 600px;
+  gap: calc(var(--cb-space-8) + var(--room) * 8 / 148 + var(--extra) * 4 / 240); /* 8 → 16 → 20 */
+  height: 100cqh;
   min-width: 0;
 }
 .cb-home-side > section {
@@ -785,7 +784,7 @@ summary:focus-visible {
   display: flex;
   flex-direction: column;
   flex: none;
-  padding: calc(var(--cb-space-12) + var(--room) * 8 / 148) calc(var(--cb-space-16) + var(--room) * 4 / 148); /* 纵 12 → 20，横 16 → 20 */
+  padding: calc(var(--cb-space-12) + var(--room) * 8 / 148 + var(--extra) * 4 / 240) calc(var(--cb-space-16) + var(--room) * 4 / 148); /* 纵 12 → 20 → 24，横 16 → 20 */
   position: relative;
 }
 .cb-home-card-title {
@@ -806,7 +805,7 @@ summary:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: var(--cb-space-16);
-  min-height: calc(42px + var(--room) * 22 / 148); /* 42 → 64 */
+  min-height: calc(42px + var(--room) * 22 / 148 + var(--extra) * 12 / 240); /* 42 → 64 → 76 */
   flex: 1;
   border-bottom: var(--cb-stroke-1) solid var(--cb-line);
 }
@@ -827,7 +826,7 @@ summary:focus-visible {
   text-overflow: ellipsis;
 }
 .cb-mode-control {
-  padding-top: calc(var(--cb-space-8) + var(--room) * 4 / 148); /* 8 → 12 */
+  padding-top: calc(var(--cb-space-8) + var(--room) * 4 / 148 + var(--extra) * 4 / 240); /* 8 → 12 → 16 */
 }
 .cb-mode-control > p {
   margin: 0 0 calc(var(--cb-space-6) + var(--room) * 2 / 148); /* 6 → 8 */
@@ -842,16 +841,15 @@ summary:focus-visible {
 .cb-mode-control .cb-seg button {
   min-width: 0;
   padding: var(--cb-space-4);
-  min-height: 30px;
+  min-height: calc(30px + var(--extra) * 4 / 240); /* 30 → 34 */
 }
 /* 速率卡吃掉右栏余量，且在所有高度保持同一形态（字号不随高度变）。余量按权重分配：
-   3 份给数字下方的留白（标题与数字始终成组），4 份给三行统计的行高；行高到上限后
-   余量才落到入口行上方，入口行始终贴底。与左栏 .cb-home-main 同一套高度预算做法。 */
+   3 份给数字区，4 份给三行统计区，入口行始终贴底。与左栏 .cb-home-main 同高对齐。 */
 .cb-rate-card {
   display: flex;
   flex-direction: column;
   flex: 1 1 0;
-  padding: calc(var(--cb-space-12) + var(--room) * 8 / 148) calc(var(--cb-space-16) + var(--room) * 4 / 148); /* 纵 12 → 20，横 16 → 20 */
+  padding: calc(var(--cb-space-12) + var(--room) * 8 / 148 + var(--extra) * 4 / 240) calc(var(--cb-space-16) + var(--room) * 4 / 148); /* 纵 12 → 20 → 24，横 16 → 20 */
   font-variant-numeric: tabular-nums;
 }
 .cb-rate-state {
@@ -875,10 +873,9 @@ summary:focus-visible {
 .cb-rate-pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-content: start;
+  align-content: center;
   gap: var(--cb-space-16);
   flex: 3 0 auto;
-  max-height: 100px;
   margin: 0;
   padding: calc(var(--cb-space-6) + var(--room) * 6 / 148) 0 var(--cb-space-6); /* 上 6 → 12 */
 }
@@ -953,8 +950,7 @@ summary:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: var(--cb-space-8);
-  flex: 1 0 24px; /* 行高 24 → 40 */
-  max-height: 40px;
+  flex: 1 0 24px;
 }
 .cb-session-strip > div + div {
   border-top: var(--cb-stroke-1) solid color-mix(in srgb, var(--cb-line) 70%, transparent);

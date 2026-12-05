@@ -4,16 +4,14 @@
 .cb-home-main {
   display: flex;
   flex-direction: column;
-  align-self: start;
+  align-self: stretch;
   width: 100%;
-  height: min(100cqh, 600px);
-  max-height: 600px;
+  height: 100cqh;
 }
 .cb-home-main::before,
 .cb-home-main::after {
   content: "";
   flex: 1 0 18px;
-  max-height: 140px;
 }
 .cb-home-main > .cb-home-lead {
   order: 0;
@@ -41,8 +39,8 @@
 }
 .cb-home-bottom .cb-chart-only {
   order: 6;
-  flex: 0 0 40%;
-  height: 40%;
+  flex: 0 0 35%;
+  height: 35%;
   min-height: 120px;
 }
 .cb-profile-switcher header {
