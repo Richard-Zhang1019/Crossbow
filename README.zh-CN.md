@@ -23,7 +23,7 @@ Crossbow 使用 **Tauri 2**、**React** 与 **Rust** 构建，支持 **mihomo** 
   <img alt="Crossbow 概览工作台" src="./apps/site/public/app-overview-zh-light.png" />
 </picture>
 
-**当前版本：** [v0.15.5](https://github.com/Richard-Zhang1019/Crossbow/releases/tag/v0.15.5)。
+**当前版本：** [v0.15.6](https://github.com/Richard-Zhang1019/Crossbow/releases/tag/v0.15.6)。
 
 提供已签名与公证的 macOS Apple Silicon DMG、附带受控 TUN 服务的 Windows x64 安装包，以及实验性的 Linux x86_64 压缩包。
 
@@ -63,9 +63,9 @@ Crossbow 使用 **Tauri 2**、**React** 与 **Rust** 构建，支持 **mihomo** 
 
 | 平台 | 安装包 | 说明 |
 |---|---|---|
-| macOS Apple Silicon | [下载 DMG](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.15.5/Crossbow_0.15.5_aarch64.dmg) | 拖入「应用程序」后启动；Developer ID 签名与公证 |
-| Windows x64 | [下载安装程序](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.15.5/Crossbow_0.15.5_x64-setup.exe) | 安装后启动；尚无 Windows 代码签名，请核对官方来源及校验文件 |
-| Linux x86_64（实验性） | [下载 tar.gz](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.15.5/Crossbow_0.15.5_linux_x86_64.tar.gz) | 解压后以普通用户运行 `run.sh`；依赖及 TUN 安装见包内 `README.txt` |
+| macOS Apple Silicon | [下载 DMG](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.15.6/Crossbow_0.15.6_aarch64.dmg) | 拖入「应用程序」后启动；Developer ID 签名与公证 |
+| Windows x64 | [下载安装程序](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.15.6/Crossbow_0.15.6_x64-setup.exe) | 安装后启动；尚无 Windows 代码签名，请核对官方来源及校验文件 |
+| Linux x86_64（实验性） | [下载 tar.gz](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.15.6/Crossbow_0.15.6_linux_x86_64.tar.gz) | 解压后以普通用户运行 `run.sh`；依赖及 TUN 安装见包内 `README.txt` |
 
 > 正式安装包与更新说明均以 [GitHub Releases](https://github.com/Richard-Zhang1019/Crossbow/releases/latest) 为准（附 `SHA256SUMS` 校验文件）。应用内可在「设置 → 软件更新」检查并安装更新（`main` 分支可能包含尚未发布的改动；第三方许可见 [THIRD-PARTY-NOTICES](docs/THIRD-PARTY-NOTICES.md)）。
 
