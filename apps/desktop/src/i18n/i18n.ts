@@ -877,8 +877,9 @@ const dict: Record<Lang, Record<string, string>> = {
     "layout.quickProfiles": "Switch configuration",
     "layout.manageProfiles": "Manage configurations",
     "layout.searchGroups": "Search groups",
-    "layout.manual": "Manual selection",
-    "layout.auto": "Automatic selection",
+    // #724：策略组侧栏里标签与组名同行，用短词；长标签会把组名挤成「A…」。
+    "layout.manual": "Manual",
+    "layout.auto": "Automatic",
     "layout.fallback": "Fallback",
     "layout.balance": "Load balancing",
     "layout.direct": "Direct",
@@ -1181,8 +1182,10 @@ const dict: Record<Lang, Record<string, string>> = {
     "studio.bothHint": "Both routing methods are enabled. Crossbow manages this connection.",
     "studio.enableHint": "Enable a routing method on the right to get connected.",
     "studio.coreUnavailable": "The core is not ready. Check its status or open diagnostics.",
-    "studio.proxyHint": "Route applications that use the system proxy",
-    "studio.tunHint": "Route system traffic through a virtual interface",
+    // #724：这两句会进右栏接管卡的固定宽度说明槽（最窄 208px，单行省略），
+    // 英文须在 Linux 的 DejaVu Sans 下也放得下（约 200px 以内）。
+    "studio.proxyHint": "Apps using the system proxy",
+    "studio.tunHint": "All traffic via a virtual NIC",
     "studio.independent":
       "Enable either routing method independently, or use both.",
     "studio.thisDevice": "This computer",

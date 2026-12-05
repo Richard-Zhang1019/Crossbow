@@ -114,9 +114,12 @@
 }
 .cb-group-item-head {
   display: flex;
+  /* #724：组名与类型标签放不下同一行时，标签换到组名下一行。
+     标签不再挤占组名；组名至少独占一整行，超长才省略。 */
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--cb-space-8);
+  column-gap: var(--cb-space-8);
   min-width: 0;
 }
 .cb-group-item-name {
