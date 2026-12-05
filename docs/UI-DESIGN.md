@@ -115,3 +115,11 @@ ChoiceChip 两态始终显示勾选框：未选空心、选中填充并显示对
 节点页策略组侧栏里组名与类型标签同行，标签用短词（中文「手动选择 / 自动择优」，英文「Manual / Automatic」）。两者放不下同一行时标签换到组名下一行，不挤占组名；组名超过一整行才省略。
 
 回归：`node scripts/dev/verify-copy-fit.mjs`（已进 CI）在中英文、各档窗口宽度下断言以上两处不被截断。
+
+## macOS 标题条与窗口拖动（#728，2026-12-05）
+
+macOS 主窗口用 Overlay 标题栏，窗口拖动只由 `<header class="cb-global-nav">` 上的 `onMouseDown` 启动（`startDragging()`；`data-tauri-drag-region` 在 Overlay 下不可靠）。凡是用户会当作「标题条」去拖的区域，都必须落在 header 的盒子里。
+
+#714 为了让红绿灯独占标题条，把导航行下移 22px；这 22px 当时是 `.cb-frame` 的内边距，不在 header 内，v0.15.6 里顶部整条按下去窗口不动。现在 header 用 `margin-top: -22px; padding-top: 22px` 盖回标题条：外框从窗口顶边开始，内容区的位置和高度不变（仍从 22px 起、高 52px），红绿灯对齐结果不受影响。
+
+调整 macOS 顶部结构时，除了红绿灯对齐和导航点击，还要在标题条空白处实际拖一下窗口。回归：`node scripts/dev/verify-window-drag.mjs`（已进 CI）在 macOS / Windows 用户代理、三种窗口尺寸下断言 header 覆盖标题条、按下标题条与导航空隙会调用 `plugin:window|start_dragging`、按下导航按钮不会且仍能切页。
