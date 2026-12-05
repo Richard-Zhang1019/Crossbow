@@ -53,6 +53,12 @@ summary:focus-visible {
 .cb-frame.is-mac {
   padding-top: var(--cb-space-22);
 }
+/* #728：窗口拖动只认 header 上的按下，这段留白必须仍在 header 的盒子里。
+   header 用负外边距盖回标题条，内容区位置与高度不变。 */
+.cb-frame.is-mac .cb-global-nav {
+  margin-top: calc(-1 * var(--cb-space-22));
+  padding-top: var(--cb-space-22);
+}
 .cb-wordmark {
   display: flex;
   align-items: center;
