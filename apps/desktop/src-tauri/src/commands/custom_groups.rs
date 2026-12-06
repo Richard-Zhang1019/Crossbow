@@ -177,6 +177,7 @@ pub(crate) fn preview_custom_group(
 }
 #[tauri::command]
 pub(crate) fn custom_groups_set(
+    app: AppHandle,
     state: State<'_, AppState>,
     expected: Vec<Group>,
     groups: Vec<Group>,
@@ -185,7 +186,24 @@ pub(crate) fn custom_groups_set(
     crate::engine::flow::commit_config_change(&state, |data| {
         let safe = state.safe_mode.load(std::sync::atomic::Ordering::SeqCst);
         apply(data, safe, &expected, groups, &source_context)
-    })
+    })?;
+    let (active_profile, safe) = {
+        let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        (
+            store.data().active_profile.clone(),
+            state.safe_mode.load(std::sync::atomic::Ordering::SeqCst),
+        )
+    };
+    if let Some(pid) = active_profile {
+        let warnings = {
+            let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+            crossbow_core::check_profile_custom_groups(store.data(), &pid, !safe)
+        };
+        if matches!(warnings, Ok(ref list) if list.is_empty()) {
+            crate::notifications::resolve(&app, &format!("custom-groups-degraded-{pid}"));
+        }
+    }
+    Ok(())
 }
 // Called under the existing serialized config transaction; failures roll back store and runtime.
 fn apply(
@@ -254,22 +272,36 @@ fn apply(
         }
     }
     for g in &groups {
-        if !expected.contains(g) && data.active_profile.as_deref() != Some(&g.profile_id) {
-            return Err(tr_msg(
-                "请先激活该组来源",
-                "Activate this group's source profile first",
-            )
-            .into());
+        if !expected.contains(g) {
+            if data.active_profile.as_deref() != Some(&g.profile_id) {
+                return Err(tr_msg(
+                    "请先激活该组来源",
+                    "Activate this group's source profile first",
+                )
+                .into());
+            }
+            let doc = document.as_ref().ok_or_else(|| {
+                tr_msg(
+                    "当前来源无法解析或不是 Clash 内联节点配置",
+                    "Current profile cannot be parsed or is not a Clash inline proxy config",
+                )
+                .to_string()
+            })?;
+            let resolved = custom_groups::resolve(doc, g);
+            if let Some(error) = resolved.error {
+                return Err(error);
+            }
         }
     }
     data.custom_groups = groups;
     if data.active_profile.is_some() {
-        crossbow_core::render_config_with(data, !safe).map_err(|_| {
-            tr_msg(
+        crossbow_core::render_config_with(data, !safe).map_err(|e| match e {
+            crossbow_core::RenderError::CustomGroupError(msg) => msg,
+            _ => tr_msg(
                 "自定义组无法应用，原配置保留",
                 "Custom group could not be applied; existing configuration preserved",
             )
-            .to_string()
+            .to_string(),
         })?;
     }
     Ok(())
@@ -332,5 +364,45 @@ mod tests {
         assert_eq!(store.data().custom_groups, [group()]);
         let reopened = crossbow_core::Store::open(dir.path()).unwrap();
         assert_eq!(reopened.data().custom_groups, [group()]);
+    }
+    #[test]
+    fn degraded_group_can_be_deleted_and_untouched_siblings_can_be_edited() {
+        let mut data = data();
+        let mut degraded = group();
+        degraded.id = "degraded".into();
+        degraded.name = "Degraded".into();
+        degraded.members = vec!["Gone".into()];
+        let mut sibling = group();
+        sibling.id = "sibling".into();
+        sibling.name = "Sibling".into();
+        sibling.members = vec!["A".into()];
+        data.custom_groups = vec![degraded.clone(), sibling.clone()];
+
+        let mut updated_sibling = sibling.clone();
+        updated_sibling.name = "SiblingRenamed".into();
+        let stamp = context(&data, false);
+        apply(
+            &mut data,
+            false,
+            &[degraded.clone(), sibling.clone()],
+            vec![degraded.clone(), updated_sibling.clone()],
+            &stamp,
+        )
+        .unwrap();
+        assert_eq!(
+            data.custom_groups,
+            vec![degraded.clone(), updated_sibling.clone()]
+        );
+
+        let stamp = context(&data, false);
+        apply(
+            &mut data,
+            false,
+            &[degraded, updated_sibling.clone()],
+            vec![updated_sibling.clone()],
+            &stamp,
+        )
+        .unwrap();
+        assert_eq!(data.custom_groups, vec![updated_sibling]);
     }
 }

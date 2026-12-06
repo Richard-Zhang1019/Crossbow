@@ -120,6 +120,14 @@ const copy = {
   "core.install": ["下载安装内核", "Install core"],
   "coexist.resolved": ["代理冲突提示已解除", "Proxy conflict cleared"],
   "ruleset.updateFailed": ["规则集更新失败，保留原缓存", "Rule set update failed; previous cache retained"],
+  "customGroups.degraded": [
+    "订阅已更新，部分自定义组受节点变动影响",
+    "Subscription updated; some custom groups affected by node changes",
+  ],
+  "customGroups.degraded.hint": [
+    "已自动跳过失效节点或空组以完成更新。可在节点页「自定义组」查看并调整。",
+    "Missing nodes or empty groups were skipped so the update could finish. Review them in Nodes → Custom groups.",
+  ],
   "profile.updateFailed": [
     "订阅自动更新失败",
     "Automatic subscription update failed",

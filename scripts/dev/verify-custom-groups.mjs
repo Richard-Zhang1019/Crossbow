@@ -37,6 +37,21 @@ try{
  assert.deepEqual(await rowBorders(),[0],'深色最小窗口列表也不显示尾线');
  await dialog.locator('.cb-custom-help summary').click();await page.screenshot({path:out+'/list-dark-small.png'});
  assert.equal(await dialog.locator('.cb-modal-footer').count(),0);
+ await page.evaluate(()=>{window.__cb.emit('ui://lang','zh');window.__cb.emit('ui://theme','light');});
+ await page.evaluate(()=>{const f=window.__cb.groupFixture;f.groups=[{id:'degraded',profile_id:'p',name:'AI',kind:'select',membership:'explicit',members:['A','Gone'],filter:'',url:'https://www.gstatic.com/generate_204',interval:300,tolerance:50}];});
+ await page.evaluate(()=>{window.__cb.setCommands({custom_groups_get:()=>{const f=window.__cb.groupFixture;const c=['A','B'];return {groups:structuredClone(f.groups),sources:[['p','Synthetic source']],profile_id:'p',profile_name:'Synthetic source',candidates:c,context:f.changed?'new-source':'source',error:null,resolutions:f.groups.map(g=>{if(g.membership==='filter'){const m=c.filter(n=>n.toLowerCase().includes(g.filter.toLowerCase()));return [g.id,{members:m,missing:[],error:m.length?null:'No matching nodes'}];}const present=g.members.filter(m=>c.includes(m)),missing=g.members.filter(m=>!c.includes(m));return [g.id,{members:present,missing,error:missing.length?`自定义组「${g.name}」有 ${missing.length} 个节点已不在当前订阅中`:null}];})};},preview_custom_group:async({draft,sourceContext})=>{await new Promise(r=>setTimeout(r,40));if(window.__cb.groupFixture.changed||sourceContext!=='source')throw Error('Source changed; reload');const c=['A','B'];const present=draft.members.filter(m=>c.includes(m)),missing=draft.members.filter(m=>!c.includes(m));return {members:present,missing,error:!draft.name?'Name required':missing.length?`自定义组「${draft.name}」有 ${missing.length} 个节点已不在当前订阅中`:!present.length?'No concrete nodes':null};}});});
+ await dialog.getByRole('button',{name:'刷新',exact:true}).click();
+ await dialog.locator('.cb-custom-warn').getByText('Gone',{exact:false}).waitFor();
+ await dialog.getByRole('button',{name:'编辑',exact:true}).click();
+ await dialog.locator('.cb-custom-preview .cb-custom-warn').getByText('Gone',{exact:false}).waitFor();
+ await dialog.locator('.cb-custom-preview').getByText('当前可用成员: A',{exact:false}).waitFor();
+ assert(await dialog.getByRole('button',{name:'保存',exact:true}).isDisabled());
+ await dialog.getByRole('button',{name:'移除失效节点',exact:true}).click();
+ await dialog.locator('.cb-custom-preview').getByText('A',{exact:true}).waitFor();
+ assert(!(await dialog.getByRole('button',{name:'保存',exact:true}).isDisabled()));
+ await dialog.getByRole('button',{name:'保存',exact:true}).click();
+ await dialog.getByRole('button',{name:'编辑',exact:true}).waitFor();
+ assert.equal(await dialog.locator('.cb-custom-warn').count(),0);
  assert.deepEqual(errors,[]);console.log('Custom group production checks passed');
  }
 }finally{await browser.close();await vite.close();}

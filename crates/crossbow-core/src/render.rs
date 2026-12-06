@@ -10,6 +10,8 @@ pub struct Rendered {
     pub config: String,
     /// 实际生效的 profile id。
     pub profile_id: String,
+    /// 订阅节点变动导致自定义策略组跳过部分失效节点或跳过整组时的非阻塞告警。
+    pub custom_group_warnings: Vec<crate::custom_groups::InjectWarning>,
 }
 
 /// 渲染当前激活 Profile。无激活 Profile 或内容为空时返回错误，
@@ -56,14 +58,21 @@ pub fn render_config_with(
                 detail: e.to_string(),
             })?;
     }
-    config = crate::custom_groups::inject(&config, profile_id, &store.custom_groups)
-        .map_err(RenderError::InvalidYaml)?;
+    let injected =
+        crate::custom_groups::inject_with_report(&config, profile_id, &store.custom_groups)
+            .map_err(RenderError::CustomGroupError)?;
+    config = injected.config;
     if store.engine.flag_emoji {
         config = crate::emoji::enrich_flags(&config)
             .map_err(|e| RenderError::InvalidYaml(e.to_string()))?;
     }
-    crate::custom_groups::validate_effective_names(&config, profile_id, &store.custom_groups)
-        .map_err(RenderError::InvalidYaml)?;
+    crate::custom_groups::validate_effective_names_with_injected(
+        &config,
+        profile_id,
+        &store.custom_groups,
+        &injected.injected_names,
+    )
+    .map_err(RenderError::CustomGroupError)?;
     // 按进程分流规则（#570）：前插到订阅规则之前；不参与覆写链
     // （安全模式跳过覆写链时进程规则依然生效），目标策略失效的规则
     // 防御性丢弃，避免订阅更新后内核因未知策略启动失败。
@@ -142,7 +151,58 @@ pub fn render_config_with(
     Ok(Rendered {
         config,
         profile_id: profile_id.to_string(),
+        custom_group_warnings: injected.warnings,
     })
+}
+
+/// 独立校验指定 Profile 下的自定义策略组（用于订阅更新后的告警收集及非激活/停机配置的重名拦阻）。
+pub fn check_profile_custom_groups(
+    store: &StoreSchema,
+    profile_id: &str,
+    use_overrides: bool,
+) -> Result<Vec<crate::custom_groups::InjectWarning>, String> {
+    if !store
+        .custom_groups
+        .iter()
+        .any(|g| g.profile_id == profile_id)
+    {
+        return Ok(Vec::new());
+    }
+    let Some(profile) = store.profiles.iter().find(|p| p.id == profile_id) else {
+        return Ok(Vec::new());
+    };
+    let mut config = profile.content.clone();
+    if use_overrides {
+        let deadline = std::time::Instant::now() + crate::script_override::WORKER_TIMEOUT;
+        for o in store
+            .overrides
+            .iter()
+            .filter(|o| o.enabled && profile.override_ids.contains(&o.id))
+        {
+            let Ok(next) =
+                crate::override_patch::run_override_before(o.kind, &o.content, &config, deadline)
+            else {
+                return Ok(Vec::new());
+            };
+            config = next;
+        }
+    }
+    let injected =
+        crate::custom_groups::inject_with_report(&config, profile_id, &store.custom_groups)?;
+    let mut rendered = injected.config;
+    if store.engine.flag_emoji {
+        let Ok(enriched) = crate::emoji::enrich_flags(&rendered) else {
+            return Ok(Vec::new());
+        };
+        rendered = enriched;
+    }
+    crate::custom_groups::validate_effective_names_with_injected(
+        &rendered,
+        profile_id,
+        &store.custom_groups,
+        &injected.injected_names,
+    )?;
+    Ok(injected.warnings)
 }
 
 /// 校验全部启用的覆写：按列表顺序对当前档案内容逐个执行，
@@ -191,6 +251,7 @@ pub enum RenderError {
     NoActiveProfile,
     MissingProfile(String),
     InvalidYaml(String),
+    CustomGroupError(String),
     UnsupportedProfileFormat,
     /// #593：顶层字段无法等价转换——切换明确拒绝并保持旧配置。
     UnsupportedFields {
@@ -213,6 +274,7 @@ impl std::fmt::Display for RenderError {
             Self::NoActiveProfile => write!(f, "no active profile"),
             Self::MissingProfile(id) => write!(f, "active profile {id} missing"),
             Self::InvalidYaml(msg) => write!(f, "invalid yaml: {msg}"),
+            Self::CustomGroupError(msg) => f.write_str(msg),
             Self::UnsupportedProfileFormat => f.write_str(crate::i18n::tr(
                 "mihomo 无法读取原生 sing-box 配置；请使用 sing-box 内核或导入 Clash/mihomo 格式",
                 "mihomo cannot load native sing-box configs; switch to sing-box or import a Clash/mihomo profile",
@@ -459,5 +521,95 @@ proxy-groups:
             Err(RenderError::InvalidYaml(m))
                 if m.contains("manual") && m.contains("exclude-filter") && m.contains("香港")
         ));
+    }
+
+    #[test]
+    fn custom_groups_degrade_on_missing_nodes_across_engines_and_reject_name_collision() {
+        for engine in [crate::model::Engine::Mihomo, crate::model::Engine::SingBox] {
+            let mut s = fixture();
+            s.engine.engine = engine;
+            s.engine.flag_emoji = false;
+            s.overrides.clear();
+            s.profiles[0].override_ids.clear();
+            s.profiles[0].content = "proxies:\n  - {name: A, type: http, server: 127.0.0.1, port: 8080}\n  - {name: B, type: http, server: 127.0.0.1, port: 8081}\nproxy-groups:\n  - {name: Existing, type: select, proxies: [A, B]}\nrules: ['MATCH,Existing']\n".into();
+            s.custom_groups = vec![
+                crate::custom_groups::Group {
+                    id: "partial".into(),
+                    profile_id: s.profiles[0].id.clone(),
+                    name: "Partial".into(),
+                    kind: crate::custom_groups::Kind::Select,
+                    membership: crate::custom_groups::Membership::Explicit,
+                    members: vec!["A".into(), "Gone".into()],
+                    filter: String::new(),
+                    url: "https://www.gstatic.com/generate_204".into(),
+                    interval: 300,
+                    tolerance: 50,
+                },
+                crate::custom_groups::Group {
+                    id: "empty".into(),
+                    profile_id: s.profiles[0].id.clone(),
+                    name: "EmptyGroup".into(),
+                    kind: crate::custom_groups::Kind::Select,
+                    membership: crate::custom_groups::Membership::Explicit,
+                    members: vec!["GoneAll".into()],
+                    filter: String::new(),
+                    url: "https://www.gstatic.com/generate_204".into(),
+                    interval: 300,
+                    tolerance: 50,
+                },
+            ];
+            s.user_rules.push(crate::user_rules::UserRule {
+                id: "u1".into(),
+                kind: crate::user_rules::Kind::Domain,
+                value: "example.com".into(),
+                target: "EmptyGroup".into(),
+                enabled: true,
+            });
+            s.process_rules.push(crate::ProcessRule {
+                id: "p1".into(),
+                process: "curl".into(),
+                target: "EmptyGroup".into(),
+            });
+            s.rule_sets.push(crate::rule_sets::RuleSet {
+                id: "rs1".into(),
+                name: "Test".into(),
+                url: "https://example.com/rs.txt".into(),
+                behavior: crate::rule_sets::Behavior::Domain,
+                target: "EmptyGroup".into(),
+                enabled: true,
+                interval_secs: 3600,
+                payload: vec!["example.org".into()],
+                updated_at: 1,
+                last_error: None,
+            });
+
+            let rendered = render_config(&s).unwrap();
+            assert_eq!(rendered.custom_group_warnings.len(), 2);
+            assert!(rendered.config.contains("Partial"));
+            assert!(!rendered.config.contains("EmptyGroup"));
+        }
+
+        let mut s = fixture();
+        s.engine.flag_emoji = false;
+        s.overrides.clear();
+        s.profiles[0].override_ids.clear();
+        s.profiles[0].content = "proxies:\n  - {name: A, type: http, server: 127.0.0.1, port: 8080}\nproxy-groups:\n  - {name: Existing, type: select, proxies: [A]}\nrules: ['MATCH,Existing']\n".into();
+        s.custom_groups = vec![crate::custom_groups::Group {
+            id: "g".into(),
+            profile_id: s.profiles[0].id.clone(),
+            name: "Existing".into(),
+            kind: crate::custom_groups::Kind::Select,
+            membership: crate::custom_groups::Membership::Explicit,
+            members: vec!["A".into()],
+            filter: String::new(),
+            url: "https://www.gstatic.com/generate_204".into(),
+            interval: 300,
+            tolerance: 50,
+        }];
+        let err = render_config(&s).err().unwrap();
+        assert!(matches!(err, RenderError::CustomGroupError(_)));
+        let msg = err.to_string();
+        assert!(msg.contains("Existing"));
+        assert!(!msg.starts_with("invalid yaml:"));
     }
 }

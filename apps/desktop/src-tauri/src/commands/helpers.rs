@@ -139,6 +139,58 @@ pub(crate) fn validate_import_candidate(
 pub(crate) const PROFILE_REFRESH_SUPERSEDED: &str =
     "The configuration changed while the subscription was updating";
 
+fn format_missing_nodes(missing: &[String]) -> String {
+    let sep = if crossbow_core::i18n::is_en() {
+        ", "
+    } else {
+        "、"
+    };
+    let shown = missing
+        .iter()
+        .take(5)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(sep);
+    let rest = missing.len().saturating_sub(5);
+    if rest > 0 {
+        let total = missing.len();
+        trf!("{shown} 等共 {total} 个", "{shown} and {rest} more")
+    } else {
+        shown
+    }
+}
+
+pub(crate) fn format_custom_group_warnings(
+    warnings: &[crossbow_core::custom_groups::InjectWarning],
+) -> String {
+    warnings
+        .iter()
+        .map(|w| {
+            let name = &w.group_name;
+            if w.skipped && w.missing.is_empty() {
+                trf!(
+                    "「{name}」：名称过滤未匹配到节点，已暂时跳过该组",
+                    "\"{name}\": name filter matched no nodes; skipped this group"
+                )
+            } else if w.skipped {
+                let nodes = format_missing_nodes(&w.missing);
+                trf!(
+                    "「{name}」：全部指定节点已失效（{nodes}），已暂时跳过该组",
+                    "\"{name}\": all selected nodes are missing ({nodes}); skipped this group"
+                )
+            } else {
+                let count = w.missing.len();
+                let nodes = format_missing_nodes(&w.missing);
+                trf!(
+                    "「{name}」：已跳过 {count} 个失效节点（{nodes}），保留其余可用节点",
+                    "\"{name}\": skipped {count} missing node(s) ({nodes}); kept remaining available nodes"
+                )
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// 刷新一次订阅（命令与调度器共用）：拉取 → 校验 → 当前档案走配置切换
 /// （能热重载就热重载，失败退回旧内容）→ 记录结果。网络请求不持有 store 锁。
 pub(crate) fn refresh_profile_blocking(
@@ -216,14 +268,27 @@ pub(crate) fn refresh_profile_blocking(
     let content = fetched.content.clone();
     let traffic = fetched.traffic;
     let updated_at = now_secs();
+    let safe = state.safe_mode.load(std::sync::atomic::Ordering::SeqCst);
+    let core_running = matches!(
+        state.core().status(),
+        CoreStatus::Running | CoreStatus::Starting
+    );
     // 当前档案才需要让内核跟上。其它档案只落盘，避免把正在用的网拆掉。
     let apply = if active {
         commit_config_change(state, |data| {
-            data.update_profile_content(id, content.clone(), updated_at, traffic)
+            data.update_profile_content(id, content.clone(), updated_at, traffic)?;
+            if !core_running {
+                crossbow_core::check_profile_custom_groups(data, id, !safe)?;
+            }
+            Ok(())
         })
     } else {
         let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        store.transaction(|data| data.update_profile_content(id, content, updated_at, traffic))
+        store.transaction(|data| {
+            data.update_profile_content(id, content, updated_at, traffic)?;
+            crossbow_core::check_profile_custom_groups(data, id, !safe)?;
+            Ok(())
+        })
     };
     if let Err(error) = apply {
         let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
@@ -240,24 +305,44 @@ pub(crate) fn refresh_profile_blocking(
         });
         return Err(error);
     }
-    let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    let _ = store.transaction(|data| {
-        data.set_profile_outcome(
-            id,
-            crossbow_core::UpdateOutcome {
-                ok: true,
-                changes,
-                detail: None,
-                at: now_secs(),
-            },
-        )
-    });
-
-    let profile = store
-        .data()
-        .profile(id)
-        .cloned()
-        .ok_or("profile not found")?;
+    let (profile, group_warnings) = {
+        let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = store.transaction(|data| {
+            data.set_profile_outcome(
+                id,
+                crossbow_core::UpdateOutcome {
+                    ok: true,
+                    changes,
+                    detail: None,
+                    at: now_secs(),
+                },
+            )
+        });
+        let warnings = crossbow_core::check_profile_custom_groups(store.data(), id, !safe);
+        let profile = store
+            .data()
+            .profile(id)
+            .cloned()
+            .ok_or("profile not found")?;
+        (profile, warnings)
+    };
+    let source_key = format!("custom-groups-degraded-{id}");
+    match group_warnings {
+        Ok(warnings) if !warnings.is_empty() => {
+            let mut notice = crate::notifications::Notice::new(
+                crate::notifications::Kind::Warning,
+                "customGroups.degraded",
+                &source_key,
+            );
+            notice.details = format_custom_group_warnings(&warnings);
+            notice.actions = vec![crate::notifications::Action::Nodes];
+            crate::notifications::publish(&state.app, notice);
+        }
+        Ok(_) => {
+            crate::notifications::resolve(&state.app, &source_key);
+        }
+        Err(_) => {}
+    }
     Ok(profile)
 }
 
@@ -362,5 +447,80 @@ mod import_persistence_tests {
                 serde_json::to_value(store.data()).unwrap(),
             );
         }
+    }
+    #[test]
+    fn custom_group_warning_formatting_and_inactive_conflict_rejection() {
+        let warnings = vec![
+            crossbow_core::custom_groups::InjectWarning {
+                group_id: "g1".into(),
+                group_name: "AI".into(),
+                missing: vec![
+                    "n1".into(),
+                    "n2".into(),
+                    "n3".into(),
+                    "n4".into(),
+                    "n5".into(),
+                    "n6".into(),
+                ],
+                skipped: false,
+            },
+            crossbow_core::custom_groups::InjectWarning {
+                group_id: "g2".into(),
+                group_name: "AllGone".into(),
+                missing: vec!["x1".into()],
+                skipped: true,
+            },
+            crossbow_core::custom_groups::InjectWarning {
+                group_id: "g3".into(),
+                group_name: "EmptyFilter".into(),
+                missing: vec![],
+                skipped: true,
+            },
+        ];
+        let text = format_custom_group_warnings(&warnings);
+        assert!(text.contains("AI"));
+        assert!(text.contains("n5"));
+        assert!(!text.contains("n6"));
+        assert!(text.contains("6"));
+        assert!(text.contains("AllGone"));
+        assert!(text.contains("EmptyFilter"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        let mut profile = make_profile("p1".into(), "Sub".into(), ProfileKind::Remote, None);
+        profile.content = "proxies:\n  - {name: N1, type: http, server: 127.0.0.1, port: 80}\nproxy-groups:\n  - {name: Auto, type: select, proxies: [N1]}\nrules: ['MATCH,Auto']\n".into();
+        store
+            .transaction(|data| {
+                data.profiles.push(profile.clone());
+                data.custom_groups
+                    .push(crossbow_core::custom_groups::Group {
+                        id: "cg1".into(),
+                        profile_id: "p1".into(),
+                        name: "AI".into(),
+                        kind: crossbow_core::custom_groups::Kind::Select,
+                        membership: crossbow_core::custom_groups::Membership::Explicit,
+                        members: vec!["N1".into()],
+                        filter: String::new(),
+                        url: "https://www.gstatic.com/generate_204".into(),
+                        interval: 300,
+                        tolerance: 50,
+                    });
+                Ok(())
+            })
+            .unwrap();
+        let before_disk = std::fs::read(dir.path().join("store.json")).unwrap();
+        let colliding = "proxies:\n  - {name: N1, type: http, server: 127.0.0.1, port: 80}\nproxy-groups:\n  - {name: AI, type: select, proxies: [N1]}\nrules: ['MATCH,AI']\n".to_string();
+        let err = store
+            .transaction(|data| {
+                data.update_profile_content("p1", colliding, 123, None)?;
+                crossbow_core::check_profile_custom_groups(data, "p1", true)?;
+                Ok(())
+            })
+            .unwrap_err();
+        assert!(err.contains("AI"));
+        assert_eq!(
+            std::fs::read(dir.path().join("store.json")).unwrap(),
+            before_disk
+        );
     }
 }
