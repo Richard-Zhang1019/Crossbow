@@ -844,7 +844,7 @@ summary:focus-visible {
   min-height: calc(30px + var(--extra) * 4 / 240); /* 30 → 34 */
 }
 /* 速率卡吃掉右栏余量，且在所有高度保持同一形态（字号不随高度变）。余量按权重分配：
-   3 份给数字区，4 份给三行统计区，入口行始终贴底。与左栏 .cb-home-main 同高对齐。 */
+   3 份给数字下方的留白（标题与数字始终成组），4 份给三行统计区，入口行始终贴底。与左栏 .cb-home-main 同高对齐。 */
 .cb-rate-card {
   display: flex;
   flex-direction: column;
@@ -873,7 +873,7 @@ summary:focus-visible {
 .cb-rate-pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-content: center;
+  align-content: start;
   gap: var(--cb-space-16);
   flex: 3 0 auto;
   margin: 0;
@@ -1112,6 +1112,15 @@ summary:focus-visible {
    the minimum supported window. The right rail never has a nested scrollbar. */
 .cb-paper:has(.cb-home-page) {
   overflow-y: auto;
+}
+/* #732：概览页去掉 600px 封顶后，避免 @media (max-height: 740px) 的 14px -> 2.1vh 阶跃
+   在 740→741px 处压缩内容高度；740px 以下维持 14px，以上平滑过渡至 24px。 */
+.cb-page-content:has(.cb-home-page) {
+  --cb-page-pad-y: clamp(
+    var(--cb-space-14),
+    calc(var(--cb-space-14) + (100vh - 740px) * 0.045),
+    var(--cb-space-24)
+  );
 }
 
 @media (prefers-reduced-motion: reduce) {
