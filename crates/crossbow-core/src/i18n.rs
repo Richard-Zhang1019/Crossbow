@@ -157,6 +157,14 @@ mod tests {
                 crate::singbox_convert::convert_to_singbox("rules: []\n", 7897, false, None)
                     .unwrap_err()
                     .to_string(),
+                crate::render::RenderError::CustomGroupError(
+                    crate::trf!(
+                        "自定义组「{name}」与订阅分组重名，请修改自定义组名称后重新更新",
+                        "Custom group \"{name}\" conflicts with a subscription group of the same name; rename the custom group and update again",
+                        name = "A"
+                    ),
+                )
+                .to_string(),
                 crate::render::RenderError::UnsupportedProfileFormat.to_string(),
                 crate::script_override::ScriptError::Timeout.to_string(),
                 crate::script_override::ScriptError::Json(

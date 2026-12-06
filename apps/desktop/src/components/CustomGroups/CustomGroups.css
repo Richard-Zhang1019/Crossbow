@@ -23,3 +23,5 @@
 .cb-custom-help summary:hover { color: var(--cb-text); }
 .cb-custom-help p { font-size: var(--cb-type-secondary); color: var(--cb-text-dim); margin: var(--cb-space-6) 0; }
 .cb-custom-list-row p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.cb-custom-list-row p.cb-custom-warn, .cb-custom-preview p.cb-custom-warn { color: var(--cb-warn); }
+.cb-custom-preview-head { display: flex; align-items: center; justify-content: space-between; gap: var(--cb-space-8); }

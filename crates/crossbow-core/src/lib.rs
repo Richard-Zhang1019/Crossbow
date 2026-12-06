@@ -30,7 +30,8 @@ pub use model::{
     ProfileKind, StoreSchema, TrafficInfo, UiSettings, UpdateOutcome,
 };
 pub use render::{
-    render_config, render_config_with, validate_enabled_overrides, RenderError, Rendered,
+    check_profile_custom_groups, render_config, render_config_with, validate_enabled_overrides,
+    RenderError, Rendered,
 };
 pub use runtime::{apply_runtime, RuntimeConfig};
 pub use singbox_convert::{convert_to_singbox, SINGBOX_VERSION};
