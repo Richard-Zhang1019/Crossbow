@@ -45,6 +45,9 @@ const measure = label => page.evaluate(label => {
   return {
     label,
     slot: box(document.querySelector(".cb-home-side-slot")).height,
+    railHeight: box(rail).height,
+    mainHeight: box(document.querySelector(".cb-home-main")).height,
+    chartRatio: box(document.querySelector(".cb-chart-only")).height / box(document.querySelector(".cb-home-main")).height,
     takeover: box(takeover).height,
     takeoverRow: box(takeover.querySelector(".cb-takeover-row")).height,
     card: box(card).height,
@@ -78,9 +81,11 @@ function assertBudget(m) {
   near(m.linksBottomGap, 0, 0.6, `${m.label}: links stay pinned to the card bottom`);
   assert(m.linksSlack <= 6, `${m.label}: no slack above the links (actual ${m.linksSlack.toFixed(2)})`);
   assert(m.heroHead >= 5.5 && m.heroHead <= 12.5, `${m.label}: labels stay with the title (gap ${m.heroHead.toFixed(2)})`);
+  const maxRow = m.slot <= 600.5 ? 40.5 : 40.5 + (m.slot - 600) * 0.18;
   for (const [index, height] of m.rowHeights.entries()) {
-    assert(height >= 23.5 && height <= 40.5, `${m.label}: row ${index + 1} height ${height.toFixed(2)} inside 24–40`);
+    assert(height >= 23.5 && height <= maxRow, `${m.label}: row ${index + 1} height ${height.toFixed(2)} inside 24–${maxRow.toFixed(1)}`);
   }
+  assert(Math.max(...m.rowHeights) - Math.min(...m.rowHeights) <= 1, `${m.label}: rows share height evenly (${m.rowHeights.map(h => h.toFixed(1)).join(", ")})`);
   assert.deepEqual(m.clipped, [], `${m.label}: totals are never truncated`);
 }
 
@@ -115,9 +120,13 @@ try {
       if (!before) assertBudget(m);
     }
   }
-  for (const height of [560, 640, 688, 720]) {
+  for (const height of [560, 640, 688, 720, 960]) {
     await page.setViewportSize({ width: 1000, height });
     await shot(`rail-${height}-light`);
+    if (height === 960) {
+      await page.mouse.move(0, 0);
+      await page.screenshot({ path: path.join(out, `page-${height}-light.png`), animations: "disabled" });
+    }
     await page.evaluate(() => window.__cb.emit("ui://theme", "dark"));
     await page.waitForFunction(() => document.documentElement.classList.contains("dark"));
     await shot(`rail-${height}-dark`);
@@ -148,11 +157,26 @@ try {
       }
       previous = current;
     }
-    // At the top of the range both cards reach their relaxed size and stay there.
+    // Below the 600px rail threshold (--room = 148, --extra = 0; 720p on macOS, 698p without
+    // macOS's 22px title strip), takeover keeps 266px; above 600px, both columns scale smoothly.
+    const expectedTakeover = slot => 266 + Math.min(Math.max(slot - 600, 0), 240) * 36 / 240;
+    await page.setViewportSize({ width: 1000, height: 720 });
+    const mid = await measure("mid-720");
+    assertBudget(mid);
+    near(mid.takeover, expectedTakeover(mid.slot), 2, "takeover card matches height budget at 720p");
+    const belowCapHeight = Math.round(720 + (592 - mid.slot));
+    await page.setViewportSize({ width: 1000, height: belowCapHeight });
+    const belowCap = await measure("below-600-cap");
+    assertBudget(belowCap);
+    near(belowCap.takeover, 266, 1, "takeover card keeps its established 266px height below the 600px rail threshold");
+
     await page.setViewportSize({ width: 1000, height: 960 });
     const top = await measure("top");
     assertBudget(top);
-    near(top.takeover, 266, 1, "takeover card keeps its established relaxed height");
+    near(top.railHeight, top.slot, 1, "right rail fills tall viewport height");
+    near(top.mainHeight, top.slot, 1, "left overview column fills tall viewport height");
+    near(top.chartRatio, 0.35, 0.02, "left column chart keeps 35% split on tall viewport");
+    near(top.takeover, expectedTakeover(top.slot), 2, "takeover card scales proportionally above 600px");
     near(top.rowHeights[0], top.rowHeights[2], 0.6, "rows share the height equally");
 
     // 3. Below the minimum window the whole overview scrolls; the card never spills its content.
