@@ -157,6 +157,23 @@ mod tests {
                 crate::singbox_convert::convert_to_singbox("rules: []\n", 7897, false, None)
                     .unwrap_err()
                     .to_string(),
+                crate::custom_groups::inject_native_singbox_with_report(
+                    r#"{"outbounds":[{"tag":"Proxy","type":"selector","outbounds":[]}]}"#,
+                    "p",
+                    &[crate::custom_groups::Group {
+                        id: "g".into(),
+                        profile_id: "p".into(),
+                        name: "Proxy".into(),
+                        kind: crate::custom_groups::Kind::Select,
+                        membership: crate::custom_groups::Membership::Explicit,
+                        members: vec!["A".into()],
+                        filter: String::new(),
+                        url: "https://www.gstatic.com/generate_204".into(),
+                        interval: 300,
+                        tolerance: 50,
+                    }],
+                )
+                .unwrap_err(),
                 crate::render::RenderError::CustomGroupError(
                     crate::trf!(
                         "自定义组「{name}」与订阅分组重名，请修改自定义组名称后重新更新",

@@ -14,6 +14,38 @@ pub struct Rendered {
     pub custom_group_warnings: Vec<crate::custom_groups::InjectWarning>,
 }
 
+fn inject_custom_groups_step(
+    mut config: String,
+    profile_id: &str,
+    store: &StoreSchema,
+    native_singbox: bool,
+) -> Result<(String, Vec<crate::custom_groups::InjectWarning>), RenderError> {
+    let injected = if native_singbox {
+        crate::custom_groups::inject_native_singbox_with_report(
+            &config,
+            profile_id,
+            &store.custom_groups,
+        )
+        .map_err(RenderError::CustomGroupError)?
+    } else {
+        crate::custom_groups::inject_with_report(&config, profile_id, &store.custom_groups)
+            .map_err(RenderError::CustomGroupError)?
+    };
+    config = injected.config;
+    if store.engine.flag_emoji && !native_singbox {
+        config = crate::emoji::enrich_flags(&config)
+            .map_err(|e| RenderError::InvalidYaml(e.to_string()))?;
+    }
+    crate::custom_groups::validate_effective_names_with_injected(
+        &config,
+        profile_id,
+        &store.custom_groups,
+        &injected.injected_names,
+    )
+    .map_err(RenderError::CustomGroupError)?;
+    Ok((config, injected.warnings))
+}
+
 /// 渲染当前激活 Profile。无激活 Profile 或内容为空时返回错误，
 /// 由壳层决定是停用内核还是回落直连。
 pub fn render_config(store: &StoreSchema) -> Result<Rendered, RenderError> {
@@ -59,31 +91,9 @@ pub fn render_config_with(
             })?;
     }
     let native_singbox = store.engine.engine == crate::model::Engine::SingBox
-        && serde_json::from_str::<serde_json::Value>(&config)
-            .is_ok_and(|doc| doc.get("proxies").is_none() && doc["outbounds"].is_array());
-    let injected = if native_singbox {
-        crate::custom_groups::inject_native_singbox_with_report(
-            &config,
-            profile_id,
-            &store.custom_groups,
-        )
-        .map_err(RenderError::CustomGroupError)?
-    } else {
-        crate::custom_groups::inject_with_report(&config, profile_id, &store.custom_groups)
-            .map_err(RenderError::CustomGroupError)?
-    };
-    config = injected.config;
-    if store.engine.flag_emoji {
-        config = crate::emoji::enrich_flags(&config)
-            .map_err(|e| RenderError::InvalidYaml(e.to_string()))?;
-    }
-    crate::custom_groups::validate_effective_names_with_injected(
-        &config,
-        profile_id,
-        &store.custom_groups,
-        &injected.injected_names,
-    )
-    .map_err(RenderError::CustomGroupError)?;
+        && crate::custom_groups::is_native_singbox(&config);
+    let (config, custom_group_warnings) =
+        inject_custom_groups_step(config, profile_id, store, native_singbox)?;
     // 按进程分流规则（#570）：前插到订阅规则之前；不参与覆写链
     // （安全模式跳过覆写链时进程规则依然生效），目标策略失效的规则
     // 防御性丢弃，避免订阅更新后内核因未知策略启动失败。
@@ -162,11 +172,12 @@ pub fn render_config_with(
     Ok(Rendered {
         config,
         profile_id: profile_id.to_string(),
-        custom_group_warnings: injected.warnings,
+        custom_group_warnings,
     })
 }
 
 /// 独立校验指定 Profile 下的自定义策略组（用于订阅更新后的告警收集及非激活/停机配置的重名拦阻）。
+/// 仅执行覆写、自定义组注入、旗帜补全与重名校验，避免在持锁期间运行完整转换、DNS 校验或规则集注入。
 pub fn check_profile_custom_groups(
     store: &StoreSchema,
     profile_id: &str,
@@ -179,10 +190,28 @@ pub fn check_profile_custom_groups(
     {
         return Ok(Vec::new());
     }
-    let mut candidate = store.clone();
-    candidate.active_profile = Some(profile_id.to_string());
-    match render_config_with(&candidate, use_overrides) {
-        Ok(rendered) => Ok(rendered.custom_group_warnings),
+    let Some(profile) = store.profiles.iter().find(|p| p.id == profile_id) else {
+        return Ok(Vec::new());
+    };
+    let mut config = profile.content.clone();
+    if use_overrides {
+        let deadline = std::time::Instant::now() + crate::script_override::WORKER_TIMEOUT;
+        for o in store
+            .overrides
+            .iter()
+            .filter(|o| o.enabled && profile.override_ids.contains(&o.id))
+        {
+            let Ok(next) =
+                crate::override_patch::run_override_before(o.kind, &o.content, &config, deadline)
+            else {
+                return Ok(Vec::new());
+            };
+            config = next;
+        }
+    }
+    let native_singbox = crate::custom_groups::is_native_singbox(&config);
+    match inject_custom_groups_step(config, profile_id, store, native_singbox) {
+        Ok((_, warnings)) => Ok(warnings),
         Err(RenderError::CustomGroupError(msg)) => Err(msg),
         Err(_) => Ok(Vec::new()),
     }
@@ -510,12 +539,47 @@ proxy-groups:
     fn native_singbox_custom_groups_degrade_without_clash_parsing() {
         let mut s = fixture();
         s.engine.engine = crate::model::Engine::SingBox;
+        s.engine.flag_emoji = true;
+        s.overrides[0].kind = OverrideKind::Script;
+        s.overrides[0].content = "function main(c) { return c; }".into();
+        s.profiles[0].content =
+            r#"{"outbounds":[{"tag":"A","type":"http","server":"127.0.0.1","port":8080},{"tag":"direct","type":"direct"},{"tag":"Auto","type":"selector","outbounds":["A"]}],"route":{"rules":[],"final":"Auto"}}"#
+                .into();
+        s.custom_groups = vec![crate::custom_groups::Group {
+            id: "partial".into(),
+            profile_id: s.profiles[0].id.clone(),
+            name: "Partial".into(),
+            kind: crate::custom_groups::Kind::Select,
+            membership: crate::custom_groups::Membership::Explicit,
+            members: vec!["A".into(), "direct".into(), "Auto".into(), "Gone".into()],
+            filter: String::new(),
+            url: "https://www.gstatic.com/generate_204".into(),
+            interval: 300,
+            tolerance: 50,
+        }];
+
+        let warnings = check_profile_custom_groups(&s, &s.profiles[0].id.clone(), true).unwrap();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].missing, ["direct", "Auto", "Gone"]);
+        let rendered = render_config(&s).unwrap();
+        let out: serde_json::Value = serde_json::from_str(&rendered.config).unwrap();
+        let added = out["outbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["tag"] == "Partial")
+            .unwrap();
+        assert_eq!(added["outbounds"], serde_json::json!(["A"]));
+    }
+
+    #[test]
+    fn check_profile_custom_groups_ignores_unrelated_dns_and_singbox_errors() {
+        let mut s = fixture();
+        s.engine.engine = crate::model::Engine::SingBox;
         s.engine.flag_emoji = false;
         s.overrides.clear();
         s.profiles[0].override_ids.clear();
-        s.profiles[0].content =
-            r#"{"outbounds":[{"tag":"A","type":"direct"},{"tag":"B","type":"direct"}],"route":{"rules":[],"final":"A"}}"#
-                .into();
+        s.profiles[0].content = "proxies:\n  - {name: A, type: http, server: 127.0.0.1, port: 8080}\nproxy-groups:\n  - {name: Existing, type: select, proxies: [A], filter: 'hk'}\nrules: ['MATCH,Existing']\n".into();
         s.custom_groups = vec![crate::custom_groups::Group {
             id: "partial".into(),
             profile_id: s.profiles[0].id.clone(),
@@ -528,13 +592,20 @@ proxy-groups:
             interval: 300,
             tolerance: 50,
         }];
-
         let warnings = check_profile_custom_groups(&s, &s.profiles[0].id.clone(), true).unwrap();
         assert_eq!(warnings.len(), 1);
         assert_eq!(warnings[0].missing, ["Gone"]);
-        let rendered = render_config(&s).unwrap();
-        assert!(rendered.config.contains("\"tag\":\"Partial\""));
-        assert!(!rendered.config.contains("\"tag\":\"Gone\""));
+
+        // Invalid custom DNS config must not suppress custom-group name-collision rejection.
+        s.dns = crate::dns_settings::DnsSettings {
+            mode: crate::dns_settings::DnsMode::Custom,
+            proxy_nameservers: vec![],
+            direct_nameservers: vec![],
+            bootstrap_nameservers: vec![],
+        };
+        s.custom_groups[0].name = "Existing".into();
+        let err = check_profile_custom_groups(&s, &s.profiles[0].id.clone(), true).unwrap_err();
+        assert!(err.contains("Existing"));
     }
 
     #[test]
