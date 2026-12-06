@@ -79,6 +79,15 @@ pub trait SysProxyBackend: Send + Sync {
             .as_ref()
             .is_some_and(|config| config.flags & AUTO_PROXY_URL_OR_DETECT != 0))
     }
+    /// 只读检测单个服务是否存在任何活跃手动代理或自动代理（PAC / WPAD）。
+    /// 平台后端可覆写以跳过绕过域名等无关查询、避免重复子进程调用。
+    fn service_has_active_proxy(&self, service: &str) -> Result<bool, String> {
+        let snapshot = self.service_snapshot(service)?;
+        if snapshot.web.is_some() || snapshot.secure.is_some() || snapshot.socks.is_some() {
+            return Ok(true);
+        }
+        self.uses_automatic_proxy(service, &snapshot)
+    }
     /// 按快照还原单个服务设置。
     fn restore_service(&self, service: &str, snap: &ServiceSnapshot) -> Result<(), String>;
 
@@ -215,6 +224,11 @@ impl NetworkSetup {
     /// 原始 Enabled 位与端点都一致才可跳过恢复，避免漏掉已开启但端口无效的槽位。
     fn slot_matches(output: &str, expected: &Option<ProxyEndpoint>) -> bool {
         parse_proxy_enabled(output) == expected.is_some() && parse_endpoint(output) == *expected
+    }
+
+    /// 任一槽位只要显示 Enabled: Yes（即使 Port: 0）或解析出端点即视为活跃代理。
+    fn parse_slot_active(output: &str) -> bool {
+        parse_proxy_enabled(output) || parse_endpoint(output).is_some()
     }
 
     /// 按三类代理的真实开关位判断是否需要关闭。
@@ -572,6 +586,33 @@ impl SysProxyBackend for NetworkSetup {
             .into());
         }
         Ok(parse_proxy_enabled(&pac) || discovery.eq_ignore_ascii_case("On"))
+    }
+
+    fn service_has_active_proxy(&self, service: &str) -> Result<bool, String> {
+        for getter in [
+            "-getwebproxy",
+            "-getsecurewebproxy",
+            "-getsocksfirewallproxy",
+        ] {
+            if Self::parse_slot_active(&Self::run(&[getter, service])?) {
+                return Ok(true);
+            }
+        }
+        let pac = Self::run(&["-getautoproxyurl", service])?;
+        if parse_proxy_enabled(&pac) {
+            return Ok(true);
+        }
+        let discovery = Self::run(&["-getproxyautodiscovery", service])?;
+        let discovery = discovery
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("Auto Proxy Discovery: "))
+            .ok_or_else(|| {
+                crate::tr_msg(
+                    "无法读取自动代理发现状态",
+                    "Failed to read auto proxy discovery state",
+                )
+            })?;
+        Ok(discovery.eq_ignore_ascii_case("On"))
     }
 
     fn restore_service(&self, service: &str, snap: &ServiceSnapshot) -> Result<(), String> {
@@ -1600,26 +1641,24 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
     }
 
     #[cfg_attr(target_os = "linux", allow(dead_code))]
-    fn has_external_proxy_locked(&self) -> bool {
-        let Ok(services) = self.backend.list_services() else {
-            return false;
-        };
+    fn check_external_proxy_locked(&self) -> Result<bool, String> {
+        let services = self.backend.list_services()?;
+        let mut first_error = None;
         for service in &services {
-            let Ok(snapshot) = self.backend.service_snapshot(service) else {
-                continue;
-            };
-            if snapshot.web.is_some()
-                || snapshot.secure.is_some()
-                || snapshot.socks.is_some()
-                || self
-                    .backend
-                    .uses_automatic_proxy(service, &snapshot)
-                    .unwrap_or(false)
-            {
-                return true;
+            match self.backend.service_has_active_proxy(service) {
+                Ok(true) => return Ok(true),
+                Ok(false) => {}
+                Err(error) => {
+                    if first_error.is_none() {
+                        first_error = Some(format!("{service}: {error}"));
+                    }
+                }
             }
         }
-        false
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(false),
+        }
     }
 
     /// 后台只检测外部代理，绝不修改网络或请求管理员授权。
@@ -1634,20 +1673,42 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .is_none()
-            && self.has_external_proxy_locked()
+            && self.check_external_proxy_locked().unwrap_or(false)
     }
 
-    /// 自动重建前检查外部代理，避免关闭后无法在后台再次挂起代理。
+    /// 自动重建前检查外部代理与恢复权限，避免关闭后无法在后台再次挂起或还原代理。
+    /// 读取失败时按 fail-closed 拦截，交由用户手动操作 TUN 开关。
     #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub(crate) fn ensure_unattended_tun_rebuild(&self) -> Result<(), String> {
-        if self.external_proxy_conflict_for_tun() {
-            return Err(crate::tr_msg(
-                "检测到外部系统代理，请手动操作 TUN 开关完成恢复",
-                "External system proxy detected; please toggle the TUN switch manually to recover",
-            )
-            .into());
+        let _operation = self
+            .operation
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        self.ensure_active()?;
+        if self
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_none()
+        {
+            match self.check_external_proxy_locked() {
+                Ok(true) => {
+                    return Err(crate::tr_msg(
+                        "检测到外部系统代理，请手动操作 TUN 开关完成恢复",
+                        "External system proxy detected; please toggle the TUN switch manually to recover",
+                    )
+                    .into());
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    return Err(crate::trf!(
+                        "检查外部系统代理失败，请手动操作 TUN 开关完成恢复：{error}",
+                        "Failed to inspect external system proxy; please toggle the TUN switch manually to recover: {error}"
+                    ));
+                }
+            }
         }
-        self.ensure_unattended_tun_restore()
+        self.ensure_unattended_tun_restore_locked()
     }
 
     /// 自动关停 TUN 前先检查恢复权限，不能停掉内核后才发现需要授权。
@@ -1656,6 +1717,10 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
             .operation
             .lock()
             .unwrap_or_else(|error| error.into_inner());
+        self.ensure_unattended_tun_restore_locked()
+    }
+
+    fn ensure_unattended_tun_restore_locked(&self) -> Result<(), String> {
         if self
             .state
             .lock()
@@ -2050,6 +2115,7 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
         }
     }
 
+    #[cfg(target_os = "macos")]
     pub fn external_endpoints(&self) -> Vec<(String, ProxyEndpoint)> {
         let mut out = Vec::new();
         if let Ok(services) = self.backend.list_services() {
@@ -2683,6 +2749,59 @@ mod tests {
             .insert("Wi-Fi".into(), ServiceSnapshot::default());
         manager.enable(7898).unwrap();
         assert!(!manager.external_proxy_conflict_for_tun());
+    }
+
+    /// 回归（#739）：部分服务读取失败时：
+    /// - 若其他健康服务存在 PAC/代理，仍准确报出冲突；
+    /// - 若其他健康服务均无代理，5s 看门狗 fail-open 不误报警，但重建前预检必须 fail-closed；
+    /// - 正在退出时看门狗返回 false，预检返回退出报错。
+    #[test]
+    fn tun_external_proxy_conflict_separates_watchdog_and_rebuild_on_errors_and_shutdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = FakeBackend::new(&["Broken", "Wi-Fi"]);
+        let manager = manager_with(backend.clone(), &dir);
+
+        backend
+            .inner
+            .snapshot_fail_on
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push("Broken".into());
+
+        // Broken 读取报错 + Wi-Fi 干净：看门狗 fail-open (false)，重建预检 fail-closed (Err)
+        assert!(!manager.external_proxy_conflict_for_tun());
+        assert!(manager.ensure_unattended_tun_rebuild().is_err());
+
+        // Broken 读取报错 + Wi-Fi 开 PAC：健康服务冲突不被错误掩盖
+        backend
+            .inner
+            .current
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                "Wi-Fi".into(),
+                ServiceSnapshot {
+                    windows: Some(WindowsProxyConfig {
+                        flags: 4,
+                        pac_url: "http://127.0.0.1:18080/proxy.pac".into(),
+                        ..Default::default()
+                    }),
+                    ..ServiceSnapshot::default()
+                },
+            );
+        assert!(manager.external_proxy_conflict_for_tun());
+        assert!(manager.ensure_unattended_tun_rebuild().is_err());
+
+        // 正在退出：看门狗停止冲突检测，重建预检拒绝操作
+        backend
+            .inner
+            .snapshot_fail_on
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        manager.begin_shutdown();
+        assert!(!manager.external_proxy_conflict_for_tun());
+        assert!(manager.ensure_unattended_tun_rebuild().is_err());
     }
 
     fn manager_with(backend: FakeBackend, dir: &tempfile::TempDir) -> FakeManager {
@@ -3655,6 +3774,17 @@ mod tests {
             assert!(!parse_proxy_enabled(&out), "proxy should be restored");
         }
 
+        /// 开启位为 Yes 的无效端点（Port: 0）在快速冲突检测里也必须视为活跃代理。
+        #[test]
+        fn invalid_enabled_endpoint_counts_as_active_slot_for_conflict_detection() {
+            let invalid = "Enabled: Yes\nServer: \nPort: 0\n";
+            assert!(NetworkSetup::parse_slot_active(invalid));
+            assert_eq!(parse_endpoint(invalid), None);
+            assert!(!NetworkSetup::parse_slot_active(
+                "Enabled: No\nServer: \nPort: 0\n"
+            ));
+        }
+
         /// 回归（#739）：在真实 macOS NetworkSetup 下验证仅 PAC / 仅 WPAD 均可触发
         /// `external_proxy_conflict_for_tun()` 并阻断后台无交互重建立，仅触碰非活跃
         /// Thunderbolt Bridge 并在退出时恢复原状。
@@ -3689,12 +3819,10 @@ mod tests {
                 if svc == target {
                     continue;
                 }
-                let snap = NetworkSetup.service_snapshot(svc).unwrap();
-                let auto = NetworkSetup.uses_automatic_proxy(svc, &snap).unwrap();
-                if snap.web.is_some() || snap.secure.is_some() || snap.socks.is_some() || auto {
-                    eprintln!("skip: service {svc} already has active proxy settings");
-                    return;
-                }
+                assert!(
+                    !NetworkSetup.service_has_active_proxy(svc).unwrap(),
+                    "precondition failed: service {svc} already has active proxy settings; cannot isolate host test"
+                );
             }
 
             let pre_wifi = NetworkSetup.service_snapshot("Wi-Fi").ok();
@@ -3729,21 +3857,20 @@ mod tests {
                         let _ = std::process::Command::new("/usr/sbin/networksetup")
                             .args(["-setautoproxyurl", self.service, url])
                             .output();
+                        let state = if parse_proxy_enabled(&self.auto_proxy_raw) {
+                            "on"
+                        } else {
+                            "off"
+                        };
+                        let _ = std::process::Command::new("/usr/sbin/networksetup")
+                            .args(["-setautoproxystate", self.service, state])
+                            .output();
                     } else {
                         let _ = std::process::Command::new("/usr/sbin/networksetup")
                             .args(["-setautoproxyurl", self.service, " "])
                             .output();
                         let _ = std::process::Command::new("/usr/sbin/networksetup")
                             .args(["-setautoproxystate", self.service, "off"])
-                            .output();
-                    }
-                    if self
-                        .auto_proxy_raw
-                        .lines()
-                        .any(|l| l.trim() == "Enabled: Yes")
-                    {
-                        let _ = std::process::Command::new("/usr/sbin/networksetup")
-                            .args(["-setautoproxystate", self.service, "on"])
                             .output();
                     }
                     if self
@@ -3771,8 +3898,18 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let mgr = SysProxyManager::new(NetworkSetup, dir.path().join("journal.json"));
 
-            // 暂时关闭 Thunderbolt Bridge 手动槽位以测纯 PAC / 纯 WPAD
+            // 暂时关闭 Thunderbolt Bridge 手动槽位及可能存在的 PAC/WPAD 以测纯 PAC / 纯 WPAD
             NetworkSetup.disable_service_unattended(target).unwrap();
+            assert!(std::process::Command::new("/usr/sbin/networksetup")
+                .args(["-setautoproxystate", target, "off"])
+                .status()
+                .unwrap()
+                .success());
+            assert!(std::process::Command::new("/usr/sbin/networksetup")
+                .args(["-setproxyautodiscovery", target, "off"])
+                .status()
+                .unwrap()
+                .success());
             assert!(!mgr.external_proxy_conflict_for_tun());
             assert!(mgr.ensure_unattended_tun_rebuild().is_ok());
 
@@ -3822,10 +3959,24 @@ mod tests {
                 .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
                 .unwrap();
             assert_eq!(post_scutil, pre_scutil);
-            assert_eq!(NetworkSetup.service_snapshot(target).unwrap(), pre_target);
+            let post_target = NetworkSetup.service_snapshot(target).unwrap();
+            assert_eq!(post_target, pre_target);
             assert_eq!(
                 NetworkSetup::run(&["-getproxyautodiscovery", target]).unwrap(),
                 pre_disc_raw
+            );
+            let post_auto_raw = NetworkSetup::run(&["-getautoproxyurl", target]).unwrap();
+            assert_eq!(
+                parse_proxy_enabled(&post_auto_raw),
+                parse_proxy_enabled(&pre_auto_raw)
+            );
+            assert_eq!(
+                NetworkSetup
+                    .uses_automatic_proxy(target, &post_target)
+                    .unwrap(),
+                NetworkSetup
+                    .uses_automatic_proxy(target, &pre_target)
+                    .unwrap()
             );
             println!("[HOST #739 sysproxy] PAC & WPAD conflict detection verified on real NetworkSetup; host state unchanged");
         }
