@@ -157,12 +157,18 @@ try {
       }
       previous = current;
     }
-    // Below 600px rail height (720p window), takeover keeps its established 266px relaxed size;
-    // above 600px, both overview columns fill the tall viewport and scale smoothly.
+    // Below the 600px rail threshold (--room = 148, --extra = 0; 720p on macOS, 698p without
+    // macOS's 22px title strip), takeover keeps 266px; above 600px, both columns scale smoothly.
+    const expectedTakeover = slot => 266 + Math.min(Math.max(slot - 600, 0), 240) * 36 / 240;
     await page.setViewportSize({ width: 1000, height: 720 });
     const mid = await measure("mid-720");
     assertBudget(mid);
-    near(mid.takeover, 266, 1, "takeover card keeps its established relaxed height at 720p");
+    near(mid.takeover, expectedTakeover(mid.slot), 2, "takeover card matches height budget at 720p");
+    const belowCapHeight = Math.round(720 + (592 - mid.slot));
+    await page.setViewportSize({ width: 1000, height: belowCapHeight });
+    const belowCap = await measure("below-600-cap");
+    assertBudget(belowCap);
+    near(belowCap.takeover, 266, 1, "takeover card keeps its established 266px height below the 600px rail threshold");
 
     await page.setViewportSize({ width: 1000, height: 960 });
     const top = await measure("top");
@@ -170,8 +176,7 @@ try {
     near(top.railHeight, top.slot, 1, "right rail fills tall viewport height");
     near(top.mainHeight, top.slot, 1, "left overview column fills tall viewport height");
     near(top.chartRatio, 0.35, 0.02, "left column chart keeps 35% split on tall viewport");
-    const expectedTakeover = 266 + Math.min(Math.max(top.slot - 600, 0), 240) * 36 / 240;
-    near(top.takeover, expectedTakeover, 2, "takeover card scales proportionally above 600px");
+    near(top.takeover, expectedTakeover(top.slot), 2, "takeover card scales proportionally above 600px");
     near(top.rowHeights[0], top.rowHeights[2], 0.6, "rows share the height equally");
 
     // 3. Below the minimum window the whole overview scrolls; the card never spills its content.
