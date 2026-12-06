@@ -264,6 +264,142 @@ pub fn resolve(doc: &Value, g: &Group) -> Resolution {
 pub fn inject(config: &str, profile_id: &str, groups: &[Group]) -> Result<String, String> {
     inject_with_report(config, profile_id, groups).map(|report| report.config)
 }
+
+/// Inject custom groups into a native sing-box profile. Native profiles keep
+/// outbounds/route structure and must not pass through the Clash-only injector.
+pub fn inject_native_singbox_with_report(
+    config: &str,
+    profile_id: &str,
+    groups: &[Group],
+) -> Result<InjectReport, String> {
+    let selected = groups
+        .iter()
+        .filter(|g| g.profile_id == profile_id)
+        .collect::<Vec<_>>();
+    if selected.is_empty() {
+        return Ok(InjectReport {
+            config: config.into(),
+            injected_names: BTreeSet::new(),
+            warnings: vec![],
+        });
+    }
+    validate(groups)?;
+    let mut doc: Value = serde_json::from_str(config)
+        .map_err(|_| tr("来源配置无效", "Invalid source configuration"))?;
+    if !doc.is_object()
+        || !doc["outbounds"].is_array()
+        || doc.get("route").is_some_and(|v| !v.is_object())
+    {
+        return Err(tr(
+            "原生 sing-box 配置缺少 outbounds 数组或 route 对象",
+            "Native sing-box config has no outbounds array or route object",
+        )
+        .into());
+    }
+    let mut available = BTreeSet::new();
+    for outbound in doc["outbounds"].as_array().into_iter().flatten() {
+        if let Some(name) = outbound["tag"].as_str() {
+            if !matches!(name, "DIRECT" | "REJECT" | "GLOBAL" | "COMPATIBLE") {
+                available.insert(name.to_string());
+            }
+        }
+    }
+    let mut warnings = Vec::new();
+    let mut injected_names = BTreeSet::new();
+    for group in selected {
+        if doc["outbounds"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|item| item["tag"] == group.name)
+        {
+            let name = &group.name;
+            return Err(crate::trf!(
+                "自定义组「{name}」与原生 sing-box 出站重名，请修改自定义组名称后重新更新",
+                "Custom group \"{name}\" conflicts with a native sing-box outbound; rename the custom group and update again"
+            ));
+        }
+        let members = match group.membership {
+            Membership::Explicit => {
+                let present = group
+                    .members
+                    .iter()
+                    .filter(|m| available.contains(m.as_str()))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let missing = group
+                    .members
+                    .iter()
+                    .filter(|m| !available.contains(m.as_str()))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                if present.is_empty() {
+                    warnings.push(InjectWarning {
+                        group_id: group.id.clone(),
+                        group_name: group.name.clone(),
+                        missing,
+                        skipped: true,
+                    });
+                    continue;
+                }
+                if !missing.is_empty() {
+                    warnings.push(InjectWarning {
+                        group_id: group.id.clone(),
+                        group_name: group.name.clone(),
+                        missing,
+                        skipped: false,
+                    });
+                }
+                present
+            }
+            Membership::Filter => {
+                let filter = group.filter.to_lowercase();
+                let present = available
+                    .iter()
+                    .filter(|name| name.to_lowercase().contains(&filter))
+                    .map(|name| (*name).to_string())
+                    .collect::<Vec<_>>();
+                if present.is_empty() {
+                    warnings.push(InjectWarning {
+                        group_id: group.id.clone(),
+                        group_name: group.name.clone(),
+                        missing: vec![],
+                        skipped: true,
+                    });
+                    continue;
+                }
+                present
+            }
+        };
+        let outbound_type = if matches!(group.kind, Kind::UrlTest) {
+            "urltest"
+        } else {
+            "selector"
+        };
+        let mut outbound = json!({
+            "type": outbound_type,
+            "tag": group.name,
+            "outbounds": members,
+        });
+        if matches!(group.kind, Kind::UrlTest) {
+            outbound["url"] = json!(group.url);
+            outbound["interval"] = json!(format!("{}s", group.interval));
+            outbound["tolerance"] = json!(group.tolerance);
+        }
+        doc["outbounds"]
+            .as_array_mut()
+            .ok_or_else(|| tr("outbounds 格式无效", "Invalid outbounds"))?
+            .push(outbound);
+        injected_names.insert(group.name.clone());
+    }
+    let config = serde_json::to_string(&doc)
+        .map_err(|_| tr("策略组编码失败", "Group serialization failed").to_string())?;
+    Ok(InjectReport {
+        config,
+        injected_names,
+        warnings,
+    })
+}
 pub fn inject_with_report(
     config: &str,
     profile_id: &str,
@@ -402,17 +538,27 @@ pub fn validate_effective_names_with_injected(
     if selected.is_empty() {
         return Ok(());
     }
-    let doc: Value = serde_yaml::from_str(config)
+    let doc: Value = serde_json::from_str(config)
+        .or_else(|_| serde_yaml::from_str(config))
         .map_err(|_| tr("渲染后配置无效", "Invalid rendered source").to_string())?;
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-    for item in doc["proxies"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .chain(doc["proxy-groups"].as_array().into_iter().flatten())
-    {
-        if let Some(name) = item["name"].as_str() {
-            *counts.entry(name).or_insert(0) += 1;
+    let native = doc["outbounds"].is_array();
+    if native {
+        for item in doc["outbounds"].as_array().into_iter().flatten() {
+            if let Some(name) = item["tag"].as_str() {
+                *counts.entry(name).or_insert(0) += 1;
+            }
+        }
+    } else {
+        for item in doc["proxies"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(doc["proxy-groups"].as_array().into_iter().flatten())
+        {
+            if let Some(name) = item["name"].as_str() {
+                *counts.entry(name).or_insert(0) += 1;
+            }
         }
     }
     for group in selected {
@@ -471,6 +617,32 @@ mod tests {
         let enriched = crate::emoji::enrich_flags(&injected).unwrap();
         assert!(validate_effective_names(&enriched, "p", &[g]).is_err());
     }
+    #[test]
+    fn native_singbox_partial_missing_nodes_warn_and_empty_group_skips() {
+        let source = r#"{"outbounds":[{"tag":"A","type":"direct"},{"tag":"B","type":"direct"}],"route":{"rules":[],"final":"A"}}"#;
+        let mut partial = group();
+        partial.members = vec!["A".into(), "Gone".into()];
+        let report = inject_native_singbox_with_report(source, "p", &[partial]).unwrap();
+        assert_eq!(report.warnings.len(), 1);
+        assert_eq!(report.warnings[0].missing, ["Gone"]);
+        assert!(!report.warnings[0].skipped);
+        assert!(report.injected_names.contains("Personal"));
+        let doc: Value = serde_json::from_str(&report.config).unwrap();
+        assert!(doc["outbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["tag"] == "Personal"));
+
+        let mut empty = group();
+        empty.name = "EmptyNative".into();
+        empty.members = vec!["Gone".into()];
+        let report = inject_native_singbox_with_report(source, "p", &[empty]).unwrap();
+        assert_eq!(report.warnings.len(), 1);
+        assert!(report.warnings[0].skipped);
+        assert!(report.injected_names.is_empty());
+    }
+
     #[test]
     fn invalid_references_names_and_empty_filters_fail() {
         let d: Value = serde_yaml::from_str(SOURCE).unwrap();

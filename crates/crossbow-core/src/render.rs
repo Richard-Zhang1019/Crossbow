@@ -58,9 +58,20 @@ pub fn render_config_with(
                 detail: e.to_string(),
             })?;
     }
-    let injected =
+    let native_singbox = store.engine.engine == crate::model::Engine::SingBox
+        && serde_json::from_str::<serde_json::Value>(&config)
+            .is_ok_and(|doc| doc.get("proxies").is_none() && doc["outbounds"].is_array());
+    let injected = if native_singbox {
+        crate::custom_groups::inject_native_singbox_with_report(
+            &config,
+            profile_id,
+            &store.custom_groups,
+        )
+        .map_err(RenderError::CustomGroupError)?
+    } else {
         crate::custom_groups::inject_with_report(&config, profile_id, &store.custom_groups)
-            .map_err(RenderError::CustomGroupError)?;
+            .map_err(RenderError::CustomGroupError)?
+    };
     config = injected.config;
     if store.engine.flag_emoji {
         config = crate::emoji::enrich_flags(&config)
@@ -168,41 +179,13 @@ pub fn check_profile_custom_groups(
     {
         return Ok(Vec::new());
     }
-    let Some(profile) = store.profiles.iter().find(|p| p.id == profile_id) else {
-        return Ok(Vec::new());
-    };
-    let mut config = profile.content.clone();
-    if use_overrides {
-        let deadline = std::time::Instant::now() + crate::script_override::WORKER_TIMEOUT;
-        for o in store
-            .overrides
-            .iter()
-            .filter(|o| o.enabled && profile.override_ids.contains(&o.id))
-        {
-            let Ok(next) =
-                crate::override_patch::run_override_before(o.kind, &o.content, &config, deadline)
-            else {
-                return Ok(Vec::new());
-            };
-            config = next;
-        }
+    let mut candidate = store.clone();
+    candidate.active_profile = Some(profile_id.to_string());
+    match render_config_with(&candidate, use_overrides) {
+        Ok(rendered) => Ok(rendered.custom_group_warnings),
+        Err(RenderError::CustomGroupError(msg)) => Err(msg),
+        Err(_) => Ok(Vec::new()),
     }
-    let injected =
-        crate::custom_groups::inject_with_report(&config, profile_id, &store.custom_groups)?;
-    let mut rendered = injected.config;
-    if store.engine.flag_emoji {
-        let Ok(enriched) = crate::emoji::enrich_flags(&rendered) else {
-            return Ok(Vec::new());
-        };
-        rendered = enriched;
-    }
-    crate::custom_groups::validate_effective_names_with_injected(
-        &rendered,
-        profile_id,
-        &store.custom_groups,
-        &injected.injected_names,
-    )?;
-    Ok(injected.warnings)
 }
 
 /// 校验全部启用的覆写：按列表顺序对当前档案内容逐个执行，
@@ -521,6 +504,37 @@ proxy-groups:
             Err(RenderError::InvalidYaml(m))
                 if m.contains("manual") && m.contains("exclude-filter") && m.contains("香港")
         ));
+    }
+
+    #[test]
+    fn native_singbox_custom_groups_degrade_without_clash_parsing() {
+        let mut s = fixture();
+        s.engine.engine = crate::model::Engine::SingBox;
+        s.engine.flag_emoji = false;
+        s.overrides.clear();
+        s.profiles[0].override_ids.clear();
+        s.profiles[0].content =
+            r#"{"outbounds":[{"tag":"A","type":"direct"},{"tag":"B","type":"direct"}],"route":{"rules":[],"final":"A"}}"#
+                .into();
+        s.custom_groups = vec![crate::custom_groups::Group {
+            id: "partial".into(),
+            profile_id: s.profiles[0].id.clone(),
+            name: "Partial".into(),
+            kind: crate::custom_groups::Kind::Select,
+            membership: crate::custom_groups::Membership::Explicit,
+            members: vec!["A".into(), "Gone".into()],
+            filter: String::new(),
+            url: "https://www.gstatic.com/generate_204".into(),
+            interval: 300,
+            tolerance: 50,
+        }];
+
+        let warnings = check_profile_custom_groups(&s, &s.profiles[0].id.clone(), true).unwrap();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].missing, ["Gone"]);
+        let rendered = render_config(&s).unwrap();
+        assert!(rendered.config.contains("\"tag\":\"Partial\""));
+        assert!(!rendered.config.contains("\"tag\":\"Gone\""));
     }
 
     #[test]
