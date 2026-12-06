@@ -59,7 +59,7 @@ pub fn takeover_drift() -> bool {
     !capture_route_present()
 }
 
-/// v4 捕获路由在位：default 或分片默认路由经 TUN 接口
+/// v4 捕获路由在位：default 或分片默认路由经全局（非 IFSCOPE）TUN 接口
 #[cfg(target_os = "macos")]
 fn capture_route_present() -> bool {
     let Ok(output) = std::process::Command::new("netstat")
@@ -68,16 +68,14 @@ fn capture_route_present() -> bool {
     else {
         return true;
     };
-    let text = String::from_utf8_lossy(&output.stdout);
-    text.lines().any(|line| {
-        let cols: Vec<&str> = line.split_whitespace().collect();
-        match cols.as_slice() {
-            [dest, _gateway, _flags, netif, ..] => {
-                is_default_route(dest) && netif.starts_with("utun")
-            }
-            _ => false,
-        }
-    })
+    capture_route_present_in(&String::from_utf8_lossy(&output.stdout))
+}
+
+#[cfg(target_os = "macos")]
+fn capture_route_present_in(table: &str) -> bool {
+    parse_ipv4_routes(table)
+        .iter()
+        .any(is_global_tunnel_default)
 }
 
 /// Verify only routes on the device identified by Crossbow's live controller.
@@ -86,7 +84,7 @@ pub(crate) fn diagnostic_capture_route(device: &str) -> Option<bool> {
     ipv4_routes().ok().map(|routes| {
         routes
             .iter()
-            .any(|(destination, interface)| interface == device && is_default_route(destination))
+            .any(|route| route.interface == device && is_global_tunnel_default(route))
     })
 }
 
@@ -236,10 +234,46 @@ pub fn authorized_copy_exists(data_dir: &std::path::Path, need: &str) -> bool {
     false
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Ipv4Route {
+    destination: String,
+    flags: String,
+    interface: String,
+}
+
+fn parse_ipv4_routes(table: &str) -> Vec<Ipv4Route> {
+    table
+        .lines()
+        .filter_map(|line| {
+            let fields = line.split_whitespace().collect::<Vec<_>>();
+            let (Some(destination), Some(flags), Some(interface)) =
+                (fields.first(), fields.get(2), fields.get(3))
+            else {
+                return None;
+            };
+            if *destination == "Destination" {
+                return None;
+            }
+            Some(Ipv4Route {
+                destination: (*destination).to_string(),
+                flags: (*flags).to_string(),
+                interface: (*interface).to_string(),
+            })
+        })
+        .collect()
+}
+
+/// macOS `I`（RTF_IFSCOPE）为接口限定路由（如 Tailscale 纯组网），不接管全局默认流量。
+fn is_global_tunnel_default(route: &Ipv4Route) -> bool {
+    is_default_route(&route.destination)
+        && !route.flags.contains('I')
+        && route.interface.starts_with("utun")
+}
+
 /// Mihomo's macOS auto-route installs the 1.0.0.0/8 route. If another tunnel
 /// already owns it, mihomo can report a healthy controller while its TUN
 /// listener failed. Catch this before changing the saved switch or proxy.
-fn ipv4_routes() -> Result<Vec<(String, String)>, String> {
+fn ipv4_routes() -> Result<Vec<Ipv4Route>, String> {
     let output = std::process::Command::new("netstat")
         .args(["-rn", "-f", "inet"])
         .output()
@@ -247,28 +281,25 @@ fn ipv4_routes() -> Result<Vec<(String, String)>, String> {
     if !output.status.success() {
         return Err(crate::tr_msg("检查 TUN 路由失败", "Failed to check TUN routes").into());
     }
-    let table = String::from_utf8_lossy(&output.stdout);
-    let mut routes = Vec::new();
-    for line in table.lines() {
-        let fields = line.split_whitespace().collect::<Vec<_>>();
-        if let (Some(destination), Some(interface)) = (fields.first(), fields.get(3)) {
-            routes.push(((*destination).to_string(), (*interface).to_string()));
-        }
-    }
-    Ok(routes)
+    Ok(parse_ipv4_routes(&String::from_utf8_lossy(&output.stdout)))
 }
 
-fn utun_routes() -> Result<BTreeSet<(String, String)>, String> {
-    Ok(ipv4_routes()?
-        .into_iter()
-        .filter(|(_, interface)| interface.starts_with("utun"))
-        .collect())
+fn global_tunnel_default_routes_in(routes: &[Ipv4Route]) -> BTreeSet<(String, String)> {
+    routes
+        .iter()
+        .filter(|route| is_global_tunnel_default(route))
+        .map(|route| (route.destination.clone(), route.interface.clone()))
+        .collect()
+}
+
+fn tun_capture_routes() -> Result<BTreeSet<(String, String)>, String> {
+    Ok(global_tunnel_default_routes_in(&ipv4_routes()?))
 }
 
 /// macOS renders a full-default route as 1, 2/7, 4/6, ..., 128.0/1 instead of
 /// a literal 0.0.0.0/0. Treat any utun-owned prefix in that set as a tunnel.
 fn is_default_route(destination: &str) -> bool {
-    matches!(destination, "0" | "0/0" | "0.0.0.0/0" | "default")
+    matches!(destination, "0" | "0/0" | "0/1" | "0.0.0.0/0" | "default")
         || matches!(destination, "1" | "1/8" | "1.0.0.0/8")
         || matches!(
             destination,
@@ -276,22 +307,23 @@ fn is_default_route(destination: &str) -> bool {
         )
 }
 
-fn ensure_route_available() -> Result<BTreeSet<(String, String)>, String> {
-    let routes = ipv4_routes()?;
-    for (destination, interface) in &routes {
-        // 只有 utun 接口上的默认路由才是"其他隧道"——en0 等物理网卡的
-        // 默认网关是每台 Mac 的常态，不能当作冲突（否则开 TUN 必失败）。
-        if is_default_route(destination) && interface.starts_with("utun") {
+fn ensure_route_available_in(routes: &[Ipv4Route]) -> Result<BTreeSet<(String, String)>, String> {
+    for route in routes {
+        // 只有非 scoped（全局）utun 默认路由才是"其他隧道"——物理网卡默认网关与
+        // Tailscale 纯组网的 IFSCOPE(I) 路由不占用全局默认流量。
+        if is_global_tunnel_default(route) {
             return Err(crate::trf!(
-                "已有其他隧道占用默认路由（{interface}）。请关闭其他代理或 VPN 的 TUN 模式后重试",
-                "Another tunnel owns the default route ({interface}). Turn off TUN in the other proxy/VPN and retry"
+                "已有其他隧道占用默认路由（{}）。请关闭其他代理或 VPN 的 TUN 模式后重试",
+                "Another tunnel owns the default route ({}). Turn off TUN in the other proxy/VPN and retry",
+                route.interface
             ));
         }
     }
-    Ok(routes
-        .into_iter()
-        .filter(|(_, interface)| interface.starts_with("utun"))
-        .collect())
+    Ok(global_tunnel_default_routes_in(routes))
+}
+
+fn ensure_route_available() -> Result<BTreeSet<(String, String)>, String> {
+    ensure_route_available_in(&ipv4_routes()?)
 }
 
 /// Controller readiness alone does not prove that the TUN listener started.
@@ -327,8 +359,13 @@ fn wait_tun_listener(
             _ => {}
         }
         // A ready controller does not prove that the virtual interface took
-        // over traffic. Both supported cores add IPv4 routes through utun.
-        if utun_routes()?.difference(previous_routes).next().is_some() {
+        // over traffic. Only non-IFSCOPE default/split routes on utun prove TUN capture
+        // (dynamic Tailscale host/IFSCOPE routes must not cause false-positive readiness).
+        if tun_capture_routes()?
+            .difference(previous_routes)
+            .next()
+            .is_some()
+        {
             return Ok(());
         }
         if Instant::now() >= deadline {
@@ -649,24 +686,20 @@ mod route_tests {
     fn capture_route_detection() {
         let captured = concat!(
             "Routing tables\n",
+            "Destination Gateway Flags Netif Expire\n",
             "default 192.168.31.1 UGScg en0\n",
+            "default link#24 UCSIg utun8\n",
             "0/1 198.18.0.1 UGScg utun4\n",
             "128.0/1 198.18.0.1 UGScg utun4\n",
         );
-        let lost = "Routing tables\ndefault 192.168.31.1 UGScg en0\n";
-        let lines = |t: &str| {
-            t.lines().any(|line| {
-                let cols: Vec<&str> = line.split_whitespace().collect();
-                match cols.as_slice() {
-                    [dest, _gw, _flags, netif, ..] => {
-                        is_default_route(dest) && netif.starts_with("utun")
-                    }
-                    _ => false,
-                }
-            })
-        };
-        assert!(lines(captured));
-        assert!(!lines(lost));
+        let lost_with_ifscope = concat!(
+            "Routing tables\n",
+            "Destination Gateway Flags Netif Expire\n",
+            "default 192.168.31.1 UGScg en0\n",
+            "default link#24 UCSIg utun8\n",
+        );
+        assert!(capture_route_present_in(captured));
+        assert!(!capture_route_present_in(lost_with_ifscope));
     }
 
     #[test]
@@ -693,7 +726,9 @@ mod route_tests {
 
     #[test]
     fn detects_mihomo_default_route_shards() {
-        for route in ["1", "2/7", "4/6", "8/5", "16/4", "32/3", "64/2", "128.0/1"] {
+        for route in [
+            "0/1", "1", "2/7", "4/6", "8/5", "16/4", "32/3", "64/2", "128.0/1",
+        ] {
             assert!(is_default_route(route), "missing {route}");
         }
     }
@@ -704,18 +739,131 @@ mod route_tests {
         assert!(!is_default_route("192.168.31"));
     }
 
+    /// 回归（#738）：Tailscale 纯组网的 IFSCOPE(I) 路由不阻断 TUN 启动且不掩盖漂移，
+    /// 非 scoped 的外部全流量 utun 路由仍精准报错。
+    #[test]
+    fn ifscope_utun_default_route_does_not_block_tun_startup() {
+        let tailscale_mesh = parse_ipv4_routes(concat!(
+            "Destination        Gateway            Flags               Netif Expire\n",
+            "default            192.168.2.1        UGScg                 en0\n",
+            "default            link#24            UCSIg               utun8\n",
+            "100.100.100.100/32 link#24            UCS                 utun8\n",
+        ));
+        let prev =
+            ensure_route_available_in(&tailscale_mesh).expect("IFSCOPE utun8 must not block");
+        assert!(prev.is_empty());
+
+        let exit_node = parse_ipv4_routes(concat!(
+            "default            192.168.2.1        UGScg                 en0\n",
+            "default            100.64.0.1         UGScg               utun8\n",
+        ));
+        let err = ensure_route_available_in(&exit_node).unwrap_err();
+        assert!(err.contains("utun8"), "{err}");
+
+        let split_tunnel = parse_ipv4_routes("1 198.18.0.1 UGSc utun4\n");
+        let err = ensure_route_available_in(&split_tunnel).unwrap_err();
+        assert!(err.contains("utun4"), "{err}");
+    }
+
+    /// 回归（#738）：wait_tun_listener 等待期间 Tailscale 动态生成主机路由或 IFSCOPE 路由，
+    /// 不得误判 Crossbow TUN 已就绪；只有出现全局 utun 默认/分片路由才算就绪。
+    #[test]
+    fn tailscale_dynamic_host_route_does_not_satisfy_wait_tun_listener() {
+        let before = parse_ipv4_routes(concat!(
+            "Destination        Gateway            Flags               Netif Expire\n",
+            "default            192.168.2.1        UGScg                 en0\n",
+            "default            link#24            UCSIg               utun8\n",
+        ));
+        let previous = ensure_route_available_in(&before).unwrap();
+        assert!(previous.is_empty());
+
+        let tailscale_dynamic = parse_ipv4_routes(concat!(
+            "Destination        Gateway            Flags               Netif Expire\n",
+            "default            192.168.2.1        UGScg                 en0\n",
+            "default            link#24            UCSIg               utun8\n",
+            "100.100.100.100    link#24            UHWIi               utun8\n",
+            "100.117.232.50/32  link#24            UCS                 utun8\n",
+        ));
+        assert!(global_tunnel_default_routes_in(&tailscale_dynamic)
+            .difference(&previous)
+            .next()
+            .is_none());
+
+        let mut with_crossbow_capture = tailscale_dynamic;
+        with_crossbow_capture.extend(parse_ipv4_routes(
+            "0/1 198.18.0.1 UGSc utun7\n1 198.18.0.1 UGSc utun7\n",
+        ));
+        let added: Vec<_> = global_tunnel_default_routes_in(&with_crossbow_capture)
+            .difference(&previous)
+            .cloned()
+            .collect();
+        assert!(!added.is_empty());
+        assert!(added.iter().all(|(_, iface)| iface == "utun7"));
+    }
+
+    #[test]
+    #[ignore = "依赖宿主机实时 netstat 路由表验证 Tailscale IFSCOPE 不阻塞 TUN 且不掩盖漂移"]
+    fn host_ifscope_utun_allows_tun_startup_and_does_not_mask_drift() {
+        let output = std::process::Command::new("/usr/sbin/netstat")
+            .args(["-rn", "-f", "inet"])
+            .output()
+            .expect("netstat -rn -f inet");
+        assert!(output.status.success());
+        let table = String::from_utf8_lossy(&output.stdout);
+        let routes = parse_ipv4_routes(&table);
+        let ifscope_count = routes
+            .iter()
+            .filter(|r| {
+                is_default_route(&r.destination)
+                    && r.flags.contains('I')
+                    && r.interface.starts_with("utun")
+            })
+            .count();
+        assert!(
+            ifscope_count > 0,
+            "expected at least one IFSCOPE(I) utun default route sample on host"
+        );
+        let own_utun = routes
+            .iter()
+            .find(|r| r.destination == "1" && r.interface.starts_with("utun"))
+            .map(|r| r.interface.clone());
+        let without_own: Vec<_> = routes
+            .iter()
+            .filter(|r| Some(&r.interface) != own_utun.as_ref())
+            .cloned()
+            .collect();
+        let prev = ensure_route_available_in(&without_own)
+            .expect("Tailscale IFSCOPE routes must allow TUN startup/re-establish");
+        assert!(prev.is_empty());
+        assert!(!without_own.iter().any(is_global_tunnel_default));
+        if own_utun.is_some() {
+            assert!(capture_route_present_in(&table));
+        }
+        println!(
+            "[HOST #738 tun] own_utun={own_utun:?}, ifscope_utun_count={ifscope_count}, capture_routes_without_own={}",
+            prev.len()
+        );
+    }
+
     /// 回归（实测踩坑）：en0 上的正常网关默认路由不是"其他隧道"，
-    /// 物理接口的默认路由不应触发冲突报错。
+    /// 小写 i（RTF_IFREF）不同于大写 I（RTF_IFSCOPE）。
     #[test]
     fn physical_default_route_is_not_a_conflict() {
-        // 模拟 ensure_route_available 的判定逻辑
-        let conflict = |destination: &str, interface: &str| {
-            is_default_route(destination) && interface.starts_with("utun")
-        };
-        assert!(!conflict("default", "en0"));
-        assert!(!conflict("128.0/1", "en0"));
-        assert!(conflict("default", "utun7"));
-        assert!(conflict("128.0/1", "utun1024"));
+        let ok = parse_ipv4_routes(concat!(
+            "default 192.168.31.1 UGScg en0\n",
+            "128.0/1 192.168.31.1 UGSc en0\n",
+            "default link#24 UCSIg utun8\n",
+        ));
+        assert!(ensure_route_available_in(&ok).is_ok());
+
+        for line in [
+            "default 198.18.0.1 UGSc utun7\n",
+            "128.0/1 198.18.0.1 UGSc utun1024\n",
+            "default 100.64.0.1 UGScig utun8\n",
+        ] {
+            let routes = parse_ipv4_routes(line);
+            assert!(ensure_route_available_in(&routes).is_err(), "{line}");
+        }
     }
 
     #[test]
