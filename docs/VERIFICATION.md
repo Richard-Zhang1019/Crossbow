@@ -246,6 +246,50 @@ DNS 专项补齐同地址族对比、配置代次/PID 归属、单条清除和�
   （PR #550）；TUN 吞吐基准（mixed-port 8.85/8.68 MB/s 双采样 + TUN 路径
   证据，直连归因需内核级抓包标待验）待归档进 #503。
 
+### 2026-12-06 · macOS 切网与唤醒恢复边界场景验收及 #738 / #739 修复验证（#704 第 1 项 / 原 #502）
+
+- 提交/构建：`main` `37e1325` 基线（已安装 Crossbow v0.15.7）+ `#738` / `#739` 修复改动（`coexist.rs`、`tun.rs`、`sysproxy.rs`）；验收过程中使用的临时跨文件测试导出已全部清理，回归单测与宿主实测均固化至对应模块 `mod tests`。
+- 平台与内核：macOS 27.2（Build 26B123）arm64；隔离实测内核 `mihomo` v1.19.32；宿主机活跃环境含已安装的 Crossbow TUN（`utun7`）及 Tailscale 纯组网（`utun8`，未开出口节点）。
+- 代理模式：全程未干扰活体 `Wi-Fi` 与活体 Crossbow TUN 会话；真实 `networksetup` 写入实测限定于非活跃服务 `Thunderbolt Bridge`（`ifconfig bridge0` 为 `inactive`），测后完整还原并核对 `Wi-Fi`、`scutil --proxy` 与活体进程未变。
+
+#### 分层验证结果（按 QUALITY.md §5 区分口径）
+
+1. **真实宿主实测（`--ignored`，修复后复测 4/4 通过）**
+   - `primary_service_resolves_the_host_default_service`：宿主机同时存在 `utun7` 与 `utun8` 时仍正确返回 `Some("Wi-Fi")`。
+   - `#738` 共存检测宿主实测（`host_ifscope_utun_does_not_trigger_foreign_tunnel`）：宿主机实时 `netstat -rn -f inet` 含 Tailscale 纯组网 `default ... UCSIg utun8`，排除本机 `own_utun=Some("utun7")` 后 `foreign_tunnel` 返回 `None`（不再误报外部隧道）。
+   - `#738` TUN 路由与漂移宿主实测（`host_ifscope_utun_allows_tun_startup_and_does_not_mask_drift`）：从实时路由表剥离 `utun7` 模拟 TUN 停用时，`ensure_route_available_in` 返回 `Ok`（不再被 `utun8` `UCSIg` 阻塞开启或重建立），且 `is_global_tunnel_default` 为 `false`（不再掩盖自身捕获路由漂移）；含 `utun7` 时 `capture_route_present_in` 返回 `true`。
+   - `#739` 真实 `NetworkSetup` TUN 外部代理冲突实测（`host_tun_external_proxy_conflict_detects_real_pac_and_wpad`）：在非活跃 `Thunderbolt Bridge` 上先后单独开启 PAC（`-setautoproxyurl`）与 WPAD（`-setproxyautodiscovery on`），`external_proxy_conflict_for_tun()` 均返回 `true` 且 `ensure_unattended_tun_rebuild()` 拒绝后台无交互重建立；关闭后恢复 `false`，测后 `Wi-Fi`、`scutil --proxy` 与 `Thunderbolt Bridge` 全量一致。
+2. **#704 第 1 项前置验收实测与隔离内核验证（于 `37e1325` 基线完成；后续修复未改动 `network_watch.rs`、`tun_health.rs`、`fault_evidence.rs`）**
+   - 真实 `NetworkSetup` 系统代理边界（`Thunderbolt Bridge`）：PAC、WPAD 与第三方手动代理（`127.0.0.1:7890`）均被 `recovery_state` 判为 `Foreign` 且 `reapply_primary` / `disable` 不覆盖；Missing 态在 `BackgroundGuard` 下走无人值守 `reapply_primary` 写回 `127.0.0.1:7898`（三槽位均还原 `Owned`，零 `osascript`）。
+   - 真实 `SCDynamicStore` 与非 `setuid` 后台守卫：`SCDynamicStoreBuilder` 订阅 IPv4/IPv6/DNS 全局键并建立 `CFRunLoopSource` 成功；非 `setuid` 内核副本在 `spawn_background` 下调用 `require_interactive()` 立即拒绝。
+   - 隔离真实 `mihomo` v1.19.32：接入本地 Captive Portal（`302 -> /trap_204` 与 `200` 登录页）时，`tun_health` 归因 `FailureLayer::Upstream`、`fault_evidence` 保持 `!reachable()` 且同 PID 零重启；经 `Controller::reload_config`（`PUT /configs?force=true`）与 `fault_evidence::invalidate()` 热切换配置后，同 PID 不重启、`REVISION` 递增、旧故障记录正确标记 `superseded=true`。
+3. **本地构建、Clippy 与全量桌面后端单测（#738/#739 最终改动后实跑通过）**
+   - `cargo clippy --locked --workspace --all-targets -- -D warnings`：通过（0 warning / 0 error）。
+   - `crossbow-desktop --lib` 全量测试：**399 passed, 0 failed, 8 ignored**（含 `coexist::tests::ifscope_utun_default_route_does_not_report_foreign_tunnel`、`non_scoped_utun_default_route_still_reports_conflict`、`tun::route_tests::ifscope_utun_default_route_does_not_block_tun_startup`、`sysproxy::tests::tun_external_proxy_conflict_detects_pac_and_wpad_without_manual_endpoints` 及既有的网络事件恢复、等待期队列作废、ABA 换代、Captive Portal 200/302/403/503、无人值守超时杀进程组与 `BackgroundGuard` 回归）。
+
+#### 缺陷处置与环境覆盖边界
+
+- 本轮验收暴露并已立项/本地修复两项真实缺陷：[#738](https://github.com/Richard-Zhang1019/Crossbow/issues/738)（Tailscale `RTF_IFSCOPE`/`UCSIg` 误判）与 [#739](https://github.com/Richard-Zhang1019/Crossbow/issues/739)（TUN 外部代理冲突遗漏 PAC/WPAD）。`#704` 第 1 项待 `#738` / `#739` PR 合入并由用户确认后勾选闭环。
+- 仍待独立物理环境实测的边界：公共 Wi-Fi 物理 Captive Portal 实机热点认证恢复、macOS 非管理员标准账户实机后台写权限拦截交互、活跃物理网卡下开启第三方全流量 VPN（如 Tailscale Exit Node）实网往返切换。
+
+#### 可复跑命令
+
+```sh
+# 1) 全量桌面后端单测（含 #738/#739 及切网恢复/权限/Captive Portal 回归）
+TAURI_CONFIG='{"bundle":{"externalBin":[]}}' cargo test --locked --lib --manifest-path apps/desktop/src-tauri/Cargo.toml
+
+# 2) 真实 macOS 宿主机实测（含 #738 Tailscale IFSCOPE 审计与 #739 NetworkSetup PAC/WPAD 实测）
+TAURI_CONFIG='{"bundle":{"externalBin":[]}}' cargo test --locked --lib --manifest-path apps/desktop/src-tauri/Cargo.toml -- \
+  --ignored --nocapture --test-threads=1 \
+  network::network_watch::runtime::host::primary_service_resolves_the_host_default_service \
+  network::coexist::tests::host_ifscope_utun_does_not_trigger_foreign_tunnel \
+  network::tun::route_tests::host_ifscope_utun_allows_tun_startup_and_does_not_mask_drift \
+  network::sysproxy::tests::macos_networksetup::host_tun_external_proxy_conflict_detects_real_pac_and_wpad
+
+# 3) Clippy 门禁
+TAURI_CONFIG='{"bundle":{"externalBin":[]}}' cargo clippy --locked --workspace --all-targets -- -D warnings
+```
+
 ### 原生环境验证（待验）
 
 | 平台 | 待验内容 | 触发条件 |
