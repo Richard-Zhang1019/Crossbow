@@ -22,7 +22,7 @@ pub struct CoexistFinding {
 /// 渲染为 1、2/7、4/6 … 128.0/1 的分流系列。
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 fn is_default_destination(destination: &str) -> bool {
-    matches!(destination, "default" | "0" | "0/0" | "0.0.0.0/0")
+    matches!(destination, "default" | "0" | "0/0" | "0/1" | "0.0.0.0/0")
         || matches!(
             destination,
             "1" | "1/8"
@@ -579,7 +579,7 @@ mod tests {
 
     #[test]
     fn default_destinations_recognized() {
-        for d in ["default", "1", "2/7", "128.0/1", "64/2"] {
+        for d in ["default", "0/1", "1", "2/7", "128.0/1", "64/2"] {
             assert!(is_default_destination(d), "missing {d}");
         }
         assert!(!is_default_destination("192.168.31"));
@@ -681,6 +681,16 @@ mod tests {
             foreign_tunnel(exit_node, Some("utun7")).as_deref(),
             Some("utun8")
         );
+
+        // 小写 i（RTF_IFREF）不同于大写 I（RTF_IFSCOPE），不得被误过滤。
+        let ref_flagged = concat!(
+            "Destination        Gateway            Flags               Netif Expire\n",
+            "default            100.64.0.1         UGScig              utun8\n",
+        );
+        assert_eq!(
+            foreign_tunnel(ref_flagged, Some("utun7")).as_deref(),
+            Some("utun8")
+        );
     }
 
     #[cfg(target_os = "macos")]
@@ -693,13 +703,29 @@ mod tests {
             .expect("netstat -rn -f inet");
         assert!(output.status.success());
         let table = String::from_utf8_lossy(&output.stdout);
+        let ifscope_utuns: Vec<&str> = table
+            .lines()
+            .filter(|line| {
+                let cols: Vec<&str> = line.split_whitespace().collect();
+                cols.first().is_some_and(|d| is_default_destination(d))
+                    && cols.get(2).is_some_and(|f| is_scoped_route(f))
+                    && cols.get(3).is_some_and(|n| n.starts_with("utun"))
+            })
+            .collect();
+        assert!(
+            !ifscope_utuns.is_empty(),
+            "expected at least one IFSCOPE(I) utun default route sample on host"
+        );
         let own_utun = table.lines().find_map(|line| {
             let cols: Vec<&str> = line.split_whitespace().collect();
             (cols.first() == Some(&"1") && cols.get(3).is_some_and(|n| n.starts_with("utun")))
                 .then(|| cols[3].to_string())
         });
         let foreign = foreign_tunnel(&table, own_utun.as_deref());
-        println!("[HOST #738 coexist] own_utun={own_utun:?}, foreign_tunnel={foreign:?}");
+        println!(
+            "[HOST #738 coexist] own_utun={own_utun:?}, ifscope_utun_count={}, foreign_tunnel={foreign:?}",
+            ifscope_utuns.len()
+        );
         assert!(
             foreign.is_none(),
             "expected no foreign tunnel on host with Tailscale IFSCOPE, got {foreign:?}"
