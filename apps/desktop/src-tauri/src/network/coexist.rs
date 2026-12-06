@@ -118,6 +118,12 @@ fn build_findings(
     out
 }
 
+/// macOS `netstat -rn` 的 `I`（RTF_IFSCOPE）表示接口限定路由，不参与全局默认路由表。
+#[cfg(any(target_os = "macos", test))]
+fn is_scoped_route(flags: &str) -> bool {
+    flags.contains('I')
+}
+
 /// Only exclude the exact interface confirmed by Crossbow's live controller.
 /// Continue scanning after an own route so a second VPN is still reported.
 #[cfg(any(target_os = "macos", test))]
@@ -125,9 +131,11 @@ fn foreign_tunnel(table: &str, own_device: Option<&str>) -> Option<String> {
     table.lines().find_map(|line| {
         let cols: Vec<&str> = line.split_whitespace().collect();
         let destination = *cols.first()?;
+        let flags = *cols.get(2)?;
         // Netif is column 4; the optional Expire column may follow it.
         let interface = *cols.get(3)?;
         (is_default_destination(destination)
+            && !is_scoped_route(flags)
             && interface.starts_with("utun")
             && Some(interface) != own_device)
             .then(|| interface.to_string())
@@ -644,5 +652,57 @@ mod tests {
         assert!(!sysproxy_lost(true, false, false, false, true));
         assert!(!sysproxy_lost(true, false, true, true, true));
         assert!(!sysproxy_lost(true, false, true, false, false));
+    }
+
+    #[test]
+    fn ifscope_utun_default_route_does_not_report_foreign_tunnel() {
+        let tailscale_mesh = concat!(
+            "Destination        Gateway            Flags               Netif Expire\n",
+            "default            192.168.2.1        UGScg                 en0\n",
+            "default            link#24            UCSIg               utun8\n",
+            "100.100.100.100/32 link#24            UCS                 utun8\n",
+        );
+        assert!(foreign_tunnel(tailscale_mesh, None).is_none());
+
+        let with_own_tun = format!("{tailscale_mesh}1 198.18.0.1 UGSc utun7\n");
+        assert!(foreign_tunnel(&with_own_tun, Some("utun7")).is_none());
+    }
+
+    #[test]
+    fn non_scoped_utun_default_route_still_reports_conflict() {
+        let exit_node = concat!(
+            "Destination        Gateway            Flags               Netif Expire\n",
+            "default            192.168.2.1        UGScg                 en0\n",
+            "default            100.64.0.1         UGScg               utun8\n",
+            "1                  198.18.0.1         UGSc                utun7\n",
+            "128.0/1            100.64.0.1         UGSc                utun8\n",
+        );
+        assert_eq!(
+            foreign_tunnel(exit_node, Some("utun7")).as_deref(),
+            Some("utun8")
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "依赖宿主机实时 netstat 路由表验证 Tailscale IFSCOPE 不误报"]
+    fn host_ifscope_utun_does_not_trigger_foreign_tunnel() {
+        let output = std::process::Command::new("/usr/sbin/netstat")
+            .args(["-rn", "-f", "inet"])
+            .output()
+            .expect("netstat -rn -f inet");
+        assert!(output.status.success());
+        let table = String::from_utf8_lossy(&output.stdout);
+        let own_utun = table.lines().find_map(|line| {
+            let cols: Vec<&str> = line.split_whitespace().collect();
+            (cols.first() == Some(&"1") && cols.get(3).is_some_and(|n| n.starts_with("utun")))
+                .then(|| cols[3].to_string())
+        });
+        let foreign = foreign_tunnel(&table, own_utun.as_deref());
+        println!("[HOST #738 coexist] own_utun={own_utun:?}, foreign_tunnel={foreign:?}");
+        assert!(
+            foreign.is_none(),
+            "expected no foreign tunnel on host with Tailscale IFSCOPE, got {foreign:?}"
+        );
     }
 }
