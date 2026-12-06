@@ -1662,6 +1662,7 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
     }
 
     /// 后台只检测外部代理，绝不修改网络或请求管理员授权。
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub(crate) fn external_proxy_conflict_for_tun(&self) -> bool {
         let _operation = self
             .operation
@@ -1712,6 +1713,7 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
     }
 
     /// 自动关停 TUN 前先检查恢复权限，不能停掉内核后才发现需要授权。
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub(crate) fn ensure_unattended_tun_restore(&self) -> Result<(), String> {
         let _operation = self
             .operation
