@@ -23,7 +23,7 @@ Crossbow is built with **Tauri 2**, **React**, and **Rust**, supporting the **mi
   <img alt="Crossbow Overview workbench" src="./apps/site/public/app-overview-en-light.png" />
 </picture>
 
-**Current version:** [v0.15.6](https://github.com/Richard-Zhang1019/Crossbow/releases/tag/v0.15.6).
+**Current version:** [v0.15.7](https://github.com/Richard-Zhang1019/Crossbow/releases/tag/v0.15.7).
 
 Available as a signed & notarized macOS Apple Silicon DMG, a Windows x64 installer with a controlled TUN service, and an experimental Linux x86_64 archive.
 
@@ -63,9 +63,9 @@ Available as a signed & notarized macOS Apple Silicon DMG, a Windows x64 install
 
 | Platform | Package | Notes |
 |---|---|---|
-| macOS Apple Silicon | [Download DMG](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.15.6/Crossbow_0.15.6_aarch64.dmg) | Drag into Applications; Developer ID signed and notarized |
-| Windows x64 | [Download installer](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.15.6/Crossbow_0.15.6_x64-setup.exe) | No Windows code signing yet — verify the official source and checksums |
-| Linux x86_64 (experimental) | [Download tar.gz](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.15.6/Crossbow_0.15.6_linux_x86_64.tar.gz) | Extract and run `run.sh` as a regular user; dependencies and TUN setup in the bundled `README.txt` |
+| macOS Apple Silicon | [Download DMG](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.15.7/Crossbow_0.15.7_aarch64.dmg) | Drag into Applications; Developer ID signed and notarized |
+| Windows x64 | [Download installer](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.15.7/Crossbow_0.15.7_x64-setup.exe) | No Windows code signing yet — verify the official source and checksums |
+| Linux x86_64 (experimental) | [Download tar.gz](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.15.7/Crossbow_0.15.7_linux_x86_64.tar.gz) | Extract and run `run.sh` as a regular user; dependencies and TUN setup in the bundled `README.txt` |
 
 > All official binaries and release notes are published on [GitHub Releases](https://github.com/Richard-Zhang1019/Crossbow/releases/latest) with `SHA256SUMS`. You can check for updates inside the app under **Settings → Software update** (`main` may contain unreleased changes; third-party notices are in [THIRD-PARTY-NOTICES](docs/THIRD-PARTY-NOTICES.md)).
 
