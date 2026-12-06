@@ -261,6 +261,12 @@ pub fn resolve(doc: &Value, g: &Group) -> Resolution {
         }
     }
 }
+pub fn is_native_singbox_doc(doc: &Value) -> bool {
+    doc.get("proxies").is_none() && doc["outbounds"].is_array()
+}
+pub fn is_native_singbox(config: &str) -> bool {
+    serde_yaml::from_str::<Value>(config).is_ok_and(|doc| is_native_singbox_doc(&doc))
+}
 pub fn inject(config: &str, profile_id: &str, groups: &[Group]) -> Result<String, String> {
     inject_with_report(config, profile_id, groups).map(|report| report.config)
 }
@@ -284,7 +290,7 @@ pub fn inject_native_singbox_with_report(
         });
     }
     validate(groups)?;
-    let mut doc: Value = serde_json::from_str(config)
+    let mut doc: Value = serde_yaml::from_str(config)
         .map_err(|_| tr("来源配置无效", "Invalid source configuration"))?;
     if !doc.is_object()
         || !doc["outbounds"].is_array()
@@ -296,14 +302,27 @@ pub fn inject_native_singbox_with_report(
         )
         .into());
     }
-    let mut available = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut available = Vec::new();
     for outbound in doc["outbounds"].as_array().into_iter().flatten() {
-        if let Some(name) = outbound["tag"].as_str() {
-            if !matches!(name, "DIRECT" | "REJECT" | "GLOBAL" | "COMPATIBLE") {
-                available.insert(name.to_string());
-            }
+        let Some(name) = outbound["tag"].as_str() else {
+            continue;
+        };
+        if name.is_empty()
+            || matches!(name, "DIRECT" | "REJECT" | "GLOBAL" | "COMPATIBLE")
+            || matches!(
+                outbound["type"].as_str(),
+                None | Some("direct" | "block" | "dns" | "selector" | "urltest" | "compatible")
+            )
+        {
+            continue;
+        }
+        if seen.insert(name.to_string()) {
+            available.push(name.to_string());
         }
     }
+    let available_set: BTreeSet<&str> = available.iter().map(String::as_str).collect();
+    let mut added = Vec::new();
     let mut warnings = Vec::new();
     let mut injected_names = BTreeSet::new();
     for group in selected {
@@ -324,13 +343,13 @@ pub fn inject_native_singbox_with_report(
                 let present = group
                     .members
                     .iter()
-                    .filter(|m| available.contains(m.as_str()))
+                    .filter(|m| available_set.contains(m.as_str()))
                     .cloned()
                     .collect::<Vec<_>>();
                 let missing = group
                     .members
                     .iter()
-                    .filter(|m| !available.contains(m.as_str()))
+                    .filter(|m| !available_set.contains(m.as_str()))
                     .cloned()
                     .collect::<Vec<_>>();
                 if present.is_empty() {
@@ -357,7 +376,7 @@ pub fn inject_native_singbox_with_report(
                 let present = available
                     .iter()
                     .filter(|name| name.to_lowercase().contains(&filter))
-                    .map(|name| (*name).to_string())
+                    .cloned()
                     .collect::<Vec<_>>();
                 if present.is_empty() {
                     warnings.push(InjectWarning {
@@ -386,12 +405,20 @@ pub fn inject_native_singbox_with_report(
             outbound["interval"] = json!(format!("{}s", group.interval));
             outbound["tolerance"] = json!(group.tolerance);
         }
-        doc["outbounds"]
-            .as_array_mut()
-            .ok_or_else(|| tr("outbounds 格式无效", "Invalid outbounds"))?
-            .push(outbound);
         injected_names.insert(group.name.clone());
+        added.push(outbound);
     }
+    if added.is_empty() {
+        return Ok(InjectReport {
+            config: config.into(),
+            injected_names,
+            warnings,
+        });
+    }
+    doc["outbounds"]
+        .as_array_mut()
+        .ok_or_else(|| tr("outbounds 格式无效", "Invalid outbounds"))?
+        .extend(added);
     let config = serde_json::to_string(&doc)
         .map_err(|_| tr("策略组编码失败", "Group serialization failed").to_string())?;
     Ok(InjectReport {
@@ -542,7 +569,7 @@ pub fn validate_effective_names_with_injected(
         .or_else(|_| serde_yaml::from_str(config))
         .map_err(|_| tr("渲染后配置无效", "Invalid rendered source").to_string())?;
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-    let native = doc["outbounds"].is_array();
+    let native = is_native_singbox_doc(&doc);
     if native {
         for item in doc["outbounds"].as_array().into_iter().flatten() {
             if let Some(name) = item["tag"].as_str() {
@@ -619,28 +646,66 @@ mod tests {
     }
     #[test]
     fn native_singbox_partial_missing_nodes_warn_and_empty_group_skips() {
-        let source = r#"{"outbounds":[{"tag":"A","type":"direct"},{"tag":"B","type":"direct"}],"route":{"rules":[],"final":"A"}}"#;
+        let source = r#"{"outbounds":[{"tag":"Z-node","type":"http","server":"127.0.0.1","port":1},{"tag":"A-node","type":"socks","server":"127.0.0.1","port":2},{"tag":"direct","type":"direct"},{"tag":"block","type":"block"},{"tag":"dns-out","type":"dns"},{"tag":"Auto","type":"urltest","outbounds":["Z-node"]},{"tag":"Proxy","type":"selector","outbounds":["Auto","Z-node"]}],"route":{"rules":[],"final":"Proxy"}}"#;
         let mut partial = group();
-        partial.members = vec!["A".into(), "Gone".into()];
+        partial.members = vec![
+            "Z-node".into(),
+            "direct".into(),
+            "Proxy".into(),
+            "Gone".into(),
+        ];
         let report = inject_native_singbox_with_report(source, "p", &[partial]).unwrap();
         assert_eq!(report.warnings.len(), 1);
-        assert_eq!(report.warnings[0].missing, ["Gone"]);
+        assert_eq!(report.warnings[0].missing, ["direct", "Proxy", "Gone"]);
         assert!(!report.warnings[0].skipped);
         assert!(report.injected_names.contains("Personal"));
         let doc: Value = serde_json::from_str(&report.config).unwrap();
-        assert!(doc["outbounds"]
+        let added = doc["outbounds"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|v| v["tag"] == "Personal"));
+            .find(|v| v["tag"] == "Personal")
+            .unwrap();
+        assert_eq!(added["outbounds"], json!(["Z-node"]));
 
+        // Filter must keep outbound order and exclude direct/block/dns/selector/urltest.
+        let mut filtered = group();
+        filtered.name = "FilteredNative".into();
+        filtered.membership = Membership::Filter;
+        filtered.filter = "o".into();
+        let filtered_report = inject_native_singbox_with_report(source, "p", &[filtered]).unwrap();
+        let filtered_doc: Value = serde_json::from_str(&filtered_report.config).unwrap();
+        let added_filtered = filtered_doc["outbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["tag"] == "FilteredNative")
+            .unwrap();
+        assert_eq!(added_filtered["outbounds"], json!(["Z-node", "A-node"]));
+
+        // Zero injected groups should leave source config untouched.
         let mut empty = group();
         empty.name = "EmptyNative".into();
-        empty.members = vec!["Gone".into()];
+        empty.members = vec!["Gone".into(), "direct".into()];
         let report = inject_native_singbox_with_report(source, "p", &[empty]).unwrap();
         assert_eq!(report.warnings.len(), 1);
         assert!(report.warnings[0].skipped);
         assert!(report.injected_names.is_empty());
+        assert_eq!(report.config, source);
+
+        // YAML-round-tripped native config (e.g. after overrides) is also supported.
+        let yaml_source = "outbounds:\n  - {tag: Z-node, type: http, server: 127.0.0.1, port: 1}\n  - {tag: direct, type: direct}\nroute:\n  rules: []\n  final: direct\n";
+        let mut yaml_group = group();
+        yaml_group.members = vec!["Z-node".into()];
+        let yaml_report =
+            inject_native_singbox_with_report(yaml_source, "p", &[yaml_group]).unwrap();
+        assert!(yaml_report.injected_names.contains("Personal"));
+
+        // Outbound name collision rejects and names the custom group.
+        let mut collide = group();
+        collide.name = "Proxy".into();
+        let err = inject_native_singbox_with_report(source, "p", &[collide]).unwrap_err();
+        assert!(err.contains("Proxy"));
     }
 
     #[test]
