@@ -11,6 +11,7 @@ use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Security::Authorization::*;
 use windows_sys::Win32::Security::*;
 use windows_sys::Win32::Storage::FileSystem::*;
+use windows_sys::Win32::System::EventLog::*;
 use windows_sys::Win32::System::Pipes::*;
 use windows_sys::Win32::System::Services::*;
 use windows_sys::Win32::System::Threading::*;
@@ -77,6 +78,14 @@ impl Drop for GraceGuard<'_> {
 }
 
 fn report(state: u32) {
+    report_status(state, 0, 0);
+}
+
+fn report_failed_start(error_code: u32) {
+    report_status(SERVICE_STOPPED, ERROR_SERVICE_SPECIFIC_ERROR, error_code);
+}
+
+fn report_status(state: u32, win32_exit_code: u32, service_exit_code: u32) {
     let handle = STATUS.load(Ordering::SeqCst);
     if handle.is_null() {
         return;
@@ -89,8 +98,8 @@ fn report(state: u32) {
         } else {
             0
         },
-        dwWin32ExitCode: 0,
-        dwServiceSpecificExitCode: 0,
+        dwWin32ExitCode: win32_exit_code,
+        dwServiceSpecificExitCode: service_exit_code,
         dwCheckPoint: 0,
         dwWaitHint: if state == SERVICE_STOP_PENDING {
             5000
@@ -100,6 +109,31 @@ fn report(state: u32) {
     };
     unsafe {
         SetServiceStatus(handle, &status);
+    }
+}
+
+fn log_service_error(event_id: u32, message: &str) {
+    let source = text("CrossbowService");
+    let event_log = unsafe { RegisterEventSourceW(std::ptr::null(), source.as_ptr()) };
+    if event_log.is_null() {
+        return;
+    }
+
+    let message = text(message);
+    let strings = [message.as_ptr()];
+    unsafe {
+        ReportEventW(
+            event_log,
+            EVENTLOG_ERROR_TYPE,
+            0,
+            event_id,
+            std::ptr::null_mut(),
+            strings.len() as u16,
+            0,
+            strings.as_ptr(),
+            std::ptr::null(),
+        );
+        DeregisterEventSource(event_log);
     }
 }
 
@@ -113,21 +147,39 @@ unsafe extern "system" fn handler(control: u32) {
 unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
     let handle = RegisterServiceCtrlHandlerW(text("CrossbowService").as_ptr(), Some(handler));
     if handle.is_null() {
+        log_service_error(
+            1001,
+            &format!("RegisterServiceCtrlHandlerW failed: {}", error()),
+        );
         return;
     }
     STATUS.store(handle, Ordering::SeqCst);
     report(SERVICE_START_PENDING);
-    if let Ok(broker) = Broker::new() {
-        let expected_gui = broker.dir.join("crossbow-desktop.exe");
-        let broker = Arc::new(Mutex::new(broker));
-        report(SERVICE_RUNNING);
-        // The SCM entry point must stay alive until STOP; no detached server thread.
-        serve(broker.clone(), expected_gui);
-        if let Ok(mut guard) = broker.lock() {
-            guard.stop();
-        };
+    let broker = match Broker::new() {
+        Ok(broker) => broker,
+        Err(err) => {
+            log_service_error(1002, &format!("Broker initialization failed: {err}"));
+            report_failed_start(1);
+            return;
+        }
+    };
+    let expected_gui = broker.dir.join("crossbow-desktop.exe");
+    let broker = Arc::new(Mutex::new(broker));
+    // The SCM entry point must stay alive until STOP; no detached server thread.
+    let result = serve(broker.clone(), expected_gui);
+    if let Ok(mut guard) = broker.lock() {
+        guard.stop();
+    };
+    match result {
+        Ok(()) => report(SERVICE_STOPPED),
+        Err(err) => {
+            log_service_error(
+                1003,
+                &format!("Broker listener initialization failed: {err}"),
+            );
+            report_failed_start(2);
+        }
     }
-    report(SERVICE_STOPPED);
 }
 
 fn apply_protected_dacl(path: &Path, sddl: &str, expect_dir: bool) -> Result<(), String> {
@@ -511,7 +563,7 @@ impl Broker {
     }
 }
 
-fn serve(broker: Arc<Mutex<Broker>>, expected_gui: PathBuf) {
+fn serve(broker: Arc<Mutex<Broker>>, expected_gui: PathBuf) -> Result<(), String> {
     // Interactive local users only. Remote pipe clients are rejected separately.
     let mut descriptor = std::ptr::null_mut();
     if unsafe {
@@ -523,7 +575,7 @@ fn serve(broker: Arc<Mutex<Broker>>, expected_gui: PathBuf) {
         )
     } == 0
     {
-        return;
+        return Err(error());
     }
     let _descriptor = Local(descriptor);
     let attributes = SECURITY_ATTRIBUTES {
@@ -554,11 +606,12 @@ fn serve(broker: Arc<Mutex<Broker>>, expected_gui: PathBuf) {
             )
         };
         if pipe == INVALID_HANDLE_VALUE || pipe.is_null() {
-            return;
+            return Err(error());
         }
         pipes.push(Handle(pipe));
     }
 
+    report(SERVICE_RUNNING);
     let unauthorized_grace = AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for (idx, pipe) in pipes.into_iter().enumerate() {
@@ -570,6 +623,7 @@ fn serve(broker: Arc<Mutex<Broker>>, expected_gui: PathBuf) {
             });
         }
     });
+    Ok(())
 }
 
 fn pipe_worker(

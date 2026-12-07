@@ -6,6 +6,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {
 }
 $installer = (Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName
 if (-not $installer) { throw 'NSIS installer not found' }
+$smokeStartedAt = Get-Date
 function Install-Crossbow {
     $process = Start-Process -FilePath $installer -ArgumentList '/S' -PassThru
     if (-not $process.WaitForExit(120000)) {
@@ -136,7 +137,13 @@ try {
     Write-Host 'Windows service installation, rejection, stop/restart and upgrade checks passed'
 } catch {
     Get-CimInstance Win32_Service -Filter "Name='CrossbowService'" |
-        Select-Object Name, State, PathName | Format-List
+        Select-Object Name, State, PathName, ExitCode, ServiceSpecificExitCode | Format-List
+    Get-WinEvent -FilterHashtable @{
+        LogName = 'Application'
+        ProviderName = 'CrossbowService'
+        StartTime = $smokeStartedAt
+    } -MaxEvents 5 -ErrorAction SilentlyContinue |
+        Select-Object TimeCreated, Id, LevelDisplayName, Message | Format-List
     throw
 } finally {
     $service = Get-Service CrossbowService -ErrorAction SilentlyContinue
