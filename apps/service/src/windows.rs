@@ -17,6 +17,7 @@ use windows_sys::Win32::System::Services::*;
 use windows_sys::Win32::System::Threading::*;
 
 const PIPE: &str = "\\\\.\\pipe\\crossbow-service";
+const MIHOMO_BIN: &str = "mihomo-x86_64-pc-windows-msvc.exe";
 const MAX_PIPE_INSTANCES: u32 = 8;
 const MAX_UNAUTHORIZED_GRACE: usize = 2;
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -158,8 +159,14 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
     let broker = match Broker::new() {
         Ok(broker) => broker,
         Err(err) => {
-            log_service_error(1002, &format!("Broker initialization failed: {err}"));
-            report_failed_start(1);
+            log_service_error(
+                1002,
+                &format!(
+                    "Broker initialization failed at stage {}: {}",
+                    err.code, err.message
+                ),
+            );
+            report_failed_start(err.code);
             return;
         }
     };
@@ -355,28 +362,50 @@ struct Broker {
     child: Option<Managed>,
 }
 
+struct BrokerInitError {
+    code: u32,
+    message: String,
+}
+
+impl BrokerInitError {
+    fn new(code: u32, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
 impl Broker {
-    fn new() -> Result<Self, String> {
+    fn new() -> Result<Self, BrokerInitError> {
         let dir = std::env::current_exe()
-            .map_err(|e| e.to_string())?
+            .map_err(|e| BrokerInitError::new(10, format!("resolve service executable: {e}")))?
             .parent()
-            .ok_or("missing install dir")?
+            .ok_or_else(|| BrokerInitError::new(10, "service executable has no parent directory"))?
             .to_path_buf();
-        no_reparse(&dir)?;
-        let dir = dir.canonicalize().map_err(|e| e.to_string())?;
+        no_reparse(&dir).map_err(|e| BrokerInitError::new(10, e))?;
+        let dir = dir.canonicalize().map_err(|e| {
+            BrokerInitError::new(10, format!("canonicalize install directory: {e}"))
+        })?;
         // 位置无关前提（#191/#745）：安装目录及关键程序/DLL 均收紧为非管理员只读（失败中止）
-        restrict_write_acl(&dir, true)?;
-        for name in [
-            "crossbow-service.exe",
-            "mihomo.exe",
-            "wintun.dll",
-            "crossbow-desktop.exe",
+        restrict_write_acl(&dir, true)
+            .map_err(|e| BrokerInitError::new(20, format!("secure install directory: {e}")))?;
+        for (code, name) in [
+            (21, "crossbow-service.exe"),
+            (22, MIHOMO_BIN),
+            (23, "wintun.dll"),
+            (24, "crossbow-desktop.exe"),
         ] {
-            restrict_write_acl(&dir.join(name), false)?;
+            restrict_write_acl(&dir.join(name), false)
+                .map_err(|e| BrokerInitError::new(code, format!("secure {name}: {e}")))?;
         }
         let runtime = dir.join("service-runtime");
-        std::fs::create_dir_all(&runtime).map_err(|e| e.to_string())?;
-        restrict_service_only_acl(&runtime)?;
+        std::fs::create_dir_all(&runtime).map_err(|e| {
+            BrokerInitError::new(30, format!("create service runtime directory: {e}"))
+        })?;
+        restrict_service_only_acl(&runtime).map_err(|e| {
+            BrokerInitError::new(31, format!("secure service runtime directory: {e}"))
+        })?;
         Ok(Self {
             dir,
             runtime,
@@ -441,12 +470,12 @@ impl Broker {
                         .ok_or_else(|| format!("missing {key}"))
                 };
                 let binary = field("binary")?.canonicalize().map_err(|e| e.to_string())?;
-                let allowed_raw = self.dir.join("mihomo.exe");
+                let allowed_raw = self.dir.join(MIHOMO_BIN);
                 no_reparse(&allowed_raw)?;
                 no_reparse(&self.dir.join("wintun.dll"))?;
                 let allowed = allowed_raw.canonicalize().map_err(|e| e.to_string())?;
                 if !same_path(&binary, &allowed) {
-                    return Err("only the installed mihomo.exe is allowed".into());
+                    return Err(format!("only the installed {MIHOMO_BIN} is allowed"));
                 }
 
                 let source = field("config")?;

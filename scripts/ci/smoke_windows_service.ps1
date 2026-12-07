@@ -24,7 +24,7 @@ try {
     # paths and the installed core. Config validation only; no TUN or listeners.
     $previousCoreBin = $env:CROSSBOW_CORE_BIN
     try {
-        $env:CROSSBOW_CORE_BIN = Join-Path $env:ProgramFiles 'Crossbow/mihomo.exe'
+        $env:CROSSBOW_CORE_BIN = Join-Path $env:ProgramFiles 'Crossbow/mihomo-x86_64-pc-windows-msvc.exe'
         if (-not (Test-Path $env:CROSSBOW_CORE_BIN)) { throw 'Installed mihomo not found' }
         cargo test --locked -p crossbow-service core_process::tests -- --nocapture
         if ($LASTEXITCODE -ne 0) { throw 'Windows core path regression tests failed' }
@@ -80,7 +80,7 @@ try {
     # Exercise the actual installer abort with the service initially running
     # and stopped. An external sharing lock must survive Restart Manager.
     $serviceExe = Join-Path (Split-Path $gui) 'crossbow-service.exe'
-    $coreExe = Join-Path (Split-Path $gui) 'mihomo.exe'
+    $coreExe = Join-Path (Split-Path $gui) 'mihomo-x86_64-pc-windows-msvc.exe'
     $serviceHash = (Get-FileHash $serviceExe).Hash
     $coreHash = (Get-FileHash $coreExe).Hash
     foreach ($expectedStatus in @('Running', 'Stopped')) {
@@ -138,11 +138,8 @@ try {
 } catch {
     Get-CimInstance Win32_Service -Filter "Name='CrossbowService'" |
         Select-Object Name, State, PathName, ExitCode, ServiceSpecificExitCode | Format-List
-    Get-WinEvent -FilterHashtable @{
-        LogName = 'Application'
-        ProviderName = 'CrossbowService'
-        StartTime = $smokeStartedAt
-    } -MaxEvents 5 -ErrorAction SilentlyContinue |
+    Get-WinEvent -LogName Application -MaxEvents 100 -ErrorAction SilentlyContinue |
+        Where-Object { $_.ProviderName -eq 'CrossbowService' -and $_.TimeCreated -ge $smokeStartedAt } |
         Select-Object TimeCreated, Id, LevelDisplayName, Message | Format-List
     throw
 } finally {
