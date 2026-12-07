@@ -529,6 +529,7 @@ export const ipc = {
   runDiagnosis: (runId: string) => invoke<DiagnosticReport>("run_diagnosis", { runId }),
   openDiagnosisGuide: (url: string) => invoke<void>("open_diagnosis_guide", { url }),
   diagnosisEnableSysproxy: () => invoke<void>("diagnosis_enable_sysproxy"),
+  diagnosisDisableSysproxy: () => invoke<void>("diagnosis_disable_sysproxy"),
   onProxySelectionChanged: (cb: () => void) => listen("proxy://selection-changed", cb),
   onDiagnosisProgress: (cb:(p:DiagnosisProgress)=>void) => listen<DiagnosisProgress>("diagnosis://progress", e=>cb(parsePayload<DiagnosisProgress>(e.payload))),
   diagnoseDns: (domain: string, recordType: "A" | "AAAA") => invoke<DnsProbeResult>("diagnose_dns", { domain, recordType }),

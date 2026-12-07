@@ -264,6 +264,8 @@ export default function DiagnosticsPage({
         await ipc.coreRestart();
       } else if (row.fix === "enable_sysproxy") {
         await ipc.diagnosisEnableSysproxy();
+      } else if (row.fix === "disable_sysproxy") {
+        await ipc.diagnosisDisableSysproxy();
       }
       void notify.resolve("diagnostics-fix");
     } catch (error) {

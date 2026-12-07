@@ -999,6 +999,7 @@ pub fn run() {
             sysproxy_toggle,
             set_proxy_bypass,
             diagnosis_enable_sysproxy,
+            diagnosis_disable_sysproxy,
             diagnose_dns,
             core_mode,
             set_core_mode,
