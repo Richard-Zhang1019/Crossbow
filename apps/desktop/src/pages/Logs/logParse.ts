@@ -46,13 +46,22 @@ export function parseLog(payload: string): ParsedLog | null {
     let rule = "";
     let endpoint = "";
 
-    const withRule = /^(.+?)\s+\(match\s+([^)]+)\)\s+(.+)$/.exec(leftPart);
-    if (withRule) {
-      [, outbound, rule, endpoint] = withRule;
+    const endpointTail = /^(.+)\s+((?:\[[^\]]+\]|[\d.]+):\d+(?:\(.*\))?)$/.exec(leftPart);
+    if (endpointTail) {
+      const [, head, ep] = endpointTail;
+      const ruleMatch = /^(.+?)\s+\(match\s+(.+)\)$/.exec(head);
+      if (ruleMatch) {
+        [, outbound, rule] = ruleMatch;
+      } else if (/\s+\(match\s+/.test(head)) {
+        return null;
+      } else {
+        outbound = head;
+      }
+      endpoint = ep;
     } else {
-      const withoutRule = /^(.+?)\s+((?:\[[^\]]+\]|[\d.]+):\d+(?:\(.*\))?)$/.exec(leftPart);
-      if (!withoutRule) return null;
-      [, outbound, endpoint] = withoutRule;
+      const withRule = /^(.+?)\s+\(match\s+([^)]+)\)\s+(.+)$/.exec(leftPart);
+      if (!withRule) return null;
+      [, outbound, rule, endpoint] = withRule;
     }
 
     const { source, process } = parseEndpoint(endpoint);
@@ -85,9 +94,9 @@ export function parseLog(payload: string): ParsedLog | null {
 
 /** 规则段拆成「类型 + 明细」：DomainSuffix(qq.com) / RuleSet/cn_ip → type / detail */
 export function splitRule(rule: string): { type: string; detail: string } {
-  const paren = /^([A-Za-z]+)\((.*)\)$/.exec(rule);
+  const paren = /^([A-Za-z][A-Za-z0-9-]*)\((.*)\)$/.exec(rule);
   if (paren) return { type: paren[1], detail: paren[2] };
-  const slash = /^([A-Za-z]+)\/(.+)$/.exec(rule);
+  const slash = /^([A-Za-z][A-Za-z0-9-]*)\/(.+)$/.exec(rule);
   if (slash) return { type: slash[1], detail: slash[2] };
   return { type: rule, detail: "" };
 }

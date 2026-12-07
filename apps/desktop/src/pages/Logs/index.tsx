@@ -17,8 +17,7 @@ import { LogReadingWindow } from "./logReading";
 const MAX_LINES = 2000;
 const RENDER_TAIL = 500;
 
-const LEVELS = ["debug", "info", "warning", "error"] as const;
-type Level = (typeof LEVELS)[number];
+const LEVELS: readonly LogLevel[] = ["debug", "info", "warning", "error"];
 
 const LEVEL_LABEL: Record<LogLevel, string> = {
   debug: "DBG",
@@ -119,7 +118,7 @@ const isDirect = (outbound: string) => /^direct$/i.test(outbound.trim());
 export default function LogsPage() {
   const t = useT();
   const [lines, setLines] = useState<LogEntry[]>([]);
-  const [enabled, setEnabled] = useState<Record<Level, boolean>>({
+  const [enabled, setEnabled] = useState<Record<LogLevel, boolean>>({
     debug: false,
     info: true,
     warning: true,
@@ -493,10 +492,16 @@ export default function LogsPage() {
               }
               const rule = splitRule(parsed.rule);
               const direct = isDirect(parsed.outbound);
-              const tagKind =
+              const rowLevel: LogLevel =
                 level === "error"
                   ? "error"
-                  : level === "warning" || parsed.error
+                  : parsed.error
+                    ? "warning"
+                    : level;
+              const tagKind =
+                rowLevel === "error"
+                  ? "error"
+                  : rowLevel === "warning"
                     ? "warning"
                     : parsed.network === "UDP"
                       ? "udp"
@@ -505,8 +510,7 @@ export default function LogsPage() {
                 <div
                   key={reading.current.key(l)}
                   className="cb-log-grid cb-log-row"
-                  data-level={level}
-                  data-has-detail={parsed.error ? "true" : undefined}
+                  data-level={rowLevel}
                 >
                   <span>
                     <span className="cb-log-tag" data-kind={tagKind}>
@@ -543,9 +547,9 @@ export default function LogsPage() {
                     <div className="cb-log-detail">
                       <span
                         className="cb-log-detail-badge"
-                        data-level={level === "error" ? "error" : "warning"}
+                        data-level={rowLevel === "error" ? "error" : "warning"}
                       >
-                        {level === "error" ? "ERR" : "WARN"}
+                        {rowLevel === "error" ? "ERR" : "WARN"}
                       </span>
                       <span className="cb-log-detail-text">{parsed.error}</span>
                     </div>

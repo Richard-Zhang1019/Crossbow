@@ -1,4 +1,5 @@
 /* A single non-wrapping data toolbar; secondary actions become labelled icons in compact windows. */
+.cb-log-toolbar { flex:none; }
 .cb-logs-page .cb-log-toolbar.cb-log-single-toolbar { display:flex; flex:none; align-items:center; gap:var(--cb-space-10); min-width:0; padding:0 0 var(--cb-space-4); flex-wrap:nowrap; }
 .cb-log-title { margin:0; flex:none; font-size:var(--cb-type-compat-22); font-weight:var(--cb-weight-semibold); line-height:var(--cb-leading-32-px); }
 .cb-log-level-select { flex:0 1 140px; min-width:110px; }
@@ -13,6 +14,12 @@
 
 /* 日志列表与表头（五列网格，表头吸顶；原始日志与结构化行共享左列宽与悬停/级别语义） */
 .cb-log-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.cb-log-scroll.cb-card {
   background: transparent;
 }
 .cb-log-scroll > .cb-log-grid,

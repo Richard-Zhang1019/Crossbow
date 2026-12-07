@@ -1703,15 +1703,6 @@ body,
 .cb-table-heading .cb-table-row {
   height: 36px;
 }
-.cb-log-toolbar {
-  flex: none;
-}
-.cb-log-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-}
 .cb-settings-page {
   display: flex;
   flex-direction: column;
