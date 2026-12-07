@@ -177,6 +177,9 @@ impl<B: SysProxyBackend> SysProxyBackend for GuardBackend<B> {
     fn list_services(&self) -> Result<Vec<String>, String> {
         self.inner.list_services()
     }
+    fn optional_services(&self) -> Result<std::collections::BTreeSet<String>, String> {
+        self.inner.optional_services()
+    }
     fn enable_service(&self, _: &str, _: u16, _: &[String]) -> Result<(), String> {
         Err("guard cannot enable proxy".into())
     }

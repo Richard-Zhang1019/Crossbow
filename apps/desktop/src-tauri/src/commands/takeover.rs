@@ -97,7 +97,12 @@ pub(crate) async fn diagnosis_disable_sysproxy(app: AppHandle) -> Result<(), Str
             )
         };
         let running = state.core().status() == CoreStatus::Running;
-        if tun != running {
+        let allowed = if tun {
+            running && crate::diagnostics::diagnose::inspect_tun(&state, true) == "ready"
+        } else {
+            !running
+        };
+        if !allowed {
             return Err(tr_msg(
                 "接管状态已变化，请重新诊断",
                 "Takeover state has changed; re-run diagnostics",

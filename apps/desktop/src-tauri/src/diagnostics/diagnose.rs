@@ -511,7 +511,7 @@ fn takeover_result(
     }
 }
 
-fn inspect_tun(state: &AppState, enabled: bool) -> &'static str {
+pub(crate) fn inspect_tun(state: &AppState, enabled: bool) -> &'static str {
     if !enabled {
         return "off";
     }
