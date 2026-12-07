@@ -19,7 +19,7 @@ pub struct CheckResult {
     pub skipped: bool,
     /// 技术细节（直接展示的补充信息）。
     pub detail: String,
-    /// 可执行修复动作 id：start_core / restart_core / enable_sysproxy。
+    /// 可执行修复动作 id：start_core / restart_core / enable_sysproxy / disable_sysproxy。
     pub fix: Option<String>,
 }
 
@@ -180,38 +180,54 @@ pub fn run(state: &AppState, run_id: &str, send: impl Fn(Progress)) -> Diagnosti
     }
     // System proxy settings and TUN capture are independent of the explicit HTTP probe.
     results.start("sysproxy");
-    let (proxy, mismatch) = if crate::platform::capabilities().system_proxy {
+    let (proxy, mismatch, partial_own) = if crate::platform::capabilities().system_proxy {
         use crate::network::sysproxy::ProxyInspection;
         match state.sysproxy.inspect(mixed_port) {
-            Ok(ProxyInspection::Configured) => ("configured", None),
-            Ok(ProxyInspection::Off) => ("off", None),
-            Ok(ProxyInspection::Mismatch { http, https, socks }) => {
-                let protocols = [("HTTP", http), ("HTTPS", https), ("SOCKS", socks)]
-                    .into_iter()
-                    .filter_map(|(protocol, matches)| (!matches).then_some(protocol))
-                    .collect::<Vec<_>>();
-                let detail = if protocols.is_empty() {
-                    crate::tr_msg(
-                        "检测到自动代理设置，无法确认流量经过本应用",
-                        "Automatic proxy configuration detected; cannot confirm traffic routes through Crossbow",
-                    )
-                    .into()
-                } else {
-                    crate::trf!(
-                        "{} 未全部指向本应用 :{mixed_port}",
-                        "{} not all pointing to Crossbow :{mixed_port}",
-                        protocols.join(" / ")
-                    )
-                };
-                ("mismatch", Some(detail))
-            }
-            Err(_) => ("unknown", None),
+            Ok(ProxyInspection::Configured) => ("configured", None, false),
+            Ok(ProxyInspection::Off) => ("off", None, false),
+            Ok(ProxyInspection::PartialOwn {
+                owned,
+                partial,
+                missing,
+            }) => (
+                "mismatch",
+                Some(format_partial_own_detail(
+                    mixed_port, &owned, &partial, &missing,
+                )),
+                true,
+            ),
+            Ok(ProxyInspection::Mismatch {
+                http,
+                https,
+                socks,
+                auto_proxy_services,
+                foreign_services,
+            }) => (
+                "mismatch",
+                Some(format_mismatch_detail(
+                    mixed_port,
+                    http,
+                    https,
+                    socks,
+                    &auto_proxy_services,
+                    &foreign_services,
+                )),
+                false,
+            ),
+            Err(_) => ("unknown", None, false),
         }
     } else {
-        ("unsupported", None)
+        ("unsupported", None, false)
     };
     let tun = inspect_tun(state, tun_enabled);
-    results.push(takeover_result(proxy, tun, &status, mixed_port, mismatch));
+    results.push(takeover_result(
+        proxy,
+        tun,
+        &status,
+        mixed_port,
+        mismatch,
+        partial_own,
+    ));
 
     // 6. 代理连通性（经混合端口访问 204 端点）
     results.start("proxied_traffic");
@@ -302,12 +318,100 @@ struct DiagnosticContext {
     mixed_port: u16,
 }
 
+fn format_partial_own_detail(
+    mixed_port: u16,
+    owned: &[String],
+    partial: &[String],
+    missing: &[String],
+) -> String {
+    let mut parts = Vec::new();
+    if !owned.is_empty() {
+        parts.push(crate::trf!(
+            "已配置：{}",
+            "configured: {}",
+            owned.join(", ")
+        ));
+    }
+    if !partial.is_empty() {
+        parts.push(crate::trf!(
+            "部分开启：{}",
+            "partial: {}",
+            partial.join(", ")
+        ));
+    }
+    if !missing.is_empty() {
+        parts.push(crate::trf!("未配置：{}", "off: {}", missing.join(", ")));
+    }
+    let sep = crate::tr_msg("；", "; ");
+    if parts.is_empty() {
+        crate::trf!(
+            "仅部分网络服务指向本应用 :{mixed_port}",
+            "Only some network services point to Crossbow :{mixed_port}"
+        )
+    } else {
+        crate::trf!(
+            "仅部分网络服务指向本应用 :{mixed_port}（{}）",
+            "Only some network services point to Crossbow :{mixed_port} ({})",
+            parts.join(sep)
+        )
+    }
+}
+
+fn format_mismatch_detail(
+    mixed_port: u16,
+    http: bool,
+    https: bool,
+    socks: bool,
+    auto_proxy_services: &[String],
+    foreign_services: &[String],
+) -> String {
+    let protocols = [("HTTP", http), ("HTTPS", https), ("SOCKS", socks)]
+        .into_iter()
+        .filter_map(|(protocol, matches)| (!matches).then_some(protocol))
+        .collect::<Vec<_>>();
+    let mut affected = Vec::new();
+    for service in foreign_services.iter().chain(auto_proxy_services.iter()) {
+        if !affected.contains(service) {
+            affected.push(service.clone());
+        }
+    }
+    if (!auto_proxy_services.is_empty() && foreign_services.is_empty()) || protocols.is_empty() {
+        if auto_proxy_services.is_empty() {
+            crate::tr_msg(
+                "检测到自动代理设置，无法确认流量经过本应用",
+                "Automatic proxy configuration detected; cannot confirm traffic routes through Crossbow",
+            )
+            .into()
+        } else {
+            crate::trf!(
+                "检测到自动代理设置（{}），无法确认流量经过本应用",
+                "Automatic proxy configuration detected ({}); cannot confirm traffic routes through Crossbow",
+                auto_proxy_services.join(", ")
+            )
+        }
+    } else if affected.is_empty() {
+        crate::trf!(
+            "{} 未全部指向本应用 :{mixed_port}",
+            "{} not all pointing to Crossbow :{mixed_port}",
+            protocols.join(" / ")
+        )
+    } else {
+        crate::trf!(
+            "{} 未全部指向本应用 :{mixed_port}（异常服务：{}）",
+            "{} not all pointing to Crossbow :{mixed_port} (affected: {})",
+            protocols.join(" / "),
+            affected.join(", ")
+        )
+    }
+}
+
 fn takeover_result(
     proxy: &str,
     tun: &str,
     status: &crate::CoreStatus,
     port: u16,
     mismatch: Option<String>,
+    partial_own: bool,
 ) -> CheckResult {
     let result = match proxy {
         "configured" => ok(
@@ -339,13 +443,26 @@ fn takeover_result(
             detail: crate::tr_msg("系统代理未使用", "System proxy not in use").into(),
             fix: None,
         },
-        "mismatch" => bad(
-            "sysproxy",
-            mismatch.unwrap_or_else(|| {
-                crate::tr_msg("系统代理端点不匹配", "System proxy endpoint mismatch").into()
-            }),
-            None,
-        ),
+        "mismatch" => {
+            let fix = if partial_own {
+                if tun == "ready" || (*status != crate::CoreStatus::Running && tun == "off") {
+                    Some("disable_sysproxy")
+                } else if tun == "off" && *status == crate::CoreStatus::Running {
+                    Some("enable_sysproxy")
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            bad(
+                "sysproxy",
+                mismatch.unwrap_or_else(|| {
+                    crate::tr_msg("系统代理端点不匹配", "System proxy endpoint mismatch").into()
+                }),
+                fix,
+            )
+        }
         _ => bad(
             "sysproxy",
             crate::tr_msg(
@@ -394,7 +511,7 @@ fn takeover_result(
     }
 }
 
-fn inspect_tun(state: &AppState, enabled: bool) -> &'static str {
+pub(crate) fn inspect_tun(state: &AppState, enabled: bool) -> &'static str {
     if !enabled {
         return "off";
     }
@@ -457,14 +574,115 @@ mod progress_tests {
     #[test]
     fn a_live_tun_does_not_mask_bad_or_unknown_system_proxy_settings() {
         let running = crate::CoreStatus::Running;
-        let tun_only = super::takeover_result("off", "ready", &running, 7898, None);
+        let tun_only = super::takeover_result("off", "ready", &running, 7898, None, false);
         assert!(tun_only.ok && tun_only.fix.is_none());
         for proxy in ["mismatch", "unknown"] {
-            let row = super::takeover_result(proxy, "ready", &running, 7898, None);
+            let row = super::takeover_result(proxy, "ready", &running, 7898, None, false);
             assert!(!row.ok && !row.skipped && row.fix.is_none());
         }
-        let row = super::takeover_result("configured", "inactive", &running, 7898, None);
+        let row = super::takeover_result("configured", "inactive", &running, 7898, None, false);
         assert!(!row.ok && row.fix.is_none());
+    }
+
+    #[test]
+    fn partial_own_offers_disable_under_ready_tun_and_enable_under_running_non_tun() {
+        let running = crate::CoreStatus::Running;
+        let stopped = crate::CoreStatus::Stopped;
+
+        let tun_ready = super::takeover_result(
+            "mismatch",
+            "ready",
+            &running,
+            7898,
+            Some("partial".into()),
+            true,
+        );
+        assert!(!tun_ready.ok && !tun_ready.skipped);
+        assert_eq!(tun_ready.fix.as_deref(), Some("disable_sysproxy"));
+
+        let core_stopped = super::takeover_result(
+            "mismatch",
+            "off",
+            &stopped,
+            7898,
+            Some("partial".into()),
+            true,
+        );
+        assert_eq!(core_stopped.fix.as_deref(), Some("disable_sysproxy"));
+
+        let running_non_tun = super::takeover_result(
+            "mismatch",
+            "off",
+            &running,
+            7898,
+            Some("partial".into()),
+            true,
+        );
+        assert_eq!(running_non_tun.fix.as_deref(), Some("enable_sysproxy"));
+
+        for tun in ["inactive", "unknown"] {
+            let row = super::takeover_result(
+                "mismatch",
+                tun,
+                &running,
+                7898,
+                Some("partial".into()),
+                true,
+            );
+            assert!(!row.ok && row.fix.is_none(), "tun={tun}");
+        }
+
+        let foreign = super::takeover_result(
+            "mismatch",
+            "ready",
+            &running,
+            7898,
+            Some("foreign".into()),
+            false,
+        );
+        assert!(!foreign.ok && foreign.fix.is_none());
+    }
+
+    #[test]
+    fn format_details_include_service_names_for_partial_own_and_foreign_mismatch() {
+        crossbow_core::i18n::with_lang(crossbow_core::i18n::Lang::Zh, || {
+            let partial = super::format_partial_own_detail(
+                7898,
+                &["Thunderbolt Bridge".into()],
+                &[],
+                &["Wi-Fi".into()],
+            );
+            assert!(partial.contains(":7898"), "{partial}");
+            assert!(partial.contains("Thunderbolt Bridge"), "{partial}");
+            assert!(partial.contains("Wi-Fi"), "{partial}");
+
+            let manual =
+                super::format_mismatch_detail(7898, false, false, false, &[], &["Wi-Fi".into()]);
+            assert!(manual.contains("Wi-Fi"), "{manual}");
+
+            let pac =
+                super::format_mismatch_detail(7898, true, true, true, &["Tailscale".into()], &[]);
+            assert!(pac.contains("Tailscale"), "{pac}");
+        });
+
+        let has_cjk = |s: &str| s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+        crossbow_core::i18n::with_lang(crossbow_core::i18n::Lang::En, || {
+            let partial = super::format_partial_own_detail(
+                7898,
+                &["Thunderbolt Bridge".into()],
+                &["Ethernet".into()],
+                &["Wi-Fi".into()],
+            );
+            assert!(partial.contains("Thunderbolt Bridge"), "{partial}");
+            assert!(partial.contains("Ethernet"), "{partial}");
+            assert!(partial.contains("Wi-Fi"), "{partial}");
+            assert!(!has_cjk(&partial), "{partial}");
+
+            let pac =
+                super::format_mismatch_detail(7898, true, true, true, &["Tailscale".into()], &[]);
+            assert!(pac.contains("Tailscale"), "{pac}");
+            assert!(!has_cjk(&pac), "{pac}");
+        });
     }
 
     #[test]

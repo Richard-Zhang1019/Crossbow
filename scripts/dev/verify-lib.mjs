@@ -205,6 +205,8 @@ export function stubSource() {
     "begin_node_delay_test": () => ({ id: "task-" + (calls.begin_node_delay_test ?? 1), budgetMs: 30000 }),
     "test_node_delay_structured": null,
     "end_node_delay_test": null,
+    "diagnosis_enable_sysproxy": null,
+    "diagnosis_disable_sysproxy": null,
     "run_diagnosis": null,
   };
   const silent = new Set(${JSON.stringify([

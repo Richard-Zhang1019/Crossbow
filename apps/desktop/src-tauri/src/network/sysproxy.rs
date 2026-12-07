@@ -4,7 +4,7 @@
 //! 文件；正常关闭/退出时清除。若上次会话异常退出（journal 残留），本次启动
 //! 先执行一次全量还原——保证「任何路径退出都不留脏系统代理」。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -60,6 +60,15 @@ const BYPASS_DOMAINS: &[&str] = &[
 pub trait SysProxyBackend: Send + Sync {
     /// 枚举可设置代理的网络服务。
     fn list_services(&self) -> Result<Vec<String>, String>;
+    /// Non-physical VPN/tunnel services (e.g. macOS NetworkExtension services
+    /// with empty `Device:` such as Tailscale, or `utun*`/`ppp*`/`ipsec*`).
+    /// Untouched (proxy-off) optional services are not required to hold Crossbow
+    /// proxy endpoints and are skipped when enabling Crossbow's system proxy;
+    /// if they DO carry an active proxy/PAC/WPAD, they are still inspected and
+    /// surfaced as conflicts.
+    fn optional_services(&self) -> Result<BTreeSet<String>, String> {
+        Ok(BTreeSet::new())
+    }
     /// 为单个服务开启代理（HTTP/HTTPS/SOCKS → 127.0.0.1:port + bypass）。
     fn enable_service(
         &self,
@@ -449,6 +458,11 @@ impl SysProxyBackend for NetworkSetup {
         Ok(parse_services(&out))
     }
 
+    fn optional_services(&self) -> Result<BTreeSet<String>, String> {
+        let out = Self::run(&["-listnetworkserviceorder"])?;
+        Ok(parse_optional_vpn_services(&out))
+    }
+
     fn enable_service(
         &self,
         service: &str,
@@ -662,14 +676,21 @@ pub struct SysProxyStatus {
     pub port: u16,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ProxyInspection {
     Off,
     Configured,
+    PartialOwn {
+        owned: Vec<String>,
+        partial: Vec<String>,
+        missing: Vec<String>,
+    },
     Mismatch {
         http: bool,
         https: bool,
         socks: bool,
+        auto_proxy_services: Vec<String>,
+        foreign_services: Vec<String>,
     },
 }
 
@@ -1188,6 +1209,46 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
         Ok(RecoveryProxyState::Owned)
     }
 
+    fn target_services_for_enable(&self, services: &[String]) -> Vec<String> {
+        let optional = self.backend.optional_services().unwrap_or_default();
+        let required: Vec<String> = services
+            .iter()
+            .filter(|service| !optional.contains(service.as_str()))
+            .cloned()
+            .collect();
+        if required.is_empty() {
+            services.to_vec()
+        } else {
+            required
+        }
+    }
+
+    fn strip_own_endpoints(snapshot: &ServiceSnapshot, port: u16) -> ServiceSnapshot {
+        let stripped = [&snapshot.web, &snapshot.secure, &snapshot.socks]
+            .iter()
+            .any(|ep| Self::endpoint_matches_crossbow(ep, port));
+        let clean = |ep: &Option<ProxyEndpoint>| {
+            ep.as_ref()
+                .filter(|ep| !(ep.host == "127.0.0.1" && ep.port == port))
+                .cloned()
+        };
+        let web = clean(&snapshot.web);
+        let secure = clean(&snapshot.secure);
+        let socks = clean(&snapshot.socks);
+        let all_stripped_to_off = stripped && web.is_none() && secure.is_none() && socks.is_none();
+        ServiceSnapshot {
+            windows: (!stripped).then(|| snapshot.windows.clone()).flatten(),
+            web,
+            secure,
+            socks,
+            bypass: if all_stripped_to_off {
+                None
+            } else {
+                snapshot.bypass.clone()
+            },
+        }
+    }
+
     /// 已持有代理操作锁的内部实现。
     fn enable_locked(&self, port: u16, require_off: bool) -> Result<(), String> {
         crate::diagnostics::fault_evidence::invalidate();
@@ -1197,10 +1258,11 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
         if self.journal_path.exists() {
             self.disable_locked()?;
         }
-        let services = self.backend.list_services()?;
-        if services.is_empty() {
+        let all_services = self.backend.list_services()?;
+        if all_services.is_empty() {
             return Err("no network services found".into());
         }
+        let services = self.target_services_for_enable(&all_services);
         let mut snapshot = BTreeMap::new();
         for svc in &services {
             let current = self.backend.service_snapshot(svc)?;
@@ -1306,10 +1368,11 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
         } else {
             suspended.snapshot
         };
-        let services = self.backend.list_services()?;
-        if services.is_empty() {
+        let all_services = self.backend.list_services()?;
+        if all_services.is_empty() {
             return Err("no network services found".into());
         }
+        let services = self.target_services_for_enable(&all_services);
         let mut current = BTreeMap::new();
         for service in &services {
             current.insert(service.clone(), self.backend.service_snapshot(service)?);
@@ -2046,6 +2109,12 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
         self.inspect_locked(port)
     }
 
+    fn endpoint_matches_crossbow(endpoint: &Option<ProxyEndpoint>, port: u16) -> bool {
+        endpoint
+            .as_ref()
+            .is_some_and(|ep| ep.host == "127.0.0.1" && ep.port == port)
+    }
+
     fn inspect_locked(&self, port: u16) -> Result<ProxyInspection, String> {
         let services = self.backend.list_services()?;
         if services.is_empty() {
@@ -2055,40 +2124,74 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
             )
             .into());
         }
-        let mut owned = 0;
-        let mut disabled = 0;
-        let mut correct = [true; 3];
+        let optional = self.backend.optional_services().unwrap_or_default();
+        let has_required = services.iter().any(|service| !optional.contains(service));
+        let mut owned = Vec::new();
+        let mut partial = Vec::new();
+        let mut missing = Vec::new();
+        let mut auto_proxy_services = Vec::new();
+        let mut foreign_services = Vec::new();
+        let mut required_correct = [true; 3];
+        let mut any_foreign_slot = [false; 3];
         for service in &services {
+            let is_optional = has_required && optional.contains(service);
             let snapshot = self.backend.service_snapshot(service)?;
-            for (matches, endpoint) in
-                correct
-                    .iter_mut()
-                    .zip([&snapshot.web, &snapshot.secure, &snapshot.socks])
-            {
-                *matches &= endpoint
-                    .as_ref()
-                    .is_some_and(|ep| ep.host == "127.0.0.1" && ep.port == port);
+            let automatic = self.backend.uses_automatic_proxy(service, &snapshot)?;
+            let slots = [&snapshot.web, &snapshot.secure, &snapshot.socks];
+            let own_count = slots
+                .iter()
+                .filter(|endpoint| Self::endpoint_matches_crossbow(endpoint, port))
+                .count();
+            for i in 0..3 {
+                if slots[i].is_some() && !Self::endpoint_matches_crossbow(slots[i], port) {
+                    any_foreign_slot[i] = true;
+                }
+                if !is_optional {
+                    required_correct[i] &= Self::endpoint_matches_crossbow(slots[i], port);
+                }
             }
-            if self.backend.uses_automatic_proxy(service, &snapshot)? {
+            let has_foreign_manual =
+                slots.iter().any(|endpoint| {
+                    endpoint.is_some() && !Self::endpoint_matches_crossbow(endpoint, port)
+                }) || (!Self::proxy_is_disabled(&snapshot) && own_count == 0 && !automatic);
+            if automatic {
+                auto_proxy_services.push(service.clone());
+            }
+            if has_foreign_manual {
+                foreign_services.push(service.clone());
+            }
+            if automatic || has_foreign_manual {
                 continue;
             }
             if Self::service_owned_by_crossbow(&snapshot, port) {
-                owned += 1;
-            } else if Self::proxy_is_disabled(&snapshot) {
-                disabled += 1;
+                owned.push(service.clone());
+            } else if own_count > 0 {
+                partial.push(service.clone());
+            } else if !is_optional {
+                missing.push(service.clone());
             }
         }
-        Ok(if owned == services.len() {
-            ProxyInspection::Configured
-        } else if disabled == services.len() {
-            ProxyInspection::Off
-        } else {
-            ProxyInspection::Mismatch {
-                http: correct[0],
-                https: correct[1],
-                socks: correct[2],
-            }
-        })
+        Ok(
+            if !auto_proxy_services.is_empty() || !foreign_services.is_empty() {
+                ProxyInspection::Mismatch {
+                    http: required_correct[0] && !any_foreign_slot[0],
+                    https: required_correct[1] && !any_foreign_slot[1],
+                    socks: required_correct[2] && !any_foreign_slot[2],
+                    auto_proxy_services,
+                    foreign_services,
+                }
+            } else if owned.is_empty() && partial.is_empty() {
+                ProxyInspection::Off
+            } else if partial.is_empty() && missing.is_empty() {
+                ProxyInspection::Configured
+            } else {
+                ProxyInspection::PartialOwn {
+                    owned,
+                    partial,
+                    missing,
+                }
+            },
+        )
     }
 
     fn proxy_is_disabled(snapshot: &ServiceSnapshot) -> bool {
@@ -2109,12 +2212,327 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
         match self.inspect_locked(port)? {
             ProxyInspection::Configured => Ok(()),
             ProxyInspection::Off => self.enable_locked(port, true),
+            ProxyInspection::PartialOwn { owned, partial, .. } => {
+                self.repair_partial_own_enable_locked(port, &owned, &partial)
+            }
             ProxyInspection::Mismatch { .. } => Err(crate::tr_msg(
                 "代理设置已变化，请检查系统代理归属后重新诊断",
                 "Proxy settings changed; check system proxy ownership and diagnose again",
             )
             .into()),
         }
+    }
+
+    fn repair_partial_own_enable_locked(
+        &self,
+        port: u16,
+        owned: &[String],
+        partial: &[String],
+    ) -> Result<(), String> {
+        crate::diagnostics::fault_evidence::invalidate();
+        if self.journal_path.exists() {
+            let previous_journal = std::fs::read(&self.journal_path).ok();
+            let mut journal = self.read_journal().ok_or(crate::tr_msg(
+                "系统代理恢复日志无法读取，未覆盖现有代理设置",
+                "System proxy recovery journal could not be read; existing proxy settings left intact",
+            ))?;
+            if journal.port == port && !journal.snapshot.is_empty() {
+                let all_services = self.backend.list_services()?;
+                let services = self.target_services_for_enable(&all_services);
+                let stale_optional: Vec<String> = partial
+                    .iter()
+                    .filter(|svc| !services.contains(svc))
+                    .cloned()
+                    .collect();
+                let mut rollback_current = BTreeMap::new();
+                for svc in &services {
+                    let current = self.backend.service_snapshot(svc)?;
+                    rollback_current.insert(svc.clone(), current.clone());
+                    journal
+                        .snapshot
+                        .entry(svc.clone())
+                        .or_insert_with(|| Self::strip_own_endpoints(&current, port));
+                }
+                for svc in &stale_optional {
+                    rollback_current.insert(svc.clone(), self.backend.service_snapshot(svc)?);
+                }
+                self.write_journal(port, &journal.snapshot)?;
+                let extra_bypass = self.bypass_entries();
+                if let Err(error) = self
+                    .backend
+                    .enable_services(&services, port, &extra_bypass)
+                    .and_then(|()| {
+                        if stale_optional.is_empty() {
+                            Ok(())
+                        } else {
+                            self.backend.disable_services(&stale_optional)
+                        }
+                    })
+                    .and_then(|()| self.ensure_active())
+                {
+                    let mut rollback_errors: Vec<_> = self
+                        .backend
+                        .restore_services(&rollback_current)
+                        .err()
+                        .into_iter()
+                        .collect();
+                    if rollback_errors.is_empty() {
+                        if let Some(bytes) = previous_journal {
+                            if let Err(restore_err) =
+                                crate::platform::fs_perms::write_private(&self.journal_path, &bytes)
+                            {
+                                rollback_errors.push(crate::trf!(
+                                    "恢复代理日志失败: {restore_err}",
+                                    "Failed to restore recovery journal: {restore_err}"
+                                ));
+                            }
+                        }
+                    }
+                    let detail = if rollback_errors.is_empty() {
+                        String::new()
+                    } else {
+                        crate::trf!(
+                            "；回滚未完成：{}",
+                            "; rollback incomplete: {}",
+                            rollback_errors.join(crate::tr_msg("；", "; "))
+                        )
+                    };
+                    return Err(format!("{error}{detail}"));
+                }
+                *self.state.lock().unwrap_or_else(|e| e.into_inner()) = Some(port);
+                return Ok(());
+            }
+            let mut own_active = owned.to_vec();
+            own_active.extend(partial.iter().cloned());
+            if !own_active.is_empty() {
+                self.backend.disable_services(&own_active)?;
+            }
+            if let Err(error) = std::fs::remove_file(&self.journal_path) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    return Err(crate::trf!(
+                        "清理系统代理恢复日志失败：{error}",
+                        "Failed to clean up system proxy recovery journal: {error}"
+                    ));
+                }
+            }
+            *self.state.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            return self.enable_locked(port, true);
+        }
+        let mut own_active = owned.to_vec();
+        own_active.extend(partial.iter().cloned());
+        if !own_active.is_empty() {
+            self.backend.disable_services(&own_active)?;
+        }
+        self.enable_locked(port, true)
+    }
+
+    pub(crate) fn disable_from_diagnosis(
+        &self,
+        port: u16,
+        tun_enabled: bool,
+    ) -> Result<(), String> {
+        let _operation = self.operation.lock().unwrap_or_else(|e| e.into_inner());
+        self.ensure_active()?;
+        match self.inspect_locked(port)? {
+            ProxyInspection::Off => {
+                let state_enabled = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_some();
+                if tun_enabled {
+                    if state_enabled {
+                        self.disable_during_tun_locked()?;
+                    } else if self.journal_path.exists() {
+                        self.clear_partial_own_locked(port, true, &[], &[])?;
+                    }
+                } else if state_enabled || self.journal_path.exists() {
+                    self.disable_locked()?;
+                }
+                Ok(())
+            }
+            ProxyInspection::PartialOwn { owned, partial, .. } => {
+                self.clear_partial_own_locked(port, tun_enabled, &owned, &partial)
+            }
+            ProxyInspection::Configured | ProxyInspection::Mismatch { .. } => Err(crate::tr_msg(
+                "代理设置已变化，请检查系统代理归属后重新诊断",
+                "Proxy settings changed; check system proxy ownership and diagnose again",
+            )
+            .into()),
+        }
+    }
+
+    fn clear_partial_own_locked(
+        &self,
+        port: u16,
+        tun_enabled: bool,
+        owned: &[String],
+        partial: &[String],
+    ) -> Result<(), String> {
+        crate::diagnostics::fault_evidence::invalidate();
+        let mut own_active = owned.to_vec();
+        own_active.extend(partial.iter().cloned());
+        if tun_enabled {
+            if self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some()
+            {
+                return self.disable_during_tun_locked();
+            }
+            let tun_journal = self.tun_journal_path();
+            let journal = if self.journal_path.exists() {
+                Some(self.read_journal().ok_or(crate::tr_msg(
+                    "系统代理恢复日志无法读取，未覆盖现有代理设置",
+                    "System proxy recovery journal could not be read; existing proxy settings left intact",
+                ))?)
+            } else {
+                None
+            };
+            let mut current = BTreeMap::new();
+            for service in &own_active {
+                current.insert(service.clone(), self.backend.service_snapshot(service)?);
+            }
+            let mut created_tun_journal = false;
+            if let Some(journal) = journal {
+                if !tun_journal.exists()
+                    && journal
+                        .snapshot
+                        .values()
+                        .any(|snap| !Self::proxy_is_disabled(snap))
+                {
+                    let mut windows_suspended_from = BTreeMap::new();
+                    for (service, snapshot) in &current {
+                        if let Some(config) = &snapshot.windows {
+                            windows_suspended_from.insert(service.clone(), config.clone());
+                        }
+                    }
+                    for service in journal.snapshot.keys() {
+                        if !current.contains_key(service) {
+                            if let Some(config) = self.backend.service_snapshot(service)?.windows {
+                                windows_suspended_from.insert(service.clone(), config);
+                            }
+                        }
+                    }
+                    let suspended = SuspendedSysProxy {
+                        snapshot: journal.snapshot,
+                        journal: None,
+                        enabled_port: None,
+                        windows_suspended_from,
+                    };
+                    crate::platform::fs_perms::write_private(
+                        &tun_journal,
+                        &serde_json::to_vec(&suspended).map_err(|error| error.to_string())?,
+                    )
+                    .map_err(|error| {
+                        crate::trf!(
+                            "保存 TUN 代理恢复日志失败：{error}",
+                            "Failed to save TUN proxy recovery journal: {error}"
+                        )
+                    })?;
+                    created_tun_journal = true;
+                }
+            }
+            let result = if own_active.is_empty() {
+                Ok(())
+            } else {
+                self.backend.disable_services(&own_active)
+            }
+            .and_then(|()| match std::fs::remove_file(&self.journal_path) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(crate::trf!(
+                    "清理系统代理恢复日志失败：{error}",
+                    "Failed to clean up system proxy recovery journal: {error}"
+                )),
+            });
+            if let Err(error) = result {
+                let mut rollback_errors: Vec<_> = if current.is_empty() {
+                    Vec::new()
+                } else {
+                    self.backend
+                        .restore_services(&current)
+                        .err()
+                        .into_iter()
+                        .collect()
+                };
+                if created_tun_journal && rollback_errors.is_empty() {
+                    if let Err(remove_err) = std::fs::remove_file(&tun_journal) {
+                        if remove_err.kind() != std::io::ErrorKind::NotFound {
+                            rollback_errors.push(crate::trf!(
+                                "清理 TUN 代理恢复日志失败：{remove_err}",
+                                "Failed to clean up TUN proxy recovery journal: {remove_err}"
+                            ));
+                        }
+                    }
+                }
+                let detail = if rollback_errors.is_empty() {
+                    String::new()
+                } else {
+                    crate::trf!(
+                        "；回滚未完成：{}",
+                        "; rollback incomplete: {}",
+                        rollback_errors.join(crate::tr_msg("；", "; "))
+                    )
+                };
+                return Err(format!("{error}{detail}"));
+            }
+            return Ok(());
+        }
+        let state_enabled = self
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some();
+        if state_enabled || self.journal_path.exists() {
+            let journal = if self.journal_path.exists() {
+                Some(self.read_journal().ok_or(crate::tr_msg(
+                    "系统代理恢复日志无法读取，未覆盖现有代理设置",
+                    "System proxy recovery journal could not be read; existing proxy settings left intact",
+                ))?)
+            } else {
+                None
+            };
+            if let Some(journal) = journal.as_ref().filter(|j| j.port == port) {
+                let partial_restore: BTreeMap<String, ServiceSnapshot> = partial
+                    .iter()
+                    .filter_map(|svc| {
+                        journal
+                            .snapshot
+                            .get(svc)
+                            .map(|snap| (svc.clone(), snap.clone()))
+                    })
+                    .collect();
+                if !partial_restore.is_empty() {
+                    self.backend.restore_services(&partial_restore)?;
+                }
+            }
+            self.disable_locked()?;
+            let mut remaining = Vec::new();
+            for svc in &own_active {
+                let current = self.backend.service_snapshot(svc)?;
+                let slots = [&current.web, &current.secure, &current.socks];
+                let has_own = slots
+                    .iter()
+                    .any(|ep| Self::endpoint_matches_crossbow(ep, port));
+                let has_foreign = slots
+                    .iter()
+                    .any(|ep| ep.is_some() && !Self::endpoint_matches_crossbow(ep, port))
+                    || self.backend.uses_automatic_proxy(svc, &current)?;
+                if has_own && !has_foreign {
+                    remaining.push(svc.clone());
+                }
+            }
+            if !remaining.is_empty() {
+                self.backend.disable_services(&remaining)?;
+            }
+            return Ok(());
+        }
+        if !own_active.is_empty() {
+            self.backend.disable_services(&own_active)?;
+        }
+        Ok(())
     }
 
     #[cfg(target_os = "macos")]
@@ -2238,6 +2656,43 @@ fn parse_services(output: &str) -> Vec<String> {
         .filter(|l| !l.is_empty() && !l.starts_with('*'))
         .map(str::to_string)
         .collect()
+}
+
+/// 解析 `-listnetworkserviceorder` 输出中的非物理/虚拟 VPN 服务（空设备名如 Tailscale，
+/// 或 `utun*`/`ppp*`/`ipsec*`），避免与主网卡或物理桥接混淆。
+#[cfg(any(target_os = "macos", test))]
+fn parse_optional_vpn_services(output: &str) -> BTreeSet<String> {
+    let mut optional = BTreeSet::new();
+    let mut current_service: Option<String> = None;
+    for line in output.lines().map(str::trim) {
+        if line.starts_with("(*)") {
+            current_service = None;
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix('(') {
+            if let Some((number, name)) = rest.split_once(") ") {
+                if number.parse::<usize>().is_ok() {
+                    current_service = Some(name.trim().to_string());
+                    continue;
+                }
+            }
+        }
+        if let Some(before_paren) = line.strip_suffix(')') {
+            if let Some((_, device)) = before_paren.rsplit_once(", Device: ") {
+                if let Some(service) = current_service.take() {
+                    let device = device.trim();
+                    if device.is_empty()
+                        || device.starts_with("utun")
+                        || device.starts_with("ppp")
+                        || device.starts_with("ipsec")
+                    {
+                        optional.insert(service);
+                    }
+                }
+            }
+        }
+    }
+    optional
 }
 
 /// `networksetup -getproxybypassdomains` 在没有条目时输出一句说明，
@@ -2437,8 +2892,10 @@ mod tests {
 
     struct FakeState {
         services: Vec<String>,
+        optional_services: Mutex<BTreeSet<String>>,
         enabled: Mutex<HashSet<String>>,
         fail_on: Mutex<Vec<String>>,
+        disable_fail_on: Mutex<Vec<String>>,
         restore_fail_on: Mutex<Vec<String>>,
         snapshot_fail_on: Mutex<Vec<String>>,
         unattended_restore_on: Mutex<Vec<String>>,
@@ -2458,8 +2915,10 @@ mod tests {
             Self {
                 inner: Arc::new(FakeState {
                     services: services.iter().map(|s| s.to_string()).collect(),
+                    optional_services: Mutex::new(BTreeSet::new()),
                     enabled: Mutex::new(HashSet::new()),
                     fail_on: Mutex::new(vec![]),
+                    disable_fail_on: Mutex::new(vec![]),
                     restore_fail_on: Mutex::new(vec![]),
                     snapshot_fail_on: Mutex::new(vec![]),
                     unattended_restore_on: Mutex::new(vec![]),
@@ -2480,9 +2939,31 @@ mod tests {
                 .insert(service.to_string(), snap);
             self
         }
+
+        fn with_optional(self, services: &[&str]) -> Self {
+            {
+                let mut optional = self
+                    .inner
+                    .optional_services
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                for service in services {
+                    optional.insert((*service).to_string());
+                }
+            }
+            self
+        }
     }
 
     impl SysProxyBackend for FakeBackend {
+        fn optional_services(&self) -> Result<BTreeSet<String>, String> {
+            Ok(self
+                .inner
+                .optional_services
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone())
+        }
         fn enable_service_unattended(
             &self,
             service: &str,
@@ -2571,6 +3052,16 @@ mod tests {
             Ok(())
         }
         fn disable_service(&self, service: &str) -> Result<(), String> {
+            if self
+                .inner
+                .disable_fail_on
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .any(|s| s == service)
+            {
+                return Err(format!("disable failed on {service}"));
+            }
             self.inner
                 .enabled
                 .lock()
@@ -2858,6 +3349,8 @@ mod tests {
                 http: true,
                 https: false,
                 socks: true,
+                auto_proxy_services: vec![],
+                foreign_services: vec!["Wi-Fi".into()],
             }
         );
         assert!(manager.enable_from_diagnosis(7898).is_err());
@@ -4511,6 +5004,514 @@ mod tests {
                     );
                 }
             });
+        }
+    }
+
+    mod issue_743_tests {
+        use super::*;
+
+        #[test]
+        fn parse_optional_vpn_services_distinguishes_virtual_vpn_from_physical_and_bridge() {
+            let output = "\
+An asterisk (*) denotes that a network service is disabled.
+(1) Wi-Fi
+(Hardware Port: Wi-Fi, Device: en0)
+
+(2) Thunderbolt Bridge
+(Hardware Port: Thunderbolt Bridge, Device: bridge0)
+
+(3) Tailscale
+(Hardware Port: io.tailscale.ipn.macsys, Device: )
+
+(4) Corporate VPN
+(Hardware Port: VPN, Device: utun9)
+
+(*) Disabled Tunnel
+(Hardware Port: VPN, Device: utun4)
+
+(5) Dialup
+(Hardware Port: PPP, Device: ppp0)
+
+(6) IPSec
+(Hardware Port: IPSec, Device: ipsec0)
+";
+            let optional = parse_optional_vpn_services(output);
+            assert_eq!(
+                optional,
+                BTreeSet::from([
+                    "Tailscale".to_string(),
+                    "Corporate VPN".to_string(),
+                    "Dialup".to_string(),
+                    "IPSec".to_string(),
+                ])
+            );
+        }
+
+        #[test]
+        fn optional_vpn_service_does_not_cause_mismatch_when_off_but_still_flags_active_conflict() {
+            let dir = tempfile::tempdir().unwrap();
+            let backend = FakeBackend::new(&["Wi-Fi", "Thunderbolt Bridge", "Tailscale"])
+                .with_optional(&["Tailscale"]);
+            let manager = manager_with(backend.clone(), &dir);
+
+            manager.enable(7898).unwrap();
+            assert_eq!(manager.inspect(7898).unwrap(), ProxyInspection::Configured);
+            assert!(!backend
+                .inner
+                .enabled
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains("Tailscale"));
+
+            // Foreign manual proxy on Tailscale still triggers Mismatch naming Tailscale.
+            backend.enable_service("Tailscale", 7890, &[]).unwrap();
+            assert_eq!(
+                manager.inspect(7898).unwrap(),
+                ProxyInspection::Mismatch {
+                    http: false,
+                    https: false,
+                    socks: false,
+                    auto_proxy_services: vec![],
+                    foreign_services: vec!["Tailscale".into()],
+                }
+            );
+
+            // PAC on Tailscale also triggers Mismatch naming Tailscale.
+            backend
+                .inner
+                .current
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(
+                    "Tailscale".into(),
+                    ServiceSnapshot {
+                        windows: Some(WindowsProxyConfig {
+                            flags: 4,
+                            pac_url: "http://127.0.0.1:18080/proxy.pac".into(),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    },
+                );
+            assert_eq!(
+                manager.inspect(7898).unwrap(),
+                ProxyInspection::Mismatch {
+                    http: true,
+                    https: true,
+                    socks: true,
+                    auto_proxy_services: vec!["Tailscale".into()],
+                    foreign_services: vec![],
+                }
+            );
+        }
+
+        #[test]
+        fn partial_own_inspection_and_diagnosis_disable_under_tun_clears_residue_and_preserves_foreign(
+        ) {
+            let dir = tempfile::tempdir().unwrap();
+            let backend = FakeBackend::new(&["Wi-Fi", "Thunderbolt Bridge", "Tailscale"])
+                .with_optional(&["Tailscale"]);
+            let manager = manager_with(backend.clone(), &dir);
+
+            manager.enable(7898).unwrap();
+            // Wi-Fi externally cleared while Thunderbolt Bridge retains :7898 and Tailscale is off.
+            backend.disable_service("Wi-Fi").unwrap();
+
+            assert_eq!(
+                manager.inspect(7898).unwrap(),
+                ProxyInspection::PartialOwn {
+                    owned: vec!["Thunderbolt Bridge".into()],
+                    partial: vec![],
+                    missing: vec!["Wi-Fi".into()],
+                }
+            );
+
+            // Simulate restart + journal adoption while TUN is active.
+            let adopted = manager_with(backend.clone(), &dir);
+            assert_eq!(adopted.adopt_from_journal(), Some(7898));
+            adopted.disable_from_diagnosis(7898, true).unwrap();
+
+            assert_eq!(adopted.inspect(7898).unwrap(), ProxyInspection::Off);
+            assert!(!adopted.status().enabled);
+            assert!(!adopted.journal_path.exists());
+
+            // Single-slot Crossbow residue without journal or in-memory state under TUN.
+            backend
+                .inner
+                .current
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(
+                    "Thunderbolt Bridge".into(),
+                    ServiceSnapshot {
+                        web: Some(ProxyEndpoint {
+                            host: "127.0.0.1".into(),
+                            port: 7898,
+                        }),
+                        ..Default::default()
+                    },
+                );
+            assert_eq!(
+                adopted.inspect(7898).unwrap(),
+                ProxyInspection::PartialOwn {
+                    owned: vec![],
+                    partial: vec!["Thunderbolt Bridge".into()],
+                    missing: vec!["Wi-Fi".into()],
+                }
+            );
+            adopted.disable_from_diagnosis(7898, true).unwrap();
+            assert_eq!(adopted.inspect(7898).unwrap(), ProxyInspection::Off);
+
+            // Non-TUN disable_from_diagnosis restores Wi-Fi's pre-Crossbow preset without wiping it
+            // when clearing a partial Crossbow slot on another service.
+            let dir2 = tempfile::tempdir().unwrap();
+            let preset_9000 = ServiceSnapshot {
+                web: Some(ProxyEndpoint {
+                    host: "127.0.0.1".into(),
+                    port: 9000,
+                }),
+                secure: Some(ProxyEndpoint {
+                    host: "127.0.0.1".into(),
+                    port: 9000,
+                }),
+                socks: Some(ProxyEndpoint {
+                    host: "127.0.0.1".into(),
+                    port: 9000,
+                }),
+                ..Default::default()
+            };
+            let backend2 = FakeBackend::new(&["Wi-Fi", "Thunderbolt Bridge"])
+                .with_preset("Wi-Fi", preset_9000.clone());
+            let mgr2 = manager_with(backend2.clone(), &dir2);
+            mgr2.enable(7898).unwrap();
+            backend2
+                .inner
+                .current
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(
+                    "Thunderbolt Bridge".into(),
+                    ServiceSnapshot {
+                        web: Some(ProxyEndpoint {
+                            host: "127.0.0.1".into(),
+                            port: 7898,
+                        }),
+                        ..Default::default()
+                    },
+                );
+            mgr2.disable_from_diagnosis(7898, false).unwrap();
+            assert_eq!(backend2.service_snapshot("Wi-Fi").unwrap(), preset_9000);
+            assert!(SysProxyManager::<FakeBackend>::proxy_is_disabled(
+                &backend2.service_snapshot("Thunderbolt Bridge").unwrap()
+            ));
+
+            // Foreign proxy / PAC must be rejected without modification.
+            backend.enable_service("Wi-Fi", 7890, &[]).unwrap();
+            let before_foreign = backend.service_snapshot("Wi-Fi").unwrap();
+            assert!(adopted.disable_from_diagnosis(7898, true).is_err());
+            assert_eq!(backend.service_snapshot("Wi-Fi").unwrap(), before_foreign);
+        }
+
+        #[test]
+        fn diagnosis_enable_repairs_partial_own_without_saving_crossbow_port_as_snapshot() {
+            // Part A: With pre-existing journal, preserve pre-Crossbow Wi-Fi preset (:9000).
+            let dir = tempfile::tempdir().unwrap();
+            let preset_9000 = ServiceSnapshot {
+                web: Some(ProxyEndpoint {
+                    host: "127.0.0.1".into(),
+                    port: 9000,
+                }),
+                secure: Some(ProxyEndpoint {
+                    host: "127.0.0.1".into(),
+                    port: 9000,
+                }),
+                socks: Some(ProxyEndpoint {
+                    host: "127.0.0.1".into(),
+                    port: 9000,
+                }),
+                ..Default::default()
+            };
+            let backend = FakeBackend::new(&["Wi-Fi", "Thunderbolt Bridge"])
+                .with_preset("Wi-Fi", preset_9000.clone());
+            let mgr = manager_with(backend.clone(), &dir);
+            mgr.enable(7898).unwrap();
+            backend
+                .inner
+                .current
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert("Wi-Fi".into(), ServiceSnapshot::default());
+
+            mgr.enable_from_diagnosis(7898).unwrap();
+            assert_eq!(mgr.inspect(7898).unwrap(), ProxyInspection::Configured);
+            mgr.disable().unwrap();
+            assert_eq!(backend.service_snapshot("Wi-Fi").unwrap(), preset_9000);
+
+            // Part B: Without journal, leftover Crossbow :7898 must not be recorded as pre-Crossbow snapshot.
+            let dir_no_journal = tempfile::tempdir().unwrap();
+            let backend_no_journal = FakeBackend::new(&["Wi-Fi", "Thunderbolt Bridge"]);
+            backend_no_journal
+                .enable_service("Thunderbolt Bridge", 7898, &[])
+                .unwrap();
+            let mgr_no_journal = manager_with(backend_no_journal.clone(), &dir_no_journal);
+
+            mgr_no_journal.enable_from_diagnosis(7898).unwrap();
+            assert_eq!(
+                mgr_no_journal.inspect(7898).unwrap(),
+                ProxyInspection::Configured
+            );
+            mgr_no_journal.disable().unwrap();
+            assert_eq!(mgr_no_journal.inspect(7898).unwrap(), ProxyInspection::Off);
+        }
+
+        #[test]
+        fn tun_clear_partial_own_rolls_back_tun_journal_on_disable_failure_and_tracks_windows_suspend(
+        ) {
+            let dir = tempfile::tempdir().unwrap();
+            let preset_9000 = ServiceSnapshot {
+                web: Some(ProxyEndpoint {
+                    host: "127.0.0.1".into(),
+                    port: 9000,
+                }),
+                secure: Some(ProxyEndpoint {
+                    host: "127.0.0.1".into(),
+                    port: 9000,
+                }),
+                socks: Some(ProxyEndpoint {
+                    host: "127.0.0.1".into(),
+                    port: 9000,
+                }),
+                ..Default::default()
+            };
+            let backend = FakeBackend::new(&["Wi-Fi", "Thunderbolt Bridge"])
+                .with_preset("Wi-Fi", preset_9000.clone());
+            let mgr = manager_with(backend.clone(), &dir);
+            mgr.enable(7898).unwrap();
+
+            // Simulate restart + TUN active without memory state, Wi-Fi cleared, Thunderbolt Bridge leftover.
+            let win_cfg = WindowsProxyConfig {
+                flags: 3,
+                server: "http=127.0.0.1:7898;https=127.0.0.1:7898;socks=127.0.0.1:7898".into(),
+                bypass: "<local>".into(),
+                pac_url: String::new(),
+            };
+            let leftover_tb = ServiceSnapshot {
+                web: Some(ProxyEndpoint {
+                    host: "127.0.0.1".into(),
+                    port: 7898,
+                }),
+                windows: Some(win_cfg.clone()),
+                ..Default::default()
+            };
+            backend
+                .inner
+                .current
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert("Wi-Fi".into(), ServiceSnapshot::default());
+            backend
+                .inner
+                .current
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert("Thunderbolt Bridge".into(), leftover_tb.clone());
+            backend
+                .inner
+                .disable_fail_on
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push("Thunderbolt Bridge".into());
+
+            let mgr_restarted = manager_with(backend.clone(), &dir);
+            assert!(mgr_restarted.disable_from_diagnosis(7898, true).is_err());
+            assert!(
+                !mgr_restarted.tun_journal_path().exists(),
+                "tun-proxy-journal.json must be rolled back on disable failure"
+            );
+            assert!(
+                mgr_restarted.journal_path.exists(),
+                "sysproxy-journal.json must remain for retry"
+            );
+            assert_eq!(
+                backend.service_snapshot("Thunderbolt Bridge").unwrap(),
+                leftover_tb
+            );
+
+            // Retry after clearing failure: succeeds and records windows_suspended_from.
+            backend
+                .inner
+                .disable_fail_on
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+            mgr_restarted.disable_from_diagnosis(7898, true).unwrap();
+            assert!(!mgr_restarted.journal_path.exists());
+            assert!(mgr_restarted.tun_journal_path().exists());
+            let saved: SuspendedSysProxy =
+                serde_json::from_slice(&std::fs::read(mgr_restarted.tun_journal_path()).unwrap())
+                    .unwrap();
+            assert_eq!(
+                saved.windows_suspended_from.get("Thunderbolt Bridge"),
+                Some(&win_cfg)
+            );
+        }
+
+        #[test]
+        fn diagnosis_enable_clears_partial_optional_vpn_service_without_looping() {
+            let dir = tempfile::tempdir().unwrap();
+            let backend = FakeBackend::new(&["Wi-Fi", "Tailscale"]).with_optional(&["Tailscale"]);
+            let mgr = manager_with(backend.clone(), &dir);
+            mgr.enable(7898).unwrap();
+            backend
+                .inner
+                .current
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(
+                    "Tailscale".into(),
+                    ServiceSnapshot {
+                        web: Some(ProxyEndpoint {
+                            host: "127.0.0.1".into(),
+                            port: 7898,
+                        }),
+                        ..Default::default()
+                    },
+                );
+
+            assert!(matches!(
+                mgr.inspect(7898).unwrap(),
+                ProxyInspection::PartialOwn { ref partial, .. } if partial == &vec!["Tailscale".to_string()]
+            ));
+            mgr.enable_from_diagnosis(7898).unwrap();
+            assert_eq!(mgr.inspect(7898).unwrap(), ProxyInspection::Configured);
+            assert!(SysProxyManager::<FakeBackend>::proxy_is_disabled(
+                &backend.service_snapshot("Tailscale").unwrap()
+            ));
+        }
+
+        #[test]
+        fn non_tun_clear_partial_own_handles_stale_journal_port_and_restores_partial_preset() {
+            // Part A: journal.port (7897) differs from current inspected port (7898).
+            let dir_a = tempfile::tempdir().unwrap();
+            let backend_a = FakeBackend::new(&["Wi-Fi", "Thunderbolt Bridge"]);
+            let mgr_old = manager_with(backend_a.clone(), &dir_a);
+            mgr_old.enable(7897).unwrap();
+            backend_a.enable_service("Wi-Fi", 7898, &[]).unwrap();
+            backend_a.disable_service("Thunderbolt Bridge").unwrap();
+
+            let mgr_new = manager_with(backend_a.clone(), &dir_a);
+            mgr_new.disable_from_diagnosis(7898, false).unwrap();
+            assert_eq!(mgr_new.inspect(7898).unwrap(), ProxyInspection::Off);
+            assert!(!mgr_new.journal_path.exists());
+
+            // Part B: partial service with pre-Crossbow preset in journal is restored, not wiped.
+            let dir_b = tempfile::tempdir().unwrap();
+            let preset_9000 = ServiceSnapshot {
+                web: Some(ProxyEndpoint {
+                    host: "127.0.0.1".into(),
+                    port: 9000,
+                }),
+                secure: Some(ProxyEndpoint {
+                    host: "127.0.0.1".into(),
+                    port: 9000,
+                }),
+                socks: Some(ProxyEndpoint {
+                    host: "127.0.0.1".into(),
+                    port: 9000,
+                }),
+                ..Default::default()
+            };
+            let backend_b = FakeBackend::new(&["Wi-Fi", "Thunderbolt Bridge"])
+                .with_preset("Wi-Fi", preset_9000.clone())
+                .with_preset("Thunderbolt Bridge", preset_9000.clone());
+            let mgr_b = manager_with(backend_b.clone(), &dir_b);
+            mgr_b.enable(7898).unwrap();
+            backend_b
+                .inner
+                .current
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(
+                    "Thunderbolt Bridge".into(),
+                    ServiceSnapshot {
+                        web: Some(ProxyEndpoint {
+                            host: "127.0.0.1".into(),
+                            port: 7898,
+                        }),
+                        ..Default::default()
+                    },
+                );
+
+            mgr_b.disable_from_diagnosis(7898, false).unwrap();
+            assert_eq!(backend_b.service_snapshot("Wi-Fi").unwrap(), preset_9000);
+            assert_eq!(
+                backend_b.service_snapshot("Thunderbolt Bridge").unwrap(),
+                preset_9000
+            );
+        }
+
+        #[test]
+        fn strip_own_endpoints_clears_windows_config_when_crossbow_port_is_stripped() {
+            let win_cfg = WindowsProxyConfig {
+                flags: 3,
+                server: "http=127.0.0.1:7898;https=127.0.0.1:9000;socks=127.0.0.1:7898".into(),
+                bypass: "localhost".into(),
+                pac_url: String::new(),
+            };
+            let mixed = ServiceSnapshot {
+                windows: Some(win_cfg.clone()),
+                web: Some(ProxyEndpoint {
+                    host: "127.0.0.1".into(),
+                    port: 7898,
+                }),
+                secure: Some(ProxyEndpoint {
+                    host: "127.0.0.1".into(),
+                    port: 9000,
+                }),
+                socks: Some(ProxyEndpoint {
+                    host: "127.0.0.1".into(),
+                    port: 7898,
+                }),
+                bypass: Some("localhost".into()),
+            };
+            let stripped = SysProxyManager::<FakeBackend>::strip_own_endpoints(&mixed, 7898);
+            assert!(stripped.windows.is_none());
+            assert!(stripped.web.is_none());
+            assert_eq!(
+                stripped.secure,
+                Some(ProxyEndpoint {
+                    host: "127.0.0.1".into(),
+                    port: 9000,
+                })
+            );
+            assert!(stripped.socks.is_none());
+            assert_eq!(stripped.bypass.as_deref(), Some("localhost"));
+
+            let all_own = ServiceSnapshot {
+                windows: Some(win_cfg.clone()),
+                web: Some(ProxyEndpoint {
+                    host: "127.0.0.1".into(),
+                    port: 7898,
+                }),
+                secure: None,
+                socks: None,
+                bypass: Some("localhost".into()),
+            };
+            let stripped_off = SysProxyManager::<FakeBackend>::strip_own_endpoints(&all_own, 7898);
+            assert_eq!(stripped_off, ServiceSnapshot::default());
+
+            let untouched = ServiceSnapshot {
+                windows: Some(win_cfg.clone()),
+                web: Some(ProxyEndpoint {
+                    host: "127.0.0.1".into(),
+                    port: 9000,
+                }),
+                secure: None,
+                socks: None,
+                bypass: Some("localhost".into()),
+            };
+            let kept = SysProxyManager::<FakeBackend>::strip_own_endpoints(&untouched, 7898);
+            assert_eq!(kept.windows, Some(win_cfg));
         }
     }
 }

@@ -76,6 +76,52 @@ pub(crate) async fn diagnosis_enable_sysproxy(app: AppHandle) -> Result<(), Stri
 }
 
 #[tauri::command]
+pub(crate) async fn diagnosis_disable_sysproxy(app: AppHandle) -> Result<(), String> {
+    let handle = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let state = handle.state::<AppState>();
+        let _operation = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
+        state.exit.ensure_open()?;
+        if !platform::capabilities().system_proxy {
+            return Err(tr_msg(
+                "当前平台不支持系统代理接管",
+                "System proxy takeover is not supported on this platform",
+            )
+            .into());
+        }
+        let (port, tun) = {
+            let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                store.data().engine.mixed_port,
+                store.data().engine.tun_enable,
+            )
+        };
+        let running = state.core().status() == CoreStatus::Running;
+        let allowed = if tun {
+            running && crate::diagnostics::diagnose::inspect_tun(&state, true) == "ready"
+        } else {
+            !running
+        };
+        if !allowed {
+            return Err(tr_msg(
+                "接管状态已变化，请重新诊断",
+                "Takeover state has changed; re-run diagnostics",
+            )
+            .into());
+        }
+        state.sysproxy.disable_from_diagnosis(port, tun)
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|result| result);
+    let state = app.state::<AppState>();
+    let _ = app.emit("sysproxy://status", state.sysproxy.status());
+    refresh_tray(&app);
+    notifications::result(&app, "diagnostics-proxy", "tray.proxy", result.clone());
+    result
+}
+
+#[tauri::command]
 pub(crate) fn sysproxy_status(state: State<AppState>) -> SysProxyStatus {
     state.sysproxy.status()
 }
