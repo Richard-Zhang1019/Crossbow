@@ -11,19 +11,19 @@ import { ipc, type LogEntry } from "@/services/ipc";
 import { useT } from "@/i18n/i18n";
 import "./Logs.css";
 import { LogHistory } from "./logHistory";
+import { parseLog, splitRule, normalizeLogLevel, type LogLevel } from "./logParse";
 import { LogReadingWindow } from "./logReading";
 
 const MAX_LINES = 2000;
 const RENDER_TAIL = 500;
 
-const LEVELS = ["debug", "info", "warning", "error"] as const;
-type Level = (typeof LEVELS)[number];
+const LEVELS: readonly LogLevel[] = ["debug", "info", "warning", "error"];
 
-const LEVEL_COLOR: Record<string, string> = {
-  debug: "var(--cb-faint)",
-  info: "var(--cb-text)",
-  warning: "var(--cb-warn)",
-  error: "var(--cb-bad)",
+const LEVEL_LABEL: Record<LogLevel, string> = {
+  debug: "DBG",
+  info: "INFO",
+  warning: "WARN",
+  error: "ERR",
 };
 
 const MAX_PENDING = 400;
@@ -112,50 +112,13 @@ function consumeSingBox(
   return false;
 }
 
-/** mihomo 连接日志的结构化视图；解析失败的行（warning/error 等）走原始整行。 */
-interface ParsedLog {
-  network: string;
-  process: string;
-  source: string;
-  target: string;
-  rule: string;
-  outbound: string;
-}
-
-function parseLog(payload: string): ParsedLog | null {
-  const m = /^\[(TCP|UDP)\]\s+(.+?)\s+-->\s+(.+)$/.exec(payload);
-  if (!m) return null;
-  const [, network, left, right] = m;
-  // 左段：ip:port(进程名) —— 进程名内可能含括号，取最后一个括号组
-  const pm = /^(.*?)\((.*)\)$/.exec(left);
-  const source = pm ? pm[1] : left;
-  const process = pm ? pm[2] : "";
-  // 右段：目标 match 规则 using 出口
-  const rm = /^(.+?)\s+match\s+(.*?)\s+using\s+(.+)$/.exec(right);
-  if (!rm) return null;
-  return {
-    network,
-    process,
-    source,
-    target: rm[1],
-    rule: rm[2],
-    outbound: rm[3],
-  };
-}
-
-/** 规则段拆成「类型 + 明细」：DomainSuffix(qq.com) → DomainSuffix / qq.com */
-function splitRule(rule: string): { type: string; detail: string } {
-  const m = /^([A-Za-z]+)\((.*)\)$/.exec(rule);
-  return m ? { type: m[1], detail: m[2] } : { type: rule, detail: "" };
-}
-
 const isDirect = (outbound: string) => /^direct$/i.test(outbound.trim());
 
 /** 日志页：结构化表格（表头 + 类型/进程/目标/规则/出口），级别过滤 + 关键字过滤。 */
 export default function LogsPage() {
   const t = useT();
   const [lines, setLines] = useState<LogEntry[]>([]);
-  const [enabled, setEnabled] = useState<Record<Level, boolean>>({
+  const [enabled, setEnabled] = useState<Record<LogLevel, boolean>>({
     debug: false,
     info: true,
     warning: true,
@@ -382,7 +345,7 @@ export default function LogsPage() {
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
     return (readingLines ?? lines)
-      .filter((l) => enabled[(l.type as Level) ?? "info"] ?? true)
+      .filter((l) => enabled[normalizeLogLevel(l.type)])
       .filter((l) => !kw || l.payload.toLowerCase().includes(kw));
   }, [lines, readingLines, enabled, keyword]);
 
@@ -421,7 +384,20 @@ export default function LogsPage() {
     }
   });
   const resume=()=>{pinned.current=true;setFollowing(true);if(boxRef.current)boxRef.current.scrollTop=boxRef.current.scrollHeight;};
-  const copyButton=(line:LogEntry)=><ButtonBase className="cb-log-copy" onClick={()=>void copyLine(line)} aria-label={t(copiedLine===line?"workflow.copied":"logs.copyLine")} title={t(copiedLine===line?"workflow.copied":"logs.copyLine")}><Icon name={copiedLine===line?"check":"copy"} size={15}/></ButtonBase>;
+  const copyButton = (line: LogEntry) => {
+    const isCopied = copiedLine === line;
+    return (
+      <ButtonBase
+        className="cb-log-copy"
+        data-copied={isCopied ? "true" : undefined}
+        onClick={() => void copyLine(line)}
+        aria-label={t(isCopied ? "workflow.copied" : "logs.copyLine")}
+        title={t(isCopied ? "workflow.copied" : "logs.copyLine")}
+      >
+        <Icon name={isCopied ? "check" : "copy"} size={15} />
+      </ButtonBase>
+    );
+  };
 
   return (
     <div className="cb-logs-page">
@@ -500,39 +476,44 @@ export default function LogsPage() {
               <span>{t("logs.col.outbound")}</span>
             </div>
             {shown.map(({ entry: l, parsed }) => {
+              const level = normalizeLogLevel(l.type);
               if (!parsed) {
                 return (
-                  <div
-                    key={reading.current.key(l)}
-                    className="cb-log-raw"
-                    style={{
-                      color: LEVEL_COLOR[l.type] ?? "var(--cb-text-dim)",
-                    }}
-                  >
-                    {l.payload}
+                  <div key={reading.current.key(l)} className="cb-log-raw" data-level={level}>
+                    <span className="cb-log-raw-badge">
+                      <span className="cb-log-tag" data-kind={level} title={l.type}>
+                        {LEVEL_LABEL[level]}
+                      </span>
+                    </span>
+                    <span className="cb-log-raw-msg">{l.payload}</span>
                     {copyButton(l)}
                   </div>
                 );
               }
               const rule = splitRule(parsed.rule);
               const direct = isDirect(parsed.outbound);
+              const rowLevel: LogLevel =
+                level === "error"
+                  ? "error"
+                  : parsed.error
+                    ? "warning"
+                    : level;
+              const tagKind =
+                rowLevel === "error"
+                  ? "error"
+                  : rowLevel === "warning"
+                    ? "warning"
+                    : parsed.network === "UDP"
+                      ? "udp"
+                      : "tcp";
               return (
-                <div key={reading.current.key(l)} className="cb-log-grid cb-log-row">
+                <div
+                  key={reading.current.key(l)}
+                  className="cb-log-grid cb-log-row"
+                  data-level={rowLevel}
+                >
                   <span>
-                    <span
-                      className="cb-log-tag"
-                      style={
-                        parsed.network === "UDP"
-                          ? {
-                              color: "var(--cb-down)",
-                              background: "rgba(183, 166, 248, 0.13)",
-                            }
-                          : {
-                              color: "var(--cb-accent)",
-                              background: "var(--cb-accent-soft)",
-                            }
-                      }
-                    >
+                    <span className="cb-log-tag" data-kind={tagKind}>
                       {parsed.network}
                     </span>
                   </span>
@@ -542,19 +523,13 @@ export default function LogsPage() {
                       {parsed.source || "—"}
                     </span>
                   </span>
-                  <span
-                    className="truncate"
-                    style={{ color: "var(--cb-text)" }}
-                  >
+                  <span className="cb-log-target truncate">
                     {parsed.target}
                   </span>
-                  <span
-                    className="truncate"
-                    style={{ color: "var(--cb-text-dim)" }}
-                  >
-                    {rule.type}
+                  <span className="cb-log-rule truncate">
+                    {rule.type || "—"}
                     {rule.detail && (
-                      <span style={{ color: "var(--cb-faint)" }}>
+                      <span className="cb-log-rule-detail">
                         {" "}
                         · {rule.detail}
                       </span>
@@ -563,21 +538,22 @@ export default function LogsPage() {
                   <span>
                     <span
                       className="cb-log-outbound"
-                      style={
-                        direct
-                          ? {
-                              color: "var(--cb-ok)",
-                              background: "rgba(74, 222, 128, 0.1)",
-                            }
-                          : {
-                              color: "var(--cb-accent)",
-                              background: "var(--cb-accent-soft)",
-                            }
-                      }
+                      data-direct={direct ? "true" : undefined}
                     >
                       <NodeName name={parsed.outbound} />
                     </span>
                   </span>
+                  {parsed.error && (
+                    <div className="cb-log-detail">
+                      <span
+                        className="cb-log-detail-badge"
+                        data-level={rowLevel === "error" ? "error" : "warning"}
+                      >
+                        {rowLevel === "error" ? "ERR" : "WARN"}
+                      </span>
+                      <span className="cb-log-detail-text">{parsed.error}</span>
+                    </div>
+                  )}
                   {copyButton(l)}
                 </div>
               );

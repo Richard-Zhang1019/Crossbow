@@ -1,4 +1,5 @@
 /* A single non-wrapping data toolbar; secondary actions become labelled icons in compact windows. */
+.cb-log-toolbar { flex:none; }
 .cb-logs-page .cb-log-toolbar.cb-log-single-toolbar { display:flex; flex:none; align-items:center; gap:var(--cb-space-10); min-width:0; padding:0 0 var(--cb-space-4); flex-wrap:nowrap; }
 .cb-log-title { margin:0; flex:none; font-size:var(--cb-type-compat-22); font-weight:var(--cb-weight-semibold); line-height:var(--cb-leading-32-px); }
 .cb-log-level-select { flex:0 1 140px; min-width:110px; }
@@ -9,4 +10,281 @@
  .cb-log-secondary-action .cb-log-action-label { display:none; }
  .cb-log-secondary-action.cb-button { width:32px; padding:0; }
  .cb-log-title { font-size:var(--cb-type-page); }
+}
+
+/* 日志列表与表头（五列网格，表头吸顶；原始日志与结构化行共享左列宽与悬停/级别语义） */
+.cb-log-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.cb-log-scroll.cb-card {
+  background: transparent;
+}
+.cb-log-scroll > .cb-log-grid,
+.cb-log-scroll > .cb-log-raw {
+  min-width: 850px;
+}
+
+.cb-log-grid {
+  display: grid;
+  grid-template-columns: 54px minmax(120px, 1fr) minmax(200px, 1.5fr) minmax(120px, 1fr) minmax(160px, 1.2fr);
+  gap: 0 var(--cb-space-12);
+  align-items: center;
+}
+
+.cb-log-head {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-content);
+  padding: var(--cb-space-12);
+  padding-right: var(--cb-space-48);
+  background: var(--cb-bg);
+  border-bottom: var(--cb-stroke-1) solid var(--cb-line-strong);
+  font-family: var(--cb-sans, -apple-system, sans-serif);
+  font-size: var(--cb-type-secondary);
+  font-weight: var(--cb-weight-regular);
+  color: var(--cb-faint);
+  user-select: none;
+}
+
+.cb-log-row,
+.cb-log-raw {
+  position: relative;
+  min-height: 45px;
+  padding: var(--cb-space-12);
+  padding-right: var(--cb-space-48);
+  border-bottom: var(--cb-stroke-1) solid var(--cb-line);
+  overflow-anchor: none;
+  transition: background-color var(--cb-duration-120) var(--cb-ease-out);
+}
+
+.cb-log-row:hover,
+.cb-log-raw:hover {
+  background: color-mix(in srgb, var(--cb-text) 3%, transparent);
+}
+
+.cb-log-row[data-level="warning"],
+.cb-log-raw[data-level="warning"] {
+  background: color-mix(in srgb, var(--cb-warn) 5%, transparent);
+  box-shadow: inset var(--cb-stroke-2) 0 var(--cb-warn);
+}
+.cb-log-row[data-level="warning"]:hover,
+.cb-log-raw[data-level="warning"]:hover {
+  background: color-mix(in srgb, var(--cb-warn) 9%, transparent);
+}
+
+.cb-log-row[data-level="error"],
+.cb-log-raw[data-level="error"] {
+  background: color-mix(in srgb, var(--cb-bad) 6%, transparent);
+  box-shadow: inset var(--cb-stroke-2) 0 var(--cb-bad);
+}
+.cb-log-row[data-level="error"]:hover,
+.cb-log-raw[data-level="error"]:hover {
+  background: color-mix(in srgb, var(--cb-bad) 10%, transparent);
+}
+
+.cb-log-raw {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr);
+  gap: 0 var(--cb-space-12);
+  align-items: start;
+  align-content: center;
+  font-size: var(--cb-type-secondary);
+  line-height: var(--cb-leading-20-px);
+}
+.cb-log-raw-badge {
+  display: inline-flex;
+  align-items: center;
+  padding-top: var(--cb-space-1);
+}
+.cb-log-raw-msg {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--cb-text-dim);
+}
+.cb-log-raw[data-level="warning"] .cb-log-raw-msg {
+  color: var(--cb-warn);
+}
+.cb-log-raw[data-level="error"] .cb-log-raw-msg {
+  color: var(--cb-bad);
+}
+.cb-log-raw[data-level="debug"] .cb-log-raw-msg {
+  color: var(--cb-faint);
+}
+
+.cb-log-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--cb-space-1) var(--cb-space-6);
+  border-radius: var(--cb-radius-4);
+  font-size: var(--cb-type-caption);
+  font-weight: var(--cb-weight-semibold);
+  line-height: var(--cb-leading-16-px);
+  white-space: nowrap;
+}
+.cb-log-tag[data-kind="tcp"],
+.cb-log-tag[data-kind="info"] {
+  color: var(--cb-accent);
+  background: var(--cb-accent-soft);
+}
+.cb-log-tag[data-kind="udp"] {
+  color: var(--cb-down);
+  background: color-mix(in srgb, var(--cb-down) 14%, transparent);
+}
+.cb-log-tag[data-kind="warning"] {
+  color: var(--cb-warn);
+  background: color-mix(in srgb, var(--cb-warn) 14%, transparent);
+}
+.cb-log-tag[data-kind="error"] {
+  color: var(--cb-bad);
+  background: color-mix(in srgb, var(--cb-bad) 14%, transparent);
+}
+.cb-log-tag[data-kind="debug"] {
+  color: var(--cb-faint);
+  background: var(--cb-surface-2);
+}
+
+.cb-log-process {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: var(--cb-leading-1_3);
+}
+.cb-log-source {
+  font-size: var(--cb-type-caption);
+  color: var(--cb-faint);
+}
+.cb-log-target {
+  color: var(--cb-text);
+}
+.cb-log-rule {
+  color: var(--cb-text-dim);
+}
+.cb-log-rule-detail {
+  color: var(--cb-faint);
+}
+
+.cb-log-outbound {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: var(--cb-space-1) var(--cb-space-8);
+  border-radius: var(--cb-radius-4);
+  font-size: var(--cb-type-caption);
+  line-height: var(--cb-leading-16-px);
+  color: var(--cb-accent);
+  background: var(--cb-accent-soft);
+}
+.cb-log-outbound[data-direct="true"] {
+  color: var(--cb-ok);
+  background: color-mix(in srgb, var(--cb-ok) 12%, transparent);
+}
+
+.cb-log-detail {
+  grid-column: 2 / -1;
+  display: flex;
+  align-items: baseline;
+  gap: var(--cb-space-6);
+  margin-top: var(--cb-space-6);
+  min-width: 0;
+  font-size: var(--cb-type-secondary);
+  line-height: var(--cb-leading-18-px);
+}
+.cb-log-detail-badge {
+  flex: none;
+  padding: 0 var(--cb-space-5);
+  border-radius: var(--cb-radius-4);
+  font-size: var(--cb-type-caption);
+  font-weight: var(--cb-weight-semibold);
+  line-height: var(--cb-leading-16-px);
+}
+.cb-log-detail-badge[data-level="warning"] {
+  color: var(--cb-warn);
+  background: color-mix(in srgb, var(--cb-warn) 14%, transparent);
+}
+.cb-log-detail-badge[data-level="error"] {
+  color: var(--cb-bad);
+  background: color-mix(in srgb, var(--cb-bad) 14%, transparent);
+}
+.cb-log-detail-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--cb-warn);
+}
+.cb-log-row[data-level="error"] .cb-log-detail-text {
+  color: var(--cb-bad);
+}
+
+/* 行尾复制按钮：复用紧凑 28×28 方形图标按钮比例，固定占位仅切换透明度与状态色 */
+.cb-log-copy {
+  position: absolute;
+  right: var(--cb-space-10);
+  top: 0;
+  bottom: 0;
+  margin-block: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--cb-control-height-compact);
+  height: var(--cb-control-height-compact);
+  padding: 0;
+  border: var(--cb-stroke-1) solid transparent;
+  border-radius: var(--cb-radius-6);
+  background: transparent;
+  color: var(--cb-text-dim);
+  opacity: 0;
+  transition:
+    opacity var(--cb-duration-feedback) var(--cb-ease-out),
+    background-color var(--cb-duration-feedback) var(--cb-ease-out),
+    border-color var(--cb-duration-feedback) var(--cb-ease-out),
+    color var(--cb-duration-feedback) var(--cb-ease-out),
+    transform var(--cb-duration-100) var(--cb-ease-out);
+}
+.cb-log-row:hover .cb-log-copy,
+.cb-log-raw:hover .cb-log-copy,
+.cb-log-copy:focus-visible,
+.cb-log-copy[data-copied="true"] {
+  opacity: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+  .cb-log-copy:hover:not([data-copied="true"]) {
+    background: var(--cb-surface-2);
+    border-color: var(--cb-line-strong);
+    color: var(--cb-text);
+  }
+}
+.cb-log-copy:active {
+  transform: translateY(0.5px);
+  background: var(--cb-surface-2);
+}
+.cb-log-copy[data-copied="true"] {
+  color: var(--cb-ok);
+  background: color-mix(in srgb, var(--cb-ok) 12%, var(--cb-bg));
+  border-color: color-mix(in srgb, var(--cb-ok) 32%, var(--cb-line));
+}
+.cb-log-copy:focus-visible {
+  outline: var(--cb-stroke-2) solid var(--cb-accent);
+  outline-offset: var(--cb-stroke-2);
+  transition: none;
+}
+.cb-log-copy:focus-visible:not([data-copied="true"]) {
+  background: var(--cb-surface-2);
+  border-color: var(--cb-accent-line);
+  color: var(--cb-text);
+}
+@media (prefers-reduced-motion: reduce) {
+  .cb-log-row,
+  .cb-log-raw,
+  .cb-log-copy {
+    transition: none;
+  }
+  .cb-log-copy:active {
+    transform: none;
+  }
 }
