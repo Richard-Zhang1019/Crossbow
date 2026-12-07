@@ -135,6 +135,17 @@ impl ControllerProxy {
                 while !stop_loop.load(Ordering::Acquire) {
                     match listener.accept() {
                         Ok((mut stream, _)) => {
+                            if let Err(err) = stream.set_nonblocking(false) {
+                                let message =
+                                    format!("configure accepted controller socket: {err}");
+                                let _ = write_simple_response(
+                                    &mut stream,
+                                    500,
+                                    "Internal Server Error",
+                                    message.as_bytes(),
+                                );
+                                continue;
+                            }
                             let prev = active_connections.fetch_add(1, Ordering::AcqRel);
                             if prev >= MAX_CONNECTIONS {
                                 active_connections.fetch_sub(1, Ordering::AcqRel);
@@ -1538,14 +1549,19 @@ mod tests {
         )
         .unwrap();
 
-        let (st, _, body) = send_raw_http(
+        let (st, head, body) = send_raw_http(
             listen_addr,
             format!(
                 "GET /configs HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"
             )
             .as_bytes(),
         );
-        assert_eq!(st, 200);
+        assert_eq!(
+            st,
+            200,
+            "unexpected upstream response: {head}\n{}",
+            String::from_utf8_lossy(&body)
+        );
         let text = String::from_utf8(body).unwrap();
         assert!(!text.contains(INTERNAL_SECRET));
         assert!(!text.contains("external-controller"));
