@@ -18,8 +18,16 @@ function Install-Crossbow {
     $service = Get-Service CrossbowService
     $service.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(10))
 }
+function Show-ServiceFailure {
+    try {
+        Get-Service CrossbowService -ErrorAction SilentlyContinue | Format-List Name,State,PathName,ExitCode,ServiceSpecificExitCode | Out-String | Write-Host
+        Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$smokeStartedAt} -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -eq 'CrossbowService' -or $_.Message -match 'CrossbowService' } |
+            Select-Object TimeCreated,Id,LevelDisplayName,Message | Format-List | Out-String | Write-Host
+    } catch { }
+}
 try {
-    Install-Crossbow
+    try { Install-Crossbow } catch { Show-ServiceFailure; throw }
     # Exercise the same command builder as the broker, with canonical Windows
     # paths and the installed core. Config validation only; no TUN or listeners.
     $previousCoreBin = $env:CROSSBOW_CORE_BIN

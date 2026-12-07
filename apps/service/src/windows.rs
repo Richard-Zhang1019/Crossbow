@@ -29,6 +29,19 @@ fn wide(s: &OsStr) -> Vec<u16> {
 fn text(s: &str) -> Vec<u16> {
     wide(OsStr::new(s))
 }
+
+/// Security APIs predate verbatim paths; canonicalize() produces \\?\ paths
+/// that SetFileSecurityW rejects on some Windows versions. Convert back to a
+/// regular Win32 path for the security call only.
+fn security_path(path: &Path) -> Vec<u16> {
+    let path = path.as_os_str().to_string_lossy();
+    let normal = path
+        .strip_prefix(r"\\?\UNC\")
+        .map(|rest| format!(r"\\{rest}"))
+        .or_else(|| path.strip_prefix(r"\\?\").map(str::to_string))
+        .unwrap_or_else(|| path.to_string());
+    wide(OsStr::new(&normal))
+}
 fn error() -> String {
     std::io::Error::last_os_error().to_string()
 }
@@ -210,7 +223,7 @@ fn apply_protected_dacl(path: &Path, sddl: &str, expect_dir: bool) -> Result<(),
     let _descriptor = Local(descriptor);
     if unsafe {
         SetFileSecurityW(
-            wide(path.as_os_str()).as_ptr(),
+            security_path(path).as_ptr(),
             DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
             descriptor,
         )
