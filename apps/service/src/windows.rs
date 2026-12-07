@@ -129,6 +129,22 @@ fn report_status(state: u32, win32_exit_code: u32, service_exit_code: u32) {
     }
 }
 
+fn log_startup_failure(code: u32, message: &str) {
+    use std::io::Write;
+    let base = std::env::var_os("ProgramData")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows\Temp"));
+    let dir = base.join("Crossbow");
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("service-startup.log"))
+    {
+        let _ = writeln!(file, "{code}: {message}");
+    }
+}
+
 fn log_service_error(event_id: u32, message: &str) {
     let source = text("CrossbowService");
     let event_log = unsafe { RegisterEventSourceW(std::ptr::null(), source.as_ptr()) };
@@ -182,6 +198,7 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
                     err.code, err.message
                 ),
             );
+            log_startup_failure(err.code, &err.message);
             report_failed_start(err.code);
             return;
         }
@@ -224,15 +241,29 @@ fn apply_protected_dacl(path: &Path, sddl: &str, expect_dir: bool) -> Result<(),
         return Err(error());
     }
     let _descriptor = Local(descriptor);
-    if unsafe {
-        SetFileSecurityW(
-            security_path(path).as_ptr(),
-            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-            descriptor,
-        )
-    } == 0
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut present = 0;
+    let mut defaulted = 0;
+    if unsafe { GetSecurityDescriptorDacl(descriptor, &mut present, &mut dacl, &mut defaulted) }
+        == 0
+        || present == 0
+        || dacl.is_null()
     {
-        return Err(error());
+        return Err("security descriptor has no DACL".into());
+    }
+    let code = unsafe {
+        SetNamedSecurityInfoW(
+            security_path(path).as_mut_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            dacl.cast_const(),
+            std::ptr::null(),
+        )
+    };
+    if code != 0 {
+        return Err(std::io::Error::from_raw_os_error(code as i32).to_string());
     }
     Ok(())
 }

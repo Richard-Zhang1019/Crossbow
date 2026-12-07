@@ -23,7 +23,9 @@ function Show-ServiceFailure {
         Get-Service CrossbowService -ErrorAction SilentlyContinue | Format-List Name,State,PathName,ExitCode,ServiceSpecificExitCode | Out-String | Write-Host
         Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$smokeStartedAt} -ErrorAction SilentlyContinue |
             Where-Object { $_.ProviderName -eq 'CrossbowService' -or $_.Message -match 'CrossbowService' } |
-            Select-Object TimeCreated,Id,LevelDisplayName,Message | Format-List | Out-String | Write-Host
+            Select-Object TimeCreated,Id,LevelDisplayName,Message,@{n='Data';e={($_.Properties | ForEach-Object { $_.Value }) -join ' | '}} | Format-List | Out-String | Write-Host
+        $startup = Join-Path $env:ProgramData 'Crossbow/service-startup.log'
+        if (Test-Path $startup) { Write-Host '--- service-startup.log'; Get-Content $startup -Tail 20 | Out-String | Write-Host }
     } catch { }
 }
 try {
