@@ -1275,41 +1275,6 @@ summary:focus-visible {
 .cb-connection-table > div {
   min-width: 980px;
 }
-.cb-log-grid {
-  grid-template-columns:
-    50px minmax(120px, 1fr) minmax(200px, 1.5fr) minmax(120px, 1fr)
-    minmax(160px, 1.2fr);
-}
-.cb-log-head {
-  background: var(--cb-bg);
-  font-size: var(--cb-type-secondary);
-  letter-spacing: 0;
-  text-transform: none;
-  font-weight: var(--cb-weight-regular);
-  padding: var(--cb-space-12);
-}
-.cb-log-row,
-.cb-log-raw {
-  padding: var(--cb-space-12);
-  min-height: 45px;
-}
-.cb-log-raw {
-  font-size: var(--cb-type-secondary);
-}
-.cb-log-tag,
-.cb-log-source,
-.cb-log-outbound {
-  font-size: var(--cb-type-caption);
-}
-.cb-log-outbound {
-  border-radius: var(--cb-radius-4);
-}
-.cb-log-scroll {
-  background: transparent;
-}
-.cb-log-scroll > .cb-log-grid {
-  min-width: 850px;
-}
 /* 用 padding 而非 margin：相邻兄弟的 margin 会折叠（取 max），页头已有
    28px 下边距会吞掉追加的间距——#194 首轮修复「看起来没变化」即此因 */
 .cb-diag-results {
@@ -2370,9 +2335,6 @@ textarea:focus-visible,
 .cb-connection-details > div { display:grid; grid-template-columns:84px minmax(0,1fr) auto; gap:var(--cb-space-12); align-items:center; padding:var(--cb-space-12) 0; border-bottom:var(--cb-stroke-1) solid var(--cb-line); font-size: var(--cb-type-secondary); line-height:var(--cb-leading-20-px); }
 .cb-connection-details dt { color:var(--cb-text-dim); }
 .cb-connection-details dd { min-width:0; margin:0; overflow-wrap:anywhere; white-space:pre-wrap; }
-.cb-log-row,.cb-log-raw { position:relative; padding-right:var(--cb-space-48); overflow-anchor:none; }
-.cb-log-copy { position:absolute; right:6px; top:0; bottom:0; margin-block:auto; height:20px; width:36px; white-space:nowrap; font:10px/20px system-ui; color:var(--cb-text-dim); padding:0 var(--cb-space-4); border-radius:var(--cb-radius-4); opacity:0; transition:opacity var(--cb-duration-130) ease,background-color var(--cb-duration-130) ease; }
-.cb-log-row:hover .cb-log-copy,.cb-log-raw:hover .cb-log-copy,.cb-log-copy:focus-visible { opacity:1; background:var(--cb-surface-2); }
 .cb-site-context { display:flex; flex-direction:column; gap:var(--cb-space-2); margin-top:var(--cb-space-6); color:var(--cb-text-dim); font-size: var(--cb-type-caption); text-align:left; min-width:0; }
 .cb-site-context > span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .cb-recovery-list { display:grid; gap:var(--cb-space-8); margin-top:var(--cb-space-16); }
@@ -2382,8 +2344,7 @@ textarea:focus-visible,
 .cb-diag-results { overflow:auto; padding-top:var(--cb-space-8); }
 .cb-diag-results > .cb-diagnostic-step { flex:none; min-height:62px; padding:var(--cb-space-12) var(--cb-space-4); }
 .cb-diag-results > .cb-diagnostic-step.has-issue { padding-left:var(--cb-space-12); box-shadow:var(--cb-shadow-priority); background:var(--cb-surface); }
-@media(prefers-reduced-motion:reduce) { .cb-connection-row,.cb-log-copy { transition:none; } }
-.cb-log-copy:focus-visible { transition:none; }
+@media(prefers-reduced-motion:reduce) { .cb-connection-row { transition:none; } }
 
 .cb-share-preview {
   max-height: min(45vh, 26rem);
