@@ -4,7 +4,8 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Child;
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Security::Authorization::*;
@@ -15,8 +16,11 @@ use windows_sys::Win32::System::Services::*;
 use windows_sys::Win32::System::Threading::*;
 
 const PIPE: &str = "\\\\.\\pipe\\crossbow-service";
+const MAX_PIPE_INSTANCES: u32 = 8;
+const MAX_UNAUTHORIZED_GRACE: usize = 2;
 static STOP: AtomicBool = AtomicBool::new(false);
 static STATUS: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+
 fn wide(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain(Some(0)).collect()
 }
@@ -26,7 +30,10 @@ fn text(s: &str) -> Vec<u16> {
 fn error() -> String {
     std::io::Error::last_os_error().to_string()
 }
+
 struct Handle(HANDLE);
+// Pipe instances are not thread-affine; each worker exclusively owns its Handle.
+unsafe impl Send for Handle {}
 impl Drop for Handle {
     fn drop(&mut self) {
         unsafe {
@@ -34,6 +41,7 @@ impl Drop for Handle {
         }
     }
 }
+
 struct Local(*mut c_void);
 impl Drop for Local {
     fn drop(&mut self) {
@@ -42,6 +50,7 @@ impl Drop for Local {
         }
     }
 }
+
 struct Impersonation;
 impl Impersonation {
     fn enter(pipe: HANDLE) -> Result<Self, String> {
@@ -57,6 +66,13 @@ impl Drop for Impersonation {
         if unsafe { RevertToSelf() } == 0 {
             std::process::abort();
         }
+    }
+}
+
+struct GraceGuard<'a>(&'a AtomicUsize);
+impl Drop for GraceGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -86,12 +102,14 @@ fn report(state: u32) {
         SetServiceStatus(handle, &status);
     }
 }
+
 unsafe extern "system" fn handler(control: u32) {
     if control == SERVICE_CONTROL_STOP || control == SERVICE_CONTROL_SHUTDOWN {
         STOP.store(true, Ordering::SeqCst);
         report(SERVICE_STOP_PENDING);
     }
 }
+
 unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
     let handle = RegisterServiceCtrlHandlerW(text("CrossbowService").as_ptr(), Some(handler));
     if handle.is_null() {
@@ -99,39 +117,64 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
     }
     STATUS.store(handle, Ordering::SeqCst);
     report(SERVICE_START_PENDING);
-    if let Ok(mut broker) = Broker::new() {
+    if let Ok(broker) = Broker::new() {
+        let expected_gui = broker.dir.join("crossbow-desktop.exe");
+        let broker = Arc::new(Mutex::new(broker));
         report(SERVICE_RUNNING);
         // The SCM entry point must stay alive until STOP; no detached server thread.
-        broker.serve();
-        broker.stop();
+        serve(broker.clone(), expected_gui);
+        if let Ok(mut guard) = broker.lock() {
+            guard.stop();
+        };
     }
     report(SERVICE_STOPPED);
 }
 
-/// 服务目录可能位于用户自选盘符（非管理员可写）：启动即收紧服务与
-/// 托管内核二进制的 DACL——非管理员只读可执行，封死换文件提权。
-/// SYSTEM/管理员全权不受影响，安装器（提权）升级不受影响。
-fn restrict_write_acl(path: &Path) {
+fn apply_protected_dacl(path: &Path, sddl: &str, expect_dir: bool) -> Result<(), String> {
+    no_reparse(path)?;
+    let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if meta.is_dir() != expect_dir {
+        return Err(format!("unexpected file type for {}", path.display()));
+    }
     let mut descriptor = std::ptr::null_mut();
     if unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            text("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;RX;;;BU)").as_ptr(),
+            text(sddl).as_ptr(),
             1,
             &mut descriptor,
             std::ptr::null_mut(),
         )
     } == 0
     {
-        return;
+        return Err(error());
     }
     let _descriptor = Local(descriptor);
-    unsafe {
+    if unsafe {
         SetFileSecurityW(
             wide(path.as_os_str()).as_ptr(),
             DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
             descriptor,
-        );
+        )
+    } == 0
+    {
+        return Err(error());
     }
+    Ok(())
+}
+
+/// 服务目录可能位于用户自选盘符（非管理员可写）：启动即收紧安装目录与
+/// 安全关键二进制的 DACL——非管理员只读可执行，封死换文件/DLL 劫持提权。
+fn restrict_write_acl(path: &Path, is_dir: bool) -> Result<(), String> {
+    let sddl = if is_dir {
+        "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;RX;;;BU)"
+    } else {
+        "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;RX;;;BU)"
+    };
+    apply_protected_dacl(path, sddl, is_dir)
+}
+
+fn restrict_service_only_acl(path: &Path) -> Result<(), String> {
+    apply_protected_dacl(path, "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", true)
 }
 
 fn no_reparse(path: &Path) -> Result<(), String> {
@@ -147,6 +190,19 @@ fn no_reparse(path: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+
+fn no_leaf_reparse(path: &Path) -> Result<(), String> {
+    if std::fs::symlink_metadata(path)
+        .map_err(|e| e.to_string())?
+        .file_attributes()
+        & FILE_ATTRIBUTE_REPARSE_POINT
+        != 0
+    {
+        return Err("reparse points are not allowed".into());
+    }
+    Ok(())
+}
+
 fn process_path(pid: u32) -> Result<(Handle, PathBuf), String> {
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if handle.is_null() {
@@ -161,10 +217,12 @@ fn process_path(pid: u32) -> Result<(Handle, PathBuf), String> {
     let path = PathBuf::from(OsString::from_wide(&buffer[..len as usize]));
     Ok((handle, path.canonicalize().map_err(|e| e.to_string())?))
 }
+
 fn same_path(a: &Path, b: &Path) -> bool {
     a.to_string_lossy()
         .eq_ignore_ascii_case(&b.to_string_lossy())
 }
+
 fn sid() -> Result<String, String> {
     let mut token = std::ptr::null_mut();
     if unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut token) } == 0 {
@@ -205,8 +263,17 @@ fn sid() -> Result<String, String> {
         std::slice::from_raw_parts(value, len)
     }))
 }
+
 fn read_limited(path: &Path, max: u64) -> Result<Vec<u8>, String> {
+    no_leaf_reparse(path)?;
+    let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("source must be a regular file".into());
+    }
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err("source must be a regular file".into());
+    }
     let mut bytes = Vec::new();
     file.take(max + 1)
         .read_to_end(&mut bytes)
@@ -220,12 +287,22 @@ fn read_limited(path: &Path, max: u64) -> Result<Vec<u8>, String> {
 struct Managed {
     child: Child,
     owner: String,
+    runtime_config: PathBuf,
+    _proxy: crate::controller_proxy::ControllerProxy,
 }
+
+impl Managed {
+    fn cleanup_files(&self) {
+        let _ = std::fs::remove_file(&self.runtime_config);
+    }
+}
+
 struct Broker {
     dir: PathBuf,
     runtime: PathBuf,
     child: Option<Managed>,
 }
+
 impl Broker {
     fn new() -> Result<Self, String> {
         let dir = std::env::current_exe()
@@ -235,83 +312,241 @@ impl Broker {
             .to_path_buf();
         no_reparse(&dir)?;
         let dir = dir.canonicalize().map_err(|e| e.to_string())?;
-        // 位置无关前提（#191）：服务与托管内核二进制收紧为非管理员只读
-        for name in ["crossbow-service.exe", "mihomo.exe"] {
-            restrict_write_acl(&dir.join(name));
+        // 位置无关前提（#191/#745）：安装目录及关键程序/DLL 均收紧为非管理员只读（失败中止）
+        restrict_write_acl(&dir, true)?;
+        for name in [
+            "crossbow-service.exe",
+            "mihomo.exe",
+            "wintun.dll",
+            "crossbow-desktop.exe",
+        ] {
+            restrict_write_acl(&dir.join(name), false)?;
         }
         let runtime = dir.join("service-runtime");
         std::fs::create_dir_all(&runtime).map_err(|e| e.to_string())?;
-        no_reparse(&runtime)?;
-        let mut descriptor = std::ptr::null_mut();
-        if unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                text("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)").as_ptr(),
-                1,
-                &mut descriptor,
-                std::ptr::null_mut(),
-            )
-        } == 0
-        {
-            return Err(error());
-        }
-        let _descriptor = Local(descriptor);
-        if unsafe {
-            SetFileSecurityW(
-                wide(runtime.as_os_str()).as_ptr(),
-                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-                descriptor,
-            )
-        } == 0
-        {
-            return Err(error());
-        }
+        restrict_service_only_acl(&runtime)?;
         Ok(Self {
             dir,
             runtime,
             child: None,
         })
     }
+
     fn reap(&mut self) {
-        if self
-            .child
-            .as_mut()
-            .is_some_and(|c| matches!(c.child.try_wait(), Ok(Some(_))))
-        {
-            self.child = None;
+        if let Some(managed) = self.child.as_mut() {
+            if matches!(managed.child.try_wait(), Ok(Some(_))) {
+                if let Some(managed) = self.child.take() {
+                    managed.cleanup_files();
+                }
+            }
         }
     }
+
     fn stop(&mut self) {
         if let Some(mut managed) = self.child.take() {
             let _ = managed.child.kill();
             let _ = managed.child.wait();
+            managed.cleanup_files();
         }
     }
-    fn serve(&mut self) {
-        // Interactive local users only. Remote pipe clients are rejected separately.
-        let mut descriptor = std::ptr::null_mut();
-        if unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                text("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)").as_ptr(),
-                1,
-                &mut descriptor,
-                std::ptr::null_mut(),
-            )
-        } == 0
-        {
-            return;
+
+    fn handle_authorized(
+        &mut self,
+        pipe: HANDLE,
+        request: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let impersonation = Impersonation::enter(pipe)?;
+        let owner = sid()?;
+        self.reap();
+        if self.child.as_ref().is_some_and(|c| c.owner != owner) {
+            return Err("core belongs to another user".into());
         }
-        let _descriptor = Local(descriptor);
-        let attributes = SECURITY_ATTRIBUTES {
-            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: descriptor,
-            bInheritHandle: 0,
+        match request.get("cmd").and_then(|c| c.as_str()) {
+            Some("status") => Ok(serde_json::json!({
+                "ok": true,
+                "running": self.child.is_some(),
+                "pid": self.child.as_ref().map(|c| c.child.id()),
+            })),
+            Some("stop") => {
+                let had = self.child.is_some();
+                drop(impersonation);
+                self.stop();
+                if had {
+                    Ok(serde_json::json!({"ok": true}))
+                } else {
+                    Err("no core".into())
+                }
+            }
+            Some("start") => {
+                if self.child.is_some() {
+                    return Err("core already running".into());
+                }
+                let field = |key| {
+                    request
+                        .get(key)
+                        .and_then(|v| v.as_str())
+                        .map(PathBuf::from)
+                        .ok_or_else(|| format!("missing {key}"))
+                };
+                let binary = field("binary")?.canonicalize().map_err(|e| e.to_string())?;
+                let allowed_raw = self.dir.join("mihomo.exe");
+                no_reparse(&allowed_raw)?;
+                no_reparse(&self.dir.join("wintun.dll"))?;
+                let allowed = allowed_raw.canonicalize().map_err(|e| e.to_string())?;
+                if !same_path(&binary, &allowed) {
+                    return Err("only the installed mihomo.exe is allowed".into());
+                }
+
+                let source = field("config")?;
+                let base = source.parent().ok_or("invalid config path")?;
+                let bytes = read_limited(&source, crate::policy::MAX_CONFIG)?;
+                let sanitized = crate::policy::parse_and_sanitize(&bytes)?;
+                let mut paths = sanitized.provider_paths.clone();
+                paths.extend(
+                    [
+                        "GeoIP.dat",
+                        "GeoSite.dat",
+                        "geoip.metadb",
+                        "geosite.db",
+                        "country.mmdb",
+                        "Country.mmdb",
+                        "ASN.mmdb",
+                    ]
+                    .map(str::to_string),
+                );
+                paths.sort();
+                paths.dedup();
+                let mut assets = Vec::new();
+                let mut total = 0usize;
+                for path in paths {
+                    let input = base.join(&path);
+                    match std::fs::symlink_metadata(&input) {
+                        Ok(_) => {
+                            let bytes = read_limited(&input, crate::policy::MAX_ASSET)?;
+                            total += bytes.len();
+                            if total > 128 * 1024 * 1024 {
+                                return Err("provider assets too large".into());
+                            }
+                            assets.push((path, bytes));
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(e.to_string()),
+                    }
+                }
+                // The supplied path is only opened with the caller's token, never SYSTEM.
+                let log_path = field("log")?;
+                if std::fs::symlink_metadata(&log_path).is_ok() {
+                    no_leaf_reparse(&log_path)?;
+                }
+                let log = std::fs::OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .truncate(true)
+                    .open(&log_path)
+                    .map_err(|e| e.to_string())?;
+                if !log.metadata().map_err(|e| e.to_string())?.is_file() {
+                    return Err("log path must be a regular file".into());
+                }
+                let stderr = log.try_clone().map_err(|e| e.to_string())?;
+                drop(impersonation);
+
+                let internal_addr = crate::controller_proxy::allocate_internal_addr(&[
+                    sanitized.mixed_port,
+                    sanitized.client_controller.port(),
+                ])?;
+                let internal_secret = crate::controller_proxy::generate_secret()?;
+                let client_controller = sanitized.client_controller;
+                let client_secret = sanitized.client_secret.clone();
+                let proxy = crate::controller_proxy::ControllerProxy::start(
+                    client_controller,
+                    client_secret,
+                    internal_addr,
+                    internal_secret.clone(),
+                )?;
+                let yaml = sanitized.into_yaml_with_controller(internal_addr, &internal_secret)?;
+
+                no_reparse(&self.runtime)?;
+                // A second Windows account must not inherit another user's
+                // provider/cache data or controller configuration.
+                let runtime = self.runtime.join(&owner);
+                std::fs::create_dir_all(&runtime).map_err(|e| e.to_string())?;
+                restrict_service_only_acl(&runtime)?;
+                for (path, bytes) in assets {
+                    let output = runtime.join(path);
+                    let parent = output.parent().ok_or("invalid asset path")?;
+                    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                    no_reparse(parent)?;
+                    if std::fs::symlink_metadata(&output).is_ok() {
+                        no_reparse(&output)?;
+                    }
+                    std::fs::write(output, bytes).map_err(|e| e.to_string())?;
+                }
+                let config = runtime.join("runtime.yaml");
+                if std::fs::symlink_metadata(&config).is_ok() {
+                    no_reparse(&config)?;
+                }
+                std::fs::write(&config, yaml).map_err(|e| e.to_string())?;
+                let child = match crate::core_process::command(&allowed, &runtime, &config)?
+                    .stdout(log)
+                    .stderr(stderr)
+                    .spawn()
+                {
+                    Ok(child) => child,
+                    Err(e) => {
+                        let _ = std::fs::remove_file(&config);
+                        return Err(e.to_string());
+                    }
+                };
+                let pid = child.id();
+                self.child = Some(Managed {
+                    child,
+                    owner,
+                    runtime_config: config,
+                    _proxy: proxy,
+                });
+                Ok(serde_json::json!({"ok": true, "pid": pid}))
+            }
+            _ => Err("unknown command".into()),
+        }
+    }
+}
+
+fn serve(broker: Arc<Mutex<Broker>>, expected_gui: PathBuf) {
+    // Interactive local users only. Remote pipe clients are rejected separately.
+    let mut descriptor = std::ptr::null_mut();
+    if unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            text("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)").as_ptr(),
+            1,
+            &mut descriptor,
+            std::ptr::null_mut(),
+        )
+    } == 0
+    {
+        return;
+    }
+    let _descriptor = Local(descriptor);
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor,
+        bInheritHandle: 0,
+    };
+
+    // Retain all instance handles for the broker's lifetime so no process can squat
+    // between disconnects and concurrent unauthorized clients cannot DoS the pipe.
+    let mut pipes = Vec::with_capacity(MAX_PIPE_INSTANCES as usize);
+    for idx in 0..MAX_PIPE_INSTANCES {
+        let open_mode = if idx == 0 {
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE
+        } else {
+            PIPE_ACCESS_DUPLEX
         };
         let pipe = unsafe {
             CreateNamedPipeW(
                 text(PIPE).as_ptr(),
-                PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                open_mode,
                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                1,
+                MAX_PIPE_INSTANCES,
                 8192,
                 8192,
                 0,
@@ -321,119 +556,142 @@ impl Broker {
         if pipe == INVALID_HANDLE_VALUE || pipe.is_null() {
             return;
         }
-        // Retain the first-instance handle for the broker's entire lifetime.
-        // Recreating it per request races the previous client's CloseHandle and
-        // lets another process squat on the pipe between requests.
-        let pipe = Handle(pipe);
-        while !STOP.load(Ordering::SeqCst) {
-            loop {
-                if STOP.load(Ordering::SeqCst) {
-                    break;
-                }
-                let connected = unsafe { ConnectNamedPipe(pipe.0, std::ptr::null_mut()) } != 0;
-                let code = unsafe { GetLastError() };
-                if connected || code == ERROR_PIPE_CONNECTED {
-                    self.serve_one(pipe.0);
-                    break;
-                }
-                if code != ERROR_PIPE_LISTENING && code != ERROR_NO_DATA {
-                    break;
-                }
-                self.reap();
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            unsafe {
-                DisconnectNamedPipe(pipe.0);
-            }
-        }
+        pipes.push(Handle(pipe));
     }
-    fn serve_one(&mut self, pipe: HANDLE) {
-        let reply = (|| -> Result<serde_json::Value, String> {
-            let line = read_line(pipe, 4096, Duration::from_secs(5))?;
-            let mut pid = 0;
-            if unsafe { GetNamedPipeClientProcessId(pipe, &mut pid) } == 0 { return Err(error()); }
-            let (_process, path) = process_path(pid)?;
-            let expected = self.dir.join("crossbow-desktop.exe").canonicalize().map_err(|e| e.to_string())?;
-            if !same_path(&path, &expected) { return Err("only the installed Crossbow GUI may use this service".into()); }
-            let impersonation = Impersonation::enter(pipe)?;
-            let owner = sid()?;
-            let request: serde_json::Value = serde_json::from_slice(&line).map_err(|_| "invalid request")?;
-            self.reap();
-            if self.child.as_ref().is_some_and(|c| c.owner != owner) { return Err("core belongs to another user".into()); }
-            match request.get("cmd").and_then(|c| c.as_str()) {
-                Some("status") => Ok(serde_json::json!({"ok":true,"running":self.child.is_some(),"pid":self.child.as_ref().map(|c|c.child.id())})),
-                Some("stop") => {
-                    let had = self.child.is_some(); drop(impersonation); self.stop();
-                    if had { Ok(serde_json::json!({"ok":true})) } else { Err("no core".into()) }
-                }
-                Some("start") => {
-                    if self.child.is_some() { return Err("core already running".into()); }
-                    let field = |key| request.get(key).and_then(|v|v.as_str()).map(PathBuf::from).ok_or_else(|| format!("missing {key}"));
-                    let binary = field("binary")?.canonicalize().map_err(|e| e.to_string())?;
-                    let allowed = self.dir.join("mihomo.exe").canonicalize().map_err(|e| e.to_string())?;
-                    if !same_path(&binary, &allowed) { return Err("only the installed mihomo.exe is allowed".into()); }
-                    let source = field("config")?;
-                    let base = source.parent().ok_or("invalid config path")?;
-                    let bytes = read_limited(&source, crate::policy::MAX_CONFIG)?;
-                    let (yaml, mut paths) = crate::policy::config(&bytes)?;
-                    paths.extend(["GeoIP.dat", "GeoSite.dat", "geoip.metadb", "geosite.db", "country.mmdb", "Country.mmdb", "ASN.mmdb"].map(str::to_string));
-                    let mut assets = Vec::new(); let mut total = 0;
-                    for path in paths {
-                        let input = base.join(&path);
-                        match read_limited(&input, crate::policy::MAX_ASSET) {
-                            Ok(bytes) => { total += bytes.len(); if total > 128 * 1024 * 1024 { return Err("provider assets too large".into()); } assets.push((path,bytes)); },
-                            Err(_) if !input.exists() => {},
-                            Err(e) => return Err(e),
-                        }
-                    }
-                    // The supplied path is only opened with the caller's token, never SYSTEM.
-                    let log = std::fs::OpenOptions::new().create(true).write(true).truncate(true)
-                        .open(field("log")?).map_err(|e| e.to_string())?;
-                    let stderr = log.try_clone().map_err(|e| e.to_string())?;
-                    drop(impersonation);
-                    no_reparse(&self.runtime)?;
-                    // A second Windows account must not inherit another user's
-                    // provider/cache data or controller configuration.
-                    let runtime = self.runtime.join(&owner);
-                    std::fs::create_dir_all(&runtime).map_err(|e| e.to_string())?;
-                    no_reparse(&runtime)?;
-                    for (path,bytes) in assets {
-                        let output = runtime.join(path);
-                        std::fs::create_dir_all(output.parent().ok_or("invalid asset path")?).map_err(|e|e.to_string())?;
-                        no_reparse(output.parent().unwrap())?;
-                        if output.exists() { no_reparse(&output)?; }
-                        std::fs::write(output, bytes).map_err(|e|e.to_string())?;
-                    }
-                    let config = runtime.join("runtime.yaml");
-                    if config.exists() { no_reparse(&config)?; }
-                    std::fs::write(&config, yaml).map_err(|e|e.to_string())?;
-                    let child = crate::core_process::command(&allowed, &runtime, &config)?
-                        .stdout(log).stderr(stderr).spawn().map_err(|e|e.to_string())?;
-                    let pid = child.id(); self.child = Some(Managed { child, owner });
-                    Ok(serde_json::json!({"ok":true,"pid":pid}))
-                }
-                _ => Err("unknown command".into())
+
+    let unauthorized_grace = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for (idx, pipe) in pipes.into_iter().enumerate() {
+            let broker = &broker;
+            let expected_gui = &expected_gui;
+            let unauthorized_grace = &unauthorized_grace;
+            scope.spawn(move || {
+                pipe_worker(idx, pipe, broker, expected_gui, unauthorized_grace);
+            });
+        }
+    });
+}
+
+fn pipe_worker(
+    idx: usize,
+    pipe: Handle,
+    broker: &Mutex<Broker>,
+    expected_gui: &Path,
+    unauthorized_grace: &AtomicUsize,
+) {
+    let mut reap_ticks = 0u32;
+    while !STOP.load(Ordering::SeqCst) {
+        loop {
+            if STOP.load(Ordering::SeqCst) {
+                break;
             }
-        })().unwrap_or_else(|error|serde_json::json!({"ok":false,"error":error}));
-        let out = format!("{reply}\n");
-        let mut written = 0;
-        if unsafe {
-            WriteFile(
-                pipe,
-                out.as_ptr(),
-                out.len() as u32,
-                &mut written,
-                std::ptr::null_mut(),
-            )
-        } != 0
-            && written as usize == out.len()
-        {
-            // Client ACK avoids discarding a buffered reply on DisconnectNamedPipe;
-            // unlike FlushFileBuffers, a silent client cannot hang SCM shutdown.
-            let _ = read_line(pipe, 8, Duration::from_secs(2));
+            let connected = unsafe { ConnectNamedPipe(pipe.0, std::ptr::null_mut()) } != 0;
+            let code = unsafe { GetLastError() };
+            if connected || code == ERROR_PIPE_CONNECTED {
+                serve_one(pipe.0, broker, expected_gui, unauthorized_grace);
+                break;
+            }
+            if code != ERROR_PIPE_LISTENING && code != ERROR_NO_DATA {
+                return;
+            }
+            if idx == 0 {
+                reap_ticks = reap_ticks.wrapping_add(1);
+                if reap_ticks.is_multiple_of(25) {
+                    if let Ok(mut guard) = broker.try_lock() {
+                        guard.reap();
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        unsafe {
+            DisconnectNamedPipe(pipe.0);
         }
     }
 }
+
+fn verify_client_gui(pipe: HANDLE, expected_gui: &Path) -> Result<(), String> {
+    let mut pid = 0;
+    if unsafe { GetNamedPipeClientProcessId(pipe, &mut pid) } == 0 {
+        return Err(error());
+    }
+    let (_process, path) = process_path(pid)?;
+    no_reparse(expected_gui)?;
+    let expected = expected_gui.canonicalize().map_err(|e| e.to_string())?;
+    if !same_path(&path, &expected) {
+        return Err("only the installed Crossbow GUI may use this service".into());
+    }
+    Ok(())
+}
+
+fn write_pipe_reply(pipe: HANDLE, reply: &serde_json::Value) -> bool {
+    let out = format!("{reply}\n");
+    let mut written = 0;
+    let ok = unsafe {
+        WriteFile(
+            pipe,
+            out.as_ptr(),
+            out.len() as u32,
+            &mut written,
+            std::ptr::null_mut(),
+        )
+    };
+    ok != 0 && written as usize == out.len()
+}
+
+fn serve_one(
+    pipe: HANDLE,
+    broker: &Mutex<Broker>,
+    expected_gui: &Path,
+    unauthorized_grace: &AtomicUsize,
+) {
+    // Authenticate caller process image BEFORE reading from the pipe so unauthorized
+    // clients cannot pin pipe slots with a slow 5s read timeout.
+    if let Err(err) = verify_client_gui(pipe, expected_gui) {
+        let reply = serde_json::json!({"ok": false, "error": err});
+        if write_pipe_reply(pipe, &reply) {
+            let prev = unauthorized_grace.fetch_add(1, Ordering::AcqRel);
+            let _grace_guard = GraceGuard(unauthorized_grace);
+            if prev < MAX_UNAUTHORIZED_GRACE {
+                let deadline = Instant::now() + Duration::from_millis(150);
+                while !STOP.load(Ordering::SeqCst) && Instant::now() < deadline {
+                    let mut avail = 0u32;
+                    if unsafe {
+                        PeekNamedPipe(
+                            pipe,
+                            std::ptr::null_mut(),
+                            0,
+                            std::ptr::null_mut(),
+                            &mut avail,
+                            std::ptr::null_mut(),
+                        )
+                    } == 0
+                    {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
+        return;
+    }
+
+    let reply = (|| -> Result<serde_json::Value, String> {
+        let line = read_line(pipe, 4096, Duration::from_secs(5))?;
+        let request: serde_json::Value =
+            serde_json::from_slice(&line).map_err(|_| "invalid request")?;
+        let mut broker = broker.lock().map_err(|_| "service state poisoned")?;
+        broker.handle_authorized(pipe, &request)
+    })()
+    .unwrap_or_else(|error| serde_json::json!({"ok": false, "error": error}));
+
+    if write_pipe_reply(pipe, &reply) {
+        // Client ACK avoids discarding a buffered reply on DisconnectNamedPipe;
+        // unlike FlushFileBuffers, a silent client cannot hang SCM shutdown.
+        let _ = read_line(pipe, 8, Duration::from_secs(2));
+    }
+}
+
 fn read_line(pipe: HANDLE, limit: usize, timeout: Duration) -> Result<Vec<u8>, String> {
     let deadline = Instant::now() + timeout;
     let mut line = Vec::new();

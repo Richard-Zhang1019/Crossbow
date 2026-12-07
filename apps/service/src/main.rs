@@ -1,6 +1,8 @@
 //! TUN broker for the installed desktop app. Windows uses client impersonation;
 //! Linux runs as the authorized user with only CAP_NET_ADMIN. Both launch a fixed
 //! core with a sanitized configuration and own the resulting process lifetime.
+#[cfg(any(windows, target_os = "linux", test))]
+mod controller_proxy;
 #[cfg(windows)]
 mod core_process;
 #[cfg(target_os = "linux")]

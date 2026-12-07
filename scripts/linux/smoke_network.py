@@ -258,6 +258,20 @@ dns:
 ''')
     processes = []
 
+    def api_raw(method, path, value=None, secret='crossbow-isolated-test-secret'):
+        connection = http.client.HTTPConnection('127.0.0.1', controller, timeout=3)
+        try:
+            headers = {'Authorization': f'Bearer {secret}'}
+            body = None
+            if value is not None:
+                headers['Content-Type'] = 'application/json'
+                body = json.dumps(value)
+            connection.request(method, path, body, headers)
+            response = connection.getresponse()
+            return response.status, response.read()
+        finally:
+            connection.close()
+
     def api(method, path, value=None):
         connection = http.client.HTTPConnection('127.0.0.1', controller, timeout=3)
         try:
@@ -353,6 +367,17 @@ dns:
         explicit.terminate(); explicit.wait(timeout=5)
         cache_inode = (output / 'cache.db').stat().st_ino
         stream, state = start()
+        assert not Path('/run/crossbow-tun/session/runtime.yaml').exists()
+        configs = api('GET', '/configs')
+        assert configs['tun']['device'] == 'Crossbow', configs
+        assert configs['tun'].get('dns-hijack'), configs
+        assert 'secret' not in configs and 'external-controller' not in configs, configs
+        assert api_raw('GET', '/version', secret='wrong-secret-0123456789')[0] == 401
+        assert api_raw('PUT', '/configs?force=true', {'payload': 'allow-lan: true'})[0] == 403
+        assert api_raw('PATCH', '/configs', {'allow-lan': True})[0] == 403
+        assert api_raw('PATCH', '/configs', {'mode': 'rule'})[0] in (200, 204)
+        assert api_raw('POST', '/upgrade')[0] == 403
+        checks.append('runtime config stays in sealed memfd and controller proxy blocks config reload/upgrade')
         assert Path('/run/crossbow-tun/session/geosite.dat').read_bytes() == geosite
         checks.append('lowercase geosite.dat serves GEOSITE rules without a download')
         assert api('GET', '/proxies/selection')['now'] == 'DIRECT'
@@ -455,7 +480,8 @@ dns:
         checks.append('coexistence rejects a WireGuard default route')
         stream, state = start(wireguard=True)
         assert api('GET', '/proxies/selection')['now'] == 'fixture'
-        assert 'dns-hijack: []' in Path('/run/crossbow-tun/session/runtime.yaml').read_text()
+        assert not Path('/run/crossbow-tun/session/runtime.yaml').exists()
+        assert api('GET', '/configs')['tun'].get('dns-hijack') in ([], None)
         check_public_data()
         check_wireguard_data()
         checks.append('real dual-stack WireGuard TCP and private DNS coexist with dual-stack mihomo TUN')
