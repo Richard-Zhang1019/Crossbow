@@ -30,17 +30,20 @@ fn text(s: &str) -> Vec<u16> {
     wide(OsStr::new(s))
 }
 
-/// Security APIs predate verbatim paths; canonicalize() produces \\?\ paths
-/// that SetFileSecurityW rejects on some Windows versions. Convert back to a
-/// regular Win32 path for the security call only.
-fn security_path(path: &Path) -> Vec<u16> {
+/// canonicalize() produces verbatim (\\?\\) paths. Win32 security APIs and
+/// ancestor walks reject the bare \\?\ namespace root, so normalize once.
+fn normal_path(path: &Path) -> PathBuf {
     let path = path.as_os_str().to_string_lossy();
     let normal = path
         .strip_prefix(r"\\?\UNC\")
         .map(|rest| format!(r"\\{rest}"))
         .or_else(|| path.strip_prefix(r"\\?\").map(str::to_string))
         .unwrap_or_else(|| path.to_string());
-    wide(OsStr::new(&normal))
+    PathBuf::from(normal)
+}
+
+fn security_path(path: &Path) -> Vec<u16> {
+    wide(normal_path(path).as_os_str())
 }
 fn error() -> String {
     std::io::Error::last_os_error().to_string()
@@ -250,6 +253,7 @@ fn restrict_service_only_acl(path: &Path) -> Result<(), String> {
 }
 
 fn no_reparse(path: &Path) -> Result<(), String> {
+    let path = normal_path(path);
     for part in path.ancestors() {
         if std::fs::symlink_metadata(part)
             .map_err(|e| e.to_string())?
