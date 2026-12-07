@@ -288,6 +288,19 @@ fn create_sealed_config_memfd(yaml: &[u8]) -> Result<OwnedFd, String> {
     Ok(OwnedFd::from(file))
 }
 
+fn deny_same_uid_inspection() -> Result<(), String> {
+    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0) } != 0 {
+        return Err(format!(
+            "禁止同用户进程检查服务内存失败：{}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    if unsafe { libc::prctl(libc::PR_GET_DUMPABLE) } != 0 {
+        return Err("服务进程仍允许内存检查".into());
+    }
+    Ok(())
+}
+
 fn ensure_owned_subdir(session: &Path, target_dir: &Path) -> Result<(), String> {
     let rel = target_dir
         .strip_prefix(session)
@@ -1164,6 +1177,9 @@ impl Session {
             .stderr(stderr);
         unsafe {
             command.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_DUMPABLE, 0) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
                 let flags = libc::fcntl(config_fd, libc::F_GETFD);
                 if flags < 0 {
                     return Err(std::io::Error::last_os_error());
@@ -1454,6 +1470,7 @@ fn connection(mut stream: UnixStream) -> Result<bool, String> {
 }
 
 fn serve() -> Result<(), String> {
+    deny_same_uid_inspection()?;
     own_directory(Path::new(RUNTIME))?;
     protected_install()?;
     cleanup()?;

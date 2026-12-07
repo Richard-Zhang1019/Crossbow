@@ -232,6 +232,15 @@ def controller_request(port, method, path, body=None, secret=SECRET):
         connection.close()
 
 
+def assert_process_memory_private(pid):
+    try:
+        fd = os.open(f'/proc/{pid}/mem', os.O_RDONLY)
+    except PermissionError:
+        return
+    os.close(fd)
+    raise AssertionError(f'same-UID process can inspect memory for pid {pid}')
+
+
 def verify_session_resources(stream, result, uid, controller):
     link = next(row for row in json.loads(run('ip', '-j', 'link', 'show'))
                 if row['ifname'] == DEVICE)
@@ -250,6 +259,10 @@ def verify_session_resources(stream, result, uid, controller):
     cap = next(line.split()[1] for line in Path(f'/proc/{result["pid"]}/status').read_text().splitlines()
                if line.startswith('CapEff:'))
     assert int(cap, 16) == 1 << 12, cap
+    service_pid = int(systemctl(['MainPID'])['MainPID'])
+    assert_process_memory_private(service_pid)
+    assert_process_memory_private(result['pid'])
+    check('same-UID processes cannot inspect broker/core memory')
     assert not SESSION_RUNTIME.exists(), 'runtime config must not exist on disk'
     st, raw = controller_request(controller, 'GET', '/configs')
     assert st == 200, (st, raw)

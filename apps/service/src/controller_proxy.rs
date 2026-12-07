@@ -1329,7 +1329,10 @@ mod tests {
             while !stop_loop.load(Ordering::Acquire) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
-                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        stream.set_nonblocking(false).unwrap();
+                        stream
+                            .set_read_timeout(Some(Duration::from_secs(2)))
+                            .unwrap();
                         let (head, leftover) = read_http_head(&mut stream).unwrap();
                         let text = String::from_utf8(head).unwrap();
                         let mut lines = text.split("\r\n");
