@@ -375,7 +375,7 @@ mod import_persistence_tests {
             None,
         );
         unsupported.content = crossbow_core::subscription::normalize_profile_content(
-            "tuic://00000000-0000-4000-8000-000000000001:secret@host:443",
+            "vless://00000000-0000-4000-8000-000000000001@host:443?security=reality&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
         )
         .unwrap();
         // A successful advisory preview cannot bypass a later engine change.
