@@ -226,12 +226,14 @@ const FAQS = [
             id={`stage-panel-${view.id}`}
             role="tabpanel"
             aria-labelledby={`stage-tab-${view.id}`}
+            aria-hidden={idx === 0 ? "false" : "true"}
+            tabindex={idx === 0 ? 0 : -1}
             data-stage-panel={view.id}
           >
             <picture class="h-shot-picture" data-theme-picture>
-              <source srcset={view.dark} media="(prefers-color-scheme: dark)" data-dark-source />
+              <source srcset={view.dark} media="not all" data-dark-source />
               <img
-                src={view.light}
+                data-light-src={view.light}
                 alt={view.alt}
                 width="2332"
                 height="1440"
@@ -239,9 +241,37 @@ const FAQS = [
                 decoding={idx === 0 ? "sync" : "async"}
               />
             </picture>
+            <noscript>
+              <picture class="h-shot-picture">
+                <source srcset={view.dark} media="(prefers-color-scheme: dark)" />
+                <img
+                  src={view.light}
+                  alt={view.alt}
+                  width="2332"
+                  height="1440"
+                  loading={idx === 0 ? "eager" : "lazy"}
+                  decoding={idx === 0 ? "sync" : "async"}
+                />
+              </picture>
+            </noscript>
           </div>
         ))}
       </div>
+      <script is:inline>
+        (() => {
+          const theme = document.documentElement.dataset.theme;
+          if (!theme) return;
+          const dark = theme === "dark";
+          document.querySelectorAll("[data-theme-picture]").forEach((pic) => {
+            const source = pic.querySelector("[data-dark-source]");
+            const img = pic.querySelector("img");
+            if (source) source.media = dark ? "all" : "not all";
+            if (img && img.dataset.lightSrc && !img.getAttribute("src")) {
+              img.setAttribute("src", img.dataset.lightSrc);
+            }
+          });
+        })();
+      </script>
 
       <div class="v4-stage-dock">
         <div class="v4-pill-tabs" role="tablist" aria-label={lang === "zh" ? "界面视角切换" : "Interface views"}>
@@ -375,7 +405,7 @@ const FAQS = [
             ))}
           </div>
 
-          <div id="engine-probe-panel" role="tabpanel" aria-labelledby={`engine-tab-${ENGINES[0].id}`} data-engine-panel>
+          <div id="engine-probe-panel" role="tabpanel" aria-labelledby={`engine-tab-${ENGINES[0].id}`} tabindex="0" data-engine-panel>
             <ul class="v4-probe-list" aria-label={lang === "zh" ? "站点实测连通示例" : "Real-site probe sample"}>
               {PROBE_ROWS.map((row) => (
                 <li

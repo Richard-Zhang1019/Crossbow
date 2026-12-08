@@ -19,6 +19,9 @@ test("versionNewer respects SemVer 2.0 prerelease precedence", () => {
   assert.equal(versionNewer("v0.16.0", "v0.15.7"), true);
   assert.equal(versionNewer("v0.15.7", "v0.15.7"), false);
   assert.equal(versionNewer("v0.15.7+build.1", "v0.15.7"), false);
+  assert.equal(versionNewer("v1.2.0", "v1.2"), false);
+  assert.equal(versionNewer("v1.2", "v1.2.0"), false);
+  assert.equal(versionNewer("v1.2.1", "v1.2"), true);
 });
 
 test("detectDesktopOs distinguishes desktop OSes and excludes iOS/iPadOS/Android", () => {
@@ -124,8 +127,14 @@ test("built site outputs align robots.txt, SVG attributes, pictures, tabpanel, a
   assert(homeEn.includes('stroke-width="2" stroke-linecap="round"'), "layout uses kebab-case SVG attributes");
   assert.equal(/strokeWidth=|strokeLinecap=/.test(homeEn), false, "layout omits React camelCase SVG attributes");
   assert(homeEn.includes("<picture class=\"h-shot-picture\""), "home renders single picture element per shot");
+  assert(homeEn.includes('media="not all" data-dark-source'), "dark picture source starts inactive to avoid preloading off-theme PNGs");
+  assert.equal(homeEn.includes('media="(prefers-color-scheme: dark)" data-dark-source'), false, "data-dark-source does not trigger OS-dark preload when site prefers light");
+  assert(homeEn.includes('data-light-src="'), "theme picture defers light img src until theme is resolved");
+  assert(/<noscript>\s*<picture class="h-shot-picture">/.test(homeEn), "home includes noscript picture fallback");
   assert(homeEn.includes('aria-controls="engine-probe-panel"'), "engine tabs declare aria-controls");
-  assert(homeEn.includes('id="engine-probe-panel" role="tabpanel"'), "engine panel declares role=tabpanel");
+  assert(homeEn.includes('id="engine-probe-panel" role="tabpanel" aria-labelledby="engine-tab-mihomo" tabindex="0"'), "engine panel declares role=tabpanel and tabindex=0");
+  assert(homeEn.includes('id="stage-panel-overview" role="tabpanel" aria-labelledby="stage-tab-overview" aria-hidden="false" tabindex="0"'), "active stage tabpanel is focusable and visible");
+  assert(homeEn.includes('id="stage-panel-nodes" role="tabpanel" aria-labelledby="stage-tab-nodes" aria-hidden="true" tabindex="-1"'), "inactive stage tabpanel stays unfocusable until selected");
   assert(homeEn.includes(">Download Crossbow</span>"), "static Hero CTA uses OS-neutral label");
   const specEn = homeEn.match(/<p class="v4-dl-spec"[^>]*>([\s\S]*?)<\/p>/)?.[1] ?? "";
   assert(specEn.length > 0 && !specEn.includes("Recommended for your OS"), "static download spec omits OS recommendation badge");

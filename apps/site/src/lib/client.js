@@ -26,8 +26,14 @@ const readTheme = () => {
 
 function syncThemePictures() {
   const dark = document.documentElement.dataset.theme === "dark";
-  document.querySelectorAll("[data-theme-picture] [data-dark-source]").forEach((source) => {
-    source.media = dark ? "all" : "not all";
+  document.querySelectorAll("[data-theme-picture]").forEach((pic) => {
+    const source = pic.querySelector("[data-dark-source]");
+    const img = pic.querySelector("img");
+    // Assign dark <source> media before populating light fallback src so dark mode never fetches light PNGs.
+    if (source) source.media = dark ? "all" : "not all";
+    if (img && img.dataset.lightSrc && !img.getAttribute("src")) {
+      img.setAttribute("src", img.dataset.lightSrc);
+    }
   });
 }
 
@@ -333,7 +339,10 @@ function initHomePage() {
         }
       });
       panels.forEach((panel) => {
-        panel.classList.toggle("is-active", panel.dataset.stagePanel === id);
+        const active = panel.dataset.stagePanel === id;
+        panel.classList.toggle("is-active", active);
+        panel.tabIndex = active ? 0 : -1;
+        panel.setAttribute("aria-hidden", String(!active));
       });
     };
     tabs.forEach((tab, index) => {
@@ -589,5 +598,11 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 window.addEventListener("hashchange", migrateLegacyHash);
+
+document.addEventListener("astro:before-swap", (e) => {
+  // Preserve resolved theme across ClientRouter swaps before the home inline script runs.
+  const theme = document.documentElement.dataset.theme;
+  if (theme) e.newDocument.documentElement.dataset.theme = theme;
+});
 
 document.addEventListener("astro:page-load", init);

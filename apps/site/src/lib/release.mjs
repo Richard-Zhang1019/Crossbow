@@ -34,6 +34,12 @@ function compareIdentifiers(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+/**
+ * Compare two SemVer 2.0 release tags (`next` > `current`).
+ * Assumes standard 3-segment core versions (e.g. `v1.2.0`, `v1.2.0-rc.1`):
+ * strips an optional leading `v`, ignores `+build` metadata, applies SemVer 2.0
+ * prerelease ordering, and zero-pads missing core numeric segments (`v1.2` == `v1.2.0`).
+ */
 export function versionNewer(next, current) {
   const a = parseSemver(next);
   const b = parseSemver(current);
@@ -114,6 +120,14 @@ export function writeReleaseCache(info, now = Date.now(), storage) {
 
 const inFlight = new Map();
 
+/**
+ * Fetch the latest release metadata with single-flight deduplication per `apiUrl`
+ * and 10-minute `localStorage` caching on success.
+ *
+ * Caller `signal` only cancels delivery of the result to that caller (resolving to
+ * `null`); it intentionally does NOT abort the shared underlying network request
+ * (bounded by `timeoutMs`) so concurrent callers or cache updates are not disrupted.
+ */
 export function fetchLatestRelease(apiUrl, { timeoutMs = 8000, signal } = {}) {
   if (!apiUrl || signal?.aborted) return Promise.resolve(null);
   let pending = inFlight.get(apiUrl);
