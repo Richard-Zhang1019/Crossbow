@@ -239,8 +239,7 @@ pub(crate) fn ensure_unprivileged_core_binary(
     need: &str,
     current: PathBuf,
 ) -> Result<PathBuf, String> {
-    let tun_dir = state.data_dir.join("tun-binaries");
-    if !current.starts_with(&tun_dir) {
+    if !crate::network::tun::is_tun_binary_path(&state.data_dir, &current) {
         return Ok(current);
     }
     let Some(binary) = crate::engine::download::resolve_core_for(&state.data_dir, Some(need))

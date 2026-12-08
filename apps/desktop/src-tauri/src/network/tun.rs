@@ -62,7 +62,23 @@ fn is_private_owned_dir(dir: &Path) -> bool {
     !meta.file_type().is_symlink()
         && meta.is_dir()
         && meta.uid() == current_uid()
-        && (meta.permissions().mode() & 0o077) == 0
+        && (meta.permissions().mode() & 0o7777) == 0o700
+}
+
+/// 路径是否指向 `data_dir/tun-binaries/`（兼容 `data_dir` 或目标路径祖先含符号链接的规范化路径）。
+pub(crate) fn is_tun_binary_path(data_dir: &Path, path: &Path) -> bool {
+    let raw_tun_dir = data_dir.join("tun-binaries");
+    if path.starts_with(&raw_tun_dir) {
+        return true;
+    }
+    let Ok(canonical_tun_dir) = std::fs::canonicalize(data_dir).map(|d| d.join("tun-binaries"))
+    else {
+        return false;
+    };
+    path.starts_with(&canonical_tun_dir)
+        || std::fs::canonicalize(path)
+            .ok()
+            .is_some_and(|canon| canon.starts_with(&canonical_tun_dir))
 }
 
 fn verify_private_owned_dir(dir: &Path) -> Result<(), String> {
@@ -233,15 +249,10 @@ fn resolve_tun_target(data_dir: &Path, source: &Path) -> Result<TunTarget, Strin
     })?;
     safe_path_str(&canonical_data_dir)?;
     let tun_binaries_dir = canonical_data_dir.join("tun-binaries");
-    let raw_tun_dir = data_dir.join("tun-binaries");
-    let source_is_tun_copy = source.starts_with(&tun_binaries_dir)
-        || source.starts_with(&raw_tun_dir)
-        || std::fs::canonicalize(source)
-            .ok()
-            .is_some_and(|canon| canon.starts_with(&tun_binaries_dir));
+    let source_is_tun_copy = is_tun_binary_path(data_dir, source);
     let effective_source = if source_is_tun_copy {
         crate::engine::download::resolve_core_for(&canonical_data_dir, Some(need))
-            .unwrap_or_else(|| source.to_path_buf())
+            .ok_or_else(|| crate::engine::flow::missing_core_error(need))?
     } else {
         source.to_path_buf()
     };
@@ -319,6 +330,8 @@ fn build_authorize_script(
     Ok(format!(
         "set -eu\n\
 umask 077\n\
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin\n\
+unset PERL5OPT PERL5LIB PERLLIB ENV BASH_ENV IFS\n\
 src={src}\n\
 root_dir={root_dir}\n\
 ver_dir={ver_dir}\n\
@@ -328,24 +341,20 @@ owner_uid={owner_uid}\n\
 owner_gid={owner_gid}\n\
 stage=$(/usr/bin/mktemp -d /private/tmp/crossbow-tun-auth.XXXXXX)\n\
 trap '/bin/rm -rf -- \"$stage\"' EXIT\n\
+trap 'exit 130' INT\n\
+trap 'exit 143' TERM\n\
+trap 'exit 129' HUP\n\
 [ ! -L \"$src\" ] || exit 1\n\
 [ -f \"$src\" ] || exit 1\n\
 /bin/cp -- \"$src\" \"$stage/core\"\n\
 [ ! -L \"$stage/core\" ] || exit 1\n\
 [ -f \"$stage/core\" ] || exit 1\n\
-actual=$(/usr/bin/shasum -a 256 < \"$stage/core\" | /usr/bin/awk '{{print $1}}')\n\
+actual=$(/usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/shasum -a 256 < \"$stage/core\" | /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/awk '{{print $1}}')\n\
 [ \"$actual\" = \"$expected\" ] || exit 1\n\
 /usr/sbin/chown -- \"0:$owner_gid\" \"$stage/core\"\n\
 /bin/chmod -- 4750 \"$stage/core\"\n\
 for d in \"$root_dir\" \"$ver_dir\"; do\n\
-  [ ! -L \"$d\" ] || exit 1\n\
-  if [ ! -e \"$d\" ]; then\n\
-    /bin/mkdir -- \"$d\"\n\
-  fi\n\
-  [ -d \"$d\" ] || exit 1\n\
-  [ ! -L \"$d\" ] || exit 1\n\
-  /usr/sbin/chown -- \"$owner_uid:$owner_gid\" \"$d\"\n\
-  /bin/chmod -- 0700 \"$d\"\n\
+  [ \"$(/usr/bin/stat -f '%HT:%u:%Lp' -- \"$d\")\" = \"Directory:$owner_uid:700\" ] || exit 1\n\
 done\n\
 [ ! -L \"$target\" ] || exit 1\n\
 [ ! -d \"$target\" ] || exit 1\n\
@@ -1350,6 +1359,8 @@ mod route_tests {
         let uid = current_uid();
         let gid = current_gid();
         let unprivileged_variant = |script: String| -> String {
+            assert!(!script.contains("chown -- \"$owner_uid"));
+            assert!(!script.contains("/bin/mkdir"));
             assert!(script.contains(
                 "/usr/sbin/chown -- \"0:$owner_gid\" \"$stage/core\"\n/bin/chmod -- 4750 \"$stage/core\""
             ));
@@ -1359,7 +1370,7 @@ mod route_tests {
             )
         };
 
-        // 1. Matching SHA-256 succeeds and installs 0750 file inside 0700 dirs without injection.
+        // 1. Missing tun_binaries_dir/version_dir fails and root script never mkdirs them.
         let valid_script = unprivileged_variant(
             build_authorize_script(
                 &src,
@@ -1372,7 +1383,39 @@ mod route_tests {
             )
             .unwrap(),
         );
+        let missing_dir_res = std::process::Command::new("/bin/sh")
+            .args(["-c", &valid_script])
+            .output()
+            .unwrap();
+        assert!(!missing_dir_res.status.success());
+        assert!(!tun_binaries_dir.exists());
+        assert!(!version_dir.exists());
+
+        // Pre-create private 0700 directories as non-privileged ensure_root_binary does.
+        crossbow_core::secure_write::ensure_private_dir(&tun_binaries_dir).unwrap();
+        crossbow_core::secure_write::ensure_private_dir(&version_dir).unwrap();
+
+        // 2. Loose 0755 version_dir fails non-zero and mode remains 0755 (never chmodded by root).
+        std::fs::set_permissions(&version_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let loose_res = std::process::Command::new("/bin/sh")
+            .args(["-c", &valid_script])
+            .output()
+            .unwrap();
+        assert!(!loose_res.status.success());
+        assert_eq!(
+            std::fs::symlink_metadata(&version_dir)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o755
+        );
+        assert!(!target.exists());
+        std::fs::set_permissions(&version_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        // 3. Matching SHA-256 succeeds even with poisoned PERL5OPT, installing 0750 without injection.
         let res = std::process::Command::new("/bin/sh")
+            .env("PERL5OPT", "-e'die \"poisoned\"'")
             .args(["-c", &valid_script])
             .output()
             .unwrap();
@@ -1394,7 +1437,7 @@ mod route_tests {
             0o750
         );
 
-        // 2. Mismatched SHA-256 fails and removes/never creates new target.
+        // 4. Mismatched SHA-256 fails and removes/never creates new target.
         std::fs::remove_file(&target).unwrap();
         let wrong_digest = "0".repeat(64);
         let bad_hash_script = unprivileged_variant(
@@ -1416,7 +1459,7 @@ mod route_tests {
         assert!(!bad_res.status.success());
         assert!(!target.exists());
 
-        // 3. Symlink at target fails, preserves symlink, and leaves decoy untouched.
+        // 5. Symlink at target fails, preserves symlink, and leaves decoy untouched.
         let decoy = base.path().join("decoy");
         std::fs::write(&decoy, b"untouched").unwrap();
         std::os::unix::fs::symlink(&decoy, &target).unwrap();
@@ -1431,7 +1474,7 @@ mod route_tests {
             .is_symlink());
         assert_eq!(std::fs::read(&decoy).unwrap(), b"untouched");
 
-        // 4. Symlink at source fails before copy.
+        // 6. Symlink at source fails before copy.
         std::fs::remove_file(&target).unwrap();
         let link_src = root_space.join("src/mihomo-link");
         std::os::unix::fs::symlink(&src, &link_src).unwrap();
@@ -1454,7 +1497,7 @@ mod route_tests {
         assert!(!link_src_res.status.success());
         assert!(!target.exists());
 
-        // 5. Directory at target fails non-zero and directory stays intact.
+        // 7. Directory at target fails non-zero and directory stays intact.
         std::fs::create_dir(&target).unwrap();
         let dir_target_res = std::process::Command::new("/bin/sh")
             .args(["-c", &valid_script])
@@ -1464,7 +1507,7 @@ mod route_tests {
         assert!(std::fs::symlink_metadata(&target).unwrap().is_dir());
         std::fs::remove_dir(&target).unwrap();
 
-        // 6. Symlink at version_dir fails non-zero and leaves outside dir untouched.
+        // 8. Symlink at version_dir fails non-zero and leaves outside dir untouched.
         std::fs::remove_dir(&version_dir).unwrap();
         let outside_dir = base.path().join("outside-dir");
         std::fs::create_dir(&outside_dir).unwrap();
@@ -1479,5 +1522,120 @@ mod route_tests {
             .file_type()
             .is_symlink());
         assert!(!outside_dir.join("mihomo").exists());
+    }
+
+    #[test]
+    fn is_private_owned_dir_requires_exact_0700_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("private");
+        std::fs::create_dir(&target).unwrap();
+
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(is_private_owned_dir(&target));
+
+        for mode in [0o755, 0o500, 0o2700, 0o1700, 0o000] {
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert!(
+                !is_private_owned_dir(&target),
+                "unexpectedly accepted dir mode {mode:#o}"
+            );
+        }
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(!is_private_owned_dir(&link));
+    }
+
+    #[test]
+    fn is_tun_binary_path_handles_symlinked_data_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let real_data = dir.path().join("real-data");
+        let version_dir = real_data.join("tun-binaries/v1");
+        std::fs::create_dir_all(&version_dir).unwrap();
+        let tun_bin = version_dir.join("mihomo");
+        std::fs::write(&tun_bin, b"tun-core").unwrap();
+
+        let binaries_dir = real_data.join("binaries");
+        std::fs::create_dir_all(&binaries_dir).unwrap();
+        let normal_bin = binaries_dir.join("mihomo");
+        std::fs::write(&normal_bin, b"normal-core").unwrap();
+
+        let link_data = dir.path().join("link-data");
+        std::os::unix::fs::symlink(&real_data, &link_data).unwrap();
+
+        let canonical_tun_bin = std::fs::canonicalize(&tun_bin).unwrap();
+        let canonical_normal_bin = std::fs::canonicalize(&normal_bin).unwrap();
+        assert!(is_tun_binary_path(&link_data, &canonical_tun_bin));
+        assert!(is_tun_binary_path(
+            &link_data,
+            &link_data.join("tun-binaries/v1/mihomo")
+        ));
+        assert!(!is_tun_binary_path(&link_data, &normal_bin));
+        assert!(!is_tun_binary_path(&link_data, &canonical_normal_bin));
+    }
+
+    #[test]
+    fn resolve_tun_target_rejects_tun_copy_without_authoritative_core_and_symlink_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path();
+
+        let tun_ver = data_dir.join("tun-binaries/v1");
+        std::fs::create_dir_all(&tun_ver).unwrap();
+        let tun_copy = tun_ver.join("sing-box");
+        std::fs::write(&tun_copy, b"rogue-sing-box").unwrap();
+        assert!(resolve_tun_target(data_dir, &tun_copy).is_err());
+
+        let src_dir = dir.path().join("src");
+        let link_dir = dir.path().join("link-src");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::create_dir_all(&link_dir).unwrap();
+        let regular = src_dir.join("mihomo");
+        std::fs::write(&regular, b"fixture").unwrap();
+        let link_src = link_dir.join("mihomo");
+        std::os::unix::fs::symlink(&regular, &link_src).unwrap();
+        assert!(resolve_tun_target(data_dir, &link_src).is_err());
+    }
+
+    #[test]
+    fn cleanup_stale_tun_binaries_preserves_current_and_skips_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path();
+        let tun_binaries = data_dir.join("tun-binaries");
+        let stale_dir = tun_binaries.join("v1");
+        let current_dir = tun_binaries.join("v2");
+        std::fs::create_dir_all(&stale_dir).unwrap();
+        std::fs::create_dir_all(&current_dir).unwrap();
+        let current_bin = current_dir.join("mihomo");
+        std::fs::write(stale_dir.join("mihomo"), b"old").unwrap();
+        std::fs::write(&current_bin, b"current").unwrap();
+
+        let outside_dir = dir.path().join("outside");
+        std::fs::create_dir(&outside_dir).unwrap();
+        let outside_marker = outside_dir.join("keep");
+        std::fs::write(&outside_marker, b"untouched").unwrap();
+        let symlink_ver = tun_binaries.join("v-link");
+        std::os::unix::fs::symlink(&outside_dir, &symlink_ver).unwrap();
+
+        cleanup_stale_tun_binaries(data_dir, &current_bin);
+
+        assert!(!stale_dir.exists());
+        assert!(current_bin.exists());
+        assert!(std::fs::symlink_metadata(&symlink_ver)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(outside_marker.exists());
+
+        std::fs::remove_dir_all(&tun_binaries).unwrap();
+        let target_root = dir.path().join("target-root");
+        std::fs::create_dir_all(target_root.join("v1")).unwrap();
+        std::fs::write(target_root.join("v1/mihomo"), b"keep").unwrap();
+        std::os::unix::fs::symlink(&target_root, &tun_binaries).unwrap();
+
+        cleanup_stale_tun_binaries(data_dir, &target_root.join("v2/mihomo"));
+
+        assert!(target_root.join("v1/mihomo").exists());
     }
 }
