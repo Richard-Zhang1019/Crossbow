@@ -2,18 +2,34 @@
 // document across navigations, so every initializer below is idempotent and
 // runs again on astro:page-load after the new page is swapped in.
 
+import {
+  detectDesktopOs,
+  fetchLatestRelease,
+  readReleaseCache,
+  versionNewer,
+} from "./release.mjs";
+
 const THEME_KEY = "crossbow.site.theme";
+const VALID_THEMES = new Set(["system", "light", "dark"]);
 const LANGUAGE_KEY = "crossbow.site.language";
 const SUN_ICON = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2" /><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5 5l1.9 1.9M17.1 17.1 19 19M19 5l-1.9 1.9M6.9 17.1 5 19" /></svg>';
 const MOON_ICON = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>';
 
 const readTheme = () => {
   try {
-    return localStorage.getItem(THEME_KEY) || "system";
+    const value = localStorage.getItem(THEME_KEY);
+    return value && VALID_THEMES.has(value) ? value : "system";
   } catch {
     return "system";
   }
 };
+
+function syncThemePictures() {
+  const dark = document.documentElement.dataset.theme === "dark";
+  document.querySelectorAll("[data-theme-picture] [data-dark-source]").forEach((source) => {
+    source.media = dark ? "all" : "not all";
+  });
+}
 
 function closePreferences() {
   document.querySelectorAll("[data-pref]").forEach((anchor) => {
@@ -38,12 +54,14 @@ function setMenu(open) {
   document.body.style.overflow = open ? "hidden" : "";
 }
 
+let desktopMenuMedia = null;
 function initHeader() {
   const root = document.documentElement;
   const paint = () => {
     const stored = readTheme();
     const dark = stored === "dark" || (stored !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
     root.dataset.theme = dark ? "dark" : "light";
+    syncThemePictures();
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#1a1c21" : "#ffffff");
     const icon = document.querySelector("[data-theme-icon]");
     if (icon) icon.innerHTML = dark ? MOON_ICON : SUN_ICON;
@@ -71,6 +89,7 @@ function initHeader() {
   if (themePop) {
     themePop.onchange = (e) => {
       const value = e.target.value;
+      if (!VALID_THEMES.has(value)) return;
       try {
         localStorage.setItem(THEME_KEY, value);
       } catch {}
@@ -139,7 +158,10 @@ function initHeader() {
     };
   });
 
-  matchMedia("(min-width: 1001px)").onchange = (e) => {
+  if (!desktopMenuMedia) {
+    desktopMenuMedia = matchMedia("(min-width: 1001px)");
+  }
+  desktopMenuMedia.onchange = (e) => {
     if (e.matches) setMenu(false);
   };
 }
@@ -245,38 +267,10 @@ function initHero() {
   heroRender();
 }
 
-/* Hero CTA: label the primary download button for the visitor's OS. */
-function initHeroDownload() {
-  const el = document.querySelector("[data-hero-download]");
-  if (!el) return;
-  const ua = navigator.userAgent;
-  const label = /Mac/i.test(ua) ? el.dataset.mac : /Win/i.test(ua) ? el.dataset.win : null;
-  if (label) el.textContent = label;
-}
-
 /* Homepage interactive stage, diagnostic simulator, manifesto reveal, and OS download workbench (#684). */
 let homeRevealObserver = null;
 let manifestoListener = null;
 let homeReleaseController = null;
-
-function detectOsKey() {
-  const ua = navigator.userAgent;
-  if (/Mac/i.test(ua) && !/iPhone|iPad|iPod/i.test(ua)) return "mac";
-  if (/Win/i.test(ua)) return "win";
-  if (/Linux/i.test(ua) && !/Android/i.test(ua)) return "linux";
-  return null;
-}
-
-function versionNewer(next, current) {
-  const parts = (v) => String(v || "").replace(/^v/i, "").split(/[.-]/).map((p) => parseInt(p, 10) || 0);
-  const a = parts(next);
-  const b = parts(current);
-  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
-    const diff = (a[i] ?? 0) - (b[i] ?? 0);
-    if (diff !== 0) return diff > 0;
-  }
-  return false;
-}
 
 function initHomePage() {
   if (homeRevealObserver) {
@@ -383,6 +377,7 @@ function initHomePage() {
     const activeLabel = engineDemo.dataset.activeLabel || "Active";
     const idleLabel = engineDemo.dataset.idleLabel || "Switch";
     const selectEngine = (id, focusTab = false) => {
+      engineDemo.querySelector("[data-engine-panel]")?.setAttribute("aria-labelledby", `engine-tab-${id}`);
       engineTabs.forEach((tab) => {
         const active = tab.dataset.engineTab === id;
         tab.setAttribute("aria-selected", String(active));
@@ -430,7 +425,7 @@ function initHomePage() {
   }
 
   // 5. OS-adaptive Hero CTA + Asymmetric Download Workbench + silent GitHub release refresh
-  const osKey = detectOsKey();
+  const osKey = detectDesktopOs(navigator.userAgent, navigator.maxTouchPoints);
   const heroBtn = document.querySelector("[data-home-hero-dl]");
   const dlSection = document.querySelector("[data-home-download]");
   if (!dlSection) return;
@@ -507,49 +502,75 @@ function initHomePage() {
 
   renderDownloads();
 
+  const applyRelease = (d) => {
+    if (!dlSection.isConnected || !d) return;
+    if (version && d.version !== version && !versionNewer(d.version, version)) return;
+    version = d.version;
+    if (d.date) releaseDate = d.date;
+    if (d.dmgUrl && platforms?.mac) platforms.mac.url = d.dmgUrl;
+    if (d.windowsUrl && platforms?.win) platforms.win.url = d.windowsUrl;
+    if (d.linuxUrl && platforms?.linux) platforms.linux.url = d.linuxUrl;
+    if (d.checksumsUrl) checksumsUrl = d.checksumsUrl;
+    renderDownloads();
+  };
+
+  const cached = readReleaseCache();
+  if (cached && (!version || versionNewer(cached.info.version, version))) {
+    applyRelease(cached.info);
+  }
+  if (cached?.fresh) return;
+
   // Silent latest-release check: never blocks or shows errors if GitHub API is rate-limited
   const apiUrl = dlSection.dataset.apiUrl;
   if (!apiUrl) return;
   const controller = new AbortController();
   homeReleaseController = controller;
-  const timer = window.setTimeout(() => controller.abort(), 7000);
-  fetch(apiUrl, {
-    signal: controller.signal,
-    cache: "no-store",
-  })
-    .then((res) => (res.ok ? res.json() : null))
-    .then((d) => {
-      if (controller.signal.aborted || !dlSection.isConnected) return;
-      if (!d || typeof d.tag_name !== "string" || (version && !versionNewer(d.tag_name, version))) return;
-      const assets = Array.isArray(d.assets) ? d.assets : [];
-      const dmg = assets.find((a) => /aarch64\.dmg$/i.test(a.name))?.browser_download_url;
-      const win = assets.find((a) => /_x64-setup\.exe$/i.test(a.name))?.browser_download_url;
-      const lin = assets.find((a) => /_linux_x86_64\.tar\.gz$/i.test(a.name))?.browser_download_url;
-      const sha = assets.find((a) => a.name === "SHA256SUMS")?.browser_download_url;
-      version = d.tag_name;
-      if (typeof d.published_at === "string") releaseDate = d.published_at.slice(0, 10);
-      if (dmg && platforms?.mac) platforms.mac.url = dmg;
-      if (win && platforms?.win) platforms.win.url = win;
-      if (lin && platforms?.linux) platforms.linux.url = lin;
-      if (sha) checksumsUrl = sha;
-      renderDownloads();
+  fetchLatestRelease(apiUrl, { timeoutMs: 7000, signal: controller.signal })
+    .then((info) => {
+      if (controller.signal.aborted || !dlSection.isConnected || !info) return;
+      applyRelease(info);
     })
-    .catch(() => {})
     .finally(() => {
-      window.clearTimeout(timer);
       if (homeReleaseController === controller) homeReleaseController = null;
     });
 }
 
 function init() {
-  initHeroDownload();
   initHomePage();
   initHeader();
   initDocs();
   initDocsScroll();
   migrateLegacyHash();
   initHero();
+  syncThemePictures();
 }
+
+let themeObserver = null;
+let systemDarkMedia = null;
+function installThemeListeners() {
+  if (!themeObserver && typeof MutationObserver !== "undefined") {
+    themeObserver = new MutationObserver(() => syncThemePictures());
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+  }
+  if (!systemDarkMedia && typeof matchMedia === "function") {
+    systemDarkMedia = matchMedia("(prefers-color-scheme: dark)");
+    systemDarkMedia.onchange = () => {
+      if (readTheme() === "system") {
+        const dark = systemDarkMedia.matches;
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+        document
+          .querySelector('meta[name="theme-color"]')
+          ?.setAttribute("content", dark ? "#1a1c21" : "#ffffff");
+        const icon = document.querySelector("[data-theme-icon]");
+        if (icon) icon.innerHTML = dark ? MOON_ICON : SUN_ICON;
+      }
+    };
+  }
+}
+installThemeListeners();
 
 /* Document-level listeners are installed once; per-page nodes use on* handlers. */
 document.addEventListener("click", (e) => {
@@ -570,6 +591,3 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("hashchange", migrateLegacyHash);
 
 document.addEventListener("astro:page-load", init);
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", init, { once: true });
-}

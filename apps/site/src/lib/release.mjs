@@ -1,0 +1,136 @@
+// Shared OS detection, SemVer 2.0 comparison, and 10-minute release cache
+// used by both the Home workbench and DownloadCards island.
+
+export const RELEASE_CACHE_KEY = "crossbow-release-cache-v1";
+export const RELEASE_CACHE_TTL_MS = 10 * 60 * 1000;
+
+export function detectDesktopOs(ua = "", maxTouchPoints = 0) {
+  const s = String(ua || "");
+  if (/iPhone|iPad|iPod/i.test(s) || (/Macintosh/i.test(s) && Number(maxTouchPoints) > 1)) {
+    return null;
+  }
+  if (/Mac/i.test(s)) return "mac";
+  if (/Win/i.test(s)) return "win";
+  if (/Linux/i.test(s) && !/Android/i.test(s)) return "linux";
+  return null;
+}
+
+function parseSemver(raw) {
+  const clean = String(raw || "").trim().replace(/^v/i, "").split("+", 1)[0];
+  if (!clean) return { core: [0], prerelease: null };
+  const dash = clean.indexOf("-");
+  const coreStr = dash >= 0 ? clean.slice(0, dash) : clean;
+  const preStr = dash >= 0 ? clean.slice(dash + 1) : "";
+  const core = coreStr.split(".").map((part) => (/^\d+$/.test(part) ? Number.parseInt(part, 10) : 0));
+  const prerelease = preStr ? preStr.split(".").filter(Boolean) : null;
+  return { core, prerelease };
+}
+
+function compareIdentifiers(a, b) {
+  const aNum = /^\d+$/.test(a);
+  const bNum = /^\d+$/.test(b);
+  if (aNum && bNum) return Number.parseInt(a, 10) - Number.parseInt(b, 10);
+  if (aNum !== bNum) return aNum ? -1 : 1;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+export function versionNewer(next, current) {
+  const a = parseSemver(next);
+  const b = parseSemver(current);
+  const coreLen = Math.max(a.core.length, b.core.length);
+  for (let i = 0; i < coreLen; i += 1) {
+    const diff = (a.core[i] ?? 0) - (b.core[i] ?? 0);
+    if (diff !== 0) return diff > 0;
+  }
+  if (!a.prerelease && !b.prerelease) return false;
+  if (!a.prerelease && b.prerelease) return true;
+  if (a.prerelease && !b.prerelease) return false;
+  const preLen = Math.min(a.prerelease.length, b.prerelease.length);
+  for (let i = 0; i < preLen; i += 1) {
+    const cmp = compareIdentifiers(a.prerelease[i], b.prerelease[i]);
+    if (cmp !== 0) return cmp > 0;
+  }
+  return a.prerelease.length > b.prerelease.length;
+}
+
+export function safeHttpsUrl(value) {
+  return typeof value === "string" && /^https:\/\//i.test(value) ? value : null;
+}
+
+export function parseRelease(d) {
+  if (typeof d?.tag_name !== "string" || !d.tag_name.trim()) return null;
+  const assets = Array.isArray(d.assets) ? d.assets : [];
+  const findAsset = (re) => safeHttpsUrl(assets.find((a) => a && typeof a.name === "string" && re.test(a.name))?.browser_download_url);
+  return {
+    version: d.tag_name.trim(),
+    dmgUrl: findAsset(/aarch64\.dmg$/i),
+    windowsUrl: findAsset(/_x64-setup\.exe$/i),
+    linuxUrl: findAsset(/_linux_x86_64\.tar\.gz$/i),
+    checksumsUrl: safeHttpsUrl(assets.find((a) => a?.name === "SHA256SUMS")?.browser_download_url),
+    date: typeof d.published_at === "string" ? d.published_at.slice(0, 10) : null,
+  };
+}
+
+export function readReleaseCache(now = Date.now(), storage = globalThis.localStorage) {
+  try {
+    const raw = storage?.getItem(RELEASE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const info = parsed?.info;
+    if (!info || typeof info.version !== "string" || !info.version.trim()) return null;
+    const savedAt = Date.parse(parsed.savedAt);
+    const fresh = Number.isFinite(savedAt) && now >= savedAt && now - savedAt < RELEASE_CACHE_TTL_MS;
+    return {
+      fresh,
+      info: {
+        version: info.version.trim(),
+        dmgUrl: safeHttpsUrl(info.dmgUrl),
+        windowsUrl: safeHttpsUrl(info.windowsUrl),
+        linuxUrl: safeHttpsUrl(info.linuxUrl),
+        checksumsUrl: safeHttpsUrl(info.checksumsUrl),
+        date: typeof info.date === "string" ? info.date : null,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writeReleaseCache(info, now = Date.now(), storage = globalThis.localStorage) {
+  try {
+    if (!info || typeof info.version !== "string" || !info.version.trim()) return;
+    storage?.setItem(
+      RELEASE_CACHE_KEY,
+      JSON.stringify({ savedAt: new Date(now).toISOString(), info }),
+    );
+  } catch {
+    // Storage denied or full: continue without persistence.
+  }
+}
+
+const inFlight = new Map();
+
+export function fetchLatestRelease(apiUrl, { timeoutMs = 8000, signal } = {}) {
+  if (!apiUrl || signal?.aborted) return Promise.resolve(null);
+  let pending = inFlight.get(apiUrl);
+  if (!pending) {
+    const controller = new AbortController();
+    const timer =
+      typeof window !== "undefined" ? window.setTimeout(() => controller.abort(), timeoutMs) : setTimeout(() => controller.abort(), timeoutMs);
+    pending = fetch(apiUrl, { signal: controller.signal, cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        const info = json ? parseRelease(json) : null;
+        if (info) writeReleaseCache(info);
+        return info;
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (typeof window !== "undefined") window.clearTimeout(timer);
+        else clearTimeout(timer);
+        inFlight.delete(apiUrl);
+      });
+    inFlight.set(apiUrl, pending);
+  }
+  return pending.then((info) => (signal?.aborted ? null : info));
+}

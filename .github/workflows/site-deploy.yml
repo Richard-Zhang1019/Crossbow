@@ -34,10 +34,14 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @crossbow/site build
-      - uses: actions/configure-pages@v6
+      - id: pages
+        uses: actions/configure-pages@v6
         with:
           enablement: true
+      - run: pnpm --filter @crossbow/site build
+        env:
+          SITE_BASE: ${{ steps.pages.outputs.base_path || '/' }}
+          SITE_URL: ${{ steps.pages.outputs.origin }}
       # Re-running a run appends another artifact named github-pages; deploy-pages
       # then refuses to pick one. Clear artifacts left by earlier attempts first.
       - name: Drop stale github-pages artifacts from earlier attempts
