@@ -599,9 +599,9 @@ fn validate_proxy_extra_fields(p: &ClashProxy, tls_on: bool) -> Result<(), Conve
     }
     let protocol_fields: &[&str] = match p.kind.as_str() {
         "ss" => &["plugin", "plugin-opts", "client-fingerprint"],
-        "vmess" => &["global-padding", "authenticated-length"],
+        "vmess" => &["global-padding", "authenticated-length", "encryption"],
         "vless" => &["flow", "encryption"],
-        "trojan" => &["ss-opts", "ws-opts", "grpc-opts"],
+        "trojan" => &["ss-opts", "ws-opts", "grpc-opts", "encryption", "flow"],
         "hysteria2" => &[
             "obfs",
             "obfs-password",
@@ -2565,7 +2565,10 @@ rules: ['MATCH,ss-uot']
             ("name: x, type: hysteria2, server: a.test, port: 443, password: p, hop-interval: 30", "hop-interval"),
             ("name: x, type: hysteria2, server: a.test, port: 443, password: p, up: fast", "up"),
             ("name: x, type: vless, server: a.test, port: 443, uuid: 00000000-0000-4000-8000-000000000001, encryption: custom", "encryption"),
+            ("name: x, type: vmess, server: a.test, port: 443, uuid: 00000000-0000-4000-8000-000000000001, encryption: custom", "encryption"),
             ("name: x, type: vmess, server: a.test, port: 443, uuid: 00000000-0000-4000-8000-000000000001, tls: true, fingerprint: abc", "fingerprint"),
+            ("name: x, type: trojan, server: a.test, port: 443, password: p, encryption: custom", "encryption"),
+            ("name: x, type: trojan, server: a.test, port: 443, password: p, flow: xtls-rprx-vision", "flow"),
             ("name: x, type: socks5, server: a.test, port: 1080, tls: true", "tls"),
         ] {
             let yaml = format!("proxies: [{{{snippet}}}]\nrules: ['MATCH,x']");
