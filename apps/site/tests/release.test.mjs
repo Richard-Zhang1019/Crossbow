@@ -91,6 +91,25 @@ test("release cache tracks TTL, rejects unsafe URLs, and tolerates storage error
   assert.equal(readReleaseCache(now, throwingStorage), null);
 });
 
+test("blocked localStorage getter does not throw from cache helpers", () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    get() {
+      throw new Error("storage blocked");
+    },
+  });
+  try {
+    const info = parseRelease({ tag_name: "v0.15.7", assets: [] });
+    assert.doesNotThrow(() => readReleaseCache());
+    assert.doesNotThrow(() => writeReleaseCache(info));
+    assert.equal(readReleaseCache(), null);
+  } finally {
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else delete globalThis.localStorage;
+  }
+});
+
 test("built site outputs align robots.txt, SVG attributes, pictures, tabpanel, and static CTA with SITE_BASE/SITE_URL", () => {
   const rawBase = (process.env.SITE_BASE ?? "/").trim();
   const base = rawBase === "" || rawBase === "/" ? "/" : `/${rawBase.replace(/^\/+|\/+$/g, "")}/`;

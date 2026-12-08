@@ -71,9 +71,12 @@ export function parseRelease(d) {
   };
 }
 
-export function readReleaseCache(now = Date.now(), storage = globalThis.localStorage) {
+export function readReleaseCache(now = Date.now(), storage) {
   try {
-    const raw = storage?.getItem(RELEASE_CACHE_KEY);
+    // Resolve the default inside try: some browsers throw from the localStorage
+    // getter itself when storage is blocked (private mode / sandboxed iframe).
+    const store = storage === undefined ? globalThis.localStorage : storage;
+    const raw = store?.getItem(RELEASE_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     const info = parsed?.info;
@@ -96,10 +99,11 @@ export function readReleaseCache(now = Date.now(), storage = globalThis.localSto
   }
 }
 
-export function writeReleaseCache(info, now = Date.now(), storage = globalThis.localStorage) {
+export function writeReleaseCache(info, now = Date.now(), storage) {
   try {
+    const store = storage === undefined ? globalThis.localStorage : storage;
     if (!info || typeof info.version !== "string" || !info.version.trim()) return;
-    storage?.setItem(
+    store?.setItem(
       RELEASE_CACHE_KEY,
       JSON.stringify({ savedAt: new Date(now).toISOString(), info }),
     );

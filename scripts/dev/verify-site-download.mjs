@@ -9,7 +9,11 @@ import { findChromeExecutable } from "./verify-lib.mjs";
 const dist = resolve(process.argv[2] || "apps/site/dist");
 const out = process.env.CB_DL_EVIDENCE || "/tmp/crossbow-download";
 const prefix = process.env.CB_DL_PREFIX || "after";
-const base = (process.env.SITE_BASE || "").replace(/\/$/, "");
+const rawBase = (process.env.SITE_BASE || "").trim();
+const base =
+  rawBase && rawBase !== "/"
+    ? `/${rawBase.replace(/^\/+|\/+$/g, "")}`
+    : "";
 mkdirSync(out, { recursive: true });
 
 const server = createServer((req, res) => {
