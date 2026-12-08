@@ -316,7 +316,7 @@ fn inspect_import(
             ImportCapability {
                 protocol: "tuic",
                 mihomo: "subset",
-                singbox: "unsupported",
+                singbox: "subset",
             },
             ImportCapability {
                 protocol: "reality",
@@ -388,7 +388,8 @@ mod import_inspection_tests {
         for (uri, protocol, singbox) in [
             ("hy2://PRIVATE_AUTH@node.test:443", "hy2", true),
             ("hy2://PRIVATE_AUTH@node.test:443?obfs=salamander&obfs-password=PRIVATE_OBFS", "hy2", false),
-            ("tuic://00000000-0000-4000-8000-000000000001:PRIVATE_AUTH@node.test:443", "tuic", false),
+            ("tuic://00000000-0000-4000-8000-000000000001:PRIVATE_AUTH@node.test:443", "tuic", true),
+            ("tuic://00000000-0000-4000-8000-000000000001:PRIVATE_AUTH@node.test:443?sni=node.test&congestion_control=bbr&udp_relay_mode=native&alpn=h3", "tuic", true),
             ("vless://00000000-0000-4000-8000-000000000001@node.test:443?security=reality&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "reality", false),
         ] {
             for engine in [crossbow_core::Engine::Mihomo,crossbow_core::Engine::SingBox] {

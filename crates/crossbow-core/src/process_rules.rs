@@ -118,34 +118,27 @@ pub fn inject_json(config_json: &str, rules: &[ProcessRule]) -> Result<String, s
     if dropped > 0 {
         eprintln!("process rules: {dropped} rule(s) dropped, target outbound no longer exists");
     }
-    // REJECT may be used only by a process rule, so the converter did not
-    // necessarily create its built-in block outbound.
-    if usable_rules.iter().any(|(_, target)| target == "REJECT")
-        && !names.iter().any(|name| name == "REJECT")
-    {
-        let outbounds = doc
-            .get_mut("outbounds")
-            .and_then(Json::as_array_mut)
-            .ok_or_else(|| {
-                serde_json::Error::io(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "outbounds must be an array",
-                ))
-            })?;
-        outbounds.push(serde_json::json!({"tag":"REJECT", "type":"block"}));
-    }
     if !doc.is_object() || doc.get("route").is_some_and(|route| !route.is_object()) {
         return Err(serde_json::Error::io(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "route must be an object",
         )));
     }
-    let injected: Vec<Json> = usable_rules
-        .iter()
-        .map(|(process, target)| {
-            serde_json::json!({ "process_name": [process], "outbound": target })
-        })
-        .collect();
+    if doc.get("route").is_none() {
+        doc["route"] = serde_json::json!({});
+    }
+    let mut injected = Vec::with_capacity(usable_rules.len());
+    for (process, target) in &usable_rules {
+        let rule = crate::user_rules::build_singbox_guarded_rule(
+            &mut doc,
+            serde_json::json!({ "process_name": [process] }),
+            target,
+        )
+        .map_err(|msg| {
+            serde_json::Error::io(std::io::Error::new(std::io::ErrorKind::InvalidData, msg))
+        })?;
+        injected.push(rule);
+    }
     let existing = doc["route"]["rules"]
         .as_array()
         .cloned()
@@ -207,7 +200,12 @@ mod tests {
         let out = inject_json(json, &[rule("Telegram", "auto")]).unwrap();
         let doc: Json = serde_json::from_str(&out).unwrap();
         let rules = doc["route"]["rules"].as_array().unwrap();
-        assert_eq!(rules[0]["process_name"][0], "Telegram");
+        assert_eq!(rules[0]["type"], "logical");
+        assert_eq!(rules[0]["rules"][0]["process_name"][0], "Telegram");
+        assert_eq!(rules[0]["rules"][1]["clash_mode"], "direct");
+        assert_eq!(rules[0]["rules"][1]["invert"], true);
+        assert_eq!(rules[0]["rules"][2]["clash_mode"], "global");
+        assert_eq!(rules[0]["rules"][2]["invert"], true);
         assert_eq!(rules[0]["outbound"], "auto");
         assert_eq!(rules.len(), 2, "订阅原规则保留");
     }
@@ -226,15 +224,27 @@ mod tests {
         }
     }
     #[test]
-    fn json_process_reject_has_a_declared_outbound() {
-        let input = r#"{"outbounds":[{"tag":"DIRECT","type":"direct"}],"route":{"rules":[]}}"#;
-        let result: Json =
-            serde_json::from_str(&inject_json(input, &[rule("curl", "REJECT")]).unwrap()).unwrap();
-        assert_eq!(result["outbounds"][1]["tag"], "REJECT");
-        assert_eq!(result["outbounds"][1]["type"], "block");
-        assert_eq!(result["route"]["rules"][0]["outbound"], "REJECT");
+    fn json_process_reject_uses_action_and_native_direct_adds_outbound_once() {
+        let input = r#"{"outbounds":[{"tag":"direct","type":"direct"}],"route":{"rules":[]}}"#;
+        let result: Json = serde_json::from_str(
+            &inject_json(input, &[rule("curl", "REJECT"), rule("ssh", "DIRECT")]).unwrap(),
+        )
+        .unwrap();
+        assert!(result["outbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|v| v["tag"] != "REJECT" && v["type"] != "block"));
+        assert!(result["outbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["tag"] == "DIRECT" && v["type"] == "direct"));
+        assert_eq!(result["route"]["rules"][0]["action"], "reject");
+        assert!(result["route"]["rules"][0].get("outbound").is_none());
+        assert_eq!(result["route"]["rules"][1]["outbound"], "DIRECT");
         let twice: Json = serde_json::from_str(
-            &inject_json(&result.to_string(), &[rule("app", "REJECT")]).unwrap(),
+            &inject_json(&result.to_string(), &[rule("app", "DIRECT")]).unwrap(),
         )
         .unwrap();
         assert_eq!(twice["outbounds"].as_array().unwrap().len(), 2);

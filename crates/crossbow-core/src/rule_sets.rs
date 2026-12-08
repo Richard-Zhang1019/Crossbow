@@ -366,6 +366,9 @@ pub fn inject_json(config: &str, sets: &[RuleSet]) -> Result<String, String> {
     if doc.get("route").is_some_and(|v| !v.is_object()) {
         return Err(crate::i18n::tr("route 必须为对象", "route must be an object").into());
     }
+    if doc.get("route").is_none() {
+        doc["route"] = json!({});
+    }
     if doc["route"].get("rule_set").is_some_and(|v| !v.is_array()) {
         return Err(
             crate::i18n::tr("route.rule_set 必须为列表", "route.rule_set must be a list").into(),
@@ -391,19 +394,11 @@ pub fn inject_json(config: &str, sets: &[RuleSet]) -> Result<String, String> {
             .map(|v| headless(set.behavior, v))
             .collect::<Result<Vec<_>, _>>()?;
         defs.push(json!({"type":"inline","tag":name,"rules":payload}));
-        rules.push(json!({"rule_set":[name],"outbound":set.target}));
-        if set.target == "REJECT"
-            && !doc["outbounds"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|v| v["tag"] == "REJECT")
-        {
-            doc["outbounds"]
-                .as_array_mut()
-                .ok_or_else(|| crate::i18n::tr("outbounds 必须为列表", "outbounds must be a list"))?
-                .push(json!({"type":"block","tag":"REJECT"}));
-        }
+        rules.push(crate::user_rules::build_singbox_guarded_rule(
+            &mut doc,
+            json!({"rule_set":[name]}),
+            &set.target,
+        )?);
     }
     if let Some(existing) = doc["route"].get("rules") {
         rules.extend(
@@ -549,11 +544,18 @@ mod tests {
         data.engine.engine = crate::Engine::SingBox;
         let doc: Value =
             serde_json::from_str(&crate::render_config(&data).unwrap().config).unwrap();
-        assert_eq!(doc["route"]["rules"][0]["process_name"][0], "Bank");
+        assert_eq!(doc["route"]["rules"][0]["type"], "logical");
         assert_eq!(
-            doc["route"]["rules"][1]["rule_set"][0],
+            doc["route"]["rules"][0]["rules"][0]["process_name"][0],
+            "Bank"
+        );
+        assert_eq!(doc["route"]["rules"][1]["type"], "logical");
+        assert_eq!(
+            doc["route"]["rules"][1]["rules"][0]["rule_set"][0],
             "crossbow-ruleset-ai"
         );
+        assert_eq!(doc["route"]["rules"][1]["rules"][1]["clash_mode"], "direct");
+        assert_eq!(doc["route"]["rules"][1]["rules"][2]["clash_mode"], "global");
         assert_eq!(
             doc["route"]["rule_set"][0]["rules"][0]["domain_suffix"][0],
             "ai.example"
@@ -566,7 +568,7 @@ mod tests {
         let doc: Value =
             serde_json::from_str(&crate::render_config(&data).unwrap().config).unwrap();
         assert_eq!(
-            doc["route"]["rules"][1]["rule_set"][0],
+            doc["route"]["rules"][1]["rules"][0]["rule_set"][0],
             "crossbow-ruleset-local"
         );
         data.rule_sets[0].enabled = false;
@@ -587,13 +589,23 @@ mod tests {
     fn native_singbox_profiles_keep_subscription_rules_and_attach_cached_sets() {
         let mut data = store();
         data.engine.engine = crate::Engine::SingBox;
-        data.profiles[0].content=r#"{"outbounds":[{"type":"selector","tag":"Policy","outbounds":["DIRECT"]},{"type":"direct","tag":"DIRECT"}],"route":{"rules":[{"domain":["subscription.example"],"outbound":"DIRECT"}],"final":"DIRECT"}}"#.into();
+        data.profiles[0].content=r#"{"outbounds":[{"type":"selector","tag":"Policy","outbounds":["direct"]},{"type":"direct","tag":"direct"}],"route":{"rules":[{"domain":["subscription.example"],"outbound":"direct"}],"final":"direct"}}"#.into();
         let doc: Value =
             serde_json::from_str(&crate::render_config(&data).unwrap().config).unwrap();
-        assert_eq!(doc["outbounds"].as_array().unwrap().len(), 2);
-        assert_eq!(doc["route"]["rules"][0]["process_name"][0], "Bank");
+        assert_eq!(doc["outbounds"].as_array().unwrap().len(), 3);
+        assert!(doc["outbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["tag"] == "DIRECT" && v["type"] == "direct"));
+        assert_eq!(doc["route"]["rules"][0]["type"], "logical");
         assert_eq!(
-            doc["route"]["rules"][1]["rule_set"][0],
+            doc["route"]["rules"][0]["rules"][0]["process_name"][0],
+            "Bank"
+        );
+        assert_eq!(doc["route"]["rules"][1]["type"], "logical");
+        assert_eq!(
+            doc["route"]["rules"][1]["rules"][0]["rule_set"][0],
             "crossbow-ruleset-ai"
         );
         assert_eq!(
@@ -602,7 +614,7 @@ mod tests {
         );
     }
     #[test]
-    fn providers_do_not_overwrite_and_reject_target_is_declared() {
+    fn providers_do_not_overwrite_and_reject_target_uses_rule_action() {
         let active = set("valid", Behavior::Domain, "example.com", "DIRECT");
         assert!(inject_yaml("[]", std::slice::from_ref(&active)).is_err());
         assert!(inject_json("[]", std::slice::from_ref(&active)).is_err());
@@ -615,7 +627,7 @@ mod tests {
             "DOMAIN-SUFFIX,example.com",
             "REJECT",
         );
-        let input = r#"{"outbounds":[{"tag":"DIRECT","type":"direct"}],"route":{}}"#;
+        let input = r#"{"outbounds":[{"tag":"direct","type":"direct"}],"route":{}}"#;
         let doc: Value =
             serde_json::from_str(&inject_json(input, std::slice::from_ref(&reject)).unwrap())
                 .unwrap();
@@ -623,7 +635,9 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .any(|v| v["tag"] == "REJECT"));
+            .all(|v| v["tag"] != "REJECT" && v["type"] != "block"));
+        assert_eq!(doc["route"]["rules"][0]["action"], "reject");
+        assert!(doc["route"]["rules"][0].get("outbound").is_none());
         let yaml=format!("{BASE}rule-providers: {{crossbow-ruleset-reject: {{type: inline, behavior: domain, payload: [other.example]}}}}\n");
         assert!(inject_yaml(&yaml, &[reject]).is_err());
     }
@@ -738,5 +752,31 @@ mod tests {
                 String::from_utf8_lossy(&out.stderr)
             );
         }
+    }
+
+    #[test]
+    fn inject_json_distinguishes_missing_and_non_array_outbounds() {
+        let direct = set("dir", Behavior::Domain, "local.example.test", "DIRECT");
+        let sets = std::slice::from_ref(&direct);
+        crate::i18n::with_lang(crate::i18n::Lang::Zh, || {
+            assert_eq!(
+                inject_json(r#"{"route":{"rules":[]}}"#, sets).unwrap_err(),
+                "缺少 outbounds"
+            );
+            assert_eq!(
+                inject_json(r#"{"outbounds":"bad","route":{"rules":[]}}"#, sets).unwrap_err(),
+                "outbounds 必须为列表"
+            );
+        });
+        crate::i18n::with_lang(crate::i18n::Lang::En, || {
+            assert_eq!(
+                inject_json(r#"{"route":{"rules":[]}}"#, sets).unwrap_err(),
+                "Missing outbounds"
+            );
+            assert_eq!(
+                inject_json(r#"{"outbounds":"bad","route":{"rules":[]}}"#, sets).unwrap_err(),
+                "outbounds must be a list"
+            );
+        });
     }
 }

@@ -225,6 +225,13 @@ fn apply_runtime_singbox(base_json: &str, rt: &RuntimeConfig) -> Result<String, 
             "Invalid sing-box config JSON: {e}"
         )
     })?;
+    if !v.is_object() {
+        return Err(crate::i18n::tr(
+            "sing-box 配置必须是 JSON 对象",
+            "sing-box config must be a JSON object",
+        )
+        .to_string());
+    }
 
     let bind = if rt.allow_lan { "::" } else { "127.0.0.1" };
     if let Some(inbounds) = v
@@ -255,21 +262,56 @@ fn apply_runtime_singbox(base_json: &str, rt: &RuntimeConfig) -> Result<String, 
         });
     }
     if rt.tun_enable {
-        // sing-box 原生 tun inbound：auto_route 接管全局路由
+        // sing-box 原生 tun inbound：auto_route 接管全局路由（按 native_ipv6 门控与幂等替换）
+        if !v.get("inbounds").is_some_and(serde_json::Value::is_array) {
+            v["inbounds"] = json!([]);
+        }
         if let Some(inbounds) = v
             .get_mut("inbounds")
             .and_then(serde_json::Value::as_array_mut)
         {
+            inbounds.retain(|item| {
+                item.get("tag").and_then(serde_json::Value::as_str) != Some("tun-in")
+                    && item.get("type").and_then(serde_json::Value::as_str) != Some("tun")
+            });
+            let addresses = if rt.native_ipv6 {
+                json!(["172.19.0.1/30", "fdfe:dcba:9876::1/126"])
+            } else {
+                json!(["172.19.0.1/30"])
+            };
+            let excludes = if rt.native_ipv6 {
+                json!([
+                    "192.168.0.0/16",
+                    "100.64.0.0/10",
+                    "10.0.0.0/8",
+                    "172.16.0.0/12",
+                    "fe80::/10",
+                    "fc00::/7",
+                    "ff00::/8",
+                ])
+            } else {
+                json!([
+                    "192.168.0.0/16",
+                    "100.64.0.0/10",
+                    "10.0.0.0/8",
+                    "172.16.0.0/12",
+                ])
+            };
             inbounds.push(json!({
                 "type": "tun",
                 "tag": "tun-in",
-                "address": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"],
+                "address": addresses,
                 "auto_route": true,
                 "strict_route": true,
-                "route_exclude_address": [
-                    "192.168.0.0/16", "100.64.0.0/10", "10.0.0.0/8", "172.16.0.0/12",
-                ],
+                "route_exclude_address": excludes,
             }));
+        }
+        if let Some(dns) = v.get_mut("dns").and_then(serde_json::Value::as_object_mut) {
+            if !rt.native_ipv6 {
+                dns.insert("strategy".into(), json!("ipv4_only"));
+            } else if dns.get("strategy").and_then(serde_json::Value::as_str) == Some("ipv4_only") {
+                dns.remove("strategy");
+            }
         }
         // 域名嗅探（同 mihomo sniffer，#331 后续）：污染解析无害化——
         // sniff action 放规则最前，恢复域名后后续规则按域名匹配。
@@ -655,5 +697,123 @@ mod tun_tests {
         let rules = v["route"]["rules"].as_array().unwrap();
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0], serde_json::json!({"action": "sniff"}));
+    }
+
+    #[test]
+    fn singbox_tun_gates_ipv6_on_native_ipv6_and_excludes_local_v6() {
+        let base = r#"{
+            "dns": {"servers": [{"type": "udp", "tag": "local-dns", "server": "223.5.5.5"}], "strategy": "prefer_ipv4"},
+            "inbounds": [{ "type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 7897 }],
+            "outbounds": [{ "type": "direct", "tag": "DIRECT" }]
+        }"#;
+        let with_v6: serde_json::Value = serde_json::from_str(
+            &apply_runtime(
+                base,
+                &RuntimeConfig {
+                    engine: crate::Engine::SingBox,
+                    tun_enable: true,
+                    native_ipv6: true,
+                    ..RuntimeConfig::default()
+                },
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let tun_v6 = &with_v6["inbounds"][1];
+        assert_eq!(
+            tun_v6["address"],
+            serde_json::json!(["172.19.0.1/30", "fdfe:dcba:9876::1/126"])
+        );
+        let excludes = tun_v6["route_exclude_address"].as_array().unwrap();
+        assert!(excludes.contains(&serde_json::json!("fe80::/10")));
+        assert!(excludes.contains(&serde_json::json!("fc00::/7")));
+        assert!(excludes.contains(&serde_json::json!("ff00::/8")));
+        assert_eq!(with_v6["dns"]["strategy"], "prefer_ipv4");
+
+        let without_v6: serde_json::Value = serde_json::from_str(
+            &apply_runtime(
+                base,
+                &RuntimeConfig {
+                    engine: crate::Engine::SingBox,
+                    tun_enable: true,
+                    native_ipv6: false,
+                    ..RuntimeConfig::default()
+                },
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let tun_v4 = &without_v6["inbounds"][1];
+        assert_eq!(tun_v4["address"], serde_json::json!(["172.19.0.1/30"]));
+        let excludes_v4 = tun_v4["route_exclude_address"].as_array().unwrap();
+        assert!(!excludes_v4.contains(&serde_json::json!("fe80::/10")));
+        assert_eq!(without_v6["dns"]["strategy"], "ipv4_only");
+    }
+
+    #[test]
+    fn singbox_tun_injection_is_idempotent_and_creates_missing_inbounds() {
+        let existing_tun = r#"{
+            "inbounds": [
+                { "type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 7897 },
+                { "type": "tun", "tag": "legacy-tun", "address": ["10.0.0.1/30"] }
+            ],
+            "outbounds": [{ "type": "direct", "tag": "DIRECT" }]
+        }"#;
+        let rt = RuntimeConfig {
+            engine: crate::Engine::SingBox,
+            tun_enable: true,
+            native_ipv6: true,
+            ..RuntimeConfig::default()
+        };
+        let once = apply_runtime(existing_tun, &rt).unwrap();
+        let twice = apply_runtime(&once, &rt).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&twice).unwrap();
+        let inbounds = parsed["inbounds"].as_array().unwrap();
+        assert_eq!(inbounds.len(), 2);
+        assert_eq!(inbounds.iter().filter(|i| i["type"] == "tun").count(), 1);
+        assert_eq!(inbounds[1]["tag"], "tun-in");
+        assert_eq!(parsed["route"]["rules"].as_array().unwrap().len(), 1);
+
+        let no_inbounds = r#"{"outbounds": [{"type": "direct", "tag": "DIRECT"}]}"#;
+        let created: serde_json::Value =
+            serde_json::from_str(&apply_runtime(no_inbounds, &rt).unwrap()).unwrap();
+        assert_eq!(created["inbounds"].as_array().unwrap().len(), 1);
+        assert_eq!(created["inbounds"][0]["tag"], "tun-in");
+    }
+
+    #[test]
+    fn singbox_tun_clears_ipv4_only_strategy_when_native_ipv6_re_enabled() {
+        let stale_v4 = r#"{
+            "dns": {"servers": [{"type": "udp", "tag": "local-dns", "server": "223.5.5.5"}], "strategy": "ipv4_only"},
+            "inbounds": [{ "type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 7897 }],
+            "outbounds": [{ "type": "direct", "tag": "DIRECT" }]
+        }"#;
+        let rt_v6 = RuntimeConfig {
+            engine: crate::Engine::SingBox,
+            tun_enable: true,
+            native_ipv6: true,
+            ..RuntimeConfig::default()
+        };
+        let cleared: serde_json::Value =
+            serde_json::from_str(&apply_runtime(stale_v4, &rt_v6).unwrap()).unwrap();
+        assert!(cleared["dns"].get("strategy").is_none());
+
+        let prefer_v4 = r#"{
+            "dns": {"servers": [{"type": "udp", "tag": "local-dns", "server": "223.5.5.5"}], "strategy": "prefer_ipv4"},
+            "inbounds": [{ "type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 7897 }],
+            "outbounds": [{ "type": "direct", "tag": "DIRECT" }]
+        }"#;
+        let rt_v4 = RuntimeConfig {
+            native_ipv6: false,
+            ..rt_v6.clone()
+        };
+        let after_v4 = apply_runtime(prefer_v4, &rt_v4).unwrap();
+        let after_v6: serde_json::Value =
+            serde_json::from_str(&apply_runtime(&after_v4, &rt_v6).unwrap()).unwrap();
+        assert!(after_v6["dns"].get("strategy").is_none());
+
+        let direct_v6: serde_json::Value =
+            serde_json::from_str(&apply_runtime(prefer_v4, &rt_v6).unwrap()).unwrap();
+        assert_eq!(direct_v6["dns"]["strategy"], "prefer_ipv4");
     }
 }
