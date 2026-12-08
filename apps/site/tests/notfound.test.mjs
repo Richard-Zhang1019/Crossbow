@@ -70,6 +70,8 @@ test("requires path segment boundary when stripping configured base prefix", () 
 });
 
 test("built 404.html ships full Chinese fallback attributes for header, main, and footer", () => {
+  const rawBase = (process.env.SITE_BASE ?? "").trim().replace(/^\/+|\/+$/g, "");
+  const prefix = rawBase ? `/${rawBase}` : "";
   const html = readFileSync(new URL("../dist/404.html", import.meta.url), "utf8");
   for (const needle of [
     'data-nf-zh="首页"',
@@ -80,9 +82,9 @@ test("built 404.html ships full Chinese fallback attributes for header, main, an
     'data-nf-zh="让每一步连接，清晰可见。开源透明的桌面代理客户端。"',
     'data-nf-zh="MIT 开源"',
     'data-nf-zh="，自备节点或配置"',
-    'data-nf-zh-href="/zh/download"',
-    'data-nf-zh-href="/zh/guide"',
-    'data-nf-zh-href="/zh"',
+    `data-nf-zh-href="${prefix}/zh/download"`,
+    `data-nf-zh-href="${prefix}/zh/guide"`,
+    `data-nf-zh-href="${prefix}/zh"`,
     "function resolveNotFoundLang(",
   ]) {
     assert(html.includes(needle), `dist/404.html missing ${needle}`);

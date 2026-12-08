@@ -202,21 +202,16 @@ const FAQS = [
       <div class="v4-hero-actions">
         <a
           class="v4-btn-primary"
-          href={LATEST}
-          target="_blank"
-          rel="noopener noreferrer"
+          href={route("/download")}
           data-home-hero-dl
           data-mac-label={i18n("home2.ctaDownloadMac")}
           data-win-label={i18n("home2.ctaDownloadWin")}
           data-linux-label={i18n("home2.ctaDownloadLinux")}
           data-default-label={i18n("home2.ctaDownloadDefault")}
-          data-mac-url={LATEST}
-          data-win-url={LATEST}
-          data-linux-url={LATEST}
           data-fallback-url={route("/download")}
         >
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3v12M6 9l6 6 6-6M4 21h16" /></svg>
-          <span data-hero-dl-text>{i18n("home2.ctaDownloadMac")}</span>
+          <span data-hero-dl-text>{i18n("home2.ctaDownloadDefault")}</span>
         </a>
         <a class="v4-btn-secondary" href={route("/guide/quick-start")}>{i18n("home2.ctaQuickStart")}</a>
       </div>
@@ -231,27 +226,52 @@ const FAQS = [
             id={`stage-panel-${view.id}`}
             role="tabpanel"
             aria-labelledby={`stage-tab-${view.id}`}
+            aria-hidden={idx === 0 ? "false" : "true"}
+            tabindex={idx === 0 ? 0 : -1}
             data-stage-panel={view.id}
           >
-            <img
-              class="h-shot-light"
-              src={view.light}
-              alt={view.alt}
-              width="2332"
-              height="1440"
-              loading={idx === 0 ? "eager" : "lazy"}
-            />
-            <img
-              class="h-shot-dark"
-              src={view.dark}
-              alt=""
-              width="2332"
-              height="1440"
-              loading={idx === 0 ? "eager" : "lazy"}
-            />
+            <picture class="h-shot-picture" data-theme-picture>
+              <source srcset={view.dark} media="not all" data-dark-source />
+              <img
+                data-light-src={view.light}
+                alt={view.alt}
+                width="2332"
+                height="1440"
+                loading={idx === 0 ? "eager" : "lazy"}
+                decoding={idx === 0 ? "sync" : "async"}
+              />
+            </picture>
+            <noscript>
+              <picture class="h-shot-picture">
+                <source srcset={view.dark} media="(prefers-color-scheme: dark)" />
+                <img
+                  src={view.light}
+                  alt={view.alt}
+                  width="2332"
+                  height="1440"
+                  loading={idx === 0 ? "eager" : "lazy"}
+                  decoding={idx === 0 ? "sync" : "async"}
+                />
+              </picture>
+            </noscript>
           </div>
         ))}
       </div>
+      <script is:inline>
+        (() => {
+          const theme = document.documentElement.dataset.theme;
+          if (!theme) return;
+          const dark = theme === "dark";
+          document.querySelectorAll("[data-theme-picture]").forEach((pic) => {
+            const source = pic.querySelector("[data-dark-source]");
+            const img = pic.querySelector("img");
+            if (source) source.media = dark ? "all" : "not all";
+            if (img && img.dataset.lightSrc && !img.getAttribute("src")) {
+              img.setAttribute("src", img.dataset.lightSrc);
+            }
+          });
+        })();
+      </script>
 
       <div class="v4-stage-dock">
         <div class="v4-pill-tabs" role="tablist" aria-label={lang === "zh" ? "界面视角切换" : "Interface views"}>
@@ -370,6 +390,8 @@ const FAQS = [
                 type="button"
                 role="tab"
                 class="v4-engine-chip"
+                id={`engine-tab-${engine.id}`}
+                aria-controls="engine-probe-panel"
                 aria-selected={idx === 0 ? "true" : "false"}
                 tabindex={idx === 0 ? 0 : -1}
                 data-engine-tab={engine.id}
@@ -383,25 +405,27 @@ const FAQS = [
             ))}
           </div>
 
-          <ul class="v4-probe-list" aria-label={lang === "zh" ? "站点实测连通示例" : "Real-site probe sample"}>
-            {PROBE_ROWS.map((row) => (
-              <li
-                class="v4-probe-row"
-                data-probe-row
-                data-mihomo-ms={row.mihomoMs}
-                data-mihomo-rate={row.mihomoRate}
-                data-singbox-ms={row.singboxMs}
-                data-singbox-rate={row.singboxRate}
-              >
-                <span class="v4-probe-target">{row.target}</span>
-                <span class="v4-probe-node">{row.node}</span>
-                <span class="v4-probe-metrics">
-                  <span class="v4-probe-ms" data-probe-ms>{row.mihomoMs}</span>
-                  <span class="v4-probe-rate" data-probe-rate>{row.mihomoRate}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
+          <div id="engine-probe-panel" role="tabpanel" aria-labelledby={`engine-tab-${ENGINES[0].id}`} tabindex="0" data-engine-panel>
+            <ul class="v4-probe-list" aria-label={lang === "zh" ? "站点实测连通示例" : "Real-site probe sample"}>
+              {PROBE_ROWS.map((row) => (
+                <li
+                  class="v4-probe-row"
+                  data-probe-row
+                  data-mihomo-ms={row.mihomoMs}
+                  data-mihomo-rate={row.mihomoRate}
+                  data-singbox-ms={row.singboxMs}
+                  data-singbox-rate={row.singboxRate}
+                >
+                  <span class="v4-probe-target">{row.target}</span>
+                  <span class="v4-probe-node">{row.node}</span>
+                  <span class="v4-probe-metrics">
+                    <span class="v4-probe-ms" data-probe-ms>{row.mihomoMs}</span>
+                    <span class="v4-probe-rate" data-probe-rate>{row.mihomoRate}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
         </div>
       </article>
 
@@ -485,7 +509,7 @@ const FAQS = [
     <div class="v4-dl-grid">
       <article class="v4-dl-primary" data-dl-primary data-reveal>
         <h3 data-dl-name>{PLATFORMS.mac.name}</h3>
-        <p class="v4-dl-spec" data-dl-spec>{PLATFORMS.mac.arch} · {PLATFORMS.mac.badge}</p>
+        <p class="v4-dl-spec" data-dl-spec>{PLATFORMS.mac.arch}</p>
         <p class="v4-dl-note" data-dl-note>{PLATFORMS.mac.note}</p>
         <p class="v4-dl-linux-extra" data-dl-linux-extra hidden>
           {i18n("home2.dlLinuxThanks")}{" "}

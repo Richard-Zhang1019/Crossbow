@@ -1,70 +1,47 @@
 import { useEffect, useState } from "react";
 import { createI18n, type Lang } from "../i18n";
 import { LATEST, LATEST_API } from "../site-meta";
+import {
+  detectDesktopOs,
+  fetchLatestRelease,
+  readReleaseCache,
+  versionNewer,
+  type ReleaseInfo,
+} from "../lib/release.mjs";
 
-export interface ReleaseInfo {
-  version: string | null;
-  dmgUrl: string | null;
-  windowsUrl: string | null;
-  linuxUrl: string | null;
-  checksumsUrl: string | null;
-  date: string | null;
-}
-
-function parseRelease(d: {
-  tag_name?: unknown;
-  assets?: Array<{ name: string; browser_download_url: string }>;
-  published_at?: unknown;
-}): ReleaseInfo | null {
-  if (typeof d?.tag_name !== "string") return null;
-  const assets = d.assets ?? [];
-  const dmg = assets.find((a) => /aarch64\.dmg$/i.test(a.name));
-  const windows = assets.find((a) => /_x64-setup\.exe$/i.test(a.name));
-  const linux = assets.find((a) => /_linux_x86_64\.tar\.gz$/i.test(a.name));
-  const checksums = assets.find((a) => a.name === "SHA256SUMS");
-  return {
-    version: d.tag_name,
-    dmgUrl: dmg?.browser_download_url ?? null,
-    windowsUrl: windows?.browser_download_url ?? null,
-    linuxUrl: linux?.browser_download_url ?? null,
-    checksumsUrl: checksums?.browser_download_url ?? null,
-    date: typeof d.published_at === "string" ? d.published_at.slice(0, 10) : null,
-  };
-}
-
-function versionNewer(next: string, current: string): boolean {
-  const parts = (v: string) => v.replace(/^v/i, "").split(/[.-]/).map((p) => parseInt(p, 10) || 0);
-  const a = parts(next);
-  const b = parts(current);
-  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
-    const diff = (a[i] ?? 0) - (b[i] ?? 0);
-    if (diff !== 0) return diff > 0;
-  }
-  return false;
-}
+export type { ReleaseInfo };
 
 /** 下载卡片岛：静态首屏不硬编码版本号（以 releases/latest 与 SHA256SUMS 兜底），
- *  挂载后静默拉取 GitHub latest release 更新版本、日期与直链。 */
+ *  挂载后在 useEffect 中探测桌面系统并优先使用 10 分钟本地缓存 / GitHub latest release。 */
 export default function DownloadCards({ lang, initial }: { lang: Lang; initial: ReleaseInfo }) {
   const i18n = createI18n(lang);
   const [release, setRelease] = useState<ReleaseInfo>(initial);
+  const [detected, setDetected] = useState<string | null>(null);
+
+  useEffect(() => {
+    const key = detectDesktopOs(navigator.userAgent, navigator.maxTouchPoints);
+    setDetected(key === "mac" ? "macOS" : key === "win" ? "Windows" : key === "linux" ? "Linux" : null);
+  }, []);
 
   useEffect(() => {
     let dead = false;
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 8000);
+    const cached = readReleaseCache();
+    let baseline = initial.version;
+    if (cached && (!baseline || versionNewer(cached.info.version, baseline))) {
+      setRelease(cached.info);
+      baseline = cached.info.version;
+    }
+    if (cached?.fresh) {
+      return () => {
+        dead = true;
+        controller.abort();
+      };
+    }
     const run = async () => {
-      try {
-        const response = await fetch(LATEST_API, { signal: controller.signal, cache: "no-store" });
-        if (!response.ok) throw new Error(String(response.status));
-        const info = parseRelease(await response.json());
-        if (!dead && info && (!initial.version || versionNewer(info.version, initial.version))) {
-          setRelease(info);
-        }
-      } catch {
-        // 静态入口仍然可用：API 失败不打扰访客，也不显示错误提示。
-      } finally {
-        window.clearTimeout(timer);
+      const info = await fetchLatestRelease(LATEST_API, { timeoutMs: 8000, signal: controller.signal });
+      if (!dead && info && (!baseline || info.version === baseline || versionNewer(info.version, baseline))) {
+        setRelease(info);
       }
     };
     void run();
@@ -73,14 +50,6 @@ export default function DownloadCards({ lang, initial }: { lang: Lang; initial: 
       controller.abort();
     };
   }, [initial.version]);
-
-  const detected = (() => {
-    const ua = navigator.userAgent;
-    if (/Mac/i.test(ua)) return "macOS";
-    if (/Win/i.test(ua)) return "Windows";
-    if (/Linux/i.test(ua) && !/Android/i.test(ua)) return "Linux";
-    return null;
-  })();
 
   const platforms = [
     { name: "macOS", detail: i18n("card.1"), url: release.dmgUrl, label: i18n("card.2"), note: i18n("card.3") },
