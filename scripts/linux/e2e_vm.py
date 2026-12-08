@@ -19,6 +19,7 @@ PKEXEC_UID and the authorization under test would be skipped):
 """
 import argparse
 from contextlib import ExitStack
+import http.client
 import json
 import os
 import re
@@ -216,7 +217,31 @@ def saw_direct(log, source, destinations, port):
     ) is not None
 
 
-def verify_session_resources(stream, result, uid):
+def controller_request(port, method, path, body=None, secret=SECRET):
+    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
+    try:
+        headers = {'Authorization': f'Bearer {secret}'}
+        payload = None
+        if body is not None:
+            headers['Content-Type'] = 'application/json'
+            payload = json.dumps(body)
+        connection.request(method, path, payload, headers)
+        response = connection.getresponse()
+        return response.status, response.read()
+    finally:
+        connection.close()
+
+
+def assert_process_memory_private(pid):
+    try:
+        fd = os.open(f'/proc/{pid}/mem', os.O_RDONLY)
+    except PermissionError:
+        return
+    os.close(fd)
+    raise AssertionError(f'same-UID process can inspect memory for pid {pid}')
+
+
+def verify_session_resources(stream, result, uid, controller):
     link = next(row for row in json.loads(run('ip', '-j', 'link', 'show'))
                 if row['ifname'] == DEVICE)
     assert link.get('ifindex') == result['ifindex'], (link, result)
@@ -234,8 +259,19 @@ def verify_session_resources(stream, result, uid):
     cap = next(line.split()[1] for line in Path(f'/proc/{result["pid"]}/status').read_text().splitlines()
                if line.startswith('CapEff:'))
     assert int(cap, 16) == 1 << 12, cap
-    runtime = SESSION_RUNTIME.read_text()
-    assert 'device: Crossbow' in runtime and 'dns-hijack' in runtime, runtime
+    service_pid = int(systemctl(['MainPID'])['MainPID'])
+    assert_process_memory_private(service_pid)
+    assert_process_memory_private(result['pid'])
+    check('same-UID processes cannot inspect broker/core memory')
+    assert not SESSION_RUNTIME.exists(), 'runtime config must not exist on disk'
+    st, raw = controller_request(controller, 'GET', '/configs')
+    assert st == 200, (st, raw)
+    cfg = json.loads(raw)
+    assert cfg['tun']['device'] == DEVICE and cfg['tun'].get('dns-hijack'), cfg
+    assert 'secret' not in cfg and 'external-controller' not in cfg, cfg
+    assert controller_request(controller, 'GET', '/version', secret='wrong-secret-0123456789')[0] == 401
+    assert controller_request(controller, 'PUT', '/configs?force=true', {'payload': 'allow-lan: true'})[0] == 403
+    assert controller_request(controller, 'PATCH', '/configs', {'allow-lan': True})[0] == 403
     status = request(stream, {'cmd': 'status'})
     assert status.get('ok') and status.get('active'), status
     assert (status['pid'], status['ifindex']) == (result['pid'], result['ifindex']), status
@@ -346,7 +382,7 @@ dns:
 
         stream, started = start_tun()
         try:
-            verify_session_resources(stream, started, uid)
+            verify_session_resources(stream, started, uid, controller)
             verify_data_plane(core_log, original_private_route)
         finally:
             stopped = request(stream, {'cmd': 'stop'})

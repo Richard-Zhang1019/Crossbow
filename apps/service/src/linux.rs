@@ -6,11 +6,12 @@ use crossbow_service::linux_network::{
 };
 use serde_json::{json, Value};
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -202,64 +203,13 @@ fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
 fn controlled_config(
     bytes: &[u8],
     wireguard_coexist: bool,
-) -> Result<(String, Vec<String>, SocketAddr, String, u16), String> {
-    if bytes.len() as u64 > crate::policy::MAX_CONFIG {
-        return Err("config too large".into());
-    }
-    let mut document: serde_yaml::Value =
-        serde_yaml::from_slice(bytes).map_err(|_| "invalid config YAML")?;
-    document.apply_merge().map_err(|_| "invalid YAML merge")?;
-    let normalized = serde_yaml::to_string(&document).map_err(|e| e.to_string())?;
-    let (base, paths) = crate::policy::config(normalized.as_bytes())?;
-    let mut value: serde_yaml::Value = serde_yaml::from_str(&base).map_err(|e| e.to_string())?;
-    let root = value.as_mapping_mut().ok_or("config must be a mapping")?;
+) -> Result<crate::policy::SanitizedConfig, String> {
+    let mut sanitized = crate::policy::parse_and_sanitize(bytes)?;
+    let root = sanitized
+        .document
+        .as_mapping_mut()
+        .ok_or("config must be a mapping")?;
     let key = serde_yaml::Value::from;
-    let controller: SocketAddr = root[&key("external-controller")]
-        .as_str()
-        .ok_or("controller missing")?
-        .parse()
-        .map_err(|_| "invalid controller")?;
-    let secret = root[&key("secret")]
-        .as_str()
-        .ok_or("secret missing")?
-        .to_owned();
-    if secret.len() > 128
-        || !secret
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
-        return Err("invalid controller secret".into());
-    }
-    let mixed = root
-        .get(key("mixed-port"))
-        .and_then(serde_yaml::Value::as_u64)
-        .filter(|port| (1024..=65535).contains(port))
-        .ok_or("invalid mixed port")?;
-    if controller.port() < 1024 || controller.port() == mixed as u16 {
-        return Err("invalid controller port".into());
-    }
-    for name in [
-        "listeners",
-        "tunnels",
-        "port",
-        "socks-port",
-        "redir-port",
-        "tproxy-port",
-        "tuic-server",
-        "ss-config",
-        "vmess-config",
-        "iptables",
-        "ebpf",
-        "ntp",
-        "interface-name",
-        "external-controller-cors",
-        "external-doh-server",
-        "external-controller-routing-mark",
-    ] {
-        root.remove(key(name));
-    }
-    root.insert(key("allow-lan"), serde_yaml::Value::Bool(false));
-    root.insert(key("bind-address"), key("127.0.0.1"));
     root.insert(key("routing-mark"), serde_yaml::Value::from(MARK));
     root.insert(key("ipv6"), serde_yaml::Value::Bool(true));
     // Match the desktop runtime and initialize the shared cache before readiness.
@@ -301,8 +251,76 @@ fn controlled_config(
     );
     dns.entry(key("nameserver"))
         .or_insert_with(|| serde_yaml::to_value(["https://1.1.1.1/dns-query"]).unwrap());
-    let text = serde_yaml::to_string(&value).map_err(|e| e.to_string())?;
-    Ok((text, paths, controller, secret, mixed as u16))
+    Ok(sanitized)
+}
+
+fn create_sealed_config_memfd(yaml: &[u8]) -> Result<OwnedFd, String> {
+    let fd = unsafe {
+        libc::memfd_create(
+            c"crossbow-runtime.yaml".as_ptr(),
+            libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING,
+        )
+    };
+    if fd < 0 {
+        return Err(format!(
+            "创建隔离配置内存文件失败：{}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let owned = unsafe { OwnedFd::from_raw_fd(fd) };
+    let mut file = File::from(owned);
+    file.write_all(yaml).map_err(|e| e.to_string())?;
+    file.flush().map_err(|e| e.to_string())?;
+    file.rewind().map_err(|e| e.to_string())?;
+    if unsafe { libc::fchmod(file.as_raw_fd(), 0o400) } != 0 {
+        return Err(format!(
+            "设置隔离配置权限失败：{}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let seals = libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_WRITE | libc::F_SEAL_SEAL;
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_ADD_SEALS, seals) } < 0 {
+        return Err(format!(
+            "锁定隔离配置失败：{}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(OwnedFd::from(file))
+}
+
+fn deny_same_uid_inspection() -> Result<(), String> {
+    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0) } != 0 {
+        return Err(format!(
+            "禁止同用户进程检查服务内存失败：{}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    if unsafe { libc::prctl(libc::PR_GET_DUMPABLE) } != 0 {
+        return Err("服务进程仍允许内存检查".into());
+    }
+    Ok(())
+}
+
+fn ensure_owned_subdir(session: &Path, target_dir: &Path) -> Result<(), String> {
+    let rel = target_dir
+        .strip_prefix(session)
+        .map_err(|_| "asset path escapes session directory".to_string())?;
+    let mut cur = session.to_path_buf();
+    own_directory(&cur)?;
+    for comp in rel.components() {
+        cur.push(comp);
+        match fs::symlink_metadata(&cur) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(&cur).map_err(|e| e.to_string())?;
+                fs::set_permissions(&cur, fs::Permissions::from_mode(0o700))
+                    .map_err(|e| e.to_string())?;
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+        own_directory(&cur)?;
+    }
+    Ok(())
 }
 
 fn ensure_ports_available(addresses: &[SocketAddr]) -> Result<(), String> {
@@ -334,7 +352,15 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-fn prepare(request: &Value, wireguard_coexist: bool) -> Result<(SocketAddr, String, File), String> {
+struct PreparedSession {
+    controller: SocketAddr,
+    secret: String,
+    config_memfd: OwnedFd,
+    proxy: crate::controller_proxy::ControllerProxy,
+    log: File,
+}
+
+fn prepare(request: &Value, wireguard_coexist: bool) -> Result<PreparedSession, String> {
     let config = request["config"]
         .as_str()
         .map(Path::new)
@@ -346,14 +372,34 @@ fn prepare(request: &Value, wireguard_coexist: bool) -> Result<(SocketAddr, Stri
         .filter(|p| p.is_absolute())
         .ok_or("log must be an absolute path")?;
     let bytes = read_limited(config, crate::policy::MAX_CONFIG)?;
-    let (yaml, paths, controller, secret, mixed) = controlled_config(&bytes, wireguard_coexist)?;
+    let sanitized = controlled_config(&bytes, wireguard_coexist)?;
+    let internal_addr = crate::controller_proxy::allocate_internal_addr(&[
+        sanitized.mixed_port,
+        sanitized.client_controller.port(),
+    ])?;
+    let internal_secret = crate::controller_proxy::generate_secret()?;
+    ensure_ports_available(&[SocketAddr::from((
+        Ipv4Addr::LOCALHOST,
+        sanitized.mixed_port,
+    ))])?;
+    let client_controller = sanitized.client_controller;
+    let client_secret = sanitized.client_secret.clone();
+    let provider_paths = sanitized.provider_paths.clone();
+    let proxy = crate::controller_proxy::ControllerProxy::start(
+        client_controller,
+        client_secret,
+        internal_addr,
+        internal_secret.clone(),
+    )?;
+    let yaml = sanitized.into_yaml_with_controller(internal_addr, &internal_secret)?;
+    let config_memfd = create_sealed_config_memfd(yaml.as_bytes())?;
+
     fs::create_dir(SESSION).map_err(|e| format!("建立 TUN 工作目录失败：{e}"))?;
     fs::set_permissions(SESSION, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
     own_directory(Path::new(SESSION))?;
     let base = config.parent().ok_or("missing configuration directory")?;
-    copy_assets(base, Path::new(SESSION), paths)?;
+    copy_assets(base, Path::new(SESSION), provider_paths)?;
     link_cache(base, Path::new(SESSION))?;
-    write_private(&Path::new(SESSION).join("runtime.yaml"), yaml.as_bytes())?;
     // This process has the requesting user's filesystem privileges, never root's.
     let log = OpenOptions::new()
         .create(true)
@@ -367,8 +413,13 @@ fn prepare(request: &Value, wireguard_coexist: bool) -> Result<(SocketAddr, Stri
         return Err("log must be a user-owned regular file".into());
     }
     log.set_len(0).map_err(|e| e.to_string())?;
-    ensure_ports_available(&[SocketAddr::from((Ipv4Addr::LOCALHOST, mixed)), controller])?;
-    Ok((controller, secret, log))
+    Ok(PreparedSession {
+        controller: internal_addr,
+        secret: internal_secret,
+        config_memfd,
+        proxy,
+        log,
+    })
 }
 
 fn copy_assets(base: &Path, session: &Path, mut paths: Vec<String>) -> Result<(), String> {
@@ -391,17 +442,22 @@ fn copy_assets(base: &Path, session: &Path, mut paths: Vec<String>) -> Result<()
     let mut total = 0usize;
     for relative in paths {
         let source = base.join(&relative);
-        let bytes = match read_limited(&source, crate::policy::MAX_ASSET) {
-            Ok(bytes) => bytes,
-            Err(_) if !source.exists() => continue,
-            Err(e) => return Err(e),
+        let bytes = match fs::symlink_metadata(&source) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err("source cannot be a symlink".into());
+                }
+                read_limited(&source, crate::policy::MAX_ASSET)?
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.to_string()),
         };
         total += bytes.len();
         if total > 128 * 1024 * 1024 {
             return Err("provider assets too large".into());
         }
         let output = session.join(relative);
-        fs::create_dir_all(output.parent().unwrap()).map_err(|e| e.to_string())?;
+        ensure_owned_subdir(session, output.parent().ok_or("invalid asset path")?)?;
         write_private(&output, &bytes)?;
     }
     Ok(())
@@ -1062,6 +1118,7 @@ fn cleanup() -> Result<(), String> {
 
 struct Session {
     child: Option<Child>,
+    proxy: Option<crate::controller_proxy::ControllerProxy>,
     ifindex: Option<u32>,
     wireguard: Option<WireguardPlan>,
     resources: Vec<Resource>,
@@ -1070,6 +1127,7 @@ impl Session {
     fn new() -> Self {
         Self {
             child: None,
+            proxy: None,
             ifindex: None,
             wireguard: None,
             resources: Vec::new(),
@@ -1093,15 +1151,20 @@ impl Session {
         if self.resources.len() > MAX_RESOURCES {
             return Err("WireGuard 共存所需的路由资源过多".into());
         }
-        let (controller, secret, log) = prepare(request, enabled)?;
+        let PreparedSession {
+            controller,
+            secret,
+            config_memfd,
+            proxy,
+            log,
+        } = prepare(request, enabled)?;
+        self.proxy = Some(proxy);
         let stderr = log.try_clone().map_err(|e| e.to_string())?;
-        let child = Command::new(CORE)
-            .args([
-                "-d",
-                SESSION,
-                "-f",
-                "/run/crossbow-tun/session/runtime.yaml",
-            ])
+        let config_fd = config_memfd.as_raw_fd();
+        let config_arg = format!("/proc/self/fd/{config_fd}");
+        let mut command = Command::new(CORE);
+        command
+            .args(["-d", SESSION, "-f", &config_arg])
             .current_dir(SESSION)
             .env_clear()
             // Older pinned cores ignore dns-mode and discover resolvectl through
@@ -1111,9 +1174,26 @@ impl Session {
             .env("LC_ALL", "C")
             .stdin(Stdio::null())
             .stdout(log)
-            .stderr(stderr)
+            .stderr(stderr);
+        unsafe {
+            command.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_DUMPABLE, 0) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                let flags = libc::fcntl(config_fd, libc::F_GETFD);
+                if flags < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if libc::fcntl(config_fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let child = command
             .spawn()
             .map_err(|e| format!("启动 mihomo 失败：{e}"))?;
+        drop(config_memfd);
         let child = self.child.insert(child);
         let deadline = Instant::now() + Duration::from_secs(20);
         let ifindex = loop {
@@ -1154,6 +1234,7 @@ impl Session {
         self.verify_session()
     }
     fn stop(&mut self) -> Result<(), String> {
+        self.proxy.take();
         if let Some(child) = self.child.as_mut() {
             if child.try_wait().map_err(|e| e.to_string())?.is_none() {
                 unsafe {
@@ -1389,6 +1470,7 @@ fn connection(mut stream: UnixStream) -> Result<bool, String> {
 }
 
 fn serve() -> Result<(), String> {
+    deny_same_uid_inspection()?;
     own_directory(Path::new(RUNTIME))?;
     protected_install()?;
     cleanup()?;
@@ -1449,6 +1531,7 @@ mod tests {
                 .as_nanos()
         ));
         fs::create_dir(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
         path
     }
     fn base() -> &'static str {
@@ -1457,7 +1540,13 @@ mod tests {
     #[test]
     fn privileged_config_replaces_network_controls_after_yaml_merge() {
         let input = format!("{}defaults: &d {{auto-route: true, auto-redirect: true, device: foreign}}\ntun: {{<<: *d}}\nlisteners: [{{type: tun, name: extra}}]\niptables: {{enable: true}}\nrouting-mark: 1\nallow-lan: true\ndns: {{enable: false, listen: '0.0.0.0:53', nameserver: ['https://example.invalid/dns']}}\n", base());
-        let (output, _, _, _, _) = controlled_config(input.as_bytes(), false).unwrap();
+        let sanitized = controlled_config(input.as_bytes(), false).unwrap();
+        let output = sanitized
+            .into_yaml_with_controller(
+                "127.0.0.1:29090".parse().unwrap(),
+                "zyxwvutsrqponmlkjihgfedcba987654",
+            )
+            .unwrap();
         let value: serde_yaml::Value = serde_yaml::from_str(&output).unwrap();
         assert_eq!(value["tun"]["device"].as_str(), Some(DEVICE));
         assert_eq!(value["tun"]["auto-route"].as_bool(), Some(false));
@@ -1475,6 +1564,14 @@ mod tests {
             value["dns"]["nameserver"][0].as_str(),
             Some("https://example.invalid/dns")
         );
+        assert_eq!(
+            value["external-controller"].as_str(),
+            Some("127.0.0.1:29090")
+        );
+        assert_eq!(
+            value["secret"].as_str(),
+            Some("zyxwvutsrqponmlkjihgfedcba987654")
+        );
     }
     #[test]
     fn config_rejects_unsafe_provider_and_controller_inputs() {
@@ -1483,6 +1580,39 @@ mod tests {
             false
         )
         .is_err());
+        assert!(controlled_config(
+            format!(
+                "{}rule-providers: {{bad: {{path: rules/outside.yaml}}}}",
+                base()
+            )
+            .as_bytes(),
+            false
+        )
+        .is_err());
+        assert!(controlled_config(
+            format!(
+                "{}rule-providers: {{bad: {{path: providers/evil.dll}}}}",
+                base()
+            )
+            .as_bytes(),
+            false
+        )
+        .is_err());
+        let ok_provider = controlled_config(
+            format!(
+                "{}rule-providers: {{good: {{path: ./providers/safe.yaml}}}}",
+                base()
+            )
+            .as_bytes(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(ok_provider.provider_paths, ["providers/safe.yaml"]);
+        let merged_escape = format!(
+            "{}bad: &b\n  path: ../outside.yaml\nrule-providers:\n  x:\n    <<: *b\n",
+            base()
+        );
+        assert!(controlled_config(merged_escape.as_bytes(), false).is_err());
         assert!(
             controlled_config(base().replace("127.0.0.1", "0.0.0.0").as_bytes(), false).is_err()
         );
@@ -1494,6 +1624,35 @@ mod tests {
             false
         )
         .is_err());
+    }
+    #[test]
+    fn sealed_config_memfd_is_immutable_and_readable_across_exec() {
+        let memfd = create_sealed_config_memfd(b"mixed-port: 19080\n").unwrap();
+        let raw_fd = memfd.as_raw_fd();
+        let write_rc = unsafe { libc::write(raw_fd, b"x".as_ptr().cast(), 1) };
+        assert!(write_rc < 0);
+        assert!(unsafe { libc::ftruncate(raw_fd, 0) } < 0);
+        assert!(unsafe { libc::fcntl(raw_fd, libc::F_ADD_SEALS, libc::F_SEAL_WRITE) } < 0);
+        let fd_path = format!("/proc/self/fd/{raw_fd}");
+        assert!(OpenOptions::new().write(true).open(&fd_path).is_err());
+
+        let mut cmd = Command::new("/bin/cat");
+        cmd.arg(&fd_path);
+        unsafe {
+            cmd.pre_exec(move || {
+                let flags = libc::fcntl(raw_fd, libc::F_GETFD);
+                if flags < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if libc::fcntl(raw_fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let output = cmd.output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"mixed-port: 19080\n");
     }
     #[test]
     fn network_check_without_a_core_returns_an_error_before_inspecting_routes() {
@@ -1636,7 +1795,13 @@ mod tests {
             assert!(Resource::parse(bad, 2).is_none(), "{bad}");
         }
         assert!(Resource::parse("4:wg-rule", 1).is_none());
-        let (yaml, _, _, _, _) = controlled_config(base().as_bytes(), true).unwrap();
+        let sanitized = controlled_config(base().as_bytes(), true).unwrap();
+        let yaml = sanitized
+            .into_yaml_with_controller(
+                "127.0.0.1:29090".parse().unwrap(),
+                "zyxwvutsrqponmlkjihgfedcba987654",
+            )
+            .unwrap();
         let config: serde_yaml::Value = serde_yaml::from_str(&yaml).unwrap();
         assert!(config["tun"]["dns-hijack"]
             .as_sequence()

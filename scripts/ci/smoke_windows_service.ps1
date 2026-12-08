@@ -6,6 +6,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {
 }
 $installer = (Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName
 if (-not $installer) { throw 'NSIS installer not found' }
+$smokeStartedAt = Get-Date
 function Install-Crossbow {
     $process = Start-Process -FilePath $installer -ArgumentList '/S' -PassThru
     if (-not $process.WaitForExit(120000)) {
@@ -17,8 +18,18 @@ function Install-Crossbow {
     $service = Get-Service CrossbowService
     $service.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(10))
 }
+function Show-ServiceFailure {
+    try {
+        Get-Service CrossbowService -ErrorAction SilentlyContinue | Format-List Name,State,PathName,ExitCode,ServiceSpecificExitCode | Out-String | Write-Host
+        Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$smokeStartedAt} -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -eq 'CrossbowService' -or $_.Message -match 'CrossbowService' } |
+            Select-Object TimeCreated,Id,LevelDisplayName,Message,@{n='Data';e={($_.Properties | ForEach-Object { $_.Value }) -join ' | '}} | Format-List | Out-String | Write-Host
+        $startup = Join-Path $env:ProgramData 'Crossbow/service-startup.log'
+        if (Test-Path $startup) { Write-Host '--- service-startup.log'; Get-Content $startup -Tail 20 | Out-String | Write-Host }
+    } catch { }
+}
 try {
-    Install-Crossbow
+    try { Install-Crossbow } catch { Show-ServiceFailure; throw }
     # Exercise the same command builder as the broker, with canonical Windows
     # paths and the installed core. Config validation only; no TUN or listeners.
     $previousCoreBin = $env:CROSSBOW_CORE_BIN
@@ -38,7 +49,7 @@ try {
         $reply = $reader.ReadLineAsync()
         if (-not $reply.Wait(5000)) { throw 'Service response timed out' }
         $value = $reply.Result | ConvertFrom-Json
-        $writer.WriteLine('') # Reply ACK before the server disconnects.
+        try { $writer.WriteLine('') } catch {} # Reply ACK before the server disconnects.
         if ($value.ok -ne $false -or $value.error -notmatch 'only the installed Crossbow GUI') {
             throw 'Broker did not reject the foreign client before opening files'
         }
@@ -136,7 +147,10 @@ try {
     Write-Host 'Windows service installation, rejection, stop/restart and upgrade checks passed'
 } catch {
     Get-CimInstance Win32_Service -Filter "Name='CrossbowService'" |
-        Select-Object Name, State, PathName | Format-List
+        Select-Object Name, State, PathName, ExitCode, ServiceSpecificExitCode | Format-List
+    Get-WinEvent -LogName Application -MaxEvents 100 -ErrorAction SilentlyContinue |
+        Where-Object { $_.ProviderName -eq 'CrossbowService' -and $_.TimeCreated -ge $smokeStartedAt } |
+        Select-Object TimeCreated, Id, LevelDisplayName, Message | Format-List
     throw
 } finally {
     $service = Get-Service CrossbowService -ErrorAction SilentlyContinue
