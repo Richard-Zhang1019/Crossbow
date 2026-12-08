@@ -17,7 +17,11 @@ use windows_sys::Win32::System::Services::*;
 use windows_sys::Win32::System::Threading::*;
 
 const PIPE: &str = "\\\\.\\pipe\\crossbow-service";
-const MIHOMO_BIN: &str = "mihomo-x86_64-pc-windows-msvc.exe";
+const MIHOMO_BIN: &str = "mihomo.exe";
+const INSTALL_DIR_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FRFX;;;BU)";
+const INSTALL_FILE_SDDL: &str = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FRFX;;;BU)";
+const SERVICE_ONLY_DIR_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+const PIPE_SDDL: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)";
 const MAX_PIPE_INSTANCES: u32 = 8;
 const MAX_UNAUTHORIZED_GRACE: usize = 2;
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -222,12 +226,7 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
     }
 }
 
-fn apply_protected_dacl(path: &Path, sddl: &str, expect_dir: bool) -> Result<(), String> {
-    no_reparse(path)?;
-    let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-    if meta.is_dir() != expect_dir {
-        return Err(format!("unexpected file type for {}", path.display()));
-    }
+fn parse_sddl_descriptor(sddl: &str) -> Result<Local, String> {
     let mut descriptor = std::ptr::null_mut();
     if unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -238,22 +237,37 @@ fn apply_protected_dacl(path: &Path, sddl: &str, expect_dir: bool) -> Result<(),
         )
     } == 0
     {
-        return Err(error());
+        return Err(format!("parse SDDL: {}", error()));
     }
-    let _descriptor = Local(descriptor);
+    Ok(Local(descriptor))
+}
+
+fn parse_sddl_dacl(sddl: &str) -> Result<(Local, *mut ACL), String> {
+    let descriptor = parse_sddl_descriptor(sddl)?;
     let mut dacl: *mut ACL = std::ptr::null_mut();
     let mut present = 0;
     let mut defaulted = 0;
-    if unsafe { GetSecurityDescriptorDacl(descriptor, &mut present, &mut dacl, &mut defaulted) }
+    if unsafe { GetSecurityDescriptorDacl(descriptor.0, &mut present, &mut dacl, &mut defaulted) }
         == 0
         || present == 0
         || dacl.is_null()
     {
         return Err("security descriptor has no DACL".into());
     }
+    Ok((descriptor, dacl))
+}
+
+fn apply_protected_dacl(path: &Path, sddl: &str, expect_dir: bool) -> Result<(), String> {
+    no_reparse(path)?;
+    let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if meta.is_dir() != expect_dir {
+        return Err(format!("unexpected file type for {}", path.display()));
+    }
+    let (_descriptor, dacl) = parse_sddl_dacl(sddl)?;
+    let mut target = security_path(path);
     let code = unsafe {
         SetNamedSecurityInfoW(
-            security_path(path).as_mut_ptr(),
+            target.as_mut_ptr(),
             SE_FILE_OBJECT,
             DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
             std::ptr::null_mut(),
@@ -263,7 +277,10 @@ fn apply_protected_dacl(path: &Path, sddl: &str, expect_dir: bool) -> Result<(),
         )
     };
     if code != 0 {
-        return Err(std::io::Error::from_raw_os_error(code as i32).to_string());
+        return Err(format!(
+            "SetNamedSecurityInfoW: {}",
+            std::io::Error::from_raw_os_error(code as i32)
+        ));
     }
     Ok(())
 }
@@ -272,15 +289,15 @@ fn apply_protected_dacl(path: &Path, sddl: &str, expect_dir: bool) -> Result<(),
 /// 安全关键二进制的 DACL——非管理员只读可执行，封死换文件/DLL 劫持提权。
 fn restrict_write_acl(path: &Path, is_dir: bool) -> Result<(), String> {
     let sddl = if is_dir {
-        "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;RX;;;BU)"
+        INSTALL_DIR_SDDL
     } else {
-        "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;RX;;;BU)"
+        INSTALL_FILE_SDDL
     };
     apply_protected_dacl(path, sddl, is_dir)
 }
 
 fn restrict_service_only_acl(path: &Path) -> Result<(), String> {
-    apply_protected_dacl(path, "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", true)
+    apply_protected_dacl(path, SERVICE_ONLY_DIR_SDDL, true)
 }
 
 fn no_reparse(path: &Path) -> Result<(), String> {
@@ -642,22 +659,10 @@ impl Broker {
 
 fn serve(broker: Arc<Mutex<Broker>>, expected_gui: PathBuf) -> Result<(), String> {
     // Interactive local users only. Remote pipe clients are rejected separately.
-    let mut descriptor = std::ptr::null_mut();
-    if unsafe {
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            text("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)").as_ptr(),
-            1,
-            &mut descriptor,
-            std::ptr::null_mut(),
-        )
-    } == 0
-    {
-        return Err(error());
-    }
-    let _descriptor = Local(descriptor);
+    let descriptor = parse_sddl_descriptor(PIPE_SDDL)?;
     let attributes = SECURITY_ATTRIBUTES {
         nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-        lpSecurityDescriptor: descriptor,
+        lpSecurityDescriptor: descriptor.0,
         bInheritHandle: 0,
     };
 
@@ -784,7 +789,7 @@ fn serve_one(
             let prev = unauthorized_grace.fetch_add(1, Ordering::AcqRel);
             let _grace_guard = GraceGuard(unauthorized_grace);
             if prev < MAX_UNAUTHORIZED_GRACE {
-                let deadline = Instant::now() + Duration::from_millis(150);
+                let deadline = Instant::now() + Duration::from_millis(500);
                 while !STOP.load(Ordering::SeqCst) && Instant::now() < deadline {
                     let mut avail = 0u32;
                     if unsafe {
@@ -865,5 +870,99 @@ pub fn run() -> i32 {
         1
     } else {
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicU64;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static NEXT_SCRATCH: AtomicU64 = AtomicU64::new(0);
+
+    struct AclScratch {
+        raw_root: PathBuf,
+        canon_root: PathBuf,
+        canon_file: PathBuf,
+        canon_runtime: PathBuf,
+    }
+
+    impl AclScratch {
+        fn new() -> Self {
+            let raw_root = std::env::temp_dir().join(format!(
+                "crossbow-win-acl-{}-{}-{}",
+                std::process::id(),
+                NEXT_SCRATCH.fetch_add(1, Ordering::Relaxed),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            let runtime = raw_root.join("service-runtime");
+            std::fs::create_dir_all(&runtime).unwrap();
+            let file = raw_root.join(MIHOMO_BIN);
+            std::fs::write(&file, b"fixture").unwrap();
+            let canon_root = raw_root.canonicalize().unwrap();
+            let canon_file = file.canonicalize().unwrap();
+            let canon_runtime = runtime.canonicalize().unwrap();
+            Self {
+                raw_root,
+                canon_root,
+                canon_file,
+                canon_runtime,
+            }
+        }
+    }
+
+    impl Drop for AclScratch {
+        fn drop(&mut self) {
+            let writable_dir = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;WD)";
+            let writable_file = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;WD)";
+            let _ = apply_protected_dacl(&self.canon_runtime, writable_dir, true);
+            let _ = apply_protected_dacl(&self.canon_file, writable_file, false);
+            let _ = apply_protected_dacl(&self.canon_root, writable_dir, true);
+            let _ = std::fs::remove_dir_all(&self.raw_root);
+        }
+    }
+
+    #[test]
+    fn sddl_strings_parse_valid_dacls() {
+        for sddl in [
+            INSTALL_DIR_SDDL,
+            INSTALL_FILE_SDDL,
+            SERVICE_ONLY_DIR_SDDL,
+            PIPE_SDDL,
+        ] {
+            assert!(
+                parse_sddl_dacl(sddl).is_ok(),
+                "failed to parse SDDL: {sddl}"
+            );
+        }
+        assert!(parse_sddl_dacl("D:P(A;OICI;RX;;;BU)").is_err());
+    }
+
+    #[test]
+    fn restrict_acl_helpers_apply_to_real_directory_and_file() {
+        let scratch = AclScratch::new();
+        assert_eq!(restrict_write_acl(&scratch.canon_root, true), Ok(()));
+        assert_eq!(restrict_write_acl(&scratch.canon_file, false), Ok(()));
+        assert_eq!(restrict_service_only_acl(&scratch.canon_runtime), Ok(()));
+    }
+
+    #[test]
+    fn normal_path_strips_verbatim_prefixes() {
+        assert_eq!(
+            normal_path(Path::new(r"\\?\C:\Program Files\Crossbow")),
+            PathBuf::from(r"C:\Program Files\Crossbow")
+        );
+        assert_eq!(
+            normal_path(Path::new(r"\\?\UNC\server\share\x")),
+            PathBuf::from(r"\\server\share\x")
+        );
+        assert_eq!(
+            normal_path(Path::new(r"C:\Program Files\Crossbow")),
+            PathBuf::from(r"C:\Program Files\Crossbow")
+        );
     }
 }

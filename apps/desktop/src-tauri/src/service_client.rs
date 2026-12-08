@@ -188,12 +188,12 @@ pub mod imp {
     }
 
     /// 服务实际拉起的内核。描述文件和 external_binary 必须记这份路径，
-    /// 不能记界面选中的数据目录副本。
+    /// 不能记界面选中的数据目录副本或带平台后缀的侧车。
     pub fn pinned_core_path() -> Result<PathBuf, String> {
         let pinned = service_exe()?
             .parent()
             .ok_or("missing install dir")?
-            .join("mihomo-x86_64-pc-windows-msvc.exe");
+            .join("mihomo.exe");
         if !pinned.is_file() {
             return Err(crate::tr_msg(
                 "Windows TUN 需要完整安装包中随附的 mihomo 内核；当前缺少该文件，请修复安装",
