@@ -17,6 +17,7 @@ mod native_desktop;
 
 const EVENT: &str = "app://notifications";
 const OVERLAY: &str = "notifications";
+const RESTART_HINT_CODE: &str = "core.restarting";
 const MAX_PENDING: usize = 30;
 const MAX_HISTORY: usize = 50;
 
@@ -146,6 +147,9 @@ impl Notice {
     fn is_pending(&self) -> bool {
         matches!(self.kind, Kind::Error | Kind::Warning) && self.resolved_at.is_none()
     }
+    fn is_restart_hint(&self) -> bool {
+        self.kind == Kind::Info && self.code == RESTART_HINT_CODE && self.resolved_at.is_none()
+    }
     pub fn new(kind: Kind, code: &str, source: &str) -> Self {
         Self {
             id: String::new(),
@@ -181,6 +185,12 @@ pub struct Snapshot {
     active: Vec<Notice>,
     history: Vec<Notice>,
     navigate_to: Option<String>,
+}
+struct RouteStep {
+    snapshot: Snapshot,
+    target: String,
+    previous_target: String,
+    needs_delivery: bool,
 }
 #[derive(Default)]
 struct Queue {
@@ -321,20 +331,36 @@ impl Queue {
         self.revision += 1;
     }
     fn resolve(&mut self, source: &str) {
+        self.resolve_matching(source, None);
+    }
+    fn resolve_matching(&mut self, source: &str, code: Option<&str>) -> bool {
+        let now = now_ms();
+        let mut changed = false;
         for entry in &mut self.entries {
-            if (entry.operation_id == source
+            let matches_source = entry.operation_id == source
                 || entry.source == source
-                || entry.dedupe_key == source)
-                && entry.is_pending()
-            {
-                entry.resolved_at = Some(now_ms());
-                entry.updated_at = now_ms();
+                || entry.dedupe_key == source;
+            let resolvable = match code {
+                Some(expected) => {
+                    entry.kind == Kind::Info
+                        && entry.code == expected
+                        && entry.resolved_at.is_none()
+                }
+                None => entry.is_pending() || entry.is_restart_hint(),
+            };
+            if matches_source && resolvable {
+                entry.resolved_at = Some(now);
+                entry.updated_at = now;
                 entry.dismissed = true;
-                entry.read_at = Some(now_ms());
+                entry.read_at = Some(now);
                 entry.retrying = false;
+                changed = true;
             }
         }
-        self.revision += 1;
+        if changed {
+            self.revision += 1;
+        }
+        changed
     }
     fn clear_completed(&mut self) -> usize {
         let mut removed = vec![];
@@ -443,6 +469,30 @@ impl Queue {
             }
         }
     }
+    fn advance_route(&mut self, target: &str, elapsed: u64, already_ticked: bool) -> RouteStep {
+        let previous_target = self.target.clone();
+        let changed_target = self.target != target;
+        if changed_target {
+            self.target = target.into();
+            for entry in &mut self.entries {
+                entry.paused = false;
+            }
+            self.revision += 1;
+        } else if !already_ticked {
+            self.tick(elapsed);
+        }
+        let needs_delivery = self.revision != self.delivered_revision;
+        let snapshot = self.snapshot();
+        if !self.target.is_empty() {
+            self.delivered_revision = self.revision;
+        }
+        RouteStep {
+            snapshot,
+            target: self.target.clone(),
+            previous_target,
+            needs_delivery,
+        }
+    }
 }
 #[derive(Default)]
 pub struct Notifications {
@@ -500,13 +550,11 @@ pub fn publish(app: &AppHandle, notice: Notice) {
 /// Quiet recovery updates the original record without creating another toast.
 pub fn resolve(app: &AppHandle, source: &str) {
     if let Some(service) = app.try_state::<Notifications>() {
-        let mut queue = service.queue.lock().unwrap_or_else(|e| e.into_inner());
-        if queue.entries.iter().any(|n| {
-            n.is_pending()
-                && (n.source == source || n.operation_id == source || n.dedupe_key == source)
-        }) {
-            queue.resolve(source);
-        }
+        service
+            .queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .resolve(source);
     }
 }
 pub fn result(app: &AppHandle, source: &str, code: &str, result: Result<(), String>) {
@@ -629,24 +677,8 @@ fn native_reminder(notices: &[Notice], english: bool) -> linux::Reminder {
         urgent: notices.iter().any(|n| n.kind == Kind::Error),
     }
 }
-fn route(app: &AppHandle, elapsed: u64) {
-    let service = app.state::<Notifications>();
-    // Wayland compositors may activate ordinary toplevels despite focused(false).
-    // Linux uses the desktop notification service without mapping another window.
-    let native_background = cfg!(target_os = "linux");
-    let main = app.get_webview_window("main");
-    let main_visible = main
-        .as_ref()
-        .map(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
-        .unwrap_or(false);
-    let mut queue = service.queue.lock().unwrap_or_else(|e| e.into_inner());
-    let has_notices = !queue.active().is_empty();
-    // #528：快照前置——mac/win 托盘态走系统级通知中心（Error 类带提示音）；
-    // 全部投递成功则不再创建/显示浮窗（发送失败回退浮窗路径）。
-    let snapshot = queue.snapshot();
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
-    let english = app
-        .try_state::<crate::AppState>()
+fn is_english_ui(app: &AppHandle) -> bool {
+    app.try_state::<crate::AppState>()
         .map(|state| {
             state
                 .store
@@ -657,21 +689,70 @@ fn route(app: &AppHandle, elapsed: u64) {
                 .lang
                 == "en"
         })
+        .unwrap_or(false)
+}
+fn route(app: &AppHandle, elapsed: u64) {
+    let service = app.state::<Notifications>();
+    // Wayland compositors may activate ordinary toplevels despite focused(false).
+    // Linux uses the desktop notification service without mapping another window.
+    let native_background = cfg!(target_os = "linux");
+    let main = app.get_webview_window("main");
+    let main_visible = main
+        .as_ref()
+        .map(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
         .unwrap_or(false);
-    // native_desktop 仅 mac/win 编译；Linux 托盘态已走桌面通知服务
-    // （notifications_linux），浮窗路径本就被 native_background 门控。
+
+    // #528/#747：mac/win 托盘态走系统级通知中心，在队列锁外执行系统通知 I/O。
+    // 回到主窗口或当前无活跃通知时清空批次记录，使后续新失败可以重新提醒。
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    let native_delivered = if !native_background && !main_visible && has_notices {
-        native_desktop::update(&snapshot.active, english)
+    let (already_ticked, native_failed) = if main_visible {
+        native_desktop::clear();
+        (false, false)
     } else {
-        false
+        let (ticked, active_for_native) = {
+            let mut queue = service.queue.lock().unwrap_or_else(|e| e.into_inner());
+            let ticked = if queue.target == OVERLAY {
+                queue.tick(elapsed);
+                true
+            } else {
+                false
+            };
+            (ticked, queue.active())
+        };
+        if active_for_native.is_empty() {
+            native_desktop::clear();
+            (ticked, false)
+        } else {
+            let delivered = native_desktop::update(&active_for_native, is_english_ui(app));
+            (ticked, !delivered)
+        }
     };
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let native_delivered = false;
+    let (already_ticked, native_failed) = (false, false);
+
+    // 先完成 target 切换/解冻和 tick() 到期更新，再生成用于投递与显示判断的快照。
+    let step = {
+        let mut queue = service.queue.lock().unwrap_or_else(|e| e.into_inner());
+        let has_notices = !queue.active().is_empty();
+        let target = if main_visible && queue.ready.contains("main") {
+            "main"
+        } else if !native_background
+            && has_notices
+            && !main_visible
+            && native_failed
+            && queue.ready.contains(OVERLAY)
+        {
+            OVERLAY
+        } else {
+            ""
+        };
+        queue.advance_route(target, elapsed, already_ticked)
+    };
+
     if !main_visible
         && !native_background
-        && has_notices
-        && !native_delivered
+        && native_failed
+        && !step.snapshot.active.is_empty()
         && app.get_webview_window(OVERLAY).is_none()
         && now_ms() >= service.overlay_retry_after.load(Ordering::SeqCst)
         && !service.creating_overlay.swap(true, Ordering::SeqCst)
@@ -717,51 +798,11 @@ fn route(app: &AppHandle, elapsed: u64) {
                 .store(false, Ordering::SeqCst);
         });
     }
-    let target = if main_visible && queue.ready.contains("main") {
-        "main"
-    } else if !native_background
-        && has_notices
-        && !main_visible
-        && !native_delivered
-        && queue.ready.contains(OVERLAY)
-    {
-        OVERLAY
-    } else {
-        ""
-    };
-    let changed_target = queue.target != target;
-    if changed_target {
-        queue.target = target.into();
-        for entry in &mut queue.entries {
-            entry.paused = false;
-        }
-        queue.revision += 1;
-    } else {
-        queue.tick(elapsed);
-    }
-    let needs_delivery = queue.revision != queue.delivered_revision;
-    let target = queue.target.clone();
-    if !target.is_empty() {
-        queue.delivered_revision = queue.revision;
-    }
-    drop(queue);
+
     #[cfg(target_os = "linux")]
     if let Some(native) = service.native.get() {
-        let reminder = if !main_visible && !snapshot.active.is_empty() {
-            let english = app
-                .try_state::<crate::AppState>()
-                .map(|state| {
-                    state
-                        .store
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .data()
-                        .ui
-                        .lang
-                        == "en"
-                })
-                .unwrap_or(false);
-            Some(native_reminder(&snapshot.active, english))
+        let reminder = if !main_visible && !step.snapshot.active.is_empty() {
+            Some(native_reminder(&step.snapshot.active, is_english_ui(app)))
         } else {
             None
         };
@@ -769,7 +810,7 @@ fn route(app: &AppHandle, elapsed: u64) {
     }
     // All window operations run on the event loop without holding the queue.
     if let Some(window) = app.get_webview_window(OVERLAY) {
-        let visible = target == OVERLAY && !snapshot.active.is_empty();
+        let visible = step.target == OVERLAY && !step.snapshot.active.is_empty();
         if visible && !window.is_visible().unwrap_or(false) {
             position_overlay(app, &window);
             show_overlay(&window);
@@ -779,13 +820,13 @@ fn route(app: &AppHandle, elapsed: u64) {
         }
     }
     // Snapshots are revisioned so renderers ignore unchanged heartbeat delivery.
-    if !needs_delivery {
+    if !step.needs_delivery {
         return;
     }
-    if target == "main" {
-        let _ = app.emit_to("main", EVENT, &snapshot);
-    } else if target == OVERLAY {
-        let _ = app.emit_to(OVERLAY, EVENT, &snapshot);
+    if step.target == "main" {
+        let _ = app.emit_to("main", EVENT, &step.snapshot);
+    } else if step.target == OVERLAY || step.previous_target == OVERLAY {
+        let _ = app.emit_to(OVERLAY, EVENT, &step.snapshot);
     }
 }
 pub fn install(app: &AppHandle) {
@@ -890,12 +931,12 @@ pub fn notification_mark_read(service: State<Notifications>, id: Option<String>)
         .mark_read(id.as_deref());
 }
 #[tauri::command]
-pub fn notification_resolve(service: State<Notifications>, source: String) {
+pub fn notification_resolve(service: State<Notifications>, source: String, code: Option<String>) {
     service
         .queue
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .resolve(&source);
+        .resolve_matching(&source, code.as_deref());
 }
 #[tauri::command]
 pub fn notification_clear_completed(window: WebviewWindow, service: State<Notifications>) -> usize {
@@ -1581,6 +1622,105 @@ mod tests {
         assert_eq!(navigation_page(&Action::ContinueSetup), Some("home"));
         assert_eq!(navigation_page(&Action::RetryDownload), None);
         assert_eq!(navigation_page(&Action::RetrySystemProxy), None);
+    }
+
+    #[test]
+    fn route_tick_expiry_delivers_updated_empty_snapshot_and_syncs_revision() {
+        let mut queue = visible_queue();
+        queue.push(Notice::new(Kind::Success, "done", "save"));
+
+        let first = queue.advance_route("main", 0, false);
+        assert!(first.needs_delivery);
+        assert_eq!(first.snapshot.active.len(), 1);
+        assert_eq!(first.snapshot.revision, queue.delivered_revision);
+
+        let mid = queue.advance_route("main", 1000, false);
+        assert!(!mid.needs_delivery);
+
+        let expired = queue.advance_route("main", 2000, false);
+        assert!(expired.needs_delivery);
+        assert!(expired.snapshot.active.is_empty());
+        assert_eq!(expired.snapshot.history.len(), 1);
+        assert_eq!(expired.snapshot.revision, queue.revision);
+        assert_eq!(expired.snapshot.revision, queue.delivered_revision);
+
+        let idle = queue.advance_route("main", 250, false);
+        assert!(!idle.needs_delivery);
+    }
+
+    #[test]
+    fn route_overlay_pre_tick_expiry_clears_overlay_without_double_tick() {
+        let mut queue = Queue::default();
+        queue.ready.insert(OVERLAY.into());
+        queue.target = OVERLAY.into();
+        let short = queue.push(Notice::new(Kind::Success, "done", "save"));
+        let longer = queue.push(Notice::new(Kind::Info, "info", "hint"));
+
+        let _ = queue.advance_route(OVERLAY, 0, true);
+        queue.tick(3000);
+        let partial = queue.advance_route(OVERLAY, 3000, true);
+        assert!(partial.needs_delivery);
+        assert_eq!(partial.snapshot.active.len(), 1);
+        assert_eq!(partial.snapshot.active[0].id, longer);
+        assert_ne!(partial.snapshot.active[0].id, short);
+        assert_eq!(partial.snapshot.active[0].remaining, Some(2000));
+
+        queue.tick(2000);
+        let cleared = queue.advance_route("", 2000, true);
+        assert_eq!(cleared.previous_target, OVERLAY);
+        assert_eq!(cleared.target, "");
+        assert!(cleared.needs_delivery);
+        assert!(cleared.snapshot.active.is_empty());
+    }
+
+    #[test]
+    fn route_target_change_unpauses_and_delivers_updated_revision() {
+        let mut queue = Queue::default();
+        queue.ready.insert("main".into());
+        queue.push(Notice::new(Kind::Success, "done", "save"));
+        queue.entries[0].paused = true;
+
+        let step = queue.advance_route("main", 0, false);
+        assert!(step.needs_delivery);
+        assert_eq!(step.target, "main");
+        assert!(!queue.entries[0].paused);
+        assert_eq!(step.snapshot.revision, queue.revision);
+        assert_eq!(step.snapshot.revision, queue.delivered_revision);
+    }
+
+    #[test]
+    fn resolve_closes_restart_hints_without_touching_other_info_or_unrelated_errors() {
+        let mut queue = visible_queue();
+        queue.push(Notice::new(Kind::Info, RESTART_HINT_CODE, "proxy-select-a"));
+        assert!(!queue.entries[0].is_pending());
+        assert!(queue.entries[0].is_restart_hint());
+        assert_eq!(queue.active().len(), 1);
+
+        assert!(queue.resolve_matching("proxy-select-a", Some(RESTART_HINT_CODE)));
+        assert!(queue.active().is_empty());
+        assert!(queue.entries[0].resolved_at.is_some());
+        assert!(queue.entries[0].read_at.is_some());
+        assert!(queue.entries[0].dismissed);
+
+        queue.push(Notice::new(Kind::Info, "tun.reestablished", "tun-health"));
+        queue.resolve("tun-health");
+        assert_eq!(queue.active().len(), 1);
+        assert!(queue.entries[0].resolved_at.is_none());
+
+        queue.push(Notice::new(Kind::Error, "failed", "proxy-select-b"));
+        assert!(!queue.resolve_matching("proxy-select-b", Some(RESTART_HINT_CODE)));
+        assert_eq!(queue.entries[0].source, "proxy-select-b");
+        assert!(queue.entries[0].is_pending());
+
+        queue.push(Notice::new(Kind::Info, RESTART_HINT_CODE, "proxy-select-c"));
+        queue.resolve("proxy-select-c");
+        assert!(queue
+            .entries
+            .iter()
+            .find(|n| n.source == "proxy-select-c")
+            .unwrap()
+            .resolved_at
+            .is_some());
     }
 }
 

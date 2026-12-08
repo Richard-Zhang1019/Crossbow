@@ -123,7 +123,9 @@ jobs:
             apps/desktop/src/pages/Diagnostics/dnsReport.test.mjs \
             apps/desktop/src/pages/Settings/dnsValidation.test.mjs \
             apps/desktop/src/pages/Settings/proxyBypassValidation.test.mjs \
-            apps/desktop/src/pages/Proxies/nodeDelay.test.mjs
+            apps/desktop/src/pages/Proxies/nodeDelay.test.mjs \
+            apps/desktop/src/notifications/codes.test.mjs \
+            apps/desktop/src/notifications/restart.test.mjs
       - name: Reproducible desktop scenarios
         id: desktop-scenarios
         env:
@@ -205,7 +207,7 @@ jobs:
       - run: cargo test --locked -p crossbow-core
       - run: cargo test --locked -p crossbow-service
       - run: cargo test --locked --lib -p crossbow-desktop
-      - run: node --experimental-strip-types --test apps/desktop/src/lib/unlisten.test.mjs apps/desktop/src/lib/terminalProxy.test.mjs apps/desktop/src/components/NodeName/nodeFlags.test.mjs apps/desktop/src/components/FitItems/fitGrid.test.mjs apps/desktop/src/pages/Logs/logHistory.test.mjs apps/desktop/src/pages/Logs/logParse.test.mjs apps/desktop/src/pages/Home/firstConnection.test.mjs apps/desktop/src/pages/Diagnostics/report.test.mjs apps/desktop/src/pages/Diagnostics/dnsReport.test.mjs apps/desktop/src/pages/Settings/dnsValidation.test.mjs apps/desktop/src/pages/Settings/proxyBypassValidation.test.mjs apps/desktop/src/pages/Proxies/nodeDelay.test.mjs
+      - run: node --experimental-strip-types --test apps/desktop/src/lib/unlisten.test.mjs apps/desktop/src/lib/terminalProxy.test.mjs apps/desktop/src/components/NodeName/nodeFlags.test.mjs apps/desktop/src/components/FitItems/fitGrid.test.mjs apps/desktop/src/pages/Logs/logHistory.test.mjs apps/desktop/src/pages/Logs/logParse.test.mjs apps/desktop/src/pages/Home/firstConnection.test.mjs apps/desktop/src/pages/Diagnostics/report.test.mjs apps/desktop/src/pages/Diagnostics/dnsReport.test.mjs apps/desktop/src/pages/Settings/dnsValidation.test.mjs apps/desktop/src/pages/Settings/proxyBypassValidation.test.mjs apps/desktop/src/pages/Proxies/nodeDelay.test.mjs apps/desktop/src/notifications/codes.test.mjs apps/desktop/src/notifications/restart.test.mjs
       - name: Reproducible desktop scenarios
         id: desktop-scenarios
         if: needs.changes.outputs.frontend == 'true'

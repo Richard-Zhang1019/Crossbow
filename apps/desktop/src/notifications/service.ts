@@ -149,6 +149,14 @@ const copy = {
     "请在概览页手动关闭或重新开启 TUN，并完成系统要求的授权。",
     "Turn TUN off or back on from Overview and complete any authorization requested by the system.",
   ],
+  "tun.reestablished": [
+    "TUN 接管已重新建立",
+    "TUN takeover re-established",
+  ],
+  "tun.reestablished.hint": [
+    "检测到 TUN 路由漂移，已自动重新建立接管。",
+    "TUN route drift was detected and takeover was automatically re-established.",
+  ],
   "tun.externalProxy.hint": [
     "请在其他代理客户端或系统网络设置中关闭系统代理。处理后提示会自动解除。",
     "Turn off the system proxy in the other proxy app or system network settings. This notice clears when the conflict is resolved.",
@@ -245,6 +253,10 @@ const copy = {
     "配置恢复结果",
     "Configuration recovery result",
   ],
+  "kernel.guard": [
+    "Crossbow 内核守护",
+    "Crossbow core guard",
+  ],
 } as const;
 export function notificationText(
   code: string,
@@ -281,7 +293,8 @@ function enqueue(
   return next;
 }
 function publish(input: NotificationInput): Promise<unknown> {
-  const key = input.operationId || input.source || input.id || "notification";
+  const key =
+    input.dedupeKey || input.operationId || input.source || input.id || "notification";
   return enqueue(key, () =>
     invoke("notification_publish", {
       notice: {
@@ -316,12 +329,16 @@ const restartHints = new Set<string>();
 export async function resolveRestartHints(): Promise<void> {
   const sources = [...restartHints];
   restartHints.clear();
-  await Promise.all(sources.map((source) => notify.resolve(source)));
+  await Promise.all(
+    sources.map((source) => notify.resolve(source, "core.restarting")),
+  );
 }
 
 export const notify = {
-  resolve(source: string) {
-    return enqueue(source, () => invoke("notification_resolve", { source }));
+  resolve(source: string, code?: string) {
+    return enqueue(source, () =>
+      invoke("notification_resolve", code ? { source, code } : { source }),
+    );
   },
   publish,
   dismiss(operationId: string) {
@@ -407,6 +424,7 @@ export const notify = {
         await publish({
           ...metadata,
           kind: "info",
+          code: "core.restarting",
           title: options.titleKey ? "" : title,
           description: notificationText("core.restarting"),
         });
