@@ -14,12 +14,143 @@ use std::time::Instant;
 
 use crate::AppState;
 
-/// 内核二进制的 setuid 状态。
+/// 内核二进制的 setuid 状态（必须为 root 属主、非符号链接、常规文件、无组写/其他用户写/全局可执行）。
+fn current_uid() -> u32 {
+    unsafe { libc::geteuid() }
+}
+
+fn current_gid() -> u32 {
+    unsafe { libc::getegid() }
+}
+
+fn is_root_setuid_mode(
+    is_symlink: bool,
+    is_file: bool,
+    uid: u32,
+    gid: u32,
+    expected_gid: u32,
+    mode: u32,
+) -> bool {
+    !is_symlink
+        && is_file
+        && uid == 0
+        && gid == expected_gid
+        && (mode & 0o7027) == 0o4000
+        && (mode & 0o550) == 0o550
+}
+
 pub fn is_setuid(bin: &std::path::Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(bin)
-        .map(|m| m.permissions().mode() & 0o4000 != 0)
-        .unwrap_or(false)
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let Ok(meta) = std::fs::symlink_metadata(bin) else {
+        return false;
+    };
+    is_root_setuid_mode(
+        meta.file_type().is_symlink(),
+        meta.is_file(),
+        meta.uid(),
+        meta.gid(),
+        current_gid(),
+        meta.permissions().mode(),
+    )
+}
+
+fn is_private_owned_dir(dir: &Path) -> bool {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let Ok(meta) = std::fs::symlink_metadata(dir) else {
+        return false;
+    };
+    !meta.file_type().is_symlink()
+        && meta.is_dir()
+        && meta.uid() == current_uid()
+        && (meta.permissions().mode() & 0o7777) == 0o700
+}
+
+/// 路径是否指向 `data_dir/tun-binaries/`（兼容 `data_dir` 或目标路径祖先含符号链接的规范化路径）。
+pub(crate) fn is_tun_binary_path(data_dir: &Path, path: &Path) -> bool {
+    let raw_tun_dir = data_dir.join("tun-binaries");
+    if path.starts_with(&raw_tun_dir) {
+        return true;
+    }
+    let Ok(canonical_tun_dir) = std::fs::canonicalize(data_dir).map(|d| d.join("tun-binaries"))
+    else {
+        return false;
+    };
+    path.starts_with(&canonical_tun_dir)
+        || std::fs::canonicalize(path)
+            .ok()
+            .is_some_and(|canon| canon.starts_with(&canonical_tun_dir))
+}
+
+fn verify_private_owned_dir(dir: &Path) -> Result<(), String> {
+    if is_private_owned_dir(dir) {
+        Ok(())
+    } else {
+        Err(crate::trf!(
+            "TUN 目录权限或属主无效：{}",
+            "TUN directory ownership or permissions are invalid: {}",
+            dir.display()
+        ))
+    }
+}
+
+fn safe_path_str(path: &Path) -> Result<&str, String> {
+    let text = path.to_str().ok_or_else(|| {
+        crate::tr_msg(
+            "TUN 路径包含无效 UTF-8 字符",
+            "TUN path contains invalid UTF-8",
+        )
+        .to_string()
+    })?;
+    if text.is_empty()
+        || !path.is_absolute()
+        || text.bytes().any(|b| matches!(b, b'\0' | b'\r' | b'\n'))
+    {
+        return Err(crate::tr_msg(
+            "TUN 路径必须是绝对路径且不能包含控制字符",
+            "TUN path must be an absolute path without control characters",
+        )
+        .to_string());
+    }
+    Ok(text)
+}
+
+fn sha256_file_nofollow(path: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|e| {
+            crate::trf!(
+                "读取 TUN 内核以校验 SHA-256 失败：{e}",
+                "Failed to open TUN core binary for SHA-256 verification: {e}"
+            )
+        })?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() == 0 {
+        return Err(crate::tr_msg(
+            "TUN 内核必须为非空常规文件",
+            "TUN core binary must be a non-empty regular file",
+        )
+        .to_string());
+    }
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut file, &mut hasher).map_err(|e| {
+        crate::trf!(
+            "计算 TUN 内核 SHA-256 失败：{e}",
+            "Failed to compute TUN core SHA-256: {e}"
+        )
+    })?;
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn validate_sha256_hex(hex: &str) -> Result<(), String> {
+    if hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        Ok(())
+    } else {
+        Err(crate::tr_msg("无效的 SHA-256 摘要格式", "Invalid SHA-256 digest").to_string())
+    }
 }
 
 /// 物理网络是否有原生（非隧道）IPv6 默认路由。TUN 的 inet6 地址/分流
@@ -88,17 +219,68 @@ pub(crate) fn diagnostic_capture_route(device: &str) -> Option<bool> {
     })
 }
 
-/// 把 TUN 内核放到版本化的用户数据目录，避免更新 `.app` 时覆盖掉
-/// 已授权的 setuid 文件。只有核心版本变化时才需要重新授权。
-fn persistent_core_bin(state: &AppState, source: &Path) -> Result<PathBuf, String> {
-    let output = std::process::Command::new(source)
-        .arg(
-            if crate::engine::download::is_core_bin(source, "sing-box") {
-                "version"
-            } else {
-                "-v"
-            },
+struct TunTarget {
+    canonical_data_dir: PathBuf,
+    source: PathBuf,
+    source_sha256: String,
+    tun_binaries_dir: PathBuf,
+    version_dir: PathBuf,
+    target: PathBuf,
+}
+
+/// 解析要授权的权威源内核并确定版本化目标路径（仅读取摘要与版本号，不在用户目录预先落盘）。
+fn resolve_tun_target(data_dir: &Path, source: &Path) -> Result<TunTarget, String> {
+    let need = if crate::engine::download::is_core_bin(source, "sing-box") {
+        "sing-box"
+    } else if crate::engine::download::is_core_bin(source, "mihomo") {
+        "mihomo"
+    } else {
+        return Err(crate::tr_msg(
+            "不支持的 TUN 内核可执行文件名",
+            "Unsupported TUN core binary filename",
         )
+        .to_string());
+    };
+    let canonical_data_dir = std::fs::canonicalize(data_dir).map_err(|e| {
+        crate::trf!(
+            "解析应用数据目录失败：{e}",
+            "Failed to canonicalize app data directory: {e}"
+        )
+    })?;
+    safe_path_str(&canonical_data_dir)?;
+    let tun_binaries_dir = canonical_data_dir.join("tun-binaries");
+    let source_is_tun_copy = is_tun_binary_path(data_dir, source);
+    let effective_source = if source_is_tun_copy {
+        crate::engine::download::resolve_core_for(&canonical_data_dir, Some(need))
+            .ok_or_else(|| crate::engine::flow::missing_core_error(need))?
+    } else {
+        source.to_path_buf()
+    };
+
+    let source_meta = std::fs::symlink_metadata(&effective_source).map_err(|e| {
+        crate::trf!(
+            "检查 TUN 源内核失败：{e}",
+            "Failed to inspect source TUN core binary: {e}"
+        )
+    })?;
+    if source_meta.file_type().is_symlink() || !source_meta.is_file() {
+        return Err(crate::tr_msg(
+            "TUN 源内核必须是常规文件，不能为符号链接",
+            "Source TUN core must be a regular file, not a symlink",
+        )
+        .to_string());
+    }
+    let canonical_source = std::fs::canonicalize(&effective_source).map_err(|e| {
+        crate::trf!(
+            "解析 TUN 源内核路径失败：{e}",
+            "Failed to canonicalize source TUN core binary: {e}"
+        )
+    })?;
+    safe_path_str(&canonical_source)?;
+    let source_sha256 = sha256_file_nofollow(&canonical_source)?;
+
+    let output = crate::process::command(&canonical_source)
+        .arg(if need == "sing-box" { "version" } else { "-v" })
         .output()
         .map_err(|e| crate::trf!("读取内核版本失败：{e}", "Failed to read core version: {e}"))?;
     if !output.status.success() {
@@ -110,39 +292,76 @@ fn persistent_core_bin(state: &AppState, source: &Path) -> Result<PathBuf, Strin
         .unwrap_or_default()
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .take(128)
         .collect::<String>();
     if version.is_empty() {
         return Err(crate::tr_msg("内核未返回版本信息", "Core did not return version info").into());
     }
-    let name = source.file_name().ok_or_else(|| {
+    let name = canonical_source.file_name().ok_or_else(|| {
         crate::tr_msg("内核路径缺少文件名", "Core path is missing a filename").to_string()
     })?;
-    let target = state.data_dir.join("tun-binaries").join(version).join(name);
-    if !target.exists() {
-        let parent = target.parent().ok_or_else(|| {
-            crate::tr_msg("TUN 内核目标路径无效", "Invalid TUN core target path").to_string()
-        })?;
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        std::fs::copy(source, &target).map_err(|e| {
-            crate::trf!(
-                "复制 TUN 内核失败：{e}",
-                "Failed to copy TUN core binary: {e}"
-            )
-        })?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).map_err(
-                |e| {
-                    crate::trf!(
-                        "设置 TUN 内核权限失败：{e}",
-                        "Failed to set permissions on TUN core binary: {e}"
-                    )
-                },
-            )?;
-        }
-    }
-    Ok(target)
+    let version_dir = tun_binaries_dir.join(&version);
+    let target = version_dir.join(name);
+    Ok(TunTarget {
+        canonical_data_dir,
+        source: canonical_source,
+        source_sha256,
+        tun_binaries_dir,
+        version_dir,
+        target,
+    })
+}
+
+fn build_authorize_script(
+    source: &Path,
+    tun_binaries_dir: &Path,
+    version_dir: &Path,
+    target: &Path,
+    expected_sha256: &str,
+    owner_uid: u32,
+    owner_gid: u32,
+) -> Result<String, String> {
+    let src = crate::engine::manager::shell_quote(safe_path_str(source)?);
+    let root_dir = crate::engine::manager::shell_quote(safe_path_str(tun_binaries_dir)?);
+    let ver_dir = crate::engine::manager::shell_quote(safe_path_str(version_dir)?);
+    let dst = crate::engine::manager::shell_quote(safe_path_str(target)?);
+    validate_sha256_hex(expected_sha256)?;
+    let expected = crate::engine::manager::shell_quote(expected_sha256);
+    Ok(format!(
+        "set -eu\n\
+umask 077\n\
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin\n\
+unset PERL5OPT PERL5LIB PERLLIB ENV BASH_ENV IFS\n\
+src={src}\n\
+root_dir={root_dir}\n\
+ver_dir={ver_dir}\n\
+target={dst}\n\
+expected={expected}\n\
+owner_uid={owner_uid}\n\
+owner_gid={owner_gid}\n\
+stage=$(/usr/bin/mktemp -d /private/tmp/crossbow-tun-auth.XXXXXX)\n\
+trap '/bin/rm -rf -- \"$stage\"' EXIT\n\
+trap 'exit 130' INT\n\
+trap 'exit 143' TERM\n\
+trap 'exit 129' HUP\n\
+[ ! -L \"$src\" ] || exit 1\n\
+[ -f \"$src\" ] || exit 1\n\
+/bin/cp -- \"$src\" \"$stage/core\"\n\
+[ ! -L \"$stage/core\" ] || exit 1\n\
+[ -f \"$stage/core\" ] || exit 1\n\
+actual=$(/usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/shasum -a 256 < \"$stage/core\" | /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/awk '{{print $1}}')\n\
+[ \"$actual\" = \"$expected\" ] || exit 1\n\
+/usr/sbin/chown -- \"0:$owner_gid\" \"$stage/core\"\n\
+/bin/chmod -- 4750 \"$stage/core\"\n\
+for d in \"$root_dir\" \"$ver_dir\"; do\n\
+  [ \"$(/usr/bin/stat -f '%HT:%u:%Lp' -- \"$d\")\" = \"Directory:$owner_uid:700\" ] || exit 1\n\
+done\n\
+[ ! -L \"$target\" ] || exit 1\n\
+[ ! -d \"$target\" ] || exit 1\n\
+/bin/mv -f -- \"$stage/core\" \"$target\"\n\
+[ ! -L \"$target\" ] || exit 1\n\
+[ -f \"$target\" ] || exit 1"
+    ))
 }
 
 /// Remove authorized kernel copies for older versions once the current copy is
@@ -151,18 +370,23 @@ fn persistent_core_bin(state: &AppState, source: &Path) -> Result<PathBuf, Strin
 /// binary that is about to be launched.
 fn cleanup_stale_tun_binaries(data_dir: &Path, current_bin: &Path) {
     let binaries_dir = data_dir.join("tun-binaries");
+    let Ok(meta) = std::fs::symlink_metadata(&binaries_dir) else {
+        return;
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return;
+    }
     let current_version_dir = current_bin.parent();
     let Ok(entries) = std::fs::read_dir(&binaries_dir) else {
         return;
     };
 
-    for entry in entries {
-        let Ok(entry) = entry else {
+    for entry in entries.flatten() {
+        let version_dir = entry.path();
+        let Ok(kind) = entry.file_type() else {
             continue;
         };
-        let version_dir = entry.path();
-        if current_version_dir == Some(version_dir.as_path())
-            || !entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false)
+        if current_version_dir == Some(version_dir.as_path()) || kind.is_symlink() || !kind.is_dir()
         {
             continue;
         }
@@ -175,24 +399,42 @@ fn cleanup_stale_tun_binaries(data_dir: &Path, current_bin: &Path) {
     }
 }
 
-/// 确保 TUN 目标内核是 setuid root，并返回持久化副本路径。
+/// 确保 TUN 目标内核是受限的 setuid root（`04750`、用户私有 `0700` 目录且 SHA-256 一致），并返回持久化副本路径。
 pub fn ensure_root_binary(state: &AppState, source: &Path) -> Result<PathBuf, String> {
-    let bin = persistent_core_bin(state, source)?;
-    if !is_setuid(&bin) {
+    let plan = resolve_tun_target(&state.data_dir, source)?;
+    crossbow_core::secure_write::ensure_private_dir(&plan.tun_binaries_dir)
+        .map_err(|e| format!("prepare tun-binaries directory: {e}"))?;
+    crossbow_core::secure_write::ensure_private_dir(&plan.version_dir)
+        .map_err(|e| format!("prepare tun version directory: {e}"))?;
+    verify_private_owned_dir(&plan.tun_binaries_dir)?;
+    verify_private_owned_dir(&plan.version_dir)?;
+
+    if let Ok(meta) = std::fs::symlink_metadata(&plan.target) {
+        if meta.file_type().is_symlink() || meta.is_dir() {
+            return Err(crate::tr_msg(
+                "TUN 授权内核目标路径异常（不能是符号链接或目录）",
+                "Authorized TUN core target cannot be a symlink or directory",
+            )
+            .to_string());
+        }
+    }
+
+    let already_valid = is_setuid(&plan.target)
+        && sha256_file_nofollow(&plan.target).is_ok_and(|hash| hash == plan.source_sha256);
+    if !already_valid {
         crate::lifecycle::authorization::require_interactive()?;
-        let script = format!(
-            "chown root '{}'; chmod u+s '{}'",
-            bin.display(),
-            bin.display()
-        );
-        let out = std::process::Command::new("osascript")
-            .args([
-                "-e",
-                &format!(
-                    "do shell script \"{}\" with administrator privileges",
-                    script.replace('"', "\\\"")
-                ),
-            ])
+        let script = build_authorize_script(
+            &plan.source,
+            &plan.tun_binaries_dir,
+            &plan.version_dir,
+            &plan.target,
+            &plan.source_sha256,
+            current_uid(),
+            current_gid(),
+        )?;
+        let applescript = crate::engine::manager::privileged_shell_script(&script);
+        let out = crate::process::command("/usr/bin/osascript")
+            .args(["-e", &applescript])
             .output()
             .map_err(|e| format!("run osascript: {e}"))?;
         if !out.status.success() {
@@ -202,33 +444,51 @@ pub fn ensure_root_binary(state: &AppState, source: &Path) -> Result<PathBuf, St
                 String::from_utf8_lossy(&out.stderr).trim()
             ));
         }
-        if !is_setuid(&bin) {
+        verify_private_owned_dir(&plan.tun_binaries_dir)?;
+        verify_private_owned_dir(&plan.version_dir)?;
+        if !is_setuid(&plan.target) {
             return Err(crate::tr_msg(
-                "提权后 setuid 位未生效",
-                "setuid bit did not take effect after authorization",
+                "提权后 root setuid (04750) 校验未通过",
+                "root setuid (04750) verification failed after authorization",
+            )
+            .into());
+        }
+        let actual_sha256 = sha256_file_nofollow(&plan.target)?;
+        if actual_sha256 != plan.source_sha256 {
+            return Err(crate::tr_msg(
+                "提权后的 TUN 内核 SHA-256 与源内核不一致",
+                "Authorized TUN core SHA-256 mismatch",
             )
             .into());
         }
     }
-    cleanup_stale_tun_binaries(&state.data_dir, &bin);
-    Ok(bin)
+    cleanup_stale_tun_binaries(&plan.canonical_data_dir, &plan.target);
+    Ok(plan.target)
 }
 
-/// 是否存在已授权（setuid root）的 TUN 内核副本。PR13 后授权副本在
-/// tun-binaries/<版本>/ 下，与解析出的普通内核二进制分离——状态展示
-/// 检查这里，而不是普通内核的 setuid 位（否则永远 false）。
+/// 是否存在已授权（root `04750`、位于私有 `0700` 目录树内且非符号链接）的 TUN 内核副本。
 pub fn authorized_copy_exists(data_dir: &std::path::Path, need: &str) -> bool {
     let bin_name = crate::engine::download::core_bin_file(need);
-    let Ok(versions) = std::fs::read_dir(data_dir.join("tun-binaries")) else {
+    let tun_binaries = data_dir.join("tun-binaries");
+    if !is_private_owned_dir(&tun_binaries) {
+        return false;
+    }
+    let Ok(versions) = std::fs::read_dir(&tun_binaries) else {
         return false;
     };
     for version in versions.flatten() {
-        let copy = version.path().join(&bin_name);
-        if let Ok(meta) = std::fs::metadata(&copy) {
-            use std::os::unix::fs::PermissionsExt;
-            if meta.permissions().mode() & 0o4000 != 0 {
-                return true;
-            }
+        let Ok(kind) = version.file_type() else {
+            continue;
+        };
+        if kind.is_symlink() || !kind.is_dir() {
+            continue;
+        }
+        let version_dir = version.path();
+        if !is_private_owned_dir(&version_dir) {
+            continue;
+        }
+        if is_setuid(&version_dir.join(&bin_name)) {
+            return true;
         }
     }
     false
@@ -900,5 +1160,482 @@ mod route_tests {
         assert!(has_managed_tun_config(&re_enabled));
         let parsed_enabled: serde_yaml::Value = serde_yaml::from_str(&re_enabled).unwrap();
         assert_eq!(parsed_enabled["tun"]["enable"].as_bool(), Some(true));
+    }
+
+    #[test]
+    fn root_setuid_mode_requires_root_regular_non_world_executable_file() {
+        assert!(is_root_setuid_mode(false, true, 0, 20, 20, 0o104750));
+        assert!(is_root_setuid_mode(false, true, 0, 20, 20, 0o104550));
+        for (is_symlink, is_file, uid, gid, expected_gid, mode) in [
+            (false, true, 501, 20, 20, 0o104750),
+            (false, true, 0, 0, 20, 0o104750),
+            (true, false, 0, 20, 20, 0o124750),
+            (false, false, 0, 20, 20, 0o044750),
+            (false, true, 0, 20, 20, 0o104755),
+            (false, true, 0, 20, 20, 0o104770),
+            (false, true, 0, 20, 20, 0o104775),
+            (false, true, 0, 20, 20, 0o104711),
+            (false, true, 0, 20, 20, 0o100750),
+            (false, true, 0, 20, 20, 0o104640),
+            (false, true, 0, 20, 20, 0o106750),
+            (false, true, 0, 20, 20, 0o105750),
+        ] {
+            assert!(
+                !is_root_setuid_mode(is_symlink, is_file, uid, gid, expected_gid, mode),
+                "unexpectedly accepted symlink={is_symlink} file={is_file} uid={uid} gid={gid} expected_gid={expected_gid} mode={mode:#o}"
+            );
+        }
+    }
+
+    #[test]
+    fn is_setuid_rejects_non_root_setuid_symlinks_and_world_executable_system_binaries() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let own_setuid = dir.path().join("mihomo");
+        std::fs::write(&own_setuid, b"fixture").unwrap();
+        std::fs::set_permissions(&own_setuid, std::fs::Permissions::from_mode(0o4750)).unwrap();
+        assert!(!is_setuid(&own_setuid));
+
+        let sudo_path = Path::new("/usr/bin/sudo");
+        assert!(!is_setuid(sudo_path));
+
+        let link = dir.path().join("mihomo-link");
+        std::os::unix::fs::symlink(sudo_path, &link).unwrap();
+        assert!(!is_setuid(&link));
+    }
+
+    #[test]
+    fn authorized_copy_exists_rejects_symlinks_loose_dirs_and_non_root_copies() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+
+        // Non-root 04750 inside private 0700 dirs is rejected because uid != 0.
+        let version_dir = data.join("tun-binaries/v1");
+        std::fs::create_dir_all(&version_dir).unwrap();
+        std::fs::set_permissions(
+            data.join("tun-binaries"),
+            std::fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+        std::fs::set_permissions(&version_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let copy = version_dir.join("mihomo");
+        std::fs::write(&copy, b"core").unwrap();
+        std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o4750)).unwrap();
+        assert!(!authorized_copy_exists(data, "mihomo"));
+
+        // Symlink inside version dir -> /usr/bin/sudo is rejected.
+        std::fs::remove_file(&copy).unwrap();
+        std::os::unix::fs::symlink("/usr/bin/sudo", &copy).unwrap();
+        assert!(!authorized_copy_exists(data, "mihomo"));
+
+        // Symlinked version dir or loose 0755 tun-binaries is rejected.
+        std::fs::set_permissions(
+            data.join("tun-binaries"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        assert!(!authorized_copy_exists(data, "mihomo"));
+
+        std::fs::remove_dir_all(data.join("tun-binaries")).unwrap();
+        let real_outside = dir.path().join("outside");
+        std::fs::create_dir(&real_outside).unwrap();
+        std::os::unix::fs::symlink(&real_outside, data.join("tun-binaries")).unwrap();
+        assert!(!authorized_copy_exists(data, "mihomo"));
+    }
+
+    #[test]
+    fn sha256_file_nofollow_hashes_regular_file_and_rejects_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let regular = dir.path().join("mihomo");
+        std::fs::write(&regular, b"crossbow-core-bytes").unwrap();
+        let digest = sha256_file_nofollow(&regular).unwrap();
+        assert_eq!(digest.len(), 64);
+        assert!(validate_sha256_hex(&digest).is_ok());
+
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&regular, &link).unwrap();
+        assert!(sha256_file_nofollow(&link).is_err());
+
+        let empty = dir.path().join("empty");
+        std::fs::write(&empty, b"").unwrap();
+        assert!(sha256_file_nofollow(&empty).is_err());
+    }
+
+    #[test]
+    fn authorize_script_escapes_special_paths_and_compiles_with_osacompile() {
+        let dir = tempfile::tempdir().unwrap();
+        let weird_dir = dir.path().join("u's\"e\\r $(touch pwned) `id` ; 中文");
+        let src = weird_dir.join("bin/mihomo");
+        let root_dir = weird_dir.join("tun-binaries");
+        let ver_dir = root_dir.join("v1_19_32");
+        let target = ver_dir.join("mihomo");
+        let digest = "a".repeat(64);
+
+        let shell_script = build_authorize_script(
+            &src,
+            &root_dir,
+            &ver_dir,
+            &target,
+            &digest,
+            current_uid(),
+            current_gid(),
+        )
+        .unwrap();
+        let applescript = crate::engine::manager::privileged_shell_script(&shell_script);
+
+        let compiled = dir.path().join("auth.scpt");
+        let compile_out = std::process::Command::new("/usr/bin/osacompile")
+            .args(["-e", &applescript, "-o"])
+            .arg(&compiled)
+            .output()
+            .unwrap();
+        assert!(
+            compile_out.status.success(),
+            "osacompile failed: {}",
+            String::from_utf8_lossy(&compile_out.stderr)
+        );
+
+        let eval_expr = format!(
+            "return \"{}\"",
+            crate::engine::manager::escape_applescript_string(&shell_script)
+        );
+        let eval_out = std::process::Command::new("/usr/bin/osascript")
+            .args(["-e", &eval_expr])
+            .output()
+            .unwrap();
+        assert!(
+            eval_out.status.success(),
+            "osascript eval failed: {}",
+            String::from_utf8_lossy(&eval_out.stderr)
+        );
+        let returned = String::from_utf8_lossy(&eval_out.stdout);
+        assert_eq!(returned.trim_end_matches('\n'), shell_script);
+
+        assert!(build_authorize_script(
+            Path::new("/tmp/bad\nline"),
+            &root_dir,
+            &ver_dir,
+            &target,
+            &digest,
+            501,
+            20
+        )
+        .is_err());
+        assert!(build_authorize_script(
+            Path::new("relative/mihomo"),
+            &root_dir,
+            &ver_dir,
+            &target,
+            &digest,
+            501,
+            20
+        )
+        .is_err());
+        assert!(
+            build_authorize_script(&src, &root_dir, &ver_dir, &target, "not-hex", 501, 20).is_err()
+        );
+    }
+
+    #[test]
+    fn authorize_script_staging_checks_sha256_and_rejects_symlinks_under_real_sh() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = tempfile::tempdir().unwrap();
+        let pwned = base.path().join("pwned");
+        let weird_name = format!(
+            "dir'\"\\ space $(touch {}) `echo pwn` ; end",
+            pwned.display()
+        );
+        let root_space = base.path().join(weird_name);
+        std::fs::create_dir_all(root_space.join("src")).unwrap();
+        let src = root_space.join("src/mihomo");
+        std::fs::write(&src, b"real-mihomo-payload").unwrap();
+        let digest = sha256_file_nofollow(&src).unwrap();
+
+        let tun_binaries_dir = root_space.join("tun-binaries");
+        let version_dir = tun_binaries_dir.join("v1_19_32");
+        let target = version_dir.join("mihomo");
+
+        let uid = current_uid();
+        let gid = current_gid();
+        let unprivileged_variant = |script: String| -> String {
+            assert!(!script.contains("chown -- \"$owner_uid"));
+            assert!(!script.contains("/bin/mkdir"));
+            assert!(script.contains(
+                "/usr/sbin/chown -- \"0:$owner_gid\" \"$stage/core\"\n/bin/chmod -- 4750 \"$stage/core\""
+            ));
+            script.replace(
+                "/usr/sbin/chown -- \"0:$owner_gid\" \"$stage/core\"\n/bin/chmod -- 4750 \"$stage/core\"",
+                "/bin/chmod -- 0750 \"$stage/core\"",
+            )
+        };
+
+        // 1. Missing tun_binaries_dir/version_dir fails and root script never mkdirs them.
+        let valid_script = unprivileged_variant(
+            build_authorize_script(
+                &src,
+                &tun_binaries_dir,
+                &version_dir,
+                &target,
+                &digest,
+                uid,
+                gid,
+            )
+            .unwrap(),
+        );
+        let missing_dir_res = std::process::Command::new("/bin/sh")
+            .args(["-c", &valid_script])
+            .output()
+            .unwrap();
+        assert!(!missing_dir_res.status.success());
+        assert!(!tun_binaries_dir.exists());
+        assert!(!version_dir.exists());
+
+        // Pre-create private 0700 directories as non-privileged ensure_root_binary does.
+        crossbow_core::secure_write::ensure_private_dir(&tun_binaries_dir).unwrap();
+        crossbow_core::secure_write::ensure_private_dir(&version_dir).unwrap();
+
+        // 2. Loose 0755 version_dir fails non-zero and mode remains 0755 (never chmodded by root).
+        std::fs::set_permissions(&version_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let loose_res = std::process::Command::new("/bin/sh")
+            .args(["-c", &valid_script])
+            .output()
+            .unwrap();
+        assert!(!loose_res.status.success());
+        assert_eq!(
+            std::fs::symlink_metadata(&version_dir)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o755
+        );
+        assert!(!target.exists());
+        std::fs::set_permissions(&version_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        // 3. Matching SHA-256 succeeds even with poisoned PERL5OPT, installing 0750 without injection.
+        let res = std::process::Command::new("/bin/sh")
+            .env("PERL5OPT", "-e'die \"poisoned\"'")
+            .args(["-c", &valid_script])
+            .output()
+            .unwrap();
+        assert!(
+            res.status.success(),
+            "staging sh failed: {}",
+            String::from_utf8_lossy(&res.stderr)
+        );
+        assert!(!pwned.exists(), "shell injection executed!");
+        assert_eq!(std::fs::read(&target).unwrap(), b"real-mihomo-payload");
+        assert!(is_private_owned_dir(&tun_binaries_dir));
+        assert!(is_private_owned_dir(&version_dir));
+        assert_eq!(
+            std::fs::symlink_metadata(&target)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o750
+        );
+
+        // 4. Mismatched SHA-256 fails and removes/never creates new target.
+        std::fs::remove_file(&target).unwrap();
+        let wrong_digest = "0".repeat(64);
+        let bad_hash_script = unprivileged_variant(
+            build_authorize_script(
+                &src,
+                &tun_binaries_dir,
+                &version_dir,
+                &target,
+                &wrong_digest,
+                uid,
+                gid,
+            )
+            .unwrap(),
+        );
+        let bad_res = std::process::Command::new("/bin/sh")
+            .args(["-c", &bad_hash_script])
+            .output()
+            .unwrap();
+        assert!(!bad_res.status.success());
+        assert!(!target.exists());
+
+        // 5. Symlink at target fails, preserves symlink, and leaves decoy untouched.
+        let decoy = base.path().join("decoy");
+        std::fs::write(&decoy, b"untouched").unwrap();
+        std::os::unix::fs::symlink(&decoy, &target).unwrap();
+        let link_target_res = std::process::Command::new("/bin/sh")
+            .args(["-c", &valid_script])
+            .output()
+            .unwrap();
+        assert!(!link_target_res.status.success());
+        assert!(std::fs::symlink_metadata(&target)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(std::fs::read(&decoy).unwrap(), b"untouched");
+
+        // 6. Symlink at source fails before copy.
+        std::fs::remove_file(&target).unwrap();
+        let link_src = root_space.join("src/mihomo-link");
+        std::os::unix::fs::symlink(&src, &link_src).unwrap();
+        let bad_src_script = unprivileged_variant(
+            build_authorize_script(
+                &link_src,
+                &tun_binaries_dir,
+                &version_dir,
+                &target,
+                &digest,
+                uid,
+                gid,
+            )
+            .unwrap(),
+        );
+        let link_src_res = std::process::Command::new("/bin/sh")
+            .args(["-c", &bad_src_script])
+            .output()
+            .unwrap();
+        assert!(!link_src_res.status.success());
+        assert!(!target.exists());
+
+        // 7. Directory at target fails non-zero and directory stays intact.
+        std::fs::create_dir(&target).unwrap();
+        let dir_target_res = std::process::Command::new("/bin/sh")
+            .args(["-c", &valid_script])
+            .output()
+            .unwrap();
+        assert!(!dir_target_res.status.success());
+        assert!(std::fs::symlink_metadata(&target).unwrap().is_dir());
+        std::fs::remove_dir(&target).unwrap();
+
+        // 8. Symlink at version_dir fails non-zero and leaves outside dir untouched.
+        std::fs::remove_dir(&version_dir).unwrap();
+        let outside_dir = base.path().join("outside-dir");
+        std::fs::create_dir(&outside_dir).unwrap();
+        std::os::unix::fs::symlink(&outside_dir, &version_dir).unwrap();
+        let link_ver_res = std::process::Command::new("/bin/sh")
+            .args(["-c", &valid_script])
+            .output()
+            .unwrap();
+        assert!(!link_ver_res.status.success());
+        assert!(std::fs::symlink_metadata(&version_dir)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(!outside_dir.join("mihomo").exists());
+    }
+
+    #[test]
+    fn is_private_owned_dir_requires_exact_0700_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("private");
+        std::fs::create_dir(&target).unwrap();
+
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(is_private_owned_dir(&target));
+
+        for mode in [0o755, 0o500, 0o2700, 0o1700, 0o000] {
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert!(
+                !is_private_owned_dir(&target),
+                "unexpectedly accepted dir mode {mode:#o}"
+            );
+        }
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(!is_private_owned_dir(&link));
+    }
+
+    #[test]
+    fn is_tun_binary_path_handles_symlinked_data_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let real_data = dir.path().join("real-data");
+        let version_dir = real_data.join("tun-binaries/v1");
+        std::fs::create_dir_all(&version_dir).unwrap();
+        let tun_bin = version_dir.join("mihomo");
+        std::fs::write(&tun_bin, b"tun-core").unwrap();
+
+        let binaries_dir = real_data.join("binaries");
+        std::fs::create_dir_all(&binaries_dir).unwrap();
+        let normal_bin = binaries_dir.join("mihomo");
+        std::fs::write(&normal_bin, b"normal-core").unwrap();
+
+        let link_data = dir.path().join("link-data");
+        std::os::unix::fs::symlink(&real_data, &link_data).unwrap();
+
+        let canonical_tun_bin = std::fs::canonicalize(&tun_bin).unwrap();
+        let canonical_normal_bin = std::fs::canonicalize(&normal_bin).unwrap();
+        assert!(is_tun_binary_path(&link_data, &canonical_tun_bin));
+        assert!(is_tun_binary_path(
+            &link_data,
+            &link_data.join("tun-binaries/v1/mihomo")
+        ));
+        assert!(!is_tun_binary_path(&link_data, &normal_bin));
+        assert!(!is_tun_binary_path(&link_data, &canonical_normal_bin));
+    }
+
+    #[test]
+    fn resolve_tun_target_rejects_tun_copy_without_authoritative_core_and_symlink_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path();
+
+        let tun_ver = data_dir.join("tun-binaries/v1");
+        std::fs::create_dir_all(&tun_ver).unwrap();
+        let tun_copy = tun_ver.join("sing-box");
+        std::fs::write(&tun_copy, b"rogue-sing-box").unwrap();
+        assert!(resolve_tun_target(data_dir, &tun_copy).is_err());
+
+        let src_dir = dir.path().join("src");
+        let link_dir = dir.path().join("link-src");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::create_dir_all(&link_dir).unwrap();
+        let regular = src_dir.join("mihomo");
+        std::fs::write(&regular, b"fixture").unwrap();
+        let link_src = link_dir.join("mihomo");
+        std::os::unix::fs::symlink(&regular, &link_src).unwrap();
+        assert!(resolve_tun_target(data_dir, &link_src).is_err());
+    }
+
+    #[test]
+    fn cleanup_stale_tun_binaries_preserves_current_and_skips_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path();
+        let tun_binaries = data_dir.join("tun-binaries");
+        let stale_dir = tun_binaries.join("v1");
+        let current_dir = tun_binaries.join("v2");
+        std::fs::create_dir_all(&stale_dir).unwrap();
+        std::fs::create_dir_all(&current_dir).unwrap();
+        let current_bin = current_dir.join("mihomo");
+        std::fs::write(stale_dir.join("mihomo"), b"old").unwrap();
+        std::fs::write(&current_bin, b"current").unwrap();
+
+        let outside_dir = dir.path().join("outside");
+        std::fs::create_dir(&outside_dir).unwrap();
+        let outside_marker = outside_dir.join("keep");
+        std::fs::write(&outside_marker, b"untouched").unwrap();
+        let symlink_ver = tun_binaries.join("v-link");
+        std::os::unix::fs::symlink(&outside_dir, &symlink_ver).unwrap();
+
+        cleanup_stale_tun_binaries(data_dir, &current_bin);
+
+        assert!(!stale_dir.exists());
+        assert!(current_bin.exists());
+        assert!(std::fs::symlink_metadata(&symlink_ver)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(outside_marker.exists());
+
+        std::fs::remove_dir_all(&tun_binaries).unwrap();
+        let target_root = dir.path().join("target-root");
+        std::fs::create_dir_all(target_root.join("v1")).unwrap();
+        std::fs::write(target_root.join("v1/mihomo"), b"keep").unwrap();
+        std::os::unix::fs::symlink(&target_root, &tun_binaries).unwrap();
+
+        cleanup_stale_tun_binaries(data_dir, &target_root.join("v2/mihomo"));
+
+        assert!(target_root.join("v1/mihomo").exists());
     }
 }

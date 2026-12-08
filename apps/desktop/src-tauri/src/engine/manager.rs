@@ -1454,12 +1454,22 @@ pub(crate) fn pid_is_alive(_pid: u32) -> bool {
     true // 无身份信息时宁可保留描述，也不把 PID 当作安全目标
 }
 
+/// Escape a string for inclusion inside an AppleScript double-quoted string literal.
+#[cfg(target_os = "macos")]
+pub(crate) fn escape_applescript_string(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\r', "\\r")
+        .replace('\n', "\\n")
+}
+
 /// AppleScript strings use double quotes; shell quotes do not delimit them.
 #[cfg(target_os = "macos")]
-fn privileged_shell_script(command: &str) -> String {
+pub(crate) fn privileged_shell_script(command: &str) -> String {
     format!(
         "do shell script \"{}\" with administrator privileges",
-        command.replace('\\', "\\\\").replace('"', "\\\"")
+        escape_applescript_string(command)
     )
 }
 
@@ -1494,7 +1504,7 @@ stop_core() {
 "#;
 
 #[cfg(target_os = "macos")]
-fn shell_quote(value: &str) -> String {
+pub(crate) fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
