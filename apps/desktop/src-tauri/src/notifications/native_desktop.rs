@@ -170,6 +170,23 @@ mod tests {
     }
 
     #[test]
+    fn queue_generation_redelivers_native_batch_after_success_and_new_failure() {
+        let mut queue = crate::notifications::Queue::default();
+        queue.push(Notice::new(Kind::Error, "failed", "op"));
+        let before_success = batch_key(&queue.active());
+        queue.push(Notice::new(Kind::Success, "done", "op"));
+        let after_success = batch_key(&queue.active());
+        assert_ne!(before_success, after_success);
+
+        queue.push(Notice::new(Kind::Error, "failed", "op"));
+        let after_new_failure = batch_key(&queue.active());
+        assert_ne!(after_success, after_new_failure);
+        assert!(after_new_failure.iter().any(|(id, generation)| {
+            *id == queue.active()[0].id && *generation == queue.active()[0].generation
+        }));
+    }
+
+    #[test]
     fn failed_delivery_does_not_suppress_retry() {
         let state = Mutex::new(None);
         let mut calls = 0usize;

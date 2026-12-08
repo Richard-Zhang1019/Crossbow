@@ -341,12 +341,8 @@ impl Queue {
                 || entry.source == source
                 || entry.dedupe_key == source;
             let resolvable = match code {
-                Some(expected) => {
-                    entry.kind == Kind::Info
-                        && entry.code == expected
-                        && entry.resolved_at.is_none()
-                }
-                None => entry.is_pending() || entry.is_restart_hint(),
+                Some(expected) => expected == RESTART_HINT_CODE && entry.is_restart_hint(),
+                None => entry.is_pending(),
             };
             if matches_source && resolvable {
                 entry.resolved_at = Some(now);
@@ -483,9 +479,9 @@ impl Queue {
         }
         let needs_delivery = self.revision != self.delivered_revision;
         let snapshot = self.snapshot();
-        if !self.target.is_empty() {
-            self.delivered_revision = self.revision;
-        }
+        // Keep delivered_revision in sync even when no renderer target is active.
+        // The first empty snapshot still needs_delivery, but later heartbeats are idle.
+        self.delivered_revision = self.revision;
         RouteStep {
             snapshot,
             target: self.target.clone(),
@@ -703,10 +699,10 @@ fn route(app: &AppHandle, elapsed: u64) {
         .unwrap_or(false);
 
     // #528/#747：mac/win 托盘态走系统级通知中心，在队列锁外执行系统通知 I/O。
-    // 回到主窗口或当前无活跃通知时清空批次记录，使后续新失败可以重新提醒。
+    // 主窗口可见时不投递系统通知；批次记录在无活跃通知时清空，新失败由
+    // generation 变化触发，避免重新最小化时重复弹旧通知。
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     let (already_ticked, native_failed) = if main_visible {
-        native_desktop::clear();
         (false, false)
     } else {
         let (ticked, active_for_native) = {
@@ -1689,7 +1685,8 @@ mod tests {
     }
 
     #[test]
-    fn resolve_closes_restart_hints_without_touching_other_info_or_unrelated_errors() {
+    fn code_specific_resolve_closes_restart_hints_without_touching_other_info_or_unrelated_errors()
+    {
         let mut queue = visible_queue();
         queue.push(Notice::new(Kind::Info, RESTART_HINT_CODE, "proxy-select-a"));
         assert!(!queue.entries[0].is_pending());
@@ -1720,7 +1717,8 @@ mod tests {
             .find(|n| n.source == "proxy-select-c")
             .unwrap()
             .resolved_at
-            .is_some());
+            .is_none());
+        assert!(queue.resolve_matching("proxy-select-c", Some(RESTART_HINT_CODE)));
     }
 }
 
