@@ -428,6 +428,7 @@ fn is_valid_geosite_payload(value: &str) -> bool {
 
 /// 规则集 tag → sing-box remote 规则集定义；geoip-*/geosite-* 映射到
 /// meta-rules-dat 的 sing 分支，其余 tag 保持 local（不代下载）。
+/// 说明：第三方镜像回退与 `.srs` 完整性校验跟踪在 Issue #766。
 fn srs_def(tag: &str, detour: &str) -> Result<Value, ConvertError> {
     let rel = if let Some(c) = tag.strip_prefix("geoip-") {
         if !is_valid_geoip_payload(c) {
@@ -2622,35 +2623,7 @@ rules:
         }
     }
 
-    #[test]
-    #[ignore = "requires CROSSBOW_SINGBOX_BIN"]
-    fn real_singbox_validates_converted_and_native_configs() {
-        let binary = std::env::var("CROSSBOW_SINGBOX_BIN").expect("set CROSSBOW_SINGBOX_BIN");
-        let dir = tempfile::tempdir().unwrap();
-        let check_cfg = |name: &str, json_str: &str| {
-            let mut doc: Value = serde_json::from_str(json_str).unwrap();
-            if let Some(exp) = doc.get_mut("experimental").and_then(Value::as_object_mut) {
-                if let Some(cache) = exp.get_mut("cache_file").and_then(Value::as_object_mut) {
-                    cache.insert("enabled".into(), json!(false));
-                }
-            }
-            let path = dir.path().join(format!("{name}.json"));
-            std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
-            let out = std::process::Command::new(&binary)
-                .args(["check", "-D"])
-                .arg(dir.path())
-                .arg("-c")
-                .arg(&path)
-                .output()
-                .unwrap();
-            assert!(
-                out.status.success(),
-                "{name} failed sing-box check:\nstdout: {}\nstderr: {}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            );
-        };
-
+    fn singbox_114_validation_fixtures() -> Vec<(String, String)> {
         let clash_yaml = r#"
 proxies:
   - name: ss-uot
@@ -2716,31 +2689,23 @@ rules:
   - MATCH,Proxy
 "#;
         let converted = convert_to_singbox(clash_yaml, 7897, false, None).unwrap();
-        check_cfg("converted-all-protocols", &converted);
+        let mut fixtures = vec![("converted-all-protocols".to_string(), converted.clone())];
 
+        let tun_rt = |native_ipv6| crate::RuntimeConfig {
+            engine: crate::Engine::SingBox,
+            tun_enable: true,
+            native_ipv6,
+            ..crate::RuntimeConfig::default()
+        };
         for native_ipv6 in [true, false] {
-            let rt_cfg = crate::runtime::apply_runtime(
-                &converted,
-                &crate::RuntimeConfig {
-                    engine: crate::Engine::SingBox,
-                    tun_enable: true,
-                    native_ipv6,
-                    ..crate::RuntimeConfig::default()
-                },
-            )
-            .unwrap();
-            let rt_again = crate::runtime::apply_runtime(
-                &rt_cfg,
-                &crate::RuntimeConfig {
-                    engine: crate::Engine::SingBox,
-                    tun_enable: true,
-                    native_ipv6,
-                    ..crate::RuntimeConfig::default()
-                },
-            )
-            .unwrap();
-            check_cfg(&format!("converted-tun-v6-{native_ipv6}"), &rt_again);
+            let rt_cfg = crate::runtime::apply_runtime(&converted, &tun_rt(native_ipv6)).unwrap();
+            let rt_again = crate::runtime::apply_runtime(&rt_cfg, &tun_rt(native_ipv6)).unwrap();
+            fixtures.push((format!("converted-tun-v6-{native_ipv6}"), rt_again));
         }
+
+        let rt_v4 = crate::runtime::apply_runtime(&converted, &tun_rt(false)).unwrap();
+        let rt_v4_to_v6 = crate::runtime::apply_runtime(&rt_v4, &tun_rt(true)).unwrap();
+        fixtures.push(("converted-tun-v4-to-v6".to_string(), rt_v4_to_v6));
 
         let match_reject = convert_to_singbox(
             "proxies: [{name: n, type: http, server: 127.0.0.1, port: 8080}]\nrules: ['GEOSITE,cn,DIRECT', 'MATCH,REJECT']",
@@ -2749,7 +2714,7 @@ rules:
             None,
         )
         .unwrap();
-        check_cfg("converted-match-reject", &match_reject);
+        fixtures.push(("converted-match-reject".to_string(), match_reject));
 
         let native_base = r#"{"inbounds":[{"type":"mixed","tag":"mixed-in","listen":"127.0.0.1","listen_port":7897}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{"rules":[],"final":"direct"}}"#;
         let with_sets = crate::rule_sets::inject_json(
@@ -2810,6 +2775,247 @@ rules:
             ],
         )
         .unwrap();
-        check_cfg("native-rules-direct-and-reject", &with_proc);
+        fixtures.push(("native-rules-direct-and-reject".to_string(), with_proc));
+        fixtures
+    }
+
+    #[test]
+    fn converted_and_native_configs_satisfy_singbox_114_schema_invariants() {
+        use std::collections::HashSet;
+
+        fn check_rule_entry(
+            name: &str,
+            rule: &Value,
+            outbound_tags: &HashSet<&str>,
+            rule_set_tags: &HashSet<&str>,
+        ) {
+            let action = rule.get("action").and_then(Value::as_str);
+            if action == Some("reject") {
+                assert!(
+                    rule.get("outbound").is_none(),
+                    "{name}: reject rule must not set outbound: {rule}"
+                );
+            }
+            if let Some(out) = rule.get("outbound").and_then(Value::as_str) {
+                assert_ne!(out, "REJECT", "{name}: legacy REJECT outbound in {rule}");
+                assert!(
+                    outbound_tags.contains(out),
+                    "{name}: unknown outbound {out} in {rule}"
+                );
+                assert!(
+                    action.is_none(),
+                    "{name}: outbound rule must not also set action: {rule}"
+                );
+            }
+            if let Some(sets) = rule.get("rule_set").and_then(Value::as_array) {
+                for tag in sets {
+                    let tag = tag.as_str().expect("rule_set tag must be string");
+                    assert!(
+                        rule_set_tags.contains(tag),
+                        "{name}: missing rule_set {tag}"
+                    );
+                }
+            }
+            if let Some(subrules) = rule.get("rules").and_then(Value::as_array) {
+                for sub in subrules {
+                    check_rule_entry(name, sub, outbound_tags, rule_set_tags);
+                }
+            }
+        }
+
+        let fixtures = singbox_114_validation_fixtures();
+        assert_eq!(fixtures.len(), 6);
+        for (name, json_str) in fixtures {
+            let doc: Value = serde_json::from_str(&json_str).expect("fixture must be valid JSON");
+            assert!(doc.is_object(), "{name}: root must be object");
+
+            let outbounds = doc["outbounds"].as_array().expect("outbounds array");
+            assert!(!outbounds.is_empty(), "{name}: outbounds non-empty");
+            let mut outbound_tags = HashSet::new();
+            for o in outbounds {
+                let kind = o["type"].as_str().expect("outbound type");
+                assert!(
+                    kind != "block" && kind != "dns",
+                    "{name}: legacy outbound type {kind}"
+                );
+                let tag = o["tag"].as_str().expect("outbound tag");
+                assert!(!tag.is_empty(), "{name}: empty outbound tag");
+                assert!(
+                    outbound_tags.insert(tag),
+                    "{name}: duplicate outbound tag {tag}"
+                );
+
+                match kind {
+                    "http" => {
+                        assert!(
+                            o.get("network").is_none(),
+                            "{name}: http outbound must omit network"
+                        );
+                    }
+                    "tuic" => {
+                        assert!(o["uuid"].as_str().is_some_and(|s| !s.is_empty()));
+                        assert!(o["password"].as_str().is_some_and(|s| !s.is_empty()));
+                        assert_eq!(o["tls"]["enabled"], true);
+                        if let Some(hb) = o.get("heartbeat").and_then(Value::as_str) {
+                            assert!(hb.ends_with("ms"), "{name}: bad tuic heartbeat {hb}");
+                        }
+                        for forbidden in [
+                            "congestion-controller",
+                            "udp-relay-mode",
+                            "heartbeat-interval",
+                            "reduce-rtt",
+                        ] {
+                            assert!(
+                                o.get(forbidden).is_none(),
+                                "{name}: raw mihomo key {forbidden} leaked into tuic"
+                            );
+                        }
+                    }
+                    "hysteria2" => {
+                        assert_eq!(o["tls"]["enabled"], true);
+                        for bw in ["up_mbps", "down_mbps"] {
+                            if let Some(val) = o.get(bw) {
+                                assert!(val.as_u64().is_some(), "{name}: non-integer {bw}: {val}");
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            if let Some(fin) = doc["route"].get("final").and_then(Value::as_str) {
+                assert_ne!(fin, "REJECT", "{name}: route.final must never be REJECT");
+                assert!(
+                    outbound_tags.contains(fin),
+                    "{name}: unknown route.final {fin}"
+                );
+            }
+
+            let mut rule_set_tags = HashSet::new();
+            if let Some(rule_sets) = doc["route"].get("rule_set").and_then(Value::as_array) {
+                for rs in rule_sets {
+                    let tag = rs["tag"].as_str().expect("rule_set tag");
+                    assert!(
+                        rule_set_tags.insert(tag),
+                        "{name}: duplicate rule_set tag {tag}"
+                    );
+                    if rs["type"] == "remote" {
+                        assert_eq!(rs["format"], "binary");
+                        let url = rs["url"].as_str().expect("remote rule_set url");
+                        assert!(url.starts_with("https://"), "{name}: bad url {url}");
+                        assert!(
+                            !url.contains("..")
+                                && !url.contains('?')
+                                && !url.contains('#')
+                                && !url.chars().any(char::is_whitespace),
+                            "{name}: unsafe url {url}"
+                        );
+                    }
+                    if let Some(detour) = rs.get("download_detour").and_then(Value::as_str) {
+                        assert!(
+                            detour != "REJECT" && detour != "DIRECT",
+                            "{name}: invalid download_detour {detour}"
+                        );
+                        assert!(
+                            outbound_tags.contains(detour),
+                            "{name}: missing download_detour {detour}"
+                        );
+                    }
+                }
+            }
+
+            if let Some(servers) = doc
+                .get("dns")
+                .and_then(|d| d.get("servers"))
+                .and_then(Value::as_array)
+            {
+                for srv in servers {
+                    if let Some(detour) = srv.get("detour").and_then(Value::as_str) {
+                        assert!(
+                            detour != "REJECT" && detour != "DIRECT",
+                            "{name}: invalid dns detour {detour}"
+                        );
+                        assert!(
+                            outbound_tags.contains(detour),
+                            "{name}: missing dns detour {detour}"
+                        );
+                    }
+                }
+            }
+
+            let rules = doc["route"]["rules"].as_array().expect("route.rules array");
+            for rule in rules {
+                check_rule_entry(&name, rule, &outbound_tags, &rule_set_tags);
+            }
+
+            if name.starts_with("converted-tun-") {
+                let inbounds = doc["inbounds"].as_array().expect("inbounds array");
+                let tun_inbounds: Vec<_> = inbounds.iter().filter(|i| i["type"] == "tun").collect();
+                assert_eq!(tun_inbounds.len(), 1, "{name}: expected 1 tun inbound");
+                let tun = tun_inbounds[0];
+                assert_eq!(tun["auto_route"], true);
+                assert_eq!(tun["strict_route"], true);
+                assert_eq!(rules[0], json!({"action": "sniff"}));
+                let addresses = tun["address"].as_array().unwrap();
+                let excludes = tun["route_exclude_address"].as_array().unwrap();
+                if name == "converted-tun-v6-false" {
+                    assert_eq!(addresses.len(), 1);
+                    assert!(!excludes.contains(&json!("fe80::/10")));
+                    assert_eq!(doc["dns"]["strategy"], "ipv4_only");
+                } else {
+                    assert_eq!(addresses.len(), 2);
+                    for cidr in ["fe80::/10", "fc00::/7", "ff00::/8"] {
+                        assert!(excludes.contains(&json!(cidr)), "{name}: missing {cidr}");
+                    }
+                    assert_ne!(
+                        doc["dns"].get("strategy").and_then(Value::as_str),
+                        Some("ipv4_only"),
+                        "{name}: stale ipv4_only dns.strategy"
+                    );
+                }
+            }
+
+            if name == "native-rules-direct-and-reject" {
+                assert!(outbound_tags.contains("DIRECT"));
+                assert!(!rules.is_empty());
+                for rule in rules {
+                    assert_eq!(rule["type"], "logical", "{name}: {rule}");
+                    assert_eq!(rule["mode"], "and", "{name}: {rule}");
+                    let sub = rule["rules"].as_array().unwrap();
+                    assert!(sub.contains(&json!({"clash_mode": "direct", "invert": true})));
+                    assert!(sub.contains(&json!({"clash_mode": "global", "invert": true})));
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires CROSSBOW_SINGBOX_BIN"]
+    fn real_singbox_validates_converted_and_native_configs() {
+        let binary = std::env::var("CROSSBOW_SINGBOX_BIN").expect("set CROSSBOW_SINGBOX_BIN");
+        let dir = tempfile::tempdir().unwrap();
+        for (name, json_str) in singbox_114_validation_fixtures() {
+            let mut doc: Value = serde_json::from_str(&json_str).unwrap();
+            if let Some(exp) = doc.get_mut("experimental").and_then(Value::as_object_mut) {
+                if let Some(cache) = exp.get_mut("cache_file").and_then(Value::as_object_mut) {
+                    cache.insert("enabled".into(), json!(false));
+                }
+            }
+            let path = dir.path().join(format!("{name}.json"));
+            std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+            let out = std::process::Command::new(&binary)
+                .args(["check", "-D"])
+                .arg(dir.path())
+                .arg("-c")
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{name} failed sing-box check:\nstdout: {}\nstderr: {}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
     }
 }

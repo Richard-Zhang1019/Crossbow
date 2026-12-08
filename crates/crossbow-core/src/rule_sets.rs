@@ -394,14 +394,11 @@ pub fn inject_json(config: &str, sets: &[RuleSet]) -> Result<String, String> {
             .map(|v| headless(set.behavior, v))
             .collect::<Result<Vec<_>, _>>()?;
         defs.push(json!({"type":"inline","tag":name,"rules":payload}));
-        rules.push(
-            crate::user_rules::build_singbox_guarded_rule(
-                &mut doc,
-                json!({"rule_set":[name]}),
-                &set.target,
-            )
-            .map_err(|_| crate::i18n::tr("outbounds 必须为列表", "outbounds must be a list"))?,
-        );
+        rules.push(crate::user_rules::build_singbox_guarded_rule(
+            &mut doc,
+            json!({"rule_set":[name]}),
+            &set.target,
+        )?);
     }
     if let Some(existing) = doc["route"].get("rules") {
         rules.extend(
@@ -755,5 +752,31 @@ mod tests {
                 String::from_utf8_lossy(&out.stderr)
             );
         }
+    }
+
+    #[test]
+    fn inject_json_distinguishes_missing_and_non_array_outbounds() {
+        let direct = set("dir", Behavior::Domain, "local.example.test", "DIRECT");
+        let sets = std::slice::from_ref(&direct);
+        crate::i18n::with_lang(crate::i18n::Lang::Zh, || {
+            assert_eq!(
+                inject_json(r#"{"route":{"rules":[]}}"#, sets).unwrap_err(),
+                "缺少 outbounds"
+            );
+            assert_eq!(
+                inject_json(r#"{"outbounds":"bad","route":{"rules":[]}}"#, sets).unwrap_err(),
+                "outbounds 必须为列表"
+            );
+        });
+        crate::i18n::with_lang(crate::i18n::Lang::En, || {
+            assert_eq!(
+                inject_json(r#"{"route":{"rules":[]}}"#, sets).unwrap_err(),
+                "Missing outbounds"
+            );
+            assert_eq!(
+                inject_json(r#"{"outbounds":"bad","route":{"rules":[]}}"#, sets).unwrap_err(),
+                "outbounds must be a list"
+            );
+        });
     }
 }

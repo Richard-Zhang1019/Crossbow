@@ -306,9 +306,11 @@ fn apply_runtime_singbox(base_json: &str, rt: &RuntimeConfig) -> Result<String, 
                 "route_exclude_address": excludes,
             }));
         }
-        if !rt.native_ipv6 {
-            if let Some(dns) = v.get_mut("dns").filter(|d| serde_json::Value::is_object(d)) {
-                dns["strategy"] = json!("ipv4_only");
+        if let Some(dns) = v.get_mut("dns").and_then(serde_json::Value::as_object_mut) {
+            if !rt.native_ipv6 {
+                dns.insert("strategy".into(), json!("ipv4_only"));
+            } else if dns.get("strategy").and_then(serde_json::Value::as_str) == Some("ipv4_only") {
+                dns.remove("strategy");
             }
         }
         // 域名嗅探（同 mihomo sniffer，#331 后续）：污染解析无害化——
@@ -777,5 +779,41 @@ mod tun_tests {
             serde_json::from_str(&apply_runtime(no_inbounds, &rt).unwrap()).unwrap();
         assert_eq!(created["inbounds"].as_array().unwrap().len(), 1);
         assert_eq!(created["inbounds"][0]["tag"], "tun-in");
+    }
+
+    #[test]
+    fn singbox_tun_clears_ipv4_only_strategy_when_native_ipv6_re_enabled() {
+        let stale_v4 = r#"{
+            "dns": {"servers": [{"type": "udp", "tag": "local-dns", "server": "223.5.5.5"}], "strategy": "ipv4_only"},
+            "inbounds": [{ "type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 7897 }],
+            "outbounds": [{ "type": "direct", "tag": "DIRECT" }]
+        }"#;
+        let rt_v6 = RuntimeConfig {
+            engine: crate::Engine::SingBox,
+            tun_enable: true,
+            native_ipv6: true,
+            ..RuntimeConfig::default()
+        };
+        let cleared: serde_json::Value =
+            serde_json::from_str(&apply_runtime(stale_v4, &rt_v6).unwrap()).unwrap();
+        assert!(cleared["dns"].get("strategy").is_none());
+
+        let prefer_v4 = r#"{
+            "dns": {"servers": [{"type": "udp", "tag": "local-dns", "server": "223.5.5.5"}], "strategy": "prefer_ipv4"},
+            "inbounds": [{ "type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 7897 }],
+            "outbounds": [{ "type": "direct", "tag": "DIRECT" }]
+        }"#;
+        let rt_v4 = RuntimeConfig {
+            native_ipv6: false,
+            ..rt_v6.clone()
+        };
+        let after_v4 = apply_runtime(prefer_v4, &rt_v4).unwrap();
+        let after_v6: serde_json::Value =
+            serde_json::from_str(&apply_runtime(&after_v4, &rt_v6).unwrap()).unwrap();
+        assert!(after_v6["dns"].get("strategy").is_none());
+
+        let direct_v6: serde_json::Value =
+            serde_json::from_str(&apply_runtime(prefer_v4, &rt_v6).unwrap()).unwrap();
+        assert_eq!(direct_v6["dns"]["strategy"], "prefer_ipv4");
     }
 }

@@ -110,13 +110,23 @@ pub fn targets(doc: &Value) -> Vec<String> {
 }
 
 pub(crate) fn ensure_singbox_direct_outbound(doc: &mut Value) -> Result<(), &'static str> {
+    match doc.get("outbounds") {
+        None => return Err(crate::i18n::tr("缺少 outbounds", "Missing outbounds")),
+        Some(v) if !v.is_array() => {
+            return Err(crate::i18n::tr(
+                "outbounds 必须为列表",
+                "outbounds must be a list",
+            ));
+        }
+        Some(_) => {}
+    }
     let has_direct = doc["outbounds"]
         .as_array()
         .is_some_and(|v| v.iter().any(|v| v["tag"] == "DIRECT"));
     if !has_direct {
         doc["outbounds"]
             .as_array_mut()
-            .ok_or("Missing outbounds")?
+            .ok_or_else(|| crate::i18n::tr("outbounds 必须为列表", "outbounds must be a list"))?
             .push(json!({"type":"direct","tag":"DIRECT"}));
     }
     Ok(())
@@ -127,6 +137,9 @@ pub(crate) fn build_singbox_guarded_rule(
     matcher: Value,
     target: &str,
 ) -> Result<Value, &'static str> {
+    if target.is_empty() || target.chars().any(|c| c == ',' || c.is_control()) {
+        return Err(crate::i18n::tr("规则目标无效", "Invalid rule target"));
+    }
     // Empty/default Clash mode is rule mode; explicit direct/global
     // bypass application rules even for native sing-box profiles.
     let mut entry = json!({
@@ -267,6 +280,48 @@ mod tests {
         assert!(!inject(&yaml, &rules, false)
             .unwrap()
             .contains("DOMAIN-SUFFIX,example.com,gone"));
+    }
+
+    #[test]
+    fn guarded_rule_reports_distinct_target_and_outbound_errors() {
+        crate::i18n::with_lang(crate::i18n::Lang::Zh, || {
+            for bad_target in ["", "A,B", "A\nB"] {
+                let mut doc = json!({"outbounds":[]});
+                assert_eq!(
+                    build_singbox_guarded_rule(&mut doc, json!({"domain":["a.test"]}), bad_target),
+                    Err("规则目标无效")
+                );
+            }
+            let mut missing = json!({});
+            assert_eq!(
+                build_singbox_guarded_rule(&mut missing, json!({"domain":["a.test"]}), "DIRECT"),
+                Err("缺少 outbounds")
+            );
+            let mut non_list = json!({"outbounds":"invalid"});
+            assert_eq!(
+                build_singbox_guarded_rule(&mut non_list, json!({"domain":["a.test"]}), "DIRECT"),
+                Err("outbounds 必须为列表")
+            );
+        });
+        crate::i18n::with_lang(crate::i18n::Lang::En, || {
+            for bad_target in ["", "A,B", "A\nB"] {
+                let mut doc = json!({"outbounds":[]});
+                assert_eq!(
+                    build_singbox_guarded_rule(&mut doc, json!({"domain":["a.test"]}), bad_target),
+                    Err("Invalid rule target")
+                );
+            }
+            let mut missing = json!({});
+            assert_eq!(
+                build_singbox_guarded_rule(&mut missing, json!({"domain":["a.test"]}), "DIRECT"),
+                Err("Missing outbounds")
+            );
+            let mut non_list = json!({"outbounds":"invalid"});
+            assert_eq!(
+                build_singbox_guarded_rule(&mut non_list, json!({"domain":["a.test"]}), "DIRECT"),
+                Err("outbounds must be a list")
+            );
+        });
     }
 }
 
