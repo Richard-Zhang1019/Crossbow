@@ -103,7 +103,8 @@ struct Inner {
     tun_health_restart: Option<(u32, Instant)>,
     /// (port, secret)
     controller: Option<(u16, String)>,
-    /// 轻量交接中：内核不再归本进程所有（退出时不杀）。
+    /// 轻量交接中：内核不再归本进程所有（退出时不杀；交接期间也不拉起替代进程、
+    /// 不做 TUN 自检）。主窗口回来后由 `CoreManager::resume_ownership` 解除。
     detached: bool,
     /// 收养的外部内核 pid（上一个 GUI 实例留下的）。
     external_pid: Option<u32>,
@@ -112,6 +113,13 @@ struct Inner {
     /// 杀不确认（进程仍存活）时保留的句柄：进程随后自行退出后由
     /// 后台回收线程回收，避免 unix 僵尸留到 GUI 退出才回收（#560）。
     reaps: Arc<Mutex<Vec<Child>>>,
+}
+
+impl Inner {
+    /// 崩溃自愈的前置条件：仍在管理同一个子进程，且没有进入停止或交接。
+    fn restartable(&self, previous: Option<u32>) -> bool {
+        !self.stopping && !self.detached && self.child.as_ref().map(Child::id) == previous
+    }
 }
 
 /// 线程间共享状态；CoreManager 可 Clone。
@@ -259,7 +267,7 @@ impl Shared {
 
     fn spawn_child(&self, previous: Option<u32>) -> Result<Option<(u32, u16, String)>, String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner.stopping || inner.detached || inner.child.as_ref().map(Child::id) != previous {
+        if !inner.restartable(previous) {
             return Ok(None);
         }
         let (port, secret) = inner.controller.clone().ok_or("controller state missing")?;
@@ -1055,6 +1063,16 @@ impl CoreManager {
     /// 轻量关窗与自动更新共用同一交接协议。
     pub fn detach(&self) -> Option<u32> {
         self.prepare_handoff().ok().flatten()
+    }
+
+    /// 主窗口回来（或交接被取消）后恢复对本进程子进程内核的管理。`detach` 只在
+    /// 没有窗口期间成立；此后崩溃自愈、优雅重启和 TUN 自检必须照常工作。
+    /// 收养的外部内核与服务托管内核没有子进程句柄，交接标志保持原样。
+    pub fn resume_ownership(&self) {
+        let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.child.is_some() {
+            inner.detached = false;
+        }
     }
 
     /// 退出失败时重新接管仍存活的内核，让用户可以继续使用或重试退出。
@@ -2692,13 +2710,19 @@ fn fetch_first_ok(
                     last_err = format!("{url}: HTTP {}", resp.status());
                     continue;
                 }
-                let mut reader = resp.into_reader();
+                let reader = resp.into_reader();
                 let tmp = dest.with_extension("part");
-                let mut w = std::io::BufWriter::new(
-                    std::fs::File::create(&tmp).map_err(|e| e.to_string())?,
-                );
-                if let Err(e) = std::io::copy(&mut reader, &mut w) {
-                    last_err = format!("{url}: {e}");
+                let file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+                let copied = match write_download(reader, file, MAX_GEO_FILE_BYTES) {
+                    Ok(copied) => copied,
+                    Err(e) => {
+                        last_err = format!("{url}: {e}");
+                        let _ = std::fs::remove_file(&tmp);
+                        continue;
+                    }
+                };
+                if copied > MAX_GEO_FILE_BYTES {
+                    last_err = format!("{url}: downloaded file is too large");
                     let _ = std::fs::remove_file(&tmp);
                     continue;
                 }
@@ -2726,6 +2750,37 @@ fn fetch_first_ok(
         "所有源均失败：{last_err}",
         "All sources failed: {last_err}"
     ))
+}
+
+/// 单个 Geo 数据文件的大小上限：两份数据实际各约 5–10MB。镜像返回异常大的
+/// 响应（跳转到错误页、CDN 文件损坏）时不能无限写盘。
+const MAX_GEO_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// 把响应体写进 `file`，返回已读取的字节数；超过 `max_bytes` 时停在
+/// `max_bytes + 1`，由调用方判定超限。
+///
+/// 返回前缓冲已全部落盘、句柄已关闭并 fsync：之后的校验与安装读的是同一个
+/// 完整文件，末尾写盘出错也会在这里返回，而不是被 `Drop` 静默吞掉。
+///
+/// 以前是 `io::copy` 之后直接校验。当前 stable 的 `io::copy` 恰好绕过
+/// `BufWriter` 的缓冲，所以尾部没有丢；但这是标准库的内部行为，换个写法或
+/// 工具链，尾部就还留在内存里——metadb 的尾部标志不在盘上会被判为损坏，
+/// geosite.dat 只查大小，则会带着缺口被装进去。
+fn write_download(
+    reader: impl std::io::Read,
+    file: std::fs::File,
+    max_bytes: u64,
+) -> std::io::Result<u64> {
+    use std::io::Write;
+    let mut writer = std::io::BufWriter::new(file);
+    // 多读一个字节即可判断超限，不依赖 Content-Length。
+    let copied = std::io::copy(&mut reader.take(max_bytes + 1), &mut writer)?;
+    writer.flush()?;
+    writer
+        .into_inner()
+        .map_err(|error| error.into_error())?
+        .sync_all()?;
+    Ok(copied)
 }
 
 /// 启动链决策日志：独立追加文件，spawn 的日志截断碰不到它。
@@ -2854,12 +2909,18 @@ fn tun_path_differs(mixed_port: u16, own_interface: &str) -> bool {
     })
 }
 
+/// 监视线程的生命周期条件：仍是同一个运行中的子进程。
 #[cfg(target_os = "macos")]
-fn current_tun_child(inner: &Inner, pid: u32) -> bool {
+fn same_tun_child(inner: &Inner, pid: u32) -> bool {
     !inner.stopping
-        && !inner.detached
         && inner.status == CoreStatus::Running
         && inner.child.as_ref().map(Child::id) == Some(pid)
+}
+
+/// 可以对它做 TUN 自检：轻量交接（没有主窗口）期间只暂停，不结束监视。
+#[cfg(target_os = "macos")]
+fn current_tun_child(inner: &Inner, pid: u32) -> bool {
+    !inner.detached && same_tun_child(inner, pid)
 }
 
 #[cfg(target_os = "macos")]
@@ -2871,8 +2932,17 @@ fn tun_health_monitor(weak: std::sync::Weak<Shared>, pid: u32, mixed_port: u16) 
         let Some(shared) = weak.upgrade() else {
             return;
         };
-        if !current_tun_child(&shared.inner.lock().unwrap_or_else(|e| e.into_inner()), pid) {
-            return;
+        {
+            let inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if !same_tun_child(&inner, pid) {
+                return;
+            }
+            // 窗口回来、归属恢复（resume_ownership）后自检随即继续，
+            // 不必等到内核下次重启才重新监视。
+            if inner.detached {
+                failures = 0;
+                continue;
+            }
         }
 
         // Both endpoints must fail only over the captured path. Outages that
@@ -2892,8 +2962,13 @@ fn tun_health_monitor(weak: std::sync::Weak<Shared>, pid: u32, mixed_port: u16) 
 
         let outcome = {
             let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if !current_tun_child(&inner, pid) {
+            if !same_tun_child(&inner, pid) {
                 return;
+            }
+            // 探测期间进入了轻量交接：结果作废，等归属恢复后重新计数。
+            if inner.detached {
+                failures = 0;
+                continue;
             }
             if inner
                 .tun_health_restart
@@ -3455,6 +3530,74 @@ pub(crate) mod tests {
         let p = dir.path().join("geosite.dat");
         std::fs::write(&p, vec![7u8; 600_000]).unwrap();
         assert!(geo_file_ok("geosite.dat", &p, 500_000));
+    }
+
+    /// 契约：`write_download` 返回时文件必须已经完整落盘，校验才能读到尾部标志。
+    #[test]
+    fn download_is_fully_on_disk_before_validation() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmp = dir.path().join("geoip.metadb.part");
+        // 响应体要大于拷贝缓冲，尾部才会经过写缓冲；1MiB + 3001 对 8KB–1MiB
+        // 的 2 的幂拷贝缓冲都成立。
+        let total = 1024 * 1024 + 3001;
+        let mut body = vec![0_u8; total - 14];
+        body.extend_from_slice(b"\xab\xcd\xefMaxMind.com");
+        let copied = write_download(
+            std::io::Cursor::new(body),
+            std::fs::File::create(&tmp).unwrap(),
+            MAX_GEO_FILE_BYTES,
+        )
+        .unwrap();
+        assert_eq!(copied, total as u64);
+        assert_eq!(std::fs::metadata(&tmp).unwrap().len(), total as u64);
+        assert!(geo_file_ok("geoip.metadb", &tmp, 10_000));
+    }
+
+    #[test]
+    fn download_stops_one_byte_past_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmp = dir.path().join("geosite.dat.part");
+        let copied = write_download(
+            std::io::Cursor::new(vec![7_u8; 5000]),
+            std::fs::File::create(&tmp).unwrap(),
+            4096,
+        )
+        .unwrap();
+        assert_eq!(copied, 4097, "多读一个字节供调用方判定超限");
+        assert_eq!(std::fs::metadata(&tmp).unwrap().len(), 4097);
+    }
+
+    /// 逐镜像下载的完整路径：本地源返回带尾部标志的 metadb，应校验通过并完整安装。
+    #[test]
+    fn fetch_first_ok_installs_a_complete_file() {
+        use std::io::{Read, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("geoip.metadb");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // 与真实文件同量级，尾部不足以填满一个拷贝缓冲块。
+        let total = 1024 * 1024 + 3001;
+        let mut body = vec![0_u8; total - 14];
+        body.extend_from_slice(b"\xab\xcd\xefMaxMind.com");
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut buffer = [0; 2048];
+            let _ = stream.read(&mut buffer).unwrap();
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(head.as_bytes()).unwrap();
+            stream.write_all(&body).unwrap();
+        });
+        let url = format!("http://127.0.0.1:{port}/geoip.metadb");
+        fetch_first_ok("geoip.metadb", &[&url], &dest, 10_000, &|| 0).unwrap();
+        server.join().unwrap();
+        assert_eq!(std::fs::metadata(&dest).unwrap().len(), total as u64);
+        assert!(geo_file_ok("geoip.metadb", &dest, 10_000));
     }
 
     /// 供其他模块的真内核测试取空闲混合端口（默认 7897 真机上常被占）。
@@ -4373,6 +4516,65 @@ pub(crate) mod tests {
             .arg("-9")
             .arg(child_pid.to_string())
             .output();
+    }
+
+    /// 轻量关窗只在没有主窗口期间交接内核；窗口回来后崩溃自愈与 TUN 自检必须恢复。
+    #[cfg(unix)] // Uses /bin/sleep as the owned core.
+    #[test]
+    fn resume_ownership_restores_restart_and_tun_watch_after_handoff() {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = CoreManager::new(PathBuf::from("/bin/sleep"), dir.path().to_path_buf());
+        let sleeper = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let pid = sleeper.id();
+        {
+            let mut inner = mgr.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.status = CoreStatus::Running;
+            inner.controller = Some((19099, "sec".into()));
+            inner.child = Some(sleeper);
+        }
+        assert!(mgr.shared.inner.lock().unwrap().restartable(Some(pid)));
+        assert_eq!(mgr.detach(), Some(pid));
+        {
+            let inner = mgr.shared.inner.lock().unwrap();
+            assert!(!inner.restartable(Some(pid)), "交接期间不拉起替代进程");
+            #[cfg(target_os = "macos")]
+            assert!(!current_tun_child(&inner, pid), "交接期间不做 TUN 自检");
+            #[cfg(target_os = "macos")]
+            assert!(same_tun_child(&inner, pid), "监视不因交接而结束");
+        }
+        mgr.resume_ownership();
+        {
+            let inner = mgr.shared.inner.lock().unwrap();
+            assert!(inner.restartable(Some(pid)), "窗口回来后崩溃自愈恢复");
+            #[cfg(target_os = "macos")]
+            assert!(current_tun_child(&inner, pid), "窗口回来后 TUN 自检恢复");
+        }
+        // 交还子进程并结束，避免测试留下 30s 的 sleep。
+        let mut child = mgr
+            .shared
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .child
+            .take()
+            .unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    /// 收养的外部内核与服务托管内核没有子进程句柄，交接标志不属于窗口生命周期。
+    #[test]
+    fn resume_ownership_leaves_cores_without_a_child_handle_detached() {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = CoreManager::new(PathBuf::from("/bin/sleep"), dir.path().to_path_buf());
+        {
+            let mut inner = mgr.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.status = CoreStatus::Running;
+            inner.detached = true;
+            inner.external_pid = Some(std::process::id());
+        }
+        mgr.resume_ownership();
+        assert!(mgr.shared.inner.lock().unwrap().detached);
     }
 
     #[cfg(target_os = "macos")]

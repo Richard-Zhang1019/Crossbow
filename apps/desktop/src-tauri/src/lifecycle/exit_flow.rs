@@ -3,6 +3,14 @@ use crate::*;
 use tauri::{AppHandle, Manager};
 
 pub(crate) fn show_main_window(app: &AppHandle) {
+    // 窗口与 AppKit 操作只在主线程执行。托盘、菜单和 RunEvent 本就在主线程
+    // （内联执行，行为不变）；单实例回调、深链接线程和通知动作来自后台线程，
+    // 以前会在非主线程重建窗口并改 NSWindow/WKWebView。
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || present_main_window(&handle));
+}
+
+fn present_main_window(app: &AppHandle) {
     // Restore the regular app before rebuilding a window from Accessory mode.
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
@@ -49,13 +57,16 @@ pub(crate) fn show_main_window(app: &AppHandle) {
                 let _ = crate::platform::window_focus::present(win);
             }
             let _ = built;
-            // 内核仍是本进程的子进程（adopted/own），继续归我们管
-            if let Some(state) = app.try_state::<AppState>() {
-                state
-                    .handoff
-                    .store(false, std::sync::atomic::Ordering::SeqCst);
-            }
         }
+    }
+    // 主窗口回来了：轻量关窗留下的交接到此为止。内核仍是本进程的子进程
+    // （adopted/own），重新归我们管理——崩溃自愈、优雅重启和 TUN 自检恢复；
+    // 这几项在整个内核生命周期内都不该因为关过一次窗口而失效。
+    if let Some(state) = app.try_state::<AppState>() {
+        state
+            .handoff
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        state.core().resume_ownership();
     }
 }
 
@@ -181,7 +192,9 @@ pub(crate) fn prepare_update_restart(app: &AppHandle) -> Result<(), String> {
         .store(handed_off, std::sync::atomic::Ordering::SeqCst);
     let result = cleanup_before_process_exit(app, true);
     if result.is_err() {
+        // 更新重启取消后应用继续运行：交接没有成立，收回内核归属。
         state.exit.cancel();
+        state.core().resume_ownership();
     }
     result
 }

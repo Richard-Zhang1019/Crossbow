@@ -52,7 +52,9 @@ fn ymd_to_epoch_days(y: i32, m: u32, d: u32) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = if y >= 0 { y } else { y - 399 } / 400;
     let yoe = y - era * 400;
-    let mp = m - 3;
+    // 3 月起算：1–2 月归入上一年的年末（m + 9）。漏掉这个分支时 1–2 月的
+    // 日期会少算 366/367 天，3 月 1 日的清理会把整个 1–2 月的日志当作过期删除。
+    let mp = if m > 2 { m - 3 } else { m + 9 };
     let doy = (153 * mp + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146097 + doe - 719468
@@ -114,7 +116,11 @@ impl DailyWriter {
 /// 返回删除的文件数。
 pub fn sweep(dir: &Path, retention_days: u32) -> usize {
     let (y, m, d, _) = today_ymd();
-    let today = ymd_to_epoch_days(y, m, d);
+    sweep_from(dir, retention_days, ymd_to_epoch_days(y, m, d))
+}
+
+/// `today` 为自 1970-01-01 的天数；与系统时钟分开，便于固定在月末、跨年验证。
+fn sweep_from(dir: &Path, retention_days: u32, today: i64) -> usize {
     let mut removed = 0;
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
@@ -195,5 +201,58 @@ mod tests {
     fn ymd_roundtrip() {
         let days = ymd_to_epoch_days(2026, 10, 23);
         assert_eq!(epoch_days_to_ymd(days), (2026, 10, 23));
+    }
+
+    /// 与系统时钟无关的已知值：覆盖 1–2 月、闰日与跨年边界。
+    #[test]
+    fn ymd_to_epoch_days_matches_calendar() {
+        for ((y, m, d), days) in [
+            ((2026, 1, 1), 20454),
+            ((2026, 2, 28), 20512),
+            ((2026, 3, 1), 20513),
+            ((2024, 2, 29), 19782),
+            ((2024, 3, 1), 19783),
+            ((2025, 12, 31), 20453),
+        ] {
+            assert_eq!(ymd_to_epoch_days(y, m, d), days, "{y}-{m}-{d}");
+        }
+    }
+
+    /// 连续五年逐日往返：任何月份的换算偏差都会让相邻两天不再相差一天。
+    #[test]
+    fn ymd_roundtrip_for_every_day_across_leap_years() {
+        let start = ymd_to_epoch_days(2024, 1, 1);
+        for offset in 0..(366 + 365 + 365 + 365 + 366) {
+            let days = start + offset;
+            let (y, m, d) = epoch_days_to_ymd(days);
+            assert_eq!(ymd_to_epoch_days(y, m, d), days, "{y}-{m}-{d}");
+        }
+    }
+
+    #[test]
+    fn sweep_on_march_first_keeps_january_and_february_logs() {
+        let dir = tempfile::tempdir().unwrap();
+        for day in ["2026-01-30", "2026-01-31", "2026-02-01", "2026-02-28"] {
+            std::fs::write(dir.path().join(format!("{day}.log")), "log").unwrap();
+        }
+        // 30 天保留：1 月 30 日恰好满 30 天，删除；之后的都在保留期内。
+        assert_eq!(sweep_from(dir.path(), 30, ymd_to_epoch_days(2026, 3, 1)), 1);
+        assert!(!dir.path().join("2026-01-30.log").exists());
+        for day in ["2026-01-31", "2026-02-01", "2026-02-28"] {
+            assert!(
+                dir.path().join(format!("{day}.log")).exists(),
+                "{day} 仍在保留期内，不应被删除"
+            );
+        }
+    }
+
+    #[test]
+    fn sweep_in_january_expires_december_logs() {
+        let dir = tempfile::tempdir().unwrap();
+        for day in ["2025-12-31", "2026-01-13", "2026-01-14"] {
+            std::fs::write(dir.path().join(format!("{day}.log")), "log").unwrap();
+        }
+        assert_eq!(sweep_from(dir.path(), 7, ymd_to_epoch_days(2026, 1, 20)), 2);
+        assert!(dir.path().join("2026-01-14.log").exists());
     }
 }

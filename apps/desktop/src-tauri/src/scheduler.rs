@@ -105,8 +105,12 @@ impl NonZeroInterval {
 }
 
 /// 后台线程入口：随应用启动，随进程退出结束。
+///
+/// 自动刷新是自主维护，不是用户操作：经 `spawn_background` 启动，线程内不能
+/// 唤起管理员授权窗口。刷新触发内核重启、而停内核需要提权时，操作失败并
+/// 交给用户手动处理，不会在使用者没做任何操作时弹出密码框。
 pub fn spawn(app: AppHandle) {
-    std::thread::spawn(move || loop {
+    crate::lifecycle::authorization::spawn_background(move || loop {
         std::thread::sleep(Duration::from_secs(TICK_SECS));
         tick(&app);
     });
