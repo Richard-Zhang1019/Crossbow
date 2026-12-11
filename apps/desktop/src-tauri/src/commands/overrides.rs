@@ -1,15 +1,27 @@
 // 自动生成自 lib.rs 的 command 分域提取（#423）。use crate::* 引入根模块项。
 use crate::*;
-use tauri::{AppHandle, State};
+use tauri::AppHandle;
 
 /// 切换覆写启用态。
 #[tauri::command]
 pub(crate) async fn set_override_enabled(
-    state: State<'_, AppState>,
+    app: AppHandle,
     id: String,
     enabled: bool,
 ) -> Result<(), String> {
-    let affects_running = override_affects_active(&state, &id);
+    tauri::async_runtime::spawn_blocking(move || {
+        set_override_enabled_blocking(&app.state::<AppState>(), id, enabled)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn set_override_enabled_blocking(
+    state: &AppState,
+    id: String,
+    enabled: bool,
+) -> Result<(), String> {
+    let affects_running = override_affects_active(state, &id);
     let edit = |data: &mut crossbow_core::StoreSchema| {
         let override_def = data
             .overrides
@@ -20,17 +32,31 @@ pub(crate) async fn set_override_enabled(
         Ok(())
     };
     if affects_running {
-        commit_config_change(&state, edit)?;
+        commit_config_change(state, edit)?;
     } else {
         let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
         store.transaction(edit)?;
     }
     Ok(())
 }
+
 /// 绑定/解绑覆写到 Profile。
 #[tauri::command]
 pub(crate) async fn toggle_override_binding(
-    state: State<'_, AppState>,
+    app: AppHandle,
+    profile_id: String,
+    override_id: String,
+    enabled: bool,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        toggle_override_binding_blocking(&app.state::<AppState>(), profile_id, override_id, enabled)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn toggle_override_binding_blocking(
+    state: &AppState,
     profile_id: String,
     override_id: String,
     enabled: bool,
@@ -55,21 +81,26 @@ pub(crate) async fn toggle_override_binding(
         Ok(())
     };
     if affects_running {
-        commit_config_change(&state, edit)?;
+        commit_config_change(state, edit)?;
     } else {
         let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
         store.transaction(edit)?;
     }
     Ok(())
 }
+
 /// 删除覆写（并从所有 Profile 摘除引用）。
 #[tauri::command]
-pub(crate) async fn remove_override(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<(), String> {
-    let affects_running = override_affects_active(&state, &id);
+pub(crate) async fn remove_override(app: AppHandle, id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        remove_override_blocking(&app, &app.state::<AppState>(), id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn remove_override_blocking(app: &AppHandle, state: &AppState, id: String) -> Result<(), String> {
+    let affects_running = override_affects_active(state, &id);
     let edit = |data: &mut crossbow_core::StoreSchema| {
         data.overrides.retain(|o| o.id != id);
         for profile in data.profiles.iter_mut() {
@@ -78,22 +109,36 @@ pub(crate) async fn remove_override(
         Ok(())
     };
     if affects_running {
-        commit_config_change(&state, edit)?;
+        commit_config_change(state, edit)?;
     } else {
         let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
         store.transaction(edit)?;
     }
-    refresh_tray(&app);
+    refresh_tray(app);
     Ok(())
 }
+
 #[tauri::command]
-pub(crate) fn update_override(
-    state: State<AppState>,
+pub(crate) async fn update_override(
+    app: AppHandle,
     id: String,
     content: Option<String>,
     name: Option<String>,
 ) -> Result<(), String> {
-    let affects_running = content.is_some() && override_affects_active(&state, &id);
+    tauri::async_runtime::spawn_blocking(move || {
+        update_override_blocking(&app.state::<AppState>(), id, content, name)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn update_override_blocking(
+    state: &AppState,
+    id: String,
+    content: Option<String>,
+    name: Option<String>,
+) -> Result<(), String> {
+    let affects_running = content.is_some() && override_affects_active(state, &id);
     let edit = |data: &mut crossbow_core::StoreSchema| {
         let o = data
             .overrides
@@ -109,22 +154,38 @@ pub(crate) fn update_override(
         Ok(())
     };
     if affects_running {
-        commit_config_change(&state, edit)?;
+        commit_config_change(state, edit)?;
     } else {
         let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
         store.transaction(edit)?;
     }
     Ok(())
 }
+
 /// 校验通过后应用覆写：复位安全模式，运行中则热重启。
 #[tauri::command]
-pub(crate) async fn apply_overrides(state: State<'_, AppState>) -> Result<(), String> {
-    commit_config_change_inner(&state, |_| Ok(()), true)
+pub(crate) async fn apply_overrides(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || apply_overrides_blocking(&app.state::<AppState>()))
+        .await
+        .map_err(|e| e.to_string())?
 }
+
+fn apply_overrides_blocking(state: &AppState) -> Result<(), String> {
+    commit_config_change_inner(state, |_| Ok(()), true)
+}
+
 /// 更新覆写内容/名称。
 /// 校验当前覆写链（渲染一遍，错误记录到对应覆写）。
 #[tauri::command]
-pub(crate) async fn validate_overrides(state: State<'_, AppState>) -> Result<(), String> {
+pub(crate) async fn validate_overrides(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        validate_overrides_blocking(&app.state::<AppState>())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn validate_overrides_blocking(state: &AppState) -> Result<(), String> {
     let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
     let failures = crossbow_core::validate_enabled_overrides(store.data());
     store.transaction(|data| {
@@ -149,10 +210,23 @@ pub(crate) async fn validate_overrides(state: State<'_, AppState>) -> Result<(),
         ))
     }
 }
+
 #[tauri::command]
 pub(crate) async fn create_override(
     app: AppHandle,
-    state: State<'_, AppState>,
+    name: String,
+    kind: String,
+) -> Result<crossbow_core::OverrideDef, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        create_override_blocking(&app, &app.state::<AppState>(), name, kind)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn create_override_blocking(
+    app: &AppHandle,
+    state: &AppState,
     name: String,
     kind: String,
 ) -> Result<crossbow_core::OverrideDef, String> {
@@ -187,15 +261,22 @@ pub(crate) async fn create_override(
             Ok(())
         })?;
     }
-    refresh_tray(&app);
+    refresh_tray(app);
     Ok(def)
 }
+
 /// 创建覆写（默认 Script 或 Merge）。
 /// 列出全部覆写。
 #[tauri::command]
 pub(crate) async fn list_overrides(
-    state: State<'_, AppState>,
+    app: AppHandle,
 ) -> Result<Vec<crossbow_core::OverrideDef>, String> {
+    tauri::async_runtime::spawn_blocking(move || list_overrides_blocking(&app.state::<AppState>()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn list_overrides_blocking(state: &AppState) -> Result<Vec<crossbow_core::OverrideDef>, String> {
     Ok(state
         .store
         .lock()
