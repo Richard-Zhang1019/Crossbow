@@ -54,6 +54,13 @@ fn sysproxy_recovery_failure_notice(error: String) -> notifications::Notice {
 
 pub(crate) fn core_status_callback(handle: AppHandle) -> crate::engine::manager::Callback {
     std::sync::Arc::new(move |status| {
+        if matches!(status, CoreStatus::Crashed(_)) {
+            if let Some(state) = handle.try_state::<AppState>() {
+                if state.core().status() != *status {
+                    return;
+                }
+            }
+        }
         // The configuration transaction owns rollback while core_op is held.
         // A synchronous safe-mode start here would wait for that same lock,
         // while rollback waits for this callback to return.
@@ -131,8 +138,9 @@ pub(crate) fn core_status_callback(handle: AppHandle) -> crate::engine::manager:
                 // 原配置已知无法解析：按原配置的崩溃自动重启让位给安全模式的重启。
                 state.core().suspend_auto_restart();
                 let handle = handle.clone();
+                let expected_failure = (*status).clone();
                 crate::lifecycle::authorization::spawn_background(move || {
-                    enter_safe_mode(&handle, proxy_was_on);
+                    enter_safe_mode(&handle, proxy_was_on, expected_failure);
                 });
             }
         }
@@ -144,10 +152,13 @@ pub(crate) fn core_status_callback(handle: AppHandle) -> crate::engine::manager:
 /// 禁用覆写、落盘和重启放在同一个 `core_op` 临界区里：进行中的配置事务先
 /// 结束，它的回滚不会把刚禁用的覆写重新打开，这里也不会把事务尚未确认的
 /// 改动写进磁盘。
-fn enter_safe_mode(handle: &AppHandle, proxy_was_on: bool) {
+fn enter_safe_mode(handle: &AppHandle, proxy_was_on: bool, expected_failure: CoreStatus) {
     let state = handle.state::<AppState>();
     let (port, tun_enabled) = {
         let _operation = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
+        if state.core().status() != expected_failure {
+            return;
+        }
         {
             let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
             for o in store.data_mut().overrides.iter_mut() {

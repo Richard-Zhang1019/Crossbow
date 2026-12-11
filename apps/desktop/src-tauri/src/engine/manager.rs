@@ -265,6 +265,11 @@ impl Shared {
 
     /// 投递状态回调。回调可能等待 `core_op` 或 `lifecycle`，调用方不能持有这两把锁。
     fn dispatch(&self, status: &CoreStatus) {
+        // A failure callback may be delayed while its child is being terminated.
+        // Do not let it undo a newer stop/start transition.
+        if self.inner.lock().unwrap_or_else(|e| e.into_inner()).status != *status {
+            return;
+        }
         // 回调可能等待 core_op，不能持注册锁调用。
         let callback = self
             .callback
@@ -4731,6 +4736,27 @@ pub(crate) mod tests {
             .unwrap();
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    #[test]
+    fn dispatch_drops_a_crash_superseded_by_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = CoreManager::new(PathBuf::from("/bin/sleep"), dir.path().to_path_buf());
+        let statuses = Arc::new(Mutex::new(Vec::new()));
+        let recorded = statuses.clone();
+        mgr.set_callback(Arc::new(move |status| {
+            recorded.lock().unwrap().push(status.clone());
+        }));
+
+        mgr.shared.notify(CoreStatus::Stopped);
+        statuses.lock().unwrap().clear();
+        mgr.shared
+            .dispatch(&CoreStatus::Crashed("late failure".into()));
+
+        assert!(
+            statuses.lock().unwrap().is_empty(),
+            "a stale crash must not reach callbacks after stop"
+        );
     }
 
     /// 安全模式接管崩溃后不再按原配置自动重启；下一次显式启动清除这个暂停。
