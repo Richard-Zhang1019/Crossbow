@@ -1,0 +1,41 @@
+name: ios-ci
+
+# #755：apps/ios 的 PR 门禁。swift test 覆盖 Shared 包，go test 覆盖 TunnelCore
+# 适配层；Go 版本取自 go.mod（go 1.25.5），不在工作流里另写一份。
+on:
+  pull_request:
+    paths:
+      - 'apps/ios/**'
+      - 'scripts/ios/**'
+      - '.github/workflows/ios-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tunnelcore-go:
+    name: TunnelCore go test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/ios/TunnelCore/go.mod
+          cache-dependency-path: apps/ios/TunnelCore/go.sum
+      - name: go test
+        working-directory: apps/ios/TunnelCore
+        run: go test -tags with_gvisor,with_quic,with_utls,with_clash_api,with_low_memory ./...
+
+  swift-test:
+    name: swift test
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: swift test --package-path apps/ios
