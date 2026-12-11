@@ -97,7 +97,7 @@ Point to a local core binary during desktop development if needed, or create a l
 CROSSBOW_MIHOMO_BIN=/path/to/mihomo pnpm tauri dev
 
 cd apps/desktop
-npm run tauri build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
+pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
 ```
 
 Repository layout:

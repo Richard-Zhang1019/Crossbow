@@ -38,7 +38,7 @@ iOS 使用 NavigationStack、TabView、系统文件选择器与动态字体；�
 
 ## 验证与验收
 
-- `npm run build --prefix apps/desktop`。
+- `pnpm --filter @crossbow/desktop build`。
 - `cargo test --lib --manifest-path apps/desktop/src-tauri/Cargo.toml`。
 - `swift test --package-path apps/ios`。
 - `scripts/ios/build-app.sh --simulator`。

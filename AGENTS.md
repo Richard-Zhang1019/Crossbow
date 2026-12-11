@@ -39,7 +39,7 @@
 
 ## 构建速查
 
-- 桌面构建：`cd apps/desktop && npm run tauri build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'`
+- 桌面构建：`pnpm --filter @crossbow/desktop tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'`
 - 后端测试：`cargo test --lib --manifest-path apps/desktop/src-tauri/Cargo.toml`
 - 发版：`scripts/release-macos.sh`（签名+公证+DMG，见 docs/RELEASE.md）
 - 版本号修改（发版必经）：一律用 `scripts/ci/set_release_version.py`

@@ -106,7 +106,7 @@ UI 尚未初始化的致命启动错误保留原生兜底；操作系统崩溃�
 8. 开启轻量模式并关闭窗口，触发托盘错误；Linux 点击系统提醒打开主窗口，再在卡片进入诊断，macOS/Windows 可直接点浮层“打开诊断”。确认窗口重建与历史保留。
 9. 切换深浅主题及语言，检查通知、历史、按钮；检查窄窗口、长错误、键盘和减少动画设置。
 
-静态/单元检查：前端 `npm run build`；Rust `cargo check`；
+静态/单元检查：前端 `pnpm --filter @crossbow/desktop build`；Rust `cargo check`；
 `cargo test --lib --manifest-path apps/desktop/src-tauri/Cargo.toml notifications::`。
 Windows 编译和构建依照仓库规范使用 GitHub Actions。
 

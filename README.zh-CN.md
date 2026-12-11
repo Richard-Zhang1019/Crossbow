@@ -97,7 +97,7 @@ pnpm --filter @crossbow/site build
 CROSSBOW_MIHOMO_BIN=/path/to/mihomo pnpm tauri dev
 
 cd apps/desktop
-npm run tauri build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
+pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
 ```
 
 仓库结构：

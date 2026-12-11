@@ -3,7 +3,7 @@
 # 这样以 main 为 base 的官网 PR 才会得到 deploy-preview-<PR>--crossbow-client.netlify.app。
 [build]
   base = "apps/site"
-  command = "npm install --no-frozen-lockfile && npm run build"
+  command = "cd ../.. && npx --yes pnpm@9 install --frozen-lockfile --filter @crossbow/site... && npx --yes pnpm@9 --filter @crossbow/site build"
   publish = "dist"
 
 [build.environment]
