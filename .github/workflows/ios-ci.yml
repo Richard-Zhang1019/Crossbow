@@ -1,7 +1,8 @@
 name: ios-ci
 
 # #755：apps/ios 的 PR 门禁。swift test 覆盖 Shared 包，go test 覆盖 TunnelCore
-# 适配层；Go 版本取自 go.mod（go 1.25.5），不在工作流里另写一份。
+# 适配层；Go 版本取自 go.mod（go 1.25.5），构建标签取自 scripts/ios/build-core.sh，
+# 都不在工作流里另写一份。
 on:
   pull_request:
     paths:
@@ -20,7 +21,9 @@ concurrency:
 jobs:
   tunnelcore-go:
     name: TunnelCore go test
-    runs-on: ubuntu-latest
+    # TunnelCore 依赖 libbox 的 Apple 专属接口（GetTunnelFileDescriptor），go.mod 也只对
+    # Apple 平台 tidy；Linux 上过不了 -mod=readonly，也编译不过，所以必须在 macOS 上跑。
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -30,7 +33,13 @@ jobs:
           cache-dependency-path: apps/ios/TunnelCore/go.sum
       - name: go test
         working-directory: apps/ios/TunnelCore
-        run: go test -tags with_gvisor,with_quic,with_utls,with_clash_api,with_low_memory ./...
+        run: |
+          tags="$(sed -n 's/.*-tags=\([^ ]*\).*/\1/p' "$GITHUB_WORKSPACE/scripts/ios/build-core.sh")"
+          if [ -z "$tags" ]; then
+            echo "::error::无法从 scripts/ios/build-core.sh 提取构建标签"
+            exit 1
+          fi
+          go test -tags "$tags" ./...
 
   swift-test:
     name: swift test

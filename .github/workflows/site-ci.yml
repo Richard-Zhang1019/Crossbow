@@ -12,6 +12,7 @@ on:
       - 'pnpm-workspace.yaml'
       - 'package.json'
       - '.github/workflows/site-ci.yml'
+      - '.github/workflows/site-deploy.yml'
   workflow_dispatch:
 
 permissions:
@@ -28,7 +29,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
         with:
           version: 9
       - uses: actions/setup-node@v7
