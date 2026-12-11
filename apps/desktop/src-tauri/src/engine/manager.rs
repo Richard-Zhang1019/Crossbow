@@ -99,6 +99,9 @@ struct Inner {
     /// 手动停止标记：watch 线程看到退出时不重启。
     stopping: bool,
     restarts: VecDeque<Instant>,
+    /// 这次崩溃已由安全模式接管：下一次显式启动之前，不再按原配置自动重启
+    /// （那份配置已知无法解析，重启只会再崩一次）。
+    restart_suspended: bool,
     #[cfg(target_os = "macos")]
     tun_health_restart: Option<(u32, Instant)>,
     /// (port, secret)
@@ -118,7 +121,10 @@ struct Inner {
 impl Inner {
     /// 崩溃自愈的前置条件：仍在管理同一个子进程，且没有进入停止或交接。
     fn restartable(&self, previous: Option<u32>) -> bool {
-        !self.stopping && !self.detached && self.child.as_ref().map(Child::id) == previous
+        !self.stopping
+            && !self.detached
+            && !self.restart_suspended
+            && self.child.as_ref().map(Child::id) == previous
     }
 }
 
@@ -254,6 +260,11 @@ impl Shared {
 
     fn notify(&self, status: CoreStatus) {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).status = status.clone();
+        self.dispatch(&status);
+    }
+
+    /// 投递状态回调。回调可能等待 `core_op` 或 `lifecycle`，调用方不能持有这两把锁。
+    fn dispatch(&self, status: &CoreStatus) {
         // 回调可能等待 core_op，不能持注册锁调用。
         let callback = self
             .callback
@@ -261,7 +272,7 @@ impl Shared {
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         if let Some(cb) = callback {
-            cb(&status);
+            cb(status);
         }
     }
 
@@ -374,7 +385,11 @@ impl Shared {
                 .map(|pid| (pid, inner.external_binary.take()));
             (child, external)
         };
+        self.terminate(child, external)
+    }
 
+    /// 终止已经从状态里取走的进程（`kill_child` 与启动失败收尾共用）。
+    fn terminate(&self, child: Option<Child>, external: Option<(u32, Option<PathBuf>)>) -> bool {
         let stopped = if let Some(mut child) = child {
             let pid = child.id();
             #[cfg(unix)]
@@ -483,12 +498,23 @@ impl CoreManager {
                     tun_health_restart: None,
                     controller: None,
                     detached: false,
+                    restart_suspended: false,
                     external_pid: None,
                     external_binary: None,
                     reaps: Arc::default(),
                 }),
             }),
         }
+    }
+
+    /// 这次崩溃已由安全模式接管：暂停按原配置的自动重启，由安全模式流程做
+    /// 那一次重启。下一次显式启动（`start_attempt`）清除。
+    pub fn suspend_auto_restart(&self) {
+        self.shared
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .restart_suspended = true;
     }
 
     /// 测试专用注入口（#564）：CoreOptions 字段生产路径全被消费
@@ -886,6 +912,8 @@ impl CoreManager {
             inner.stopping = false;
             inner.controller = Some((port, secret.clone()));
             inner.restarts.clear();
+            // 显式启动换了一份配置：上一次崩溃留下的自动重启暂停到此为止。
+            inner.restart_suspended = false;
         }
         match spawner {
             None => spawn_and_watch(self.shared.clone(), None),
@@ -1313,11 +1341,14 @@ fn spawn_and_watch(shared: Arc<Shared>, previous: Option<u32>) {
             .as_ref()
             .map(|child| child.id());
         if let Err(error) = ensure_geo_files(&shared.work_dir, &shared.binary_path, exclude) {
-            shared.kill_child();
-            shared.notify(CoreStatus::Crashed(crate::trf!(
-                "GeoIP 数据库准备失败：{error}",
-                "Failed to prepare GeoIP database: {error}"
-            )));
+            fail_batch(
+                &shared,
+                exclude,
+                crate::trf!(
+                    "GeoIP 数据库准备失败：{error}",
+                    "Failed to prepare GeoIP database: {error}"
+                ),
+            );
             return;
         }
     }
@@ -2323,15 +2354,7 @@ fn watch(shared: Arc<Shared>, pid: u32, port: u16, secret: String) {
         },
         child_gone,
     ) {
-        let stopping = {
-            let inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-            inner.stopping || inner.child.as_ref().map(Child::id) != Some(pid)
-        };
-        if stopping {
-            return;
-        }
-        // 无论打断原因，先收走子进程（stop 打断路径若不杀，刚拉起的内核会变孤儿）
-        shared.kill_child();
+        // 无论打断原因，先收走子进程（stop 打断路径若不杀，刚拉起的内核会变孤儿）。
         let summary = core_error_summary(&shared.work_dir, 200).unwrap_or_else(|| {
             crate::trf!(
                 "就绪探针 {}s 未通过，内核无错误输出（详见监测→日志）",
@@ -2339,19 +2362,26 @@ fn watch(shared: Arc<Shared>, pid: u32, port: u16, secret: String) {
                 opts.readiness_timeout_secs
             )
         });
-        shared.notify(CoreStatus::Crashed(crate::trf!(
-            "内核启动失败/超时：{summary}",
-            "Core failed to start or timed out: {summary}"
-        )));
+        fail_batch(
+            &shared,
+            Some(pid),
+            crate::trf!(
+                "内核启动失败/超时：{summary}",
+                "Core failed to start or timed out: {summary}"
+            ),
+        );
         return;
     }
     {
-        let inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+        // 核对与置位在同一次持锁里完成：期间 stop() 已经开始的话，这里直接退场，
+        // 不会在它上报 Stopped 之后再写入一个 Running。
+        let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
         if inner.stopping || inner.child.as_ref().map(Child::id) != Some(pid) {
             return;
         }
+        inner.status = CoreStatus::Running;
     }
-    shared.notify(CoreStatus::Running);
+    shared.dispatch(&CoreStatus::Running);
     #[cfg(target_os = "macos")]
     if let Some(mixed_port) = shared
         .config_cache
@@ -2379,52 +2409,56 @@ fn watch(shared: Arc<Shared>, pid: u32, port: u16, secret: String) {
             std::thread::sleep(Duration::from_millis(200));
             continue;
         };
-        if shared
-            .inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .stopping
-        {
-            return; // stop() 负责上报 Stopped
-        }
-        #[cfg(target_os = "macos")]
-        let planned = shared
-            .inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .tun_health_restart
-            .is_some_and(|(target, _)| target == pid)
-            && exit.code() == Some(0);
-        #[cfg(not(target_os = "macos"))]
-        let planned = false;
-        let restart = allow_restart(&shared);
-        if planned && restart {
+        // 崩溃处置在一次持锁内决定：是否计划内重启、是否还有重启预算、是否上报
+        // Crashed。stop() 要么整段在前（stopping 已置位，这里直接退场），要么整段
+        // 在后（它上报的 Stopped 不会被迟到的 Crashed 覆盖）。
+        let summary = core_error_summary(&shared.work_dir, 200).unwrap_or_else(|| {
+            crate::tr_msg(
+                "内核无错误输出（详见监测→日志）",
+                "No core error output (see Activity → Logs)",
+            )
+            .into()
+        });
+        let reason = match exit.code() {
+            Some(code) => crate::trf!(
+                "内核异常退出（code {code}）：{summary}",
+                "Core exited unexpectedly (code {code}): {summary}"
+            ),
+            None => crate::trf!(
+                "内核被信号终止：{summary}",
+                "Core terminated by signal: {summary}"
+            ),
+        };
+        let (restart, reported) = {
+            let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if inner.stopping {
+                return; // stop() 负责上报 Stopped
+            }
+            #[cfg(target_os = "macos")]
+            let planned = inner
+                .tun_health_restart
+                .is_some_and(|(target, _)| target == pid)
+                && exit.code() == Some(0);
+            #[cfg(not(target_os = "macos"))]
+            let planned = false;
+            // 崩溃或自检触发的正常退出都使用既有重启预算。
+            let restart = allow_restart(&mut inner, &opts);
+            if planned && restart {
+                (restart, false)
+            } else {
+                inner.status = CoreStatus::Crashed(reason.clone());
+                (restart, true)
+            }
+        };
+        if reported {
+            shared.dispatch(&CoreStatus::Crashed(reason));
+        } else {
             append_decision(
                 &shared.work_dir,
                 &format!("tun health: pid={pid} exited cleanly; restarting"),
             );
-        } else {
-            let summary = core_error_summary(&shared.work_dir, 200).unwrap_or_else(|| {
-                crate::tr_msg(
-                    "内核无错误输出（详见监测→日志）",
-                    "No core error output (see Activity → Logs)",
-                )
-                .into()
-            });
-            let reason = match exit.code() {
-                Some(code) => crate::trf!(
-                    "内核异常退出（code {code}）：{summary}",
-                    "Core exited unexpectedly (code {code}): {summary}"
-                ),
-                None => crate::trf!(
-                    "内核被信号终止：{summary}",
-                    "Core terminated by signal: {summary}"
-                ),
-            };
-            shared.notify(CoreStatus::Crashed(reason));
         }
 
-        // 崩溃或自检触发的正常退出都使用既有重启预算。
         if restart {
             std::thread::sleep(CORE_CRASH_RESTART_DELAY);
             spawn_and_watch(shared, Some(pid));
@@ -2433,14 +2467,9 @@ fn watch(shared: Arc<Shared>, pid: u32, port: u16, secret: String) {
     }
 }
 
-/// 崩溃重启簿记：窗口内超次返回 false（保持 Crashed）。
-fn allow_restart(shared: &Shared) -> bool {
-    let opts = shared
-        .opts
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
-    let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+/// 崩溃重启簿记：窗口内超次返回 false（保持 Crashed）。调用方持有 `inner`，
+/// 让它与停止标记、状态写入落在同一次持锁里。
+fn allow_restart(inner: &mut Inner, opts: &CoreOptions) -> bool {
     let now = Instant::now();
     while inner
         .restarts
@@ -2453,6 +2482,27 @@ fn allow_restart(shared: &Shared) -> bool {
         return false;
     }
     inner.restarts.push_back(now);
+    true
+}
+
+/// 本批次启动失败后的收尾：确认 `inner.child` 仍是这个子进程后，在同一次持锁里
+/// 取走它并置为 Crashed。探测或 GeoIP 下载期间 stop/start 可能已经换了内核，
+/// 不核对就会误杀新批次的进程、用旧批次的失败覆盖它的状态。
+///
+/// 返回 false 表示已被 stop/接管/换核，收尾由对方负责。回调在放锁之后投递：
+/// 安全模式的重启会再次获取 `core_op` 与 `lifecycle`。
+fn fail_batch(shared: &Shared, expected: Option<u32>, message: String) -> bool {
+    let child = {
+        let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.stopping || inner.child.as_ref().map(Child::id) != expected {
+            return false;
+        }
+        let child = inner.child.take();
+        inner.status = CoreStatus::Crashed(message.clone());
+        child
+    };
+    shared.terminate(child, None);
+    shared.dispatch(&CoreStatus::Crashed(message));
     true
 }
 
@@ -4575,6 +4625,146 @@ pub(crate) mod tests {
         }
         mgr.resume_ownership();
         assert!(mgr.shared.inner.lock().unwrap().detached);
+    }
+
+    /// 探测或下载期间换了内核：旧批次的失败收尾不得误杀新进程，也不改它的状态。
+    #[cfg(unix)] // Uses /bin/sleep as the replacement core.
+    #[test]
+    fn failed_start_cleanup_leaves_a_replacement_core_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = CoreManager::new(PathBuf::from("/bin/sleep"), dir.path().to_path_buf());
+        let statuses = Arc::new(Mutex::new(Vec::new()));
+        let recorded = statuses.clone();
+        mgr.set_callback(Arc::new(move |status| {
+            recorded.lock().unwrap().push(status.clone());
+        }));
+        let replacement = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let new_pid = replacement.id();
+        {
+            let mut inner = mgr.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.status = CoreStatus::Starting;
+            inner.child = Some(replacement);
+        }
+        let old_pid = new_pid.wrapping_add(1);
+        assert!(!fail_batch(
+            &mgr.shared,
+            Some(old_pid),
+            "old batch failed".into()
+        ));
+        {
+            let inner = mgr.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+            assert_eq!(inner.status, CoreStatus::Starting, "新批次的状态不被覆盖");
+            assert!(kill_pid_probe(new_pid), "新批次的进程不能被误杀");
+        }
+        assert!(statuses.lock().unwrap().is_empty(), "旧批次不再投递回调");
+        let mut child = mgr
+            .shared
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .child
+            .take()
+            .unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    /// 仍是本批次：收走失败的子进程并上报一次 Crashed。
+    #[cfg(unix)] // Uses /bin/sleep as the failed core.
+    #[test]
+    fn failed_start_cleanup_kills_and_reports_the_failed_core() {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = CoreManager::new(PathBuf::from("/bin/sleep"), dir.path().to_path_buf());
+        let statuses = Arc::new(Mutex::new(Vec::new()));
+        let recorded = statuses.clone();
+        mgr.set_callback(Arc::new(move |status| {
+            recorded.lock().unwrap().push(status.clone());
+        }));
+        let sleeper = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let pid = sleeper.id();
+        {
+            let mut inner = mgr.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.status = CoreStatus::Starting;
+            inner.child = Some(sleeper);
+        }
+        assert!(fail_batch(&mgr.shared, Some(pid), "boom".into()));
+        {
+            let inner = mgr.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+            assert!(inner.child.is_none(), "失败的子进程已被收走");
+            assert_eq!(inner.status, CoreStatus::Crashed("boom".into()));
+        }
+        assert!(!kill_pid_probe(pid), "失败的子进程已结束");
+        assert_eq!(
+            *statuses.lock().unwrap(),
+            vec![CoreStatus::Crashed("boom".into())]
+        );
+    }
+
+    /// stop() 已置位：收尾归 stop() 负责，迟到的失败不重复上报。
+    #[cfg(unix)] // Uses /bin/sleep as the stopping core.
+    #[test]
+    fn failed_start_cleanup_yields_to_an_in_progress_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = CoreManager::new(PathBuf::from("/bin/sleep"), dir.path().to_path_buf());
+        let statuses = Arc::new(Mutex::new(Vec::new()));
+        let recorded = statuses.clone();
+        mgr.set_callback(Arc::new(move |status| {
+            recorded.lock().unwrap().push(status.clone());
+        }));
+        let sleeper = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let pid = sleeper.id();
+        {
+            let mut inner = mgr.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.stopping = true;
+            inner.child = Some(sleeper);
+        }
+        assert!(!fail_batch(&mgr.shared, Some(pid), "late failure".into()));
+        assert!(kill_pid_probe(pid), "由 stop() 负责终止");
+        assert!(statuses.lock().unwrap().is_empty());
+        let mut child = mgr
+            .shared
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .child
+            .take()
+            .unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    /// 安全模式接管崩溃后不再按原配置自动重启；下一次显式启动清除这个暂停。
+    #[cfg(unix)]
+    #[test]
+    fn suspended_auto_restart_is_cleared_by_the_next_explicit_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = CoreManager::new(PathBuf::from("/bin/sleep"), dir.path().to_path_buf());
+        mgr.set_options(CoreOptions {
+            readiness_timeout_secs: 1,
+            ensure_geo_files: false,
+            ..CoreOptions::default()
+        });
+        mgr.suspend_auto_restart();
+        assert!(mgr.shared.inner.lock().unwrap().restart_suspended);
+        let mut sleeper = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let pid = sleeper.id();
+        mgr.start_with_spawner(
+            "proxies: []\nrules:\n  - MATCH,DIRECT\n",
+            &RuntimeConfig {
+                mixed_port: free_port().unwrap(),
+                ..RuntimeConfig::default()
+            },
+            Box::new(move |_, _| Ok(pid)),
+        )
+        .unwrap();
+        assert!(
+            !mgr.shared.inner.lock().unwrap().restart_suspended,
+            "显式启动后自动重启恢复"
+        );
+        // 服务托管形态没有子进程句柄，测试替身由这里直接结束。
+        drop(mgr);
+        let _ = sleeper.kill();
+        let _ = sleeper.wait();
     }
 
     #[cfg(target_os = "macos")]

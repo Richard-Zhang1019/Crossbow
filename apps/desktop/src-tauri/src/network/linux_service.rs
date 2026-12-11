@@ -782,7 +782,8 @@ pub fn stop_core() -> Result<bool, String> {
 }
 
 fn command_output(mut command: Command, timeout: Duration) -> Result<String, String> {
-    let mut child = command
+    use crate::platform::process_output::OutputError;
+    let child = command
         // Identity checks must query the real system bus, never a caller's
         // SYSTEMD_BUS_ADDRESS or LD_PRELOAD override.
         .env_clear()
@@ -797,39 +798,35 @@ fn command_output(mut command: Command, timeout: Duration) -> Result<String, Str
                 "Failed to read service status: {error}"
             )
         })?;
-    let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if !status.success() => {
-                return Err(crate::tr_msg("服务状态查询失败", "Service status query failed").into())
+    // 等待退出与读取并发进行：`ip -j route show table all` 在路由较多的主机上
+    // 超过管道容量，等到退出再读会让子进程卡在写端直到超时。
+    let output =
+        crate::platform::process_output::wait_with_output(child, timeout).map_err(|error| {
+            match error {
+                OutputError::MissingStdout => {
+                    crate::tr_msg("服务状态输出缺失", "Service status output missing").into()
+                }
+                OutputError::TimedOut => {
+                    crate::tr_msg("服务状态查询超时", "Service status query timed out").into()
+                }
+                OutputError::Exceeded => {
+                    crate::tr_msg("服务状态输出过长", "Service status output is too long").into()
+                }
+                OutputError::Unfinished => {
+                    crate::tr_msg("服务状态输出未结束", "Service status output did not finish")
+                        .into()
+                }
+                OutputError::Exited => {
+                    crate::tr_msg("服务状态查询失败", "Service status query failed").into()
+                }
+                OutputError::Wait(error) | OutputError::Read(error) => error.to_string(),
+                OutputError::ReaderPanicked => crate::tr_msg(
+                    "读取服务状态输出的线程异常退出",
+                    "The thread reading service status output panicked",
+                )
+                .into(),
             }
-            Ok(Some(_)) => break,
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(error.to_string());
-            }
-            Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(
-                    crate::tr_msg("服务状态查询超时", "Service status query timed out").into(),
-                );
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-        }
-    }
-    let mut output = Vec::new();
-    child
-        .stdout
-        .take()
-        .ok_or_else(|| crate::tr_msg("服务状态输出缺失", "Service status output missing"))?
-        .take(8193)
-        .read_to_end(&mut output)
-        .map_err(|error| error.to_string())?;
-    if output.len() > 8192 {
-        return Err(crate::tr_msg("服务状态输出过长", "Service status output is too long").into());
-    }
+        })?;
     String::from_utf8(output).map_err(|_| {
         crate::tr_msg(
             "服务状态输出不是有效 UTF-8",

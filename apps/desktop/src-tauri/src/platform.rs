@@ -6,6 +6,9 @@
 pub(crate) mod fs_perms;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos_chrome;
+/// 目前只有 Linux 服务查询使用；其它平台同样编译，以便运行同一份读取逻辑的测试。
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) mod process_output;
 pub mod process_resolve;
 pub mod window_focus;
 #[cfg(windows)]
