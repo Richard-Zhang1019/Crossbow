@@ -3,20 +3,26 @@ use crate::*;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[tauri::command]
-pub(crate) async fn sysproxy_toggle(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
+pub(crate) async fn sysproxy_toggle(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        sysproxy_toggle_blocking(&app, &app.state::<AppState>())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn sysproxy_toggle_blocking(app: &AppHandle, state: &AppState) -> Result<(), String> {
     notifications::publish(
-        &app,
+        app,
         notifications::Notice::new(notifications::Kind::Progress, "tray.proxy", "system-proxy"),
     );
-    let result = toggle_sysproxy_state(&state);
+    let result = toggle_sysproxy_state(state);
     let _ = app.emit("sysproxy://status", state.sysproxy.status());
-    refresh_tray(&app);
-    publish_proxy_toggle_result(&app, "system-proxy", result.clone());
+    refresh_tray(app);
+    publish_proxy_toggle_result(app, "system-proxy", result.clone());
     result
 }
+
 #[tauri::command]
 pub(crate) async fn diagnosis_enable_sysproxy(app: AppHandle) -> Result<(), String> {
     let handle = app.clone();
@@ -126,24 +132,37 @@ pub(crate) fn sysproxy_status(state: State<AppState>) -> SysProxyStatus {
     state.sysproxy.status()
 }
 #[tauri::command]
-pub(crate) async fn set_allow_lan(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
-    commit_config_change(&state, |data| {
+pub(crate) async fn set_allow_lan(app: AppHandle, enabled: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_allow_lan_blocking(&app.state::<AppState>(), enabled)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn set_allow_lan_blocking(state: &AppState, enabled: bool) -> Result<(), String> {
+    commit_config_change(state, |data| {
         data.engine.allow_lan = enabled;
         Ok(())
     })?;
     Ok(())
 }
+
 /// 修改混合端口：持久化 → 运行中则热重启 → 系统代理开启则跟随换端口。
 #[tauri::command]
-pub(crate) async fn set_mixed_port(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    port: u16,
-) -> Result<(), String> {
+pub(crate) async fn set_mixed_port(app: AppHandle, port: u16) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_mixed_port_blocking(&app, &app.state::<AppState>(), port)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn set_mixed_port_blocking(app: &AppHandle, state: &AppState, port: u16) -> Result<(), String> {
     if port < 1024 {
         return Err(tr_msg("端口不能小于 1024", "Port must be at least 1024").into());
     }
-    commit_config_change(&state, |data| {
+    commit_config_change(state, |data| {
         data.engine.mixed_port = port;
         Ok(())
     })?;
@@ -237,11 +256,22 @@ pub(crate) async fn test_site(
 #[tauri::command]
 pub(crate) async fn set_linux_wireguard_coexist(
     app: AppHandle,
-    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_linux_wireguard_coexist_blocking(&app, &app.state::<AppState>(), enabled)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn set_linux_wireguard_coexist_blocking(
+    app: &AppHandle,
+    state: &AppState,
     enabled: bool,
 ) -> Result<(), String> {
     #[cfg(target_os = "linux")]
-    let result = crate::network::tun_linux::set_wireguard_coexist(&state, enabled);
+    let result = crate::network::tun_linux::set_wireguard_coexist(state, enabled);
     #[cfg(not(target_os = "linux"))]
     let result: Result<(), String> = {
         let _ = (state, enabled);
@@ -253,18 +283,22 @@ pub(crate) async fn set_linux_wireguard_coexist(
     };
     const OPERATION: &str = "linux-wireguard-coexist";
     match &result {
-        Ok(()) => notifications::resolve(&app, OPERATION),
-        Err(error) => notifications::result(
-            &app,
-            OPERATION,
-            "linux.wireguardCoexist",
-            Err(error.clone()),
-        ),
+        Ok(()) => notifications::resolve(app, OPERATION),
+        Err(error) => {
+            notifications::result(app, OPERATION, "linux.wireguardCoexist", Err(error.clone()))
+        }
     }
     result
 }
+
 #[tauri::command]
-pub(crate) fn tun_status(state: State<AppState>) -> TunStatus {
+pub(crate) async fn tun_status(app: AppHandle) -> Result<TunStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || tun_status_blocking(&app.state::<AppState>()))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn tun_status_blocking(state: &AppState) -> TunStatus {
     #[cfg(target_os = "macos")]
     {
         let enabled = {
@@ -324,21 +358,26 @@ pub(crate) fn tun_status(state: State<AppState>) -> TunStatus {
         }
     }
 }
+
 /// TUN 开关（macOS）；系统代理有独立开关，可共用同一个内核。
 #[tauri::command]
-pub(crate) async fn set_tun(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    enable: bool,
-) -> Result<(), String> {
+pub(crate) async fn set_tun(app: AppHandle, enable: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_tun_blocking(&app, &app.state::<AppState>(), enable)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn set_tun_blocking(app: &AppHandle, state: &AppState, enable: bool) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         notifications::publish(
-            &app,
+            app,
             notifications::Notice::new(notifications::Kind::Progress, "tray.tun", "tun-switch"),
         );
-        let result = crate::network::tun::toggle_tun(&state, enable);
-        notifications::tun_result(&app, &state, "tun-switch", "tray.tun", result.clone());
+        let result = crate::network::tun::toggle_tun(state, enable);
+        notifications::tun_result(app, state, "tun-switch", "tray.tun", result.clone());
         let actual = state
             .store
             .lock()
@@ -348,17 +387,17 @@ pub(crate) async fn set_tun(
             .tun_enable;
         let _ = app.emit("tun://status", actual);
         let _ = app.emit("sysproxy://status", state.sysproxy.status());
-        refresh_tray(&app);
+        refresh_tray(app);
         result
     }
     #[cfg(target_os = "windows")]
     {
         notifications::publish(
-            &app,
+            app,
             notifications::Notice::new(notifications::Kind::Progress, "tray.tun", "tun-switch"),
         );
-        let result = crate::network::tun_windows::toggle_tun(&state, enable);
-        notifications::tun_result(&app, &state, "tun-switch", "tray.tun", result.clone());
+        let result = crate::network::tun_windows::toggle_tun(state, enable);
+        notifications::tun_result(app, state, "tun-switch", "tray.tun", result.clone());
         let actual = state
             .store
             .lock()
@@ -368,13 +407,13 @@ pub(crate) async fn set_tun(
             .tun_enable;
         let _ = app.emit("tun://status", actual);
         let _ = app.emit("sysproxy://status", state.sysproxy.status());
-        refresh_tray(&app);
+        refresh_tray(app);
         result
     }
     #[cfg(target_os = "linux")]
     {
-        let result = crate::network::tun_linux::toggle_tun(&state, enable);
-        notifications::result(&app, "tun-switch", "tray.tun", result.clone());
+        let result = crate::network::tun_linux::toggle_tun(state, enable);
+        notifications::result(app, "tun-switch", "tray.tun", result.clone());
         let actual = crate::network::linux_service::status()
             .map(|s| s.is_some_and(|s| s.active))
             .unwrap_or_else(|_| {
@@ -387,7 +426,7 @@ pub(crate) async fn set_tun(
                     .tun_enable
             });
         let _ = app.emit("tun://status", actual);
-        refresh_tray(&app);
+        refresh_tray(app);
         result
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
@@ -398,7 +437,7 @@ pub(crate) async fn set_tun(
             "TUN is not yet supported on this platform; use explicit HTTP/SOCKS proxy",
         )
         .into());
-        notifications::result(&app, "tun-switch", "tray.tun", result.clone());
+        notifications::result(app, "tun-switch", "tray.tun", result.clone());
         result
     }
 }

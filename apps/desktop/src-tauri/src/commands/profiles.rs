@@ -44,11 +44,15 @@ fn plan_profile_removal(data: &crossbow_core::StoreSchema, id: &str) -> Result<R
 }
 
 #[tauri::command]
-pub(crate) async fn remove_profile(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<(), String> {
+pub(crate) async fn remove_profile(app: AppHandle, id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        remove_profile_blocking(&app, &app.state::<AppState>(), id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn remove_profile_blocking(app: &AppHandle, state: &AppState, id: String) -> Result<(), String> {
     loop {
         let needs_switch = {
             let _op = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
@@ -65,7 +69,7 @@ pub(crate) async fn remove_profile(
                     }
                     drop(_op);
                     scheduler::clear_retry(&id);
-                    refresh_tray(&app);
+                    refresh_tray(app);
                     return Ok(());
                 }
                 RemovePlan::StopAndClear => {
@@ -87,20 +91,20 @@ pub(crate) async fn remove_profile(
                     };
                     if let Err(error) = persist {
                         if was_running {
-                            let restart_ok = start_core_locked(&state)
-                                .and_then(|()| wait_core_running(&state))
+                            let restart_ok = start_core_locked(state)
+                                .and_then(|()| wait_core_running(state))
                                 .is_ok();
                             if !restart_ok {
-                                let _ = recover_config_network(&state);
+                                let _ = recover_config_network(state);
                                 let _ = app.emit("sysproxy://status", state.sysproxy.status());
                             }
                             let _ = app.emit("core://status", state.core().status());
-                            refresh_tray(&app);
+                            refresh_tray(app);
                         }
                         return Err(error);
                     }
                     let recovery = if was_running || state.sysproxy.status().enabled {
-                        let res = recover_config_network(&state);
+                        let res = recover_config_network(state);
                         let _ = app.emit("sysproxy://status", state.sysproxy.status());
                         res
                     } else {
@@ -109,7 +113,7 @@ pub(crate) async fn remove_profile(
                     drop(_transition);
                     drop(_op);
                     scheduler::clear_retry(&id);
-                    refresh_tray(&app);
+                    refresh_tray(app);
                     let _ = app.emit("profile://switched", "");
                     if let Err(error) = recovery {
                         return Err(trf!(
@@ -125,7 +129,7 @@ pub(crate) async fn remove_profile(
         if needs_switch {
             let mut next_active = String::new();
             let mut plan_changed = false;
-            let result = commit_config_change(&state, |data| {
+            let result = commit_config_change(state, |data| {
                 if plan_profile_removal(data, &id)? != RemovePlan::SwitchToNext {
                     plan_changed = true;
                     return Err(String::new());
@@ -139,29 +143,51 @@ pub(crate) async fn remove_profile(
             }
             result?;
             scheduler::clear_retry(&id);
-            refresh_tray(&app);
+            refresh_tray(app);
             let _ = app.emit("profile://switched", next_active.as_str());
             return Ok(());
         }
     }
 }
+
 #[tauri::command]
-pub(crate) async fn set_active_profile(
-    app: AppHandle,
-    state: State<'_, AppState>,
+pub(crate) async fn set_active_profile(app: AppHandle, id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_active_profile_blocking(&app, &app.state::<AppState>(), id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+pub(crate) fn set_active_profile_blocking(
+    app: &AppHandle,
+    state: &AppState,
     id: String,
 ) -> Result<(), String> {
-    commit_config_change(&state, |data| data.set_active_profile(&id))?;
-    refresh_tray(&app);
+    commit_config_change(state, |data| data.set_active_profile(&id))?;
+    refresh_tray(app);
     // 托盘/前端切换共用此命令：发事件让前端各处（页头配置名、概览卡片等）
     // 同步刷新——切换器自己的 DOM 事件只有页面内组件收得到（#357）。
     let _ = app.emit("profile://switched", id.as_str());
     Ok(())
 }
+
 /// 设置订阅自动更新间隔（分钟，0 = 关闭）。
 #[tauri::command]
-pub(crate) fn set_profile_interval(
-    state: State<AppState>,
+pub(crate) async fn set_profile_interval(
+    app: AppHandle,
+    id: String,
+    interval_min: u32,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_profile_interval_blocking(&app.state::<AppState>(), id, interval_min)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn set_profile_interval_blocking(
+    state: &AppState,
     id: String,
     interval_min: u32,
 ) -> Result<(), String> {
@@ -178,11 +204,20 @@ pub(crate) fn set_profile_interval(
     scheduler::clear_retry(&id);
     Ok(())
 }
+
 /// 重命名 Profile。
 #[tauri::command]
-pub(crate) fn rename_profile(
-    app: AppHandle,
-    state: State<AppState>,
+pub(crate) async fn rename_profile(app: AppHandle, id: String, name: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        rename_profile_blocking(&app, &app.state::<AppState>(), id, name)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn rename_profile_blocking(
+    app: &AppHandle,
+    state: &AppState,
     id: String,
     name: String,
 ) -> Result<(), String> {
@@ -202,27 +237,45 @@ pub(crate) fn rename_profile(
             Ok(())
         })?;
     }
-    refresh_tray(&app);
+    refresh_tray(app);
     Ok(())
 }
+
 /// 刷新订阅并落库；正在运行则热重启应用新配置。
 #[tauri::command]
-pub(crate) async fn update_profile(
-    app: AppHandle,
-    state: State<'_, AppState>,
+pub(crate) async fn update_profile(app: AppHandle, id: String) -> Result<Profile, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        update_profile_blocking(&app, &app.state::<AppState>(), id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn update_profile_blocking(
+    app: &AppHandle,
+    state: &AppState,
     id: String,
 ) -> Result<Profile, String> {
-    let profile = refresh_profile_blocking(&state, &id)?;
+    let profile = refresh_profile_blocking(state, &id)?;
     scheduler::clear_retry(&id);
-    notifications::resolve(&app, &format!("profile-auto-update-{id}"));
-    refresh_tray(&app);
+    notifications::resolve(app, &format!("profile-auto-update-{id}"));
+    refresh_tray(app);
     Ok(profile)
 }
+
 /// 导入本地配置文件（文件选择器与拖拽导入共用）。
 #[tauri::command]
-pub(crate) async fn import_profile_file(
-    app: AppHandle,
-    state: State<'_, AppState>,
+pub(crate) async fn import_profile_file(app: AppHandle, path: String) -> Result<Profile, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        import_profile_file_blocking(&app, &app.state::<AppState>(), path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn import_profile_file_blocking(
+    app: &AppHandle,
+    state: &AppState,
     path: String,
 ) -> Result<Profile, String> {
     let content = std::fs::read_to_string(&path).map_err(|e| {
@@ -231,33 +284,59 @@ pub(crate) async fn import_profile_file(
             "Failed to read file {path}: {e}"
         )
     })?;
-    let profile = import_content_blocking(&state, profile_name_from_path(&path), content)
+    let profile = import_content_blocking(state, profile_name_from_path(&path), content)
         .map_err(|e| format!("{path}: {e}"))?;
-    refresh_tray(&app);
+    refresh_tray(app);
     Ok(profile)
 }
+
 /// 导入本地/粘贴的配置内容。
 #[tauri::command]
 pub(crate) async fn import_profile_content(
     app: AppHandle,
-    state: State<'_, AppState>,
     name: String,
     content: String,
 ) -> Result<Profile, String> {
-    let profile = import_content_blocking(&state, name, content)?;
-    refresh_tray(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        import_profile_content_blocking(&app, &app.state::<AppState>(), name, content)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn import_profile_content_blocking(
+    app: &AppHandle,
+    state: &AppState,
+    name: String,
+    content: String,
+) -> Result<Profile, String> {
+    let profile = import_content_blocking(state, name, content)?;
+    refresh_tray(app);
     Ok(profile)
 }
+
 /// 导入 URL 订阅：拉取 → 校验 → 落库。
 #[tauri::command]
 pub(crate) async fn import_profile_url(
     app: AppHandle,
-    state: State<'_, AppState>,
     url: String,
     name: Option<String>,
 ) -> Result<Profile, String> {
-    let profile = import_url_blocking(&state, &url, name.as_deref())?;
-    refresh_tray(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        import_profile_url_blocking(&app, &app.state::<AppState>(), url, name)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn import_profile_url_blocking(
+    app: &AppHandle,
+    state: &AppState,
+    url: String,
+    name: Option<String>,
+) -> Result<Profile, String> {
+    let profile = import_url_blocking(state, &url, name.as_deref())?;
+    refresh_tray(app);
     Ok(profile)
 }
 
