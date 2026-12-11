@@ -179,7 +179,7 @@ impl Shared {
         }
         #[cfg(windows)]
         {
-            return crate::service_client::stop_core();
+            crate::service_client::stop_core()
         }
         #[cfg(not(windows))]
         {
@@ -1665,7 +1665,7 @@ fn kill_external_checked(pid: u32, expected: Option<&Path>, work_dir: Option<&Pa
                 eprintln!(
                     "core kill: identity cannot be verified via handle; retaining descriptor"
                 );
-                return false;
+                false
             }
             _ => wait_for_exit(gone, KILL_GRACE),
         }

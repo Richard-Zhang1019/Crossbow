@@ -1,7 +1,9 @@
 //! Private files written by the desktop. Windows uses the user's directory ACL.
 
-use std::fs::{self, File, OpenOptions};
-#[cfg(test)]
+#[cfg(unix)]
+use std::fs;
+use std::fs::{File, OpenOptions};
+#[cfg(all(test, unix))]
 use std::io::Write as _;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
