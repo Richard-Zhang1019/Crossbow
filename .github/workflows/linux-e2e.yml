@@ -59,7 +59,7 @@ jobs:
         run: |
           mkdir -p target/linux-vm-e2e
           sudo journalctl -u crossbow-tun.service --no-pager -o short-iso \
-            > target/linux-vm-e2e/service-journal.log || true
+            | tee target/linux-vm-e2e/service-journal.log > /dev/null || true
       - uses: actions/upload-artifact@v7
         if: always()
         with:

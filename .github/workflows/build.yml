@@ -189,6 +189,8 @@ jobs:
       - run: cargo test --locked --lib -p crossbow-desktop
       - name: Biome lint (desktop + site sources)
         run: pnpm exec biome lint .
+      - name: Astro check (site)
+        run: pnpm --filter @crossbow/site exec astro check
       - run: node scripts/ci/run_node_tests.mjs
       - name: Reproducible desktop scenarios
         id: desktop-scenarios
@@ -269,7 +271,8 @@ jobs:
       - name: Check workflows
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
-          "$(go env GOPATH)/bin/actionlint" -shellcheck=
+          # 启用 ShellCheck；SC2016/SC2086 为 release.yml 既有 info 级提示，暂豁免，后续清理。
+          "$(go env GOPATH)/bin/actionlint" -ignore 'SC2016' -ignore 'SC2086' 
 
   core-test:
     name: core test (${{ matrix.os }})
@@ -346,6 +349,9 @@ jobs:
 
       - name: Desktop node tests
         run: node scripts/ci/run_node_tests.mjs
+
+      - name: Clippy (crossbow-desktop, cfg(macos/windows) code)
+        run: cargo clippy --locked -p crossbow-desktop --all-targets -- -D warnings
 
       - name: Desktop backend tests
         run: cargo test --locked --lib --manifest-path apps/desktop/src-tauri/Cargo.toml

@@ -1,7 +1,7 @@
 ---
 import DocsLayout from "../../layouts/DocsLayout.astro";
 import { featureGroups, featureDocuments } from "../../docs/feature-navigation";
-const lang = "en" as const;
+const lang = "en" as "zh" | "en";
 const base = import.meta.env.BASE_URL.replace(/\/+$/, "");
 const href = (slug: string) => `${base}${lang === "zh" ? "/zh" : ""}/features/${slug}`;
 const copy = {
