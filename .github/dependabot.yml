@@ -16,6 +16,7 @@ updates:
     groups:
       cargo:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
     commit-message:
       prefix: build(deps)
   - package-ecosystem: npm
@@ -25,6 +26,7 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
     commit-message:
       prefix: build(deps)
   - package-ecosystem: gomod
@@ -34,5 +36,6 @@ updates:
     groups:
       gomod:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
     commit-message:
       prefix: build(deps)

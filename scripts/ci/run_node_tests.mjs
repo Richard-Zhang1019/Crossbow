@@ -9,10 +9,13 @@ import { spawnSync } from "node:child_process";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const srcDir = join(root, "apps", "desktop", "src");
 
-const files = readdirSync(srcDir, { recursive: true })
-  .map(String)
-  .filter((f) => f.endsWith(".test.mjs"))
-  .map((f) => relative(root, join(srcDir, f)).split("\\").join("/"))
+const files = readdirSync(srcDir, { recursive: true, withFileTypes: true })
+  .filter((entry) => entry.isFile() && entry.name.endsWith(".test.mjs"))
+  .map((entry) =>
+    relative(root, join(entry.parentPath ?? entry.path, entry.name))
+      .split("\\")
+      .join("/"),
+  )
   .sort();
 
 if (files.length === 0) {
@@ -26,4 +29,12 @@ const r = spawnSync(
   ["--experimental-strip-types", "--test", ...files],
   { cwd: root, stdio: "inherit" },
 );
+if (r.error) {
+  console.error("run_node_tests: failed to launch node:", r.error);
+  process.exit(1);
+}
+if (r.signal) {
+  console.error(`run_node_tests: terminated by signal ${r.signal}`);
+  process.exit(1);
+}
 process.exit(r.status ?? 1);
