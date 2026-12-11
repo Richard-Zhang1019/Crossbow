@@ -148,22 +148,23 @@ fn recovering(dir: &Path) -> bool {
 pub(crate) fn acquire_gui_instance(dir: &Path) -> std::io::Result<File> {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        match crate::lock_app_instance(dir) {
-            Ok(lock) => {
-                // A failed launch attempt must not revoke the detached session.
-                // Take ownership after any existing recovery writer first.
-                let _ = std::fs::remove_file(dir.join(SESSION));
-                return Ok(lock);
+        let lock = match crate::lock_app_instance(dir) {
+            Ok(lock) => lock,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                if recovering(dir) && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(50));
+                    continue;
+                }
+
+                // Recovery may have released its instance lock after our
+                // first try but before we checked the recovery lock.
+                crate::lock_app_instance(dir)?
             }
-            Err(error)
-                if error.kind() == std::io::ErrorKind::WouldBlock
-                    && recovering(dir)
-                    && Instant::now() < deadline =>
-            {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            result => return result,
-        }
+            Err(error) => return Err(error),
+        };
+        // A failed launch attempt must not revoke the detached session.
+        let _ = std::fs::remove_file(dir.join(SESSION));
+        return Ok(lock);
     }
 }
 
