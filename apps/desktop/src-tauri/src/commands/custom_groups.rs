@@ -5,7 +5,6 @@ use crossbow_core::{
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tauri::State;
 fn context(data: &StoreSchema, safe: bool) -> String {
     let value = serde_json::to_vec(&(
         &data.active_profile,
@@ -45,7 +44,15 @@ pub(crate) struct Status {
     resolutions: Vec<(String, Resolution)>,
 }
 #[tauri::command]
-pub(crate) fn custom_groups_get(state: State<'_, AppState>) -> Status {
+pub(crate) async fn custom_groups_get(app: AppHandle) -> Result<Status, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        custom_groups_get_blocking(&app.state::<AppState>())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+fn custom_groups_get_blocking(state: &AppState) -> Status {
     let data = state
         .store
         .lock()
@@ -102,9 +109,22 @@ pub(crate) fn custom_groups_get(state: State<'_, AppState>) -> Status {
         resolutions,
     }
 }
+
 #[tauri::command]
-pub(crate) fn preview_custom_group(
-    state: State<'_, AppState>,
+pub(crate) async fn preview_custom_group(
+    app: AppHandle,
+    draft: Group,
+    source_context: String,
+) -> Result<Resolution, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        preview_custom_group_blocking(&app.state::<AppState>(), draft, source_context)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn preview_custom_group_blocking(
+    state: &AppState,
     draft: Group,
     source_context: String,
 ) -> Result<Resolution, String> {
@@ -175,15 +195,35 @@ pub(crate) fn preview_custom_group(
     }
     Ok(resolution)
 }
+
 #[tauri::command]
-pub(crate) fn custom_groups_set(
+pub(crate) async fn custom_groups_set(
     app: AppHandle,
-    state: State<'_, AppState>,
     expected: Vec<Group>,
     groups: Vec<Group>,
     source_context: String,
 ) -> Result<(), String> {
-    crate::engine::flow::commit_config_change(&state, |data| {
+    tauri::async_runtime::spawn_blocking(move || {
+        custom_groups_set_blocking(
+            &app,
+            &app.state::<AppState>(),
+            expected,
+            groups,
+            source_context,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn custom_groups_set_blocking(
+    app: &AppHandle,
+    state: &AppState,
+    expected: Vec<Group>,
+    groups: Vec<Group>,
+    source_context: String,
+) -> Result<(), String> {
+    crate::engine::flow::commit_config_change(state, |data| {
         let safe = state.safe_mode.load(std::sync::atomic::Ordering::SeqCst);
         apply(data, safe, &expected, groups, &source_context)
     })?;
@@ -200,11 +240,12 @@ pub(crate) fn custom_groups_set(
             crossbow_core::check_profile_custom_groups(store.data(), &pid, !safe)
         };
         if matches!(warnings, Ok(ref list) if list.is_empty()) {
-            crate::notifications::resolve(&app, &format!("custom-groups-degraded-{pid}"));
+            crate::notifications::resolve(app, &format!("custom-groups-degraded-{pid}"));
         }
     }
     Ok(())
 }
+
 // Called under the existing serialized config transaction; failures roll back store and runtime.
 fn apply(
     data: &mut StoreSchema,
