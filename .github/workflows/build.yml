@@ -105,27 +105,7 @@ jobs:
         working-directory: apps/desktop
         run: npm run build
       - name: Frontend node tests
-        run: |
-          node --experimental-strip-types --test \
-            apps/desktop/src/lib/stateReliability.test.mjs \
-            apps/desktop/src/lib/terminalProxy.test.mjs \
-            apps/desktop/src/lib/unlisten.test.mjs \
-            apps/desktop/src/lib/workflow.test.mjs \
-            apps/desktop/src/layouts/layout.test.mjs \
-            apps/desktop/src/components/Button/buttonUsage.test.mjs \
-            apps/desktop/src/components/NodeName/nodeFlags.test.mjs \
-            apps/desktop/src/components/FitItems/fitGrid.test.mjs \
-            apps/desktop/src/pages/Logs/logHistory.test.mjs \
-            apps/desktop/src/pages/Logs/logParse.test.mjs \
-            apps/desktop/src/pages/Logs/logReading.test.mjs \
-            apps/desktop/src/pages/Home/firstConnection.test.mjs \
-            apps/desktop/src/pages/Diagnostics/report.test.mjs \
-            apps/desktop/src/pages/Diagnostics/dnsReport.test.mjs \
-            apps/desktop/src/pages/Settings/dnsValidation.test.mjs \
-            apps/desktop/src/pages/Settings/proxyBypassValidation.test.mjs \
-            apps/desktop/src/pages/Proxies/nodeDelay.test.mjs \
-            apps/desktop/src/notifications/codes.test.mjs \
-            apps/desktop/src/notifications/restart.test.mjs
+        run: node scripts/ci/run_node_tests.mjs
       - name: Reproducible desktop scenarios
         id: desktop-scenarios
         env:
@@ -207,7 +187,7 @@ jobs:
       - run: cargo test --locked -p crossbow-core
       - run: cargo test --locked -p crossbow-service
       - run: cargo test --locked --lib -p crossbow-desktop
-      - run: node --experimental-strip-types --test apps/desktop/src/lib/unlisten.test.mjs apps/desktop/src/lib/terminalProxy.test.mjs apps/desktop/src/components/NodeName/nodeFlags.test.mjs apps/desktop/src/components/FitItems/fitGrid.test.mjs apps/desktop/src/pages/Logs/logHistory.test.mjs apps/desktop/src/pages/Logs/logParse.test.mjs apps/desktop/src/pages/Home/firstConnection.test.mjs apps/desktop/src/pages/Diagnostics/report.test.mjs apps/desktop/src/pages/Diagnostics/dnsReport.test.mjs apps/desktop/src/pages/Settings/dnsValidation.test.mjs apps/desktop/src/pages/Settings/proxyBypassValidation.test.mjs apps/desktop/src/pages/Proxies/nodeDelay.test.mjs apps/desktop/src/notifications/codes.test.mjs apps/desktop/src/notifications/restart.test.mjs
+      - run: node scripts/ci/run_node_tests.mjs
       - name: Reproducible desktop scenarios
         id: desktop-scenarios
         if: needs.changes.outputs.frontend == 'true'
@@ -360,8 +340,8 @@ jobs:
       - name: Install frontend deps
         run: pnpm install --frozen-lockfile
 
-      - name: Node flag display tests
-        run: node --experimental-strip-types --test apps/desktop/src/lib/unlisten.test.mjs apps/desktop/src/components/NodeName/nodeFlags.test.mjs apps/desktop/src/pages/Logs/logHistory.test.mjs apps/desktop/src/pages/Logs/logParse.test.mjs apps/desktop/src/pages/Home/firstConnection.test.mjs apps/desktop/src/pages/Diagnostics/report.test.mjs apps/desktop/src/pages/Diagnostics/dnsReport.test.mjs apps/desktop/src/pages/Proxies/nodeDelay.test.mjs
+      - name: Desktop node tests
+        run: node scripts/ci/run_node_tests.mjs
 
       - name: Desktop backend tests
         run: cargo test --locked --lib --manifest-path apps/desktop/src-tauri/Cargo.toml
