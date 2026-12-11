@@ -23,3 +23,6 @@ apps/ios/PacketTunnel/*.xcodeproj
 xcuserdata/
 DerivedData/
 apps/desktop/src-tauri/binaries/*
+
+# 本地可选 cargo 镜像配置（模板见 .cargo/config.toml.example）
+/.cargo/config.toml

@@ -377,7 +377,8 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: crossbow-windows-x64
-          if-no-files-found: error
+          # always() 下构建失败时无产物，error 会造成二次假红
+          if-no-files-found: warn
           retention-days: 7
           path: |
             target/release/bundle/nsis/*.exe

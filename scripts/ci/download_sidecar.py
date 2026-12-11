@@ -7,6 +7,7 @@ import io
 import re
 from pathlib import Path
 import sys
+import time
 import urllib.request
 import zipfile
 
@@ -110,8 +111,17 @@ def main():
 def fetch_wintun(binaries: Path) -> None:
     """wintun.dll（#81）：随包分发，安装后与 mihomo 内核同目录。"""
     url = 'https://www.wintun.net/builds/wintun-0.14.1.zip'
-    with urllib.request.urlopen(url, timeout=60) as response:
-        data = response.read()
+    data = b''
+    for attempt in range(1, 4):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                data = response.read()
+            break
+        except OSError as error:
+            if attempt == 3:
+                raise
+            print(f'wintun download failed ({error}); retry {attempt}/3', file=sys.stderr)
+            time.sleep(attempt * 5)
     verify(data, WINTUN_ZIP_SHA256)
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         dll = archive.read('wintun/bin/amd64/wintun.dll')
