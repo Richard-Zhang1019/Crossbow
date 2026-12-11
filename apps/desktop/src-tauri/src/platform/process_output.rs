@@ -36,6 +36,8 @@ pub(crate) enum OutputError {
     Unfinished,
     Wait(io::Error),
     Read(io::Error),
+    /// 仅非 Unix 的备用读线程路径会产生此错误。
+    #[cfg_attr(unix, allow(dead_code))]
     ReaderPanicked,
 }
 
