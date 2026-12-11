@@ -41,6 +41,14 @@ pub(crate) fn start_core_checked(
 ) -> Result<(), crate::engine::manager::CoreStartError> {
     state.exit.ensure_open()?;
     let _op = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
+    start_core_holding_op(state)
+}
+
+/// 调用方已持有 core_op。需要把「改存储 + 启动」放进同一个临界区的路径
+/// （安全模式恢复）直接调用它，不再取一次锁。
+pub(crate) fn start_core_holding_op(
+    state: &AppState,
+) -> Result<(), crate::engine::manager::CoreStartError> {
     state.exit.ensure_open()?;
     // A diagnostic result can predate a successful rollback or another start.
     // Starting means ensure-running, never stop/reject an already healthy core.

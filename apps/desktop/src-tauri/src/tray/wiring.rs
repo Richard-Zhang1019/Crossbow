@@ -54,6 +54,13 @@ fn sysproxy_recovery_failure_notice(error: String) -> notifications::Notice {
 
 pub(crate) fn core_status_callback(handle: AppHandle) -> crate::engine::manager::Callback {
     std::sync::Arc::new(move |status| {
+        if matches!(status, CoreStatus::Crashed(_)) {
+            if let Some(state) = handle.try_state::<AppState>() {
+                if state.core().status() != *status {
+                    return;
+                }
+            }
+        }
         // The configuration transaction owns rollback while core_op is held.
         // A synchronous safe-mode start here would wait for that same lock,
         // while rollback waits for this callback to return.
@@ -114,54 +121,85 @@ pub(crate) fn core_status_callback(handle: AppHandle) -> crate::engine::manager:
                 refresh_tray(&handle);
             }
             // 安全模式：覆写引发的配置解析错误 → 禁用全部覆写并重启一次。
+            // 这个回调可能在持有 core_op 的线程上被同步调用，重启必须交给后台
+            // 线程；抢占成功的那一次负责，之后的重复崩溃不再派发。
             let config_err = msg.contains("Parse config error");
-            let already = state.safe_mode.load(std::sync::atomic::Ordering::SeqCst);
-            if config_err && !already {
-                state
+            if config_err
+                && state
                     .safe_mode
-                    .store(true, std::sync::atomic::Ordering::SeqCst);
-                {
-                    let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-                    for o in store.data_mut().overrides.iter_mut() {
-                        o.enabled = false;
-                    }
-                    let _ = store.save();
-                }
-                let (port, tun_enabled) = {
-                    let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-                    (
-                        store.data().engine.mixed_port,
-                        store.data().engine.tun_enable,
+                    .compare_exchange(
+                        false,
+                        true,
+                        std::sync::atomic::Ordering::SeqCst,
+                        std::sync::atomic::Ordering::SeqCst,
                     )
-                };
-                let _ = start_core(&state);
-                // 安全模式重启成功后，恢复崩溃前由 Crossbow 控制的代理。
-                if proxy_was_on {
-                    for _ in 0..100 {
-                        if state.core().status() == CoreStatus::Running {
-                            let _ = if tun_enabled {
-                                state.sysproxy.enable_during_tun(port)
-                            } else {
-                                state.sysproxy.enable(port)
-                            };
-                            let _ = handle.emit("sysproxy://status", state.sysproxy.status());
-                            break;
-                        }
-                        std::thread::sleep(SYS_PROXY_RETRY_WAIT);
-                    }
-                }
-                let mut notice = notifications::Notice::new(
-                    notifications::Kind::Warning,
-                    "core.safeMode",
-                    "core-safe-mode",
-                );
-                notice.duration = Some(0);
-                notice.actions = vec![notifications::Action::Profiles];
-                notifications::publish(&handle, notice);
-                refresh_tray(&handle);
+                    .is_ok()
+            {
+                // 原配置已知无法解析：按原配置的崩溃自动重启让位给安全模式的重启。
+                state.core().suspend_auto_restart();
+                let handle = handle.clone();
+                let expected_failure = (*status).clone();
+                crate::lifecycle::authorization::spawn_background(move || {
+                    enter_safe_mode(&handle, proxy_was_on, expected_failure);
+                });
             }
         }
     })
+}
+
+/// 覆写导致内核配置解析错误后的安全模式恢复，在后台线程执行。
+///
+/// 禁用覆写、落盘和重启放在同一个 `core_op` 临界区里：进行中的配置事务先
+/// 结束，它的回滚不会把刚禁用的覆写重新打开，这里也不会把事务尚未确认的
+/// 改动写进磁盘。
+fn enter_safe_mode(handle: &AppHandle, proxy_was_on: bool, expected_failure: CoreStatus) {
+    let state = handle.state::<AppState>();
+    let (port, tun_enabled) = {
+        let _operation = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
+        if state.core().status() != expected_failure {
+            return;
+        }
+        {
+            let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+            for o in store.data_mut().overrides.iter_mut() {
+                o.enabled = false;
+            }
+            let _ = store.save();
+        }
+        let (port, tun_enabled) = {
+            let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                store.data().engine.mixed_port,
+                store.data().engine.tun_enable,
+            )
+        };
+        let _ = crate::engine::flow::start_core_holding_op(&state);
+        (port, tun_enabled)
+    };
+    // 安全模式重启成功后，恢复崩溃前由 Crossbow 控制的代理。
+    if proxy_was_on {
+        for _ in 0..100 {
+            if state.core().status() == CoreStatus::Running {
+                let _ = if tun_enabled {
+                    state.sysproxy.enable_during_tun(port)
+                } else {
+                    state.sysproxy.enable(port)
+                };
+                let _ = handle.emit("sysproxy://status", state.sysproxy.status());
+                break;
+            }
+            std::thread::sleep(SYS_PROXY_RETRY_WAIT);
+        }
+    }
+    let mut notice = notifications::Notice::new(
+        notifications::Kind::Warning,
+        "core.safeMode",
+        "core-safe-mode",
+    );
+    notice.duration = Some(0);
+    notice.actions = vec![notifications::Action::Profiles];
+    notifications::publish(handle, notice);
+    refresh_tray(handle);
 }
 
 pub(crate) fn sync_tray_traffic(handle: &AppHandle) {
