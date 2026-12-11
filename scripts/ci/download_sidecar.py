@@ -3,10 +3,12 @@ import json
 import os
 import gzip
 import hashlib
+import http.client
 import io
 import re
 from pathlib import Path
 import sys
+import time
 import urllib.request
 import zipfile
 
@@ -65,7 +67,6 @@ def main():
         if data is not None:
             break
         if attempt == 0:
-            import time
             time.sleep(30)
     if data is None:
         # 末路镜像：api.github.com 资产下载。查询与下载分两步且都在
@@ -110,9 +111,18 @@ def main():
 def fetch_wintun(binaries: Path) -> None:
     """wintun.dll（#81）：随包分发，安装后与 mihomo 内核同目录。"""
     url = 'https://www.wintun.net/builds/wintun-0.14.1.zip'
-    with urllib.request.urlopen(url, timeout=60) as response:
-        data = response.read()
-    verify(data, WINTUN_ZIP_SHA256)
+    data = b''
+    for attempt in range(1, 4):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                data = response.read()
+            verify(data, WINTUN_ZIP_SHA256)
+            break
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            if attempt == 3:
+                raise
+            print(f'wintun download/verify failed ({error}); retry {attempt}/3', file=sys.stderr)
+            time.sleep(attempt * 5)
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         dll = archive.read('wintun/bin/amd64/wintun.dll')
     destination = binaries / 'wintun.dll'

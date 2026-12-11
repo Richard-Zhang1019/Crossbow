@@ -1,5 +1,5 @@
-# 国内网络优化：crates 走 rsproxy 镜像（直连稳定）。
-# 若你本机有全局可用代理，可删除此文件恢复官方源。
+# 可选模板：国内网络下 crates 走 rsproxy 镜像。CI/发版不使用。
+# 使用：cp .cargo/config.toml.example .cargo/config.toml（该文件已 gitignore）。
 [source.crates-io]
 replace-with = 'rsproxy-sparse'
 

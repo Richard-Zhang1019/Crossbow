@@ -346,7 +346,8 @@ jobs:
       - name: Desktop backend tests
         run: cargo test --locked --lib --manifest-path apps/desktop/src-tauri/Cargo.toml
 
-      - name: Build (unsigned)
+      - id: build
+        name: Build (unsigned)
         run: python scripts/ci/build_desktop.py
 
       - name: Smoke-test Windows service installation and upgrade
@@ -373,7 +374,8 @@ jobs:
             target/release/bundle/dmg/*.dmg
 
       - name: Upload artifacts (Windows)
-        if: always() && matrix.os == 'windows-2022'
+        # 仅在构建成功时上传：Smoke-test 失败仍保留产物，构建失败不触发二次假红
+        if: always() && matrix.os == 'windows-2022' && steps.build.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
           name: crossbow-windows-x64

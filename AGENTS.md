@@ -46,7 +46,7 @@
   （交互式，一次更新 Cargo/workspace、tauri.conf、package.json、README
   全部引用），禁止手改任何单处版本号；改完
   `python3 scripts/ci/release_checks.py source` 必须通过
-- 依赖镜像已配置（rsproxy）；Windows 编译验证只走 GitHub Actions
+- 国内镜像为可选：`cp .cargo/config.toml.example .cargo/config.toml`（已 gitignore，CI/发版不使用）；Windows 编译验证只走 GitHub Actions
 
 ## Issue 流程
 

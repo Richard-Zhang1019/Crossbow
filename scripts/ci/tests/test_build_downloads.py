@@ -1,5 +1,6 @@
 import gzip
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -10,6 +11,7 @@ import unittest
 import urllib.error
 import urllib.request
 from unittest.mock import MagicMock, patch
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import build_desktop
@@ -144,6 +146,52 @@ class BuildDownloadsTests(unittest.TestCase):
             self.assertEqual(len(api_requests), 2)
             self.assertEqual((root / 'apps/desktop/src-tauri/binaries/mihomo-fixture').read_bytes(),
                              b'fixture-mihomo')
+
+
+    def test_wintun_retries_on_incomplete_read_and_hash_mismatch(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w') as archive:
+            archive.writestr('wintun/bin/amd64/wintun.dll', b'fixture-wintun-dll')
+        valid_zip = buf.getvalue()
+        valid_digest = hashlib.sha256(valid_zip).hexdigest()
+
+        class FakeResponse:
+            def __init__(self, payload):
+                self._payload = payload
+            def __enter__(self):
+                return self
+            def __exit__(self, *_):
+                return False
+            def read(self):
+                if isinstance(self._payload, Exception):
+                    raise self._payload
+                return self._payload
+
+        responses = [
+            FakeResponse(http.client.IncompleteRead(b'partial')),
+            FakeResponse(b'corrupted-body'),
+            FakeResponse(valid_zip),
+        ]
+        with tempfile.TemporaryDirectory() as temporary:
+            binaries = Path(temporary)
+            with patch.object(download_sidecar, 'WINTUN_ZIP_SHA256', valid_digest), \
+                 patch.object(download_sidecar.urllib.request, 'urlopen', side_effect=responses) as open_url, \
+                 patch.object(download_sidecar.time, 'sleep') as sleep:
+                download_sidecar.fetch_wintun(binaries)
+            self.assertEqual(open_url.call_count, 3)
+            self.assertEqual(sleep.call_count, 2)
+            self.assertEqual((binaries / 'wintun.dll').read_bytes(), b'fixture-wintun-dll')
+
+    def test_wintun_raises_after_exhausting_retries(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            binaries = Path(temporary)
+            with patch.object(download_sidecar.urllib.request, 'urlopen',
+                              side_effect=http.client.IncompleteRead(b'partial')) as open_url, \
+                 patch.object(download_sidecar.time, 'sleep') as sleep:
+                with self.assertRaises(http.client.IncompleteRead):
+                    download_sidecar.fetch_wintun(binaries)
+            self.assertEqual(open_url.call_count, 3)
+            self.assertEqual(sleep.call_count, 2)
 
 
 if __name__ == '__main__':

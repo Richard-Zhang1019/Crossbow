@@ -107,6 +107,8 @@ jobs:
 
       - name: Download and verify mihomo sidecar
         shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: python scripts/ci/download_sidecar.py x86_64-pc-windows-msvc
 
       - name: Build crossbow-service sidecar
@@ -120,7 +122,6 @@ jobs:
         shell: pwsh
         env:
           WINDOWS_SIGN_PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
-          WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
         run: |
           if (-not $env:WINDOWS_SIGN_PFX_BASE64) {
             Write-Host "WINDOWS_PFX_BASE64 not set; building unsigned"
@@ -129,7 +130,6 @@ jobs:
           $pfx = Join-Path $env:RUNNER_TEMP "crossbow-win-sign.pfx"
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_SIGN_PFX_BASE64))
           "WINDOWS_SIGN_PFX_PATH=$pfx" >> $env:GITHUB_ENV
-          "WINDOWS_SIGN_PFX_PASSWORD=$env:WINDOWS_SIGN_PFX_PASSWORD" >> $env:GITHUB_ENV
 
       - name: Install frontend deps
         run: pnpm install --frozen-lockfile
@@ -139,6 +139,8 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+          # 仅签名所在步骤可见，不经 GITHUB_ENV 跨步骤传播
+          WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
         run: pnpm tauri build
 
       - name: Verify updater signature files exist
@@ -180,9 +182,18 @@ jobs:
           cache: pnpm
       - name: Install native dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf
+          APT_OPTS="-o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
+          for attempt in 1 2 3; do
+            if sudo apt-get $APT_OPTS update && sudo apt-get $APT_OPTS install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf; then
+              exit 0
+            fi
+            echo "apt-get failed (attempt $attempt/3)"
+            [ "$attempt" -lt 3 ] && sleep $((attempt * 10))
+          done
+          exit 1
       - run: python3 scripts/ci/download_sidecar.py x86_64-unknown-linux-gnu
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - run: pnpm install --frozen-lockfile
       - run: cargo build --locked --release -p crossbow-service
       - name: Build Linux desktop without updater artifacts
@@ -225,6 +236,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Download and verify mihomo sidecar
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: python scripts/ci/download_sidecar.py aarch64-apple-darwin
 
       - name: Install frontend deps

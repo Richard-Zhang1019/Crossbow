@@ -26,7 +26,7 @@ if (-not $tool) {
     $toolPath = $tool.Source
 }
 
-& $toolPath sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com `
+& $toolPath sign /fd SHA256 /td SHA256 /tr https://timestamp.digicert.com `
     /f $pfxPath /p $pfxPass $target
 if ($LASTEXITCODE -ne 0) { throw "signtool failed for $target" }
 Write-Host "sign_windows: signed $target"
