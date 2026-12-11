@@ -225,7 +225,7 @@ fn custom_groups_set_blocking(
 ) -> Result<(), String> {
     crate::engine::flow::commit_config_change(state, |data| {
         let safe = state.safe_mode.load(std::sync::atomic::Ordering::SeqCst);
-        apply(data, safe, &expected, groups, &source_context)
+        apply(data, safe, &expected, groups.clone(), &source_context)
     })?;
     let (active_profile, safe) = {
         let store = state.store.lock().unwrap_or_else(|e| e.into_inner());

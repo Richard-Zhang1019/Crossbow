@@ -248,10 +248,6 @@ pub(crate) fn refresh_profile_blocking(state: &AppState, id: &str) -> Result<Pro
         return Err(e.to_string());
     }
 
-    let active = {
-        let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        store.data().active_profile.as_deref() == Some(id)
-    };
     let previous_content = state
         .store
         .lock()
@@ -270,22 +266,19 @@ pub(crate) fn refresh_profile_blocking(state: &AppState, id: &str) -> Result<Pro
         CoreStatus::Running | CoreStatus::Starting
     );
     // 当前档案才需要让内核跟上。其它档案只落盘，避免把正在用的网拆掉。
-    let apply = if active {
-        commit_config_change(state, |data| {
+    // 是不是当前档案在 core_op 里判断：判断与写入之间当前配置不会被换掉。
+    let apply = commit_config_edit(
+        state,
+        |data| data.active_profile.as_deref() == Some(id),
+        |data| {
             data.update_profile_content(id, content.clone(), updated_at, traffic)?;
-            if !core_running {
+            // 内核会验证当前档案的自定义组；其余情况在这里检查。
+            if !core_running || data.active_profile.as_deref() != Some(id) {
                 crossbow_core::check_profile_custom_groups(data, id, !safe)?;
             }
             Ok(())
-        })
-    } else {
-        let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        store.transaction(|data| {
-            data.update_profile_content(id, content, updated_at, traffic)?;
-            crossbow_core::check_profile_custom_groups(data, id, !safe)?;
-            Ok(())
-        })
-    };
+        },
+    );
     if let Err(error) = apply {
         let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
         let _ = store.transaction(|data| {
@@ -342,14 +335,14 @@ pub(crate) fn refresh_profile_blocking(state: &AppState, id: &str) -> Result<Pro
     Ok(profile)
 }
 
-/// 这条覆写是否挂在当前档案上。没挂上的修改不该碰正在跑的内核。
-pub(crate) fn override_affects_active(state: &AppState, override_id: &str) -> bool {
-    let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    store
-        .data()
-        .active_profile
+/// 这条覆写是否挂在 `data` 的当前档案上。没挂上的修改不该碰正在跑的内核。
+pub(crate) fn override_affects_active(
+    data: &crossbow_core::StoreSchema,
+    override_id: &str,
+) -> bool {
+    data.active_profile
         .as_deref()
-        .and_then(|pid| store.data().profile(pid))
+        .and_then(|pid| data.profile(pid))
         .is_some_and(|profile| profile.override_ids.iter().any(|id| id == override_id))
 }
 

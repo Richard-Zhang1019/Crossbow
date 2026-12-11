@@ -139,12 +139,15 @@ fn config_snapshots_blocking(state: &AppState) -> Result<Vec<SnapshotInfo>, Stri
     Ok(rows)
 }
 
-fn recover_configuration(data: &mut crossbow_core::StoreSchema, saved: crossbow_core::StoreSchema) {
-    data.profiles = saved.profiles;
-    data.overrides = saved.overrides;
-    data.active_profile = saved.active_profile;
-    data.process_rules = saved.process_rules;
-    data.rule_sets = saved.rule_sets;
+fn recover_configuration(
+    data: &mut crossbow_core::StoreSchema,
+    saved: &crossbow_core::StoreSchema,
+) {
+    data.profiles = saved.profiles.clone();
+    data.overrides = saved.overrides.clone();
+    data.active_profile = saved.active_profile.clone();
+    data.process_rules = saved.process_rules.clone();
+    data.rule_sets = saved.rule_sets.clone();
 }
 #[derive(Default)]
 pub(crate) struct PackageSession {
@@ -326,10 +329,10 @@ pub async fn import_config_package(app: AppHandle, id: String) -> Result<(), Str
             .pending
             .take_if(|p| p.id == id)
             .ok_or("pkg.errorStale")?;
-        let mut validation_error = None;
-        let mut active = None;
+        let validation_error = std::cell::RefCell::new(None);
         // This lock also guards subscription refresh writes and their outcome
         // saves, so an old response cannot write over a just-restored profile.
+        // 修改会作用两次（草稿、提交），所以闭包不持有可变状态。
         let result = crate::commit_config_change(&state, |data| {
             let changed = (|| -> Result<(), String> {
                 if package_target(data)? != pending.target {
@@ -339,6 +342,7 @@ pub async fn import_config_package(app: AppHandle, id: String) -> Result<(), Str
                 let policies = pending.payload.clone();
                 pending
                     .payload
+                    .clone()
                     .merge_into(data)
                     .map_err(|e| e.to_string())?;
                 if changes_active && data.active_profile.is_some() {
@@ -357,14 +361,24 @@ pub async fn import_config_package(app: AppHandle, id: String) -> Result<(), Str
                         .validate_targets("proxy-groups: []")
                         .map_err(|e| e.to_string())?;
                 }
-                active = data.active_profile.clone();
                 Ok(())
             })();
-            validation_error = changed.as_ref().err().cloned();
+            *validation_error.borrow_mut() = changed.as_ref().err().cloned();
             changed
         });
         // Never forward runtime/YAML errors containing package contents to IPC.
-        result.map_err(|_| validation_error.unwrap_or_else(|| "pkg.errorCommit".into()))?;
+        result.map_err(|_| {
+            validation_error
+                .into_inner()
+                .unwrap_or_else(|| "pkg.errorCommit".into())
+        })?;
+        let active = state
+            .store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .data()
+            .active_profile
+            .clone();
         session.generation = session.generation.wrapping_add(1);
         crate::scheduler::clear_all_retries();
         drop(session);
@@ -389,8 +403,8 @@ pub async fn restore_config_snapshot(app: AppHandle, id: String) -> Result<(), S
             .map_err(|e| e.to_string())?;
         // Configuration-only recovery: leave theme, ports, engine and takeover untouched.
         // commit_config_change validates, applies and rolls back runtime/disk failures.
-        crate::commit_config_change(&state, move |data| {
-            recover_configuration(data, saved);
+        crate::commit_config_change(&state, |data| {
+            recover_configuration(data, &saved);
             Ok(())
         })?;
         crate::scheduler::clear_all_retries();
@@ -544,7 +558,7 @@ mod tests {
             target: "DIRECT".into(),
         });
         saved.rule_sets.push(serde_json::from_value(serde_json::json!({"id":"restored-set","name":"Set","url":"https://example.invalid/rules","behavior":"domain","target":"DIRECT","enabled":true,"interval_secs":0,"payload":["example.invalid"],"updated_at":1})).unwrap());
-        recover_configuration(&mut current, saved);
+        recover_configuration(&mut current, &saved);
         assert_eq!(current.process_rules[0].id, "restored-rule");
         assert_eq!(current.rule_sets[0].id, "restored-set");
         assert_eq!(current.active_profile.as_deref(), Some("restored"));

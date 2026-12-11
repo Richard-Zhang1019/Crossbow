@@ -3,7 +3,8 @@
 //! 计划选择与事务执行顺序，不依赖具体进程 API。调用方据此选择：只落盘、mihomo `PUT /configs?force=true`、
 //! 或停掉再拉起。TUN 开关不走这里，它要换特权进程，仍由各平台 `toggle_tun` 处理。
 
-use crossbow_core::Engine;
+use crossbow_core::{Engine, Store, StoreSchema};
+use std::sync::Mutex;
 
 /// 一次变更对正在运行的内核该怎么生效。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +84,45 @@ impl<'a> RecoveryOwner<'a> {
 impl Drop for RecoveryOwner<'_> {
     fn drop(&mut self) {
         self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// 配置事务在存储上的那一半。
+///
+/// 修改先作用在已提交状态的副本（草稿）上，内核用草稿渲染、启动。确认之前
+/// 存储里始终是已提交的状态：事务期间别的命令照常读写，不会把未验证的改动
+/// 写进磁盘；事务失败也没有内存需要回退。提交时把同一次修改重新作用到当时
+/// 最新的已提交状态上，落盘成功才发布，所以 `edit` 要能重复调用，并且只改它
+/// 自己关心的字段。
+pub struct StagedConfig<'a> {
+    edit: &'a dyn Fn(&mut StoreSchema) -> Result<(), String>,
+    /// 内核将要运行的内容：事务开始时的已提交状态加上本次修改。
+    pub after: StoreSchema,
+}
+
+impl<'a> StagedConfig<'a> {
+    pub fn stage(
+        committed: &StoreSchema,
+        edit: &'a dyn Fn(&mut StoreSchema) -> Result<(), String>,
+    ) -> Result<Self, String> {
+        let mut after = committed.clone();
+        edit(&mut after)?;
+        Ok(Self { edit, after })
+    }
+
+    /// `verified`：草稿已渲染通过。这时过期的覆写错误随提交一起清掉；
+    /// 内核没在跑的事务不渲染，保留原状。
+    pub fn commit(&self, store: &Mutex<Store>, verified: bool) -> Result<(), String> {
+        let mut store = store
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        store.transaction(|data| {
+            (self.edit)(data)?;
+            if verified {
+                data.clear_override_errors();
+            }
+            Ok(())
+        })
     }
 }
 
@@ -390,5 +430,233 @@ mod tests {
             true,
             true
         ));
+    }
+}
+
+/// 配置事务与存储之间的约定。直接驱动 `StagedConfig`，不依赖应用状态。
+#[cfg(test)]
+mod staged_tests {
+    use super::*;
+    use std::path::Path;
+
+    fn profile(id: &str) -> crossbow_core::Profile {
+        crossbow_core::Profile {
+            id: id.into(),
+            name: id.into(),
+            kind: crossbow_core::ProfileKind::Local,
+            url: None,
+            content: String::new(),
+            update_interval_min: 0,
+            override_ids: Vec::new(),
+            last_updated: None,
+            traffic: None,
+            last_update: None,
+        }
+    }
+
+    fn saved_store(dir: &Path) -> Mutex<Store> {
+        let mut store = Store::open(dir).unwrap();
+        store.save().unwrap();
+        Mutex::new(store)
+    }
+
+    fn on_disk(dir: &Path) -> StoreSchema {
+        Store::open(dir).unwrap().data().clone()
+    }
+
+    fn profile_ids(data: &StoreSchema) -> Vec<&str> {
+        data.profiles
+            .iter()
+            .map(|profile| profile.id.as_str())
+            .collect()
+    }
+
+    /// 事务进行期间另一个命令保存（改主题）：还没确认的改动不进磁盘，也不在内存里。
+    #[test]
+    fn staged_edit_stays_out_of_the_store_while_the_transaction_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = saved_store(dir.path());
+        let staged = StagedConfig::stage(store.lock().unwrap().data(), &|data| {
+            data.engine.mixed_port = 7898;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(staged.after.engine.mixed_port, 7898, "草稿带着这次修改");
+
+        store
+            .lock()
+            .unwrap()
+            .transaction(|data| {
+                data.ui.theme = "dark".into();
+                Ok(())
+            })
+            .unwrap();
+
+        assert_eq!(store.lock().unwrap().data().engine.mixed_port, 7897);
+        let disk = on_disk(dir.path());
+        assert_eq!(disk.engine.mixed_port, 7897);
+        assert_eq!(disk.ui.theme, "dark");
+    }
+
+    /// 提交落在最新的已提交状态上：事务期间别的修改（改主题、导入配置）保留。
+    #[test]
+    fn commit_reapplies_the_edit_on_top_of_writes_made_meanwhile() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = saved_store(dir.path());
+        store
+            .lock()
+            .unwrap()
+            .transaction(|data| {
+                data.profiles.push(profile("p1"));
+                Ok(())
+            })
+            .unwrap();
+        let staged = StagedConfig::stage(store.lock().unwrap().data(), &|data| {
+            data.set_active_profile("p1")
+        })
+        .unwrap();
+
+        store
+            .lock()
+            .unwrap()
+            .transaction(|data| {
+                data.ui.theme = "dark".into();
+                data.profiles.push(profile("p2"));
+                Ok(())
+            })
+            .unwrap();
+
+        staged.commit(&store, false).unwrap();
+
+        let memory = store.lock().unwrap().data().clone();
+        for data in [&memory, &on_disk(dir.path())] {
+            assert_eq!(data.ui.theme, "dark");
+            assert_eq!(profile_ids(data), ["p1", "p2"]);
+            assert_eq!(data.active_profile.as_deref(), Some("p1"));
+        }
+    }
+
+    /// 事务失败、不提交：存储里只留下事务期间别的修改。
+    #[test]
+    fn an_abandoned_stage_leaves_only_meanwhile_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = saved_store(dir.path());
+        let staged = StagedConfig::stage(store.lock().unwrap().data(), &|data| {
+            data.engine.mixed_port = 7898;
+            Ok(())
+        })
+        .unwrap();
+        store
+            .lock()
+            .unwrap()
+            .transaction(|data| {
+                data.ui.theme = "dark".into();
+                Ok(())
+            })
+            .unwrap();
+
+        drop(staged);
+
+        let memory = store.lock().unwrap().data().clone();
+        for data in [&memory, &on_disk(dir.path())] {
+            assert_eq!(data.engine.mixed_port, 7897);
+            assert_eq!(data.ui.theme, "dark");
+        }
+    }
+
+    /// 提交时落盘失败：什么都不发布，事务期间别的修改原样保留。
+    #[test]
+    fn a_failed_commit_publishes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = saved_store(dir.path());
+        let staged = StagedConfig::stage(store.lock().unwrap().data(), &|data| {
+            data.engine.mixed_port = 7898;
+            Ok(())
+        })
+        .unwrap();
+        store
+            .lock()
+            .unwrap()
+            .transaction(|data| {
+                data.ui.theme = "dark".into();
+                Ok(())
+            })
+            .unwrap();
+        let path = dir.path().join("store.json");
+        let before = std::fs::read(&path).unwrap();
+
+        let inject = crossbow_core::secure_write::inject_path_at(&path, 2);
+        assert!(staged.commit(&store, false).is_err());
+        drop(inject);
+
+        let memory = store.lock().unwrap().data().clone();
+        assert_eq!(memory.engine.mixed_port, 7897);
+        assert_eq!(memory.ui.theme, "dark");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    /// 事务期间状态变了，修改已不再适用（要切过去的配置被删了）：提交失败，
+    /// 不覆盖那次的修改。
+    #[test]
+    fn commit_rejects_an_edit_that_no_longer_applies() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = saved_store(dir.path());
+        store
+            .lock()
+            .unwrap()
+            .transaction(|data| {
+                data.profiles.push(profile("p1"));
+                Ok(())
+            })
+            .unwrap();
+        let staged = StagedConfig::stage(store.lock().unwrap().data(), &|data| {
+            data.set_active_profile("p1")
+        })
+        .unwrap();
+        store
+            .lock()
+            .unwrap()
+            .transaction(|data| data.remove_profile("p1"))
+            .unwrap();
+
+        assert!(staged.commit(&store, false).is_err());
+
+        let memory = store.lock().unwrap().data().clone();
+        for data in [&memory, &on_disk(dir.path())] {
+            assert!(profile_ids(data).is_empty());
+            assert_eq!(data.active_profile, None);
+        }
+    }
+
+    /// 草稿渲染通过后，过期的覆写错误随提交清掉；没渲染过的事务不动它。
+    #[test]
+    fn commit_clears_stale_override_errors_only_for_a_verified_draft() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = saved_store(dir.path());
+        store
+            .lock()
+            .unwrap()
+            .transaction(|data| {
+                data.overrides.push(crossbow_core::OverrideDef {
+                    id: "o1".into(),
+                    name: "o1".into(),
+                    kind: crossbow_core::OverrideKind::Merge,
+                    last_error: Some("old".into()),
+                    enabled: true,
+                    content: "# merge\n".into(),
+                });
+                Ok(())
+            })
+            .unwrap();
+        let stale = |data: &StoreSchema| data.overrides[0].last_error.clone().unwrap_or_default();
+
+        let staged = StagedConfig::stage(store.lock().unwrap().data(), &|_| Ok(())).unwrap();
+        staged.commit(&store, false).unwrap();
+        assert_eq!(stale(&on_disk(dir.path())), "old", "没渲染过就原样保存");
+
+        let staged = StagedConfig::stage(store.lock().unwrap().data(), &|_| Ok(())).unwrap();
+        staged.commit(&store, true).unwrap();
+        assert_eq!(stale(store.lock().unwrap().data()), "");
+        assert_eq!(stale(&on_disk(dir.path())), "");
     }
 }
