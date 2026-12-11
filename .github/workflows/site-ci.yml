@@ -1,0 +1,55 @@
+name: site-ci
+
+# #755：官网 PR 门禁。site-deploy.yml 只在 push main 时构建，这里让 PR 在合并前
+# 就跑 Astro 构建、apps/site 单测与 verify-site-*.mjs 真实产物检查。
+on:
+  pull_request:
+    paths:
+      - 'apps/site/**'
+      - 'scripts/dev/verify-site-*.mjs'
+      - 'scripts/dev/verify-lib.mjs'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'package.json'
+      - 'biome.json'
+      - '.github/workflows/site-ci.yml'
+      - '.github/workflows/site-deploy.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  site:
+    name: site build and verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 9
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Biome lint (site sources)
+        run: pnpm exec biome lint apps/site/src
+      - name: Astro check (site)
+        run: pnpm --filter @crossbow/site exec astro check
+      # astro build 之后 package.json 的 build 脚本还会跑 apps/site/tests。
+      - run: pnpm --filter @crossbow/site build
+      # verify 脚本驱动 runner 自带的 google-chrome，不下载浏览器。
+      - name: verify-site-*.mjs
+        run: |
+          set -euo pipefail
+          for script in scripts/dev/verify-site-*.mjs; do
+            echo "::group::$script"
+            node "$script"
+            echo "::endgroup::"
+          done

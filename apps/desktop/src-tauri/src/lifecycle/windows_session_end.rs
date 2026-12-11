@@ -15,12 +15,12 @@ use std::sync::{
 use tauri::Manager;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
-use windows_sys::Win32::UI::WindowsAndMessaging::{WM_ENDSESSION, WM_QUERYENDSESSION};
+use windows_sys::Win32::UI::WindowsAndMessaging::WM_ENDSESSION;
 
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 static RESTORED: AtomicBool = AtomicBool::new(false);
 
-const SUBCLASS_ID: usize = 0x00C7_05_5B;
+const SUBCLASS_ID: usize = 0x00C7_055B;
 
 unsafe extern "system" fn session_end_proc(
     hwnd: HWND,

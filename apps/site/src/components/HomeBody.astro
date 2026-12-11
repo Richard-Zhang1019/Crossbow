@@ -600,7 +600,7 @@ const FAQS = [
           <div class="v4-faq-answer">
             {f.a.map((seg) =>
               seg.href ? (
-                <a href={seg.href} target={seg.external ? "_blank" : undefined} rel={seg.external ? "noopener noreferrer" : undefined}>
+                <a href={seg.href} target={("external" in seg && seg.external) ? "_blank" : undefined} rel={("external" in seg && seg.external) ? "noopener noreferrer" : undefined}>
                   {seg.label}
                 </a>
               ) : (

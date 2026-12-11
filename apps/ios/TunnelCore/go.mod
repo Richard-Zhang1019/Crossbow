@@ -3,7 +3,7 @@ module github.com/Richard-Zhang1019/Crossbow/ios/tunnelcore
 go 1.26.0
 
 require (
-	github.com/sagernet/gomobile v0.1.12
+	github.com/sagernet/gomobile v0.1.13
 	github.com/sagernet/sing-box v1.14.8
 )
 

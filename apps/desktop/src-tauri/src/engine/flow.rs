@@ -92,7 +92,7 @@ fn start_core_locked_checked(
         store.data().engine.engine == crossbow_core::Engine::SingBox
     };
     let need = if is_singbox { "sing-box" } else { "mihomo" };
-    #[cfg_attr(target_os = "linux", allow(unused_variables, unused_mut))]
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables, unused_mut))]
     let mut binary = ensure_engine_binary(state, need)?;
     let rendered = render_current(state, !safe)?;
     // CoreManager::start synchronously notifies the status callback, which also

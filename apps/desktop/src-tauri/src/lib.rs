@@ -4,6 +4,10 @@
 //! （traffic/connections/logs 节流聚合）、设置（端口/局域网/主题/自启/
 //! 内核版本）、深链接导入与单实例。
 
+// Windows/Linux builds intentionally omit macOS-only helpers; keep dead_code
+// meaningful on the primary macOS target while allowing platform stubs elsewhere.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};

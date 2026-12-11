@@ -7,7 +7,6 @@ use serde::Serialize;
 
 // 自动生成自 lib.rs 的 command 分域提取（#423）惯例：use crate::* 引入根模块项。
 use crate::*;
-use tauri::State;
 
 use crate::engine::flow::commit_config_change;
 use crossbow_core::ProcessRule;
@@ -66,9 +65,17 @@ mod tests {
 }
 
 #[tauri::command]
-pub(crate) fn process_rules_get(state: State<'_, AppState>) -> ProcessRuleStatus {
+pub(crate) async fn process_rules_get(app: AppHandle) -> Result<ProcessRuleStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        process_rules_get_blocking(&app.state::<AppState>())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+fn process_rules_get_blocking(state: &AppState) -> ProcessRuleStatus {
     let mut names = vec!["DIRECT".to_string(), "REJECT".to_string()];
-    names.extend(group_targets(&state));
+    names.extend(group_targets(state));
     let rules = state
         .store
         .lock()
@@ -84,8 +91,21 @@ pub(crate) fn process_rules_get(state: State<'_, AppState>) -> ProcessRuleStatus
 
 /// 新增或更新一条规则：`id` 为空即新增（生成 id），否则更新匹配项。
 #[tauri::command]
-pub(crate) fn process_rule_set(
-    state: State<'_, AppState>,
+pub(crate) async fn process_rule_set(
+    app: AppHandle,
+    id: Option<String>,
+    process: String,
+    target: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        process_rule_set_blocking(&app.state::<AppState>(), id, process, target)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn process_rule_set_blocking(
+    state: &AppState,
     id: Option<String>,
     process: String,
     target: String,
@@ -98,7 +118,7 @@ pub(crate) fn process_rule_set(
     if target.is_empty() || target.chars().any(|c| c == ',' || c.is_control()) {
         return Err("策略目标不能为空".into());
     }
-    commit_config_change(&state, |data| {
+    commit_config_change(state, |data| {
         // Validate against the same effective render used by the transaction;
         // the active subscription may have changed while the editor was open.
         if !matches!(target.as_str(), "DIRECT" | "REJECT") {
@@ -140,8 +160,16 @@ pub(crate) fn process_rule_set(
 }
 
 #[tauri::command]
-pub(crate) fn process_rule_remove(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    commit_config_change(&state, |data| {
+pub(crate) async fn process_rule_remove(app: AppHandle, id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        process_rule_remove_blocking(&app.state::<AppState>(), id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn process_rule_remove_blocking(state: &AppState, id: String) -> Result<(), String> {
+    commit_config_change(state, |data| {
         let before = data.process_rules.len();
         data.process_rules.retain(|r| r.id != id);
         if data.process_rules.len() == before {
@@ -158,7 +186,13 @@ pub(crate) struct UserRuleStatus {
     targets: Vec<String>,
 }
 #[tauri::command]
-pub(crate) fn user_rules_get(state: State<'_, AppState>) -> UserRuleStatus {
+pub(crate) async fn user_rules_get(app: AppHandle) -> Result<UserRuleStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || user_rules_get_blocking(&app.state::<AppState>()))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn user_rules_get_blocking(state: &AppState) -> UserRuleStatus {
     let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
     let targets = crossbow_core::render_config(store.data())
         .ok()
@@ -171,15 +205,29 @@ pub(crate) fn user_rules_get(state: State<'_, AppState>) -> UserRuleStatus {
         targets,
     }
 }
+
 #[tauri::command]
-pub(crate) fn user_rules_set(
-    state: State<'_, AppState>,
+pub(crate) async fn user_rules_set(
+    app: AppHandle,
+    expected: Vec<crossbow_core::user_rules::UserRule>,
+    rules: Vec<crossbow_core::user_rules::UserRule>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        user_rules_set_blocking(&app.state::<AppState>(), expected, rules)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn user_rules_set_blocking(
+    state: &AppState,
     expected: Vec<crossbow_core::user_rules::UserRule>,
     mut rules: Vec<crossbow_core::user_rules::UserRule>,
 ) -> Result<(), String> {
     crossbow_core::user_rules::validate(&mut rules)?;
-    commit_config_change(&state, |data| replace_user_rules(data, &expected, rules))
+    commit_config_change(state, |data| replace_user_rules(data, &expected, rules))
 }
+
 fn replace_user_rules(
     data: &mut crossbow_core::StoreSchema,
     expected: &[crossbow_core::user_rules::UserRule],

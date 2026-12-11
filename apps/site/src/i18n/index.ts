@@ -8,12 +8,14 @@ export type Locale = "zh-CN" | "en";
 
 export const LOCALES: Record<Lang, Locale> = { zh: "zh-CN", en: "en" };
 
-const DICTS: Record<Lang, Record<string, string>> = { zh, en };
+const zhDict: Record<string, string> = zh;
+const enDict: Record<string, string> = en;
+const DICTS: Record<Lang, Record<string, string>> = { zh: zhDict, en: enDict };
 
 /** 取文案：en 缺失键回退中文（zh 为 source of truth）。 */
 export function t(lang: Lang, key: string): string {
-  if (lang === "en") return en[key] ?? zh[key] ?? key;
-  return zh[key] ?? key;
+  if (lang === "en") return enDict[key] ?? zhDict[key] ?? key;
+  return zhDict[key] ?? key;
 }
 
 /**

@@ -6,10 +6,13 @@
     "dev": "pnpm --filter @crossbow/desktop dev",
     "build": "pnpm --filter @crossbow/desktop build",
     "tauri": "pnpm --filter @crossbow/desktop tauri",
+    "lint": "biome lint .",
     "verify:desktop": "node scripts/dev/verify-scenarios.mjs"
   },
   "devDependencies": {
-    "playwright-core": "^1.49.0"
+    "@biomejs/biome": "^2.6.10",
+    "playwright-core": "^1.65.2",
+    "sharp": "^0.35.6"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

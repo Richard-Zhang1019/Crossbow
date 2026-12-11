@@ -541,7 +541,9 @@ pub(crate) fn handle_menu(app: &AppHandle, id: &str) {
                         "tray-mode",
                     ),
                 );
-                let result = set_core_mode(handle.clone(), handle.state::<AppState>(), mode);
+                // 已经在独立线程上：直接调用阻塞实现，不再经过命令包装。
+                let state = handle.state::<AppState>();
+                let result = set_core_mode_blocking(&handle, &state, mode);
                 notifications::result(&handle, "tray-mode", "core.mode", result);
             });
             Ok(())
@@ -582,7 +584,9 @@ pub(crate) fn handle_menu(app: &AppHandle, id: &str) {
             Ok(())
         }
         "quit-light" => {
-            lightweight_process_exit(app);
+            // 交接要等内核操作锁并调用 launchctl，不能占着菜单所在的主线程。
+            let handle = app.clone();
+            std::thread::spawn(move || lightweight_process_exit(&handle));
             Ok(())
         }
         "lightweight-quit" => {
@@ -632,11 +636,8 @@ pub(crate) fn handle_menu(app: &AppHandle, id: &str) {
                             "tray-profile",
                         ),
                     );
-                    let result = tauri::async_runtime::block_on(set_active_profile(
-                        handle.clone(),
-                        handle.state::<AppState>(),
-                        profile,
-                    ));
+                    let state = handle.state::<AppState>();
+                    let result = set_active_profile_blocking(&handle, &state, profile);
                     notifications::result(&handle, "tray-profile", "tray.profile", result);
                 });
                 Ok(())

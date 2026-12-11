@@ -408,7 +408,7 @@ fn hosts_path() -> Option<std::path::PathBuf> {
             .join("drivers")
             .join("etc")
             .join("hosts");
-        return Some(path);
+        Some(path)
     }
     #[cfg(not(windows))]
     {
