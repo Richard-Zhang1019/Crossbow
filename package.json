@@ -9,7 +9,7 @@
     "verify:desktop": "node scripts/dev/verify-scenarios.mjs"
   },
   "devDependencies": {
-    "playwright-core": "^1.49.0"
+    "playwright-core": "^1.65.2"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
