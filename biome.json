@@ -1,0 +1,28 @@
+{
+  "$schema": "https://biomejs.dev/schemas/latest/schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": {
+    "includes": ["apps/desktop/src/**", "apps/site/src/**", "!**/*.css", "!**/*.astro"]
+  },
+  "formatter": { "enabled": false },
+  "assist": { "enabled": false },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "none",
+      "correctness": {
+        "noUnusedImports": "error",
+        "noUndeclaredVariables": "error",
+        "noConstAssign": "error",
+        "noUnreachable": "error",
+        "useExhaustiveDependencies": "off"
+      },
+      "suspicious": {
+        "noDebugger": "error",
+        "noDuplicateObjectKeys": "error",
+        "noDoubleEquals": "error",
+        "noRedeclare": "error"
+      }
+    }
+  }
+}

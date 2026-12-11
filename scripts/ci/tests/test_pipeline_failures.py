@@ -143,6 +143,46 @@ class UnwrapGuardTest(unittest.TestCase):
         """
         self.assertEqual(len(check_unwraps.violations(source, 0)), 1)
 
+    def test_expect_and_rwlock_unwrap_are_rejected(self):
+        self.assertEqual(
+            len(check_unwraps.violations("fn f() { x.expect(\"boom\"); }", 4)), 1)
+        self.assertEqual(
+            len(check_unwraps.violations("fn f() { x.read().unwrap(); }", 4)), 1)
+        self.assertEqual(
+            len(check_unwraps.violations("fn f() { x.write().unwrap(); }", 4)), 1)
+        self.assertEqual(
+            check_unwraps.violations("fn f() { x.expect(\"ok\"); }", 0, 1), [])
+
+    def test_cfg_test_variants_are_excluded(self):
+        source = """
+            #[cfg(all(test, unix))]
+            mod tests { fn t() { a.unwrap(); b.expect("x"); } }
+            #[cfg(test)]
+            fn helper() { a.unwrap(); }
+            #[cfg(test)]
+            #[allow(dead_code)]
+            fn helper2() { a.write().unwrap(); }
+            #[cfg(test)]
+            impl Foo { fn t() { a.unwrap(); } }
+        """
+        self.assertEqual(check_unwraps.violations(source, 0), [])
+
+    def test_cfg_not_test_is_still_checked(self):
+        source = """
+            #[cfg(not(test))]
+            fn real() { a.unwrap(); }
+        """
+        self.assertEqual(len(check_unwraps.violations(source, 0)), 1)
+
+    def test_scan_covers_service_core_and_notifications(self):
+        names = {str(p.relative_to(check_unwraps.ROOT)) for p in check_unwraps.budgets()}
+        for expected in (
+            "apps/service/src/linux.rs",
+            "crates/crossbow-core/src/store.rs",
+            "apps/desktop/src-tauri/src/notifications/mod.rs",
+        ):
+            self.assertIn(expected, names)
+
     def test_ignores_test_code_and_literals(self):
         source = """
             /* outer /* .unwrap() */ comment */
