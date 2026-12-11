@@ -37,7 +37,7 @@
 1. 在导航源登记 slug、组别、双语标题/简介；在两种语言的 pages 目录新增同名 `.md` 或 `.astro`，每功能每语言仅一个路由。使用公共 DocsLayout。
 2. 内容按「入口→步骤→结果解释→支持边界→失败后下一步」书写，对照当前生产实现。Markdown内跨文档链接使用语言无关 `/guide/slug`，构建插件补语言和 SITE_BASE。
 3. 功能行为变化时同步两种语言、相关互链与覆盖表。新旧协议支持要区分本客户端导入/转换路径和上游内核能力；安全/隐私范围不能靠推测扩大。
-4. `npm run build --prefix apps/site` 同时执行网站单元回归；`node scripts/dev/verify-site-docs.mjs` 验证实际静态页面及交互。子路径验收需以同一 SITE_BASE 构建并运行脚本。
+4. `pnpm --filter @crossbow/site build` 同时执行网站单元回归；`node scripts/dev/verify-site-docs.mjs` 验证实际静态页面及交互。子路径验收需以同一 SITE_BASE 构建并运行脚本。
 5. 设计变化另存版本化源稿、说明、manifest和实际预览；本次见 `docs/designs/2026-11-23-site-docs/v01/`。不要把旧长页截图当成新路由效果。
 
 ### 首页应用截图（2026-12-04，#723）

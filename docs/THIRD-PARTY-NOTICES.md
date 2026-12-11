@@ -14,7 +14,7 @@ Crossbow 分发、依赖或引用的第三方组件及其许可。各组件版�
 
 ## 运行时引用（不随包分发）
 
-- [React](https://react.dev/) / [Astro](https://astro.build/) / [Tauri](https://tauri.app/) 及其余开源依赖：各自仓库的许可证（MIT / Apache-2.0 等），详见 `apps/site/package-lock.json`、各 `Cargo.toml` / `Cargo.lock`。
+- [React](https://react.dev/) / [Astro](https://astro.build/) / [Tauri](https://tauri.app/) 及其余开源依赖：各自仓库的许可证（MIT / Apache-2.0 等），详见 `pnpm-lock.yaml`、各 `Cargo.toml` / `Cargo.lock`。
 
 ## 说明
 

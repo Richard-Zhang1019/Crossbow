@@ -103,7 +103,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Typecheck and build frontend
         working-directory: apps/desktop
-        run: npm run build
+        run: pnpm build
       - name: Frontend node tests
         run: node scripts/ci/run_node_tests.mjs
       - name: Reproducible desktop scenarios
