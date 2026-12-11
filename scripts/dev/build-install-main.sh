@@ -82,7 +82,7 @@ if [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$COMMIT" ] && [ -d "$BUILT" ]; then
 else
   say "building Crossbow $VERSION from ${COMMIT:0:8} (this can take a few minutes)"
   (cd "$BUILD_DIR/apps/desktop" && \
-    pnpm tauri build -- --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}')
+    pnpm tauri build --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}')
   [ -d "$BUILT" ] || die "build succeeded but app bundle is missing: $BUILT"
   printf '%s\n' "$COMMIT" > "$STAMP"
 fi
