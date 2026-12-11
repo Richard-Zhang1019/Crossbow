@@ -9,3 +9,30 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: ci(deps)
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        patterns: ["*"]
+    commit-message:
+      prefix: build(deps)
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      npm:
+        patterns: ["*"]
+    commit-message:
+      prefix: build(deps)
+  - package-ecosystem: gomod
+    directory: /apps/ios/TunnelCore
+    schedule:
+      interval: weekly
+    groups:
+      gomod:
+        patterns: ["*"]
+    commit-message:
+      prefix: build(deps)
