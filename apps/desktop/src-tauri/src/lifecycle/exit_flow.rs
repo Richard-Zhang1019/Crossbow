@@ -3,25 +3,45 @@ use crate::*;
 use tauri::{AppHandle, Manager};
 
 pub(crate) fn show_main_window(app: &AppHandle) {
+    show_main_window_with_page(app, None);
+}
+
+pub(crate) fn show_main_window_settings(app: &AppHandle) {
+    show_main_window_with_page(app, Some("settings"));
+}
+
+fn show_main_window_with_page(app: &AppHandle, initial_page: Option<&'static str>) {
+    // Tauri queues this task even when called on the main thread. Callers that
+    // need the recreated webview to receive navigation pass it through here.
+    let handle = app.clone();
+    if let Err(error) = app.run_on_main_thread(move || {
+        if let Err(error) = present_main_window(&handle, initial_page) {
+            eprintln!("failed to present main window: {error}");
+        }
+    }) {
+        eprintln!("failed to schedule main window presentation: {error}");
+    }
+}
+
+fn present_main_window(app: &AppHandle, initial_page: Option<&'static str>) -> Result<(), String> {
     // Restore the regular app before rebuilding a window from Accessory mode.
     #[cfg(target_os = "macos")]
-    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
-    match app.get_webview_window("main") {
-        Some(win) => {
-            let _ = crate::platform::window_focus::present(&win);
-        }
+    app.set_activation_policy(tauri::ActivationPolicy::Regular)
+        .map_err(|error| error.to_string())?;
+    let (win, created) = match app.get_webview_window("main") {
+        Some(win) => (win, false),
         None => {
             // 轻量待机中窗口已销毁：重建
-            let builder = tauri::WebviewWindowBuilder::new(
-                app,
-                "main",
-                tauri::WebviewUrl::App("index.html".into()),
-            )
-            .title("Crossbow")
-            .inner_size(1120.0, 720.0)
-            .min_inner_size(880.0, 560.0)
-            .visible(false)
-            .center();
+            let url = initial_page
+                .map(|page| format!("index.html?goto={page}"))
+                .unwrap_or_else(|| "index.html".to_string());
+            let builder =
+                tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App(url.into()))
+                    .title("Crossbow")
+                    .inner_size(1120.0, 720.0)
+                    .min_inner_size(880.0, 560.0)
+                    .visible(false)
+                    .center();
             // macOS：Overlay 去掉原生标题栏，内容延伸到窗口顶，避免深色 UI 下
             // 出现灰白边（NSWindow.setBackgroundColor 会毁标题栏外观，勿用）；
             // Windows 走系统默认标题栏
@@ -29,34 +49,42 @@ pub(crate) fn show_main_window(app: &AppHandle) {
             let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay);
             #[cfg(target_os = "macos")]
             let builder = builder.hidden_title(true);
-            let built = builder.build();
+            let win = builder.build().map_err(|error| error.to_string())?;
             // 重建窗口同样应用深色标题栏
-            if let Ok(win) = built.as_ref() {
-                let theme = app
-                    .try_state::<AppState>()
-                    .map(|state| {
-                        state
-                            .store
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .data()
-                            .ui
-                            .theme
-                            .clone()
-                    })
-                    .unwrap_or_else(|| "system".to_string());
-                apply_window_appearance(win, &theme);
-                let _ = crate::platform::window_focus::present(win);
-            }
-            let _ = built;
-            // 内核仍是本进程的子进程（adopted/own），继续归我们管
-            if let Some(state) = app.try_state::<AppState>() {
-                state
-                    .handoff
-                    .store(false, std::sync::atomic::Ordering::SeqCst);
-            }
+            let theme = app
+                .try_state::<AppState>()
+                .map(|state| {
+                    state
+                        .store
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .data()
+                        .ui
+                        .theme
+                        .clone()
+                })
+                .unwrap_or_else(|| "system".to_string());
+            apply_window_appearance(&win, &theme);
+            (win, true)
+        }
+    };
+    crate::platform::window_focus::present(&win).map_err(|error| error.to_string())?;
+    // 主窗口回来了：轻量关窗留下的交接到此为止。内核仍是本进程的子进程
+    // （adopted/own），重新归我们管理——崩溃自愈、优雅重启和 TUN 自检恢复；
+    // 这几项在整个内核生命周期内都不该因为关过一次窗口而失效。
+    if let Some(state) = app.try_state::<AppState>() {
+        state
+            .handoff
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        state.core().resume_ownership();
+    }
+    if !created {
+        if let Some(page) = initial_page {
+            app.emit("ui://goto", page)
+                .map_err(|error| error.to_string())?;
         }
     }
+    Ok(())
 }
 
 /// 可取消的退出准备；只从工作线程调用，恢复成功前保留内核和会话资源。
@@ -181,7 +209,9 @@ pub(crate) fn prepare_update_restart(app: &AppHandle) -> Result<(), String> {
         .store(handed_off, std::sync::atomic::Ordering::SeqCst);
     let result = cleanup_before_process_exit(app, true);
     if result.is_err() {
+        // 更新重启取消后应用继续运行：交接没有成立，收回内核归属。
         state.exit.cancel();
+        state.core().resume_ownership();
     }
     result
 }
@@ -560,8 +590,7 @@ pub(crate) fn handle_menu(app: &AppHandle, id: &str) {
             Ok(())
         }
         "tray-update" => {
-            show_main_window(app);
-            let _ = app.emit("ui://goto", "settings");
+            show_main_window_settings(app);
             Ok(())
         }
         "tray-delay-test" => {

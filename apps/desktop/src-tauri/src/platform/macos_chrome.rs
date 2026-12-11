@@ -5,7 +5,7 @@
 
 use tauri::{
     menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu},
-    Emitter, Manager,
+    Manager,
 };
 
 /// 重建 macOS 应用菜单：与 Tauri 默认菜单同构，另加「设置… ⌘,」。
@@ -83,8 +83,7 @@ pub(crate) fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
         if event.id().as_ref() == "app-settings" {
             // 主窗口可能已收起到托盘或处于轻量待机：先恢复窗口再跳转，
             // 否则菜单项看起来没有反应（与托盘「设置」路径一致）。
-            crate::show_main_window(app);
-            let _ = app.emit("ui://goto", "settings");
+            crate::show_main_window_settings(app);
         }
     });
     Ok(())
