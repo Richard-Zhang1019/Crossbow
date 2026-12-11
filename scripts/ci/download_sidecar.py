@@ -3,6 +3,7 @@ import json
 import os
 import gzip
 import hashlib
+import http.client
 import io
 import re
 from pathlib import Path
@@ -66,7 +67,6 @@ def main():
         if data is not None:
             break
         if attempt == 0:
-            import time
             time.sleep(30)
     if data is None:
         # 末路镜像：api.github.com 资产下载。查询与下载分两步且都在
@@ -116,13 +116,13 @@ def fetch_wintun(binaries: Path) -> None:
         try:
             with urllib.request.urlopen(url, timeout=60) as response:
                 data = response.read()
+            verify(data, WINTUN_ZIP_SHA256)
             break
-        except OSError as error:
+        except (OSError, http.client.HTTPException, ValueError) as error:
             if attempt == 3:
                 raise
-            print(f'wintun download failed ({error}); retry {attempt}/3', file=sys.stderr)
+            print(f'wintun download/verify failed ({error}); retry {attempt}/3', file=sys.stderr)
             time.sleep(attempt * 5)
-    verify(data, WINTUN_ZIP_SHA256)
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         dll = archive.read('wintun/bin/amd64/wintun.dll')
     destination = binaries / 'wintun.dll'
