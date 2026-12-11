@@ -17,20 +17,20 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
+sha2 = "0.11"
 tempfile = "3"
-ureq = { version = "2", features = ["socks-proxy"] }
+ureq = { version = "3", features = ["socks-proxy"] }
 regex = "1"
 os_info = { version = "3", default-features = false }
 socket2 = "0.6"
-if-addrs = "0.14"
+if-addrs = "0.16"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tungstenite = "0.30"
 tar = "0.4"
 serde_yaml = "0.9"
 flate2 = "1"
-rfd = { version = "0.15", default-features = false, features = ["gtk3"] }
+rfd = { version = "0.17", default-features = false, features = ["gtk3"] }
 url = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-deep-link = "2"
@@ -50,8 +50,8 @@ dbus = "0.9"
 # #528：托盘态错误通知走系统通知中心（UNUserNotificationCenter）。
 notify-rust = "4"
 dispatch2 = "0.3"
-core-foundation = "0.9"
-system-configuration = "0.7"
+core-foundation = "0.10"
+system-configuration = "0.8"
 objc2 = "0.6"
 block2 = "0.6"
 objc2-web-kit = { version = "0.3", features = ["WKWebView"] }
@@ -92,8 +92,8 @@ raw-window-handle = "0.6"
 [target.'cfg(windows)'.dependencies]
 # #528：托盘态错误通知走系统 Toast 通知。
 notify-rust = "4"
-windows-sys = { version = "0.59", features = ["Win32_Networking_WinInet", "Win32_Graphics_Dwm", "Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_IO", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis"] }
-zip = { version = "2", default-features = false, features = ["deflate"] }
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinInet", "Win32_Graphics_Dwm", "Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_IO", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 crossbow-core = { path = "../../../crates/crossbow-core", features = ["test-io-inject"] }
