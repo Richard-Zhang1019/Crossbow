@@ -20,8 +20,8 @@ impl WinInet {
             INTERNET_PER_CONN_PROXY_BYPASS,
             INTERNET_PER_CONN_AUTOCONFIG_URL,
         ]
-        .map(|dwOption| INTERNET_PER_CONN_OPTIONW {
-            dwOption,
+        .map(|dw_option| INTERNET_PER_CONN_OPTIONW {
+            dwOption: dw_option,
             Value: INTERNET_PER_CONN_OPTIONW_0 {
                 pszValue: null_mut(),
             },

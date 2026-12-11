@@ -104,6 +104,8 @@ jobs:
       - name: Typecheck and build frontend
         working-directory: apps/desktop
         run: pnpm build
+      - name: Biome lint (desktop + site sources)
+        run: pnpm exec biome lint .
       - name: Frontend node tests
         run: node scripts/ci/run_node_tests.mjs
       - name: Reproducible desktop scenarios
@@ -187,6 +189,10 @@ jobs:
       - run: cargo test --locked -p crossbow-core
       - run: cargo test --locked -p crossbow-service
       - run: cargo test --locked --lib -p crossbow-desktop
+      - name: Biome lint (desktop + site sources)
+        run: pnpm exec biome lint .
+      - name: Astro check (site)
+        run: pnpm --filter @crossbow/site exec astro check
       - run: node scripts/ci/run_node_tests.mjs
       - name: Reproducible desktop scenarios
         id: desktop-scenarios
@@ -267,7 +273,8 @@ jobs:
       - name: Check workflows
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
-          "$(go env GOPATH)/bin/actionlint" -shellcheck=
+          # 启用 ShellCheck；SC2016/SC2086 为 release.yml 既有 info 级提示，暂豁免，后续清理。
+          "$(go env GOPATH)/bin/actionlint" -ignore 'SC2016' -ignore 'SC2086'
 
   core-test:
     name: core test (${{ matrix.os }})
@@ -286,6 +293,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo clippy --locked -p crossbow-core -- -D warnings
+      - name: Clippy (crossbow-service, all targets; cfg(macos/windows) code)
+        run: cargo clippy --locked -p crossbow-service --all-targets -- -D warnings
       - run: cargo test --locked -p crossbow-core
       - run: cargo test --locked -p crossbow-service
 
@@ -342,6 +351,9 @@ jobs:
 
       - name: Desktop node tests
         run: node scripts/ci/run_node_tests.mjs
+
+      - name: Clippy (crossbow-desktop, cfg(macos/windows) code)
+        run: cargo clippy --locked -p crossbow-desktop --all-targets -- -D warnings
 
       - name: Desktop backend tests
         run: cargo test --locked --lib --manifest-path apps/desktop/src-tauri/Cargo.toml
