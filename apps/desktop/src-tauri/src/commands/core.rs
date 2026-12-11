@@ -4,9 +4,17 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 /// 切换运行模式（经控制器 PATCH，运行时生效）。
 #[tauri::command]
-pub(crate) fn set_core_mode(
-    app: AppHandle,
-    state: State<AppState>,
+pub(crate) async fn set_core_mode(app: AppHandle, mode: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_core_mode_blocking(&app, &app.state::<AppState>(), mode)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+pub(crate) fn set_core_mode_blocking(
+    app: &AppHandle,
+    state: &AppState,
     mode: String,
 ) -> Result<(), String> {
     if let Some((port, secret)) = state.core().controller() {
@@ -14,9 +22,10 @@ pub(crate) fn set_core_mode(
     }
     *state.mode.lock().unwrap_or_else(|e| e.into_inner()) = mode.clone();
     let _ = app.emit("core://mode", mode);
-    refresh_tray(&app);
+    refresh_tray(app);
     Ok(())
 }
+
 #[tauri::command]
 pub(crate) fn core_mode(state: State<AppState>) -> String {
     state.mode.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -83,7 +92,18 @@ pub(crate) async fn core_install(
 /// 按引擎查询内核安装状态。
 #[tauri::command]
 pub(crate) async fn core_binary_info_for(
-    state: State<'_, AppState>,
+    app: AppHandle,
+    engine: String,
+) -> Result<CoreBinaryInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        core_binary_info_for_blocking(&app.state::<AppState>(), engine)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn core_binary_info_for_blocking(
+    state: &AppState,
     engine: String,
 ) -> Result<CoreBinaryInfo, String> {
     let resolved = crate::engine::download::resolve_core_for(&state.data_dir, Some(&engine));
@@ -106,12 +126,19 @@ pub(crate) async fn core_binary_info_for(
         version,
     })
 }
+
 #[tauri::command]
 pub(crate) fn core_status(state: State<AppState>) -> CoreStatus {
     state.core().status()
 }
 #[tauri::command]
-pub(crate) async fn core_stop(state: State<'_, AppState>) -> Result<(), String> {
+pub(crate) async fn core_stop(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || core_stop_blocking(&app.state::<AppState>()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn core_stop_blocking(state: &AppState) -> Result<(), String> {
     let _operation = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
     state.exit.ensure_open()?;
     if state.core().stop() {
@@ -124,6 +151,7 @@ pub(crate) async fn core_stop(state: State<'_, AppState>) -> Result<(), String> 
         .into())
     }
 }
+
 #[tauri::command]
 pub(crate) async fn core_restart(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let _request = state
@@ -165,10 +193,17 @@ pub(crate) async fn core_restart(app: AppHandle, state: State<'_, AppState>) -> 
 }
 #[tauri::command]
 pub(crate) async fn core_start(
-    state: State<'_, AppState>,
+    app: AppHandle,
 ) -> Result<(), crate::engine::manager::CoreStartError> {
-    start_core_checked(&state).and_then(|()| wait_core_running(&state).map_err(Into::into))
+    tauri::async_runtime::spawn_blocking(move || core_start_blocking(&app.state::<AppState>()))
+        .await
+        .map_err(|e| e.to_string())?
 }
+
+fn core_start_blocking(state: &AppState) -> Result<(), crate::engine::manager::CoreStartError> {
+    start_core_checked(state).and_then(|()| wait_core_running(state).map_err(Into::into))
+}
+
 /// 只读预检：与 `set_engine` 同一套兼容性校验（#664）。
 /// 在 `spawn_blocking` 中基于存储快照校验，不写存储、不发通知、不触碰内核，也不阻塞 UI 线程。
 #[tauri::command]
@@ -222,11 +257,15 @@ fn preflight_engine(
 
 /// 切换内核引擎（mihomo / singbox）。运行中则热重启；切换目标未安装则报错。
 #[tauri::command]
-pub(crate) async fn set_engine(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    engine: String,
-) -> Result<(), String> {
+pub(crate) async fn set_engine(app: AppHandle, engine: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_engine_blocking(&app, &app.state::<AppState>(), engine)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn set_engine_blocking(app: &AppHandle, state: &AppState, engine: String) -> Result<(), String> {
     let target = engine_target(&engine)?;
     let need_bin = match target {
         crossbow_core::Engine::SingBox => "sing-box",
@@ -239,7 +278,7 @@ pub(crate) async fn set_engine(
         ));
     }
     // 新引擎写进存储的时机在内核确认就绪之后。失败会退回旧引擎并拉起旧核。
-    commit_config_change(&state, |data| {
+    commit_config_change(state, |data| {
         select_engine(
             data,
             target,
@@ -250,7 +289,7 @@ pub(crate) async fn set_engine(
         "set_engine: -> {engine} status={:?}",
         state.core().status()
     ));
-    refresh_tray(&app);
+    refresh_tray(app);
     // 通知侧栏 footer 等跟随引擎的 UI 重新取标识
     let _ = app.emit("engine://changed", engine.clone());
     Ok(())

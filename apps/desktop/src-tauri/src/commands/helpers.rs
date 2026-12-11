@@ -1,6 +1,5 @@
 // command 共享 helper（#423 Stage B 从 lib.rs 提取）。
 use crate::*;
-use tauri::State;
 pub(crate) fn make_profile(
     id: String,
     name: String,
@@ -193,10 +192,7 @@ pub(crate) fn format_custom_group_warnings(
 
 /// 刷新一次订阅（命令与调度器共用）：拉取 → 校验 → 当前档案走配置切换
 /// （能热重载就热重载，失败退回旧内容）→ 记录结果。网络请求不持有 store 锁。
-pub(crate) fn refresh_profile_blocking(
-    state: &State<AppState>,
-    id: &str,
-) -> Result<Profile, String> {
+pub(crate) fn refresh_profile_blocking(state: &AppState, id: &str) -> Result<Profile, String> {
     let (generation, url) = {
         let session = state
             .package_session

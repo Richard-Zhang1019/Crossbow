@@ -37,7 +37,13 @@ pub(crate) fn lan_addresses() -> Result<Vec<LanAddress>, String> {
 }
 
 #[tauri::command]
-pub(crate) fn autostart_set(app: AppHandle, enable: bool) -> Result<(), String> {
+pub(crate) async fn autostart_set(app: AppHandle, enable: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || autostart_set_blocking(&app, enable))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn autostart_set_blocking(app: &AppHandle, enable: bool) -> Result<(), String> {
     let mgr = app.autolaunch();
     if enable {
         mgr.enable().map_err(|e| e.to_string())
@@ -45,12 +51,28 @@ pub(crate) fn autostart_set(app: AppHandle, enable: bool) -> Result<(), String> 
         mgr.disable().map_err(|e| e.to_string())
     }
 }
+
 #[tauri::command]
-pub(crate) fn autostart_status(app: AppHandle) -> Result<bool, String> {
+pub(crate) async fn autostart_status(app: AppHandle) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || autostart_status_blocking(&app))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn autostart_status_blocking(app: &AppHandle) -> Result<bool, String> {
     app.autolaunch().is_enabled().map_err(|e| e.to_string())
 }
+
 #[tauri::command]
-pub(crate) fn set_lang(app: AppHandle, state: State<AppState>, lang: String) -> Result<(), String> {
+pub(crate) async fn set_lang(app: AppHandle, lang: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_lang_blocking(&app, &app.state::<AppState>(), lang)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn set_lang_blocking(app: &AppHandle, state: &AppState, lang: String) -> Result<(), String> {
     if !["zh", "en"].contains(&lang.as_str()) {
         return Err(format!("invalid lang: {lang}"));
     }
@@ -63,11 +85,20 @@ pub(crate) fn set_lang(app: AppHandle, state: State<AppState>, lang: String) -> 
     }
     crossbow_core::i18n::set_lang(&lang);
     let _ = app.emit("ui://lang", lang);
-    refresh_tray(&app);
+    refresh_tray(app);
     Ok(())
 }
+
 #[tauri::command]
-pub(crate) fn set_lightweight_close(state: State<AppState>, enabled: bool) -> Result<(), String> {
+pub(crate) async fn set_lightweight_close(app: AppHandle, enabled: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_lightweight_close_blocking(&app.state::<AppState>(), enabled)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn set_lightweight_close_blocking(state: &AppState, enabled: bool) -> Result<(), String> {
     let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
     store.transaction(|data| {
         data.ui.lightweight_close = enabled;
@@ -75,11 +106,20 @@ pub(crate) fn set_lightweight_close(state: State<AppState>, enabled: bool) -> Re
     })?;
     Ok(())
 }
+
 #[tauri::command]
-pub(crate) fn set_deep_link_import_confirm(
-    state: State<AppState>,
+pub(crate) async fn set_deep_link_import_confirm(
+    app: AppHandle,
     enabled: bool,
 ) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_deep_link_import_confirm_blocking(&app.state::<AppState>(), enabled)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn set_deep_link_import_confirm_blocking(state: &AppState, enabled: bool) -> Result<(), String> {
     let mut store = state.store.lock().map_err(|e| e.to_string())?;
     persist_deep_link_import_confirm(&mut store, enabled)
 }
@@ -95,11 +135,15 @@ fn persist_deep_link_import_confirm(store: &mut Store, enabled: bool) -> Result<
 }
 
 #[tauri::command]
-pub(crate) fn set_theme(
-    app: AppHandle,
-    state: State<AppState>,
-    theme: String,
-) -> Result<(), String> {
+pub(crate) async fn set_theme(app: AppHandle, theme: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_theme_blocking(&app, &app.state::<AppState>(), theme)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn set_theme_blocking(app: &AppHandle, state: &AppState, theme: String) -> Result<(), String> {
     if !["system", "light", "dark"].contains(&theme.as_str()) {
         return Err(format!("invalid theme: {theme}"));
     }
@@ -110,14 +154,25 @@ pub(crate) fn set_theme(
             Ok(())
         })?;
     }
+    // 窗口外观只能在主线程上设置，而这里运行在阻塞线程池上。
     if let Some(win) = app.get_webview_window("main") {
-        apply_window_appearance(&win, &theme);
+        let appearance = theme.clone();
+        let _ = app.run_on_main_thread(move || apply_window_appearance(&win, &appearance));
     }
     let _ = app.emit("ui://theme", theme);
     Ok(())
 }
+
 #[tauri::command]
-pub(crate) fn get_engine_config(state: State<AppState>) -> EngineView {
+pub(crate) async fn get_engine_config(app: AppHandle) -> Result<EngineView, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        get_engine_config_blocking(&app.state::<AppState>())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+fn get_engine_config_blocking(state: &AppState) -> EngineView {
     let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
     let need = match store.data().engine.engine {
         crossbow_core::Engine::SingBox => "sing-box",
@@ -137,6 +192,7 @@ pub(crate) fn get_engine_config(state: State<AppState>) -> EngineView {
         core_installed,
     }
 }
+
 #[tauri::command]
 pub(crate) fn get_ui_settings(state: State<AppState>) -> UiSettings {
     state
@@ -152,7 +208,15 @@ pub(crate) fn platform_capabilities() -> platform::Capabilities {
     platform::capabilities()
 }
 #[tauri::command]
-pub(crate) fn set_flag_emoji(state: State<AppState>, enabled: bool) -> Result<(), String> {
+pub(crate) async fn set_flag_emoji(app: AppHandle, enabled: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_flag_emoji_blocking(&app.state::<AppState>(), enabled)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn set_flag_emoji_blocking(state: &AppState, enabled: bool) -> Result<(), String> {
     let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
     store.transaction(|data| {
         data.engine.flag_emoji = enabled;
@@ -162,10 +226,15 @@ pub(crate) fn set_flag_emoji(state: State<AppState>, enabled: bool) -> Result<()
 }
 
 #[tauri::command]
-pub(crate) async fn set_unified_delay(
-    state: State<'_, AppState>,
-    enabled: bool,
-) -> Result<(), String> {
+pub(crate) async fn set_unified_delay(app: AppHandle, enabled: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_unified_delay_blocking(&app.state::<AppState>(), enabled)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn set_unified_delay_blocking(state: &AppState, enabled: bool) -> Result<(), String> {
     let op = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
     state.exit.ensure_open()?;
     let (current, engine) = {
@@ -180,7 +249,7 @@ pub(crate) async fn set_unified_delay(
     }
     if engine == crossbow_core::Engine::Mihomo {
         commit_config_change_locked(
-            &state,
+            state,
             &op,
             |data| {
                 data.engine.unified_delay = enabled;
@@ -260,12 +329,17 @@ pub(crate) fn get_dns_settings(state: State<'_, AppState>) -> DnsSettings {
 
 /// Validate, apply and persist once, so rollback owns the previous DNS snapshot.
 #[tauri::command]
-pub(crate) async fn set_dns_settings(
-    state: State<'_, AppState>,
-    settings: DnsSettings,
-) -> Result<(), String> {
+pub(crate) async fn set_dns_settings(app: AppHandle, settings: DnsSettings) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_dns_settings_blocking(&app.state::<AppState>(), settings)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn set_dns_settings_blocking(state: &AppState, settings: DnsSettings) -> Result<(), String> {
     commit_config_change_inner(
-        &state,
+        state,
         |data| {
             let use_overrides = !state.safe_mode.load(std::sync::atomic::Ordering::SeqCst);
             stage_dns_settings(data, settings, use_overrides)
