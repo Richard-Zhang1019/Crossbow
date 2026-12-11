@@ -94,7 +94,15 @@ pub struct SnapshotInfo {
     active: Option<String>,
 }
 #[tauri::command]
-pub fn config_snapshots(state: State<AppState>) -> Result<Vec<SnapshotInfo>, String> {
+pub async fn config_snapshots(app: AppHandle) -> Result<Vec<SnapshotInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        config_snapshots_blocking(&app.state::<AppState>())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn config_snapshots_blocking(state: &AppState) -> Result<Vec<SnapshotInfo>, String> {
     let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
     let mut rows = Vec::new();
     for path in store
@@ -130,6 +138,7 @@ pub fn config_snapshots(state: State<AppState>) -> Result<Vec<SnapshotInfo>, Str
     }
     Ok(rows)
 }
+
 fn recover_configuration(data: &mut crossbow_core::StoreSchema, saved: crossbow_core::StoreSchema) {
     data.profiles = saved.profiles;
     data.overrides = saved.overrides;
@@ -488,7 +497,10 @@ pub fn redact_log_lines(lines: Vec<String>) -> Result<String, String> {
 }
 #[tauri::command]
 pub async fn export_log_lines(lines: Vec<String>) -> Result<bool, String> {
-    let clean = clean_lines(lines)?;
+    // 清洗日志（最多 4MB）是 CPU 工作，交给阻塞线程池。
+    let clean = tauri::async_runtime::spawn_blocking(move || clean_lines(lines))
+        .await
+        .map_err(|e| e.to_string())??;
     let Some(file) = rfd::AsyncFileDialog::new()
         .set_file_name("crossbow-logs-redacted.txt")
         .add_filter("Text", &["txt"])
