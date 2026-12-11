@@ -3,7 +3,7 @@ use crate::engine::flow::commit_config_change;
 use crate::*;
 use crossbow_core::rule_sets::{self, Behavior, RuleSet};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Deserialize)]
 pub(crate) struct Draft {
@@ -40,7 +40,13 @@ fn policy_targets(data: &crossbow_core::StoreSchema, use_overrides: bool) -> Vec
         .unwrap_or_else(|| vec!["DIRECT".into(), "REJECT".into()])
 }
 #[tauri::command]
-pub(crate) fn rule_sets_get(state: State<'_, AppState>) -> Status {
+pub(crate) async fn rule_sets_get(app: AppHandle) -> Result<Status, String> {
+    tauri::async_runtime::spawn_blocking(move || rule_sets_get_blocking(&app.state::<AppState>()))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn rule_sets_get_blocking(state: &AppState) -> Status {
     let data = state
         .store
         .lock()
@@ -69,6 +75,7 @@ pub(crate) fn rule_sets_get(state: State<'_, AppState>) -> Status {
         .collect();
     Status { sets, targets }
 }
+
 fn snapshot(state: &AppState, id: &str) -> Result<RuleSet, String> {
     state
         .store

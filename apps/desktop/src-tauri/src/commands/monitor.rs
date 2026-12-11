@@ -40,17 +40,40 @@ pub(crate) fn traffic_stats_control(state: State<AppState>) -> StatsControl {
 }
 
 #[tauri::command]
-pub(crate) fn traffic_stats_set_paused(state: State<AppState>, paused: bool) -> Result<(), String> {
+pub(crate) async fn traffic_stats_set_paused(app: AppHandle, paused: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        traffic_stats_set_paused_blocking(&app.state::<AppState>(), paused)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn traffic_stats_set_paused_blocking(state: &AppState, paused: bool) -> Result<(), String> {
     state.traffic_stats_set_paused(paused)
 }
 
 /// #600：清除本地统计（内存与文件同步清空）。
 #[tauri::command]
-pub(crate) fn traffic_stats_clear(state: State<AppState>) -> Result<(), String> {
+pub(crate) async fn traffic_stats_clear(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        traffic_stats_clear_blocking(&app.state::<AppState>())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn traffic_stats_clear_blocking(state: &AppState) -> Result<(), String> {
     state.traffic_stats_clear()
 }
+
 #[tauri::command]
-pub(crate) fn open_logs_dir(state: State<AppState>) -> Result<(), String> {
+pub(crate) async fn open_logs_dir(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || open_logs_dir_blocking(&app.state::<AppState>()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn open_logs_dir_blocking(state: &AppState) -> Result<(), String> {
     let dir = crate::diagnostics::log_files::logs_dir(&state.data_dir);
     let _ = crossbow_core::secure_write::ensure_private_dir(&dir);
     #[cfg(target_os = "macos")]
@@ -69,8 +92,17 @@ pub(crate) fn open_logs_dir(state: State<AppState>) -> Result<(), String> {
     }
     Ok(())
 }
+
 #[tauri::command]
-pub(crate) fn set_logs_retention(state: State<AppState>, days: u32) -> Result<(), String> {
+pub(crate) async fn set_logs_retention(app: AppHandle, days: u32) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_logs_retention_blocking(&app.state::<AppState>(), days)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn set_logs_retention_blocking(state: &AppState, days: u32) -> Result<(), String> {
     if ![1, 3, 5, 7, 15, 30].contains(&days) {
         return Err(format!("invalid retention days: {days}"));
     }
@@ -86,12 +118,17 @@ pub(crate) fn set_logs_retention(state: State<AppState>, days: u32) -> Result<()
     crate::diagnostics::log_files::sweep(&dir, days);
     Ok(())
 }
+
 #[tauri::command]
-pub(crate) fn set_logs_save(
-    app: AppHandle,
-    state: State<AppState>,
-    enabled: bool,
-) -> Result<(), String> {
+pub(crate) async fn set_logs_save(app: AppHandle, enabled: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_logs_save_blocking(&app, &app.state::<AppState>(), enabled)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn set_logs_save_blocking(app: &AppHandle, state: &AppState, enabled: bool) -> Result<(), String> {
     {
         let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
         store.transaction(|data| {
@@ -99,9 +136,10 @@ pub(crate) fn set_logs_save(
             Ok(())
         })?;
     }
-    update_logs_persistence(&app);
+    update_logs_persistence(app);
     Ok(())
 }
+
 /// 日志保存设置（#29）。
 #[tauri::command]
 pub(crate) fn logs_settings(state: State<AppState>) -> crossbow_core::model::LogSettings {
@@ -115,7 +153,13 @@ pub(crate) fn logs_settings(state: State<AppState>) -> crossbow_core::model::Log
 }
 /// 前端黑匣子：全局错误/心跳落盘，用于定位 webview 白屏类问题。
 #[tauri::command]
-pub(crate) fn diag_log(state: State<AppState>, line: String) {
+pub(crate) async fn diag_log(app: AppHandle, line: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || diag_log_blocking(&app.state::<AppState>(), line))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn diag_log_blocking(state: &AppState, line: String) {
     use std::io::Write;
     if let Ok(mut f) =
         crate::platform::fs_perms::open_private_append(&state.data_dir.join("webview.log"))
@@ -127,21 +171,40 @@ pub(crate) fn diag_log(state: State<AppState>, line: String) {
         let _ = writeln!(f, "{ts} {line}");
     }
 }
+
 #[tauri::command]
-pub(crate) fn close_connection(state: State<AppState>, id: String) -> Result<(), String> {
-    controller_client(&state)?.close_connection(&id)
+pub(crate) async fn close_connection(app: AppHandle, id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        close_connection_blocking(&app.state::<AppState>(), id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
+
+fn close_connection_blocking(state: &AppState, id: String) -> Result<(), String> {
+    controller_client(state)?.close_connection(&id)
+}
+
 #[tauri::command]
-pub(crate) fn current_outbound(
-    state: State<AppState>,
+pub(crate) async fn current_outbound(
+    app: AppHandle,
 ) -> Result<crate::engine::api::OutboundInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        current_outbound_blocking(&app.state::<AppState>())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn current_outbound_blocking(state: &AppState) -> Result<crate::engine::api::OutboundInfo, String> {
     let fallback = state
         .core()
         .current_config()
         .and_then(|c| extract_final_outbound(&c));
-    let c = controller_client(&state)?;
+    let c = controller_client(state)?;
     c.current_outbound(fallback.as_deref())
 }
+
 #[tauri::command]
 pub(crate) async fn run_diagnosis(
     app: AppHandle,

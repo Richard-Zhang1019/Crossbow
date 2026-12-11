@@ -584,7 +584,9 @@ pub(crate) fn handle_menu(app: &AppHandle, id: &str) {
             Ok(())
         }
         "quit-light" => {
-            lightweight_process_exit(app);
+            // 交接要等内核操作锁并调用 launchctl，不能占着菜单所在的主线程。
+            let handle = app.clone();
+            std::thread::spawn(move || lightweight_process_exit(&handle));
             Ok(())
         }
         "lightweight-quit" => {

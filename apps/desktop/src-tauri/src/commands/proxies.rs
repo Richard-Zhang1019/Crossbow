@@ -234,11 +234,23 @@ pub(crate) async fn test_node_delay_structured(
 
 #[tauri::command]
 pub(crate) async fn test_group_delay(
-    state: State<'_, AppState>,
+    app: AppHandle,
     group: String,
 ) -> Result<BTreeMap<String, u64>, String> {
-    controller_client(&state)?.test_group_delay(&group)
+    tauri::async_runtime::spawn_blocking(move || {
+        test_group_delay_blocking(&app.state::<AppState>(), group)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
+
+fn test_group_delay_blocking(
+    state: &AppState,
+    group: String,
+) -> Result<BTreeMap<String, u64>, String> {
+    controller_client(state)?.test_group_delay(&group)
+}
+
 #[tauri::command]
 pub(crate) async fn reset_proxy_selection(app: AppHandle, group: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -271,10 +283,20 @@ pub(crate) async fn select_proxy(
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
-pub(crate) fn proxies_snapshot(
-    state: State<AppState>,
+pub(crate) async fn proxies_snapshot(
+    app: AppHandle,
 ) -> Result<Vec<crate::engine::api::GroupView>, String> {
-    read_proxies_snapshot(&state)
+    tauri::async_runtime::spawn_blocking(move || {
+        proxies_snapshot_blocking(&app.state::<AppState>())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn proxies_snapshot_blocking(
+    state: &AppState,
+) -> Result<Vec<crate::engine::api::GroupView>, String> {
+    read_proxies_snapshot(state)
 }
 
 #[derive(serde::Serialize)]

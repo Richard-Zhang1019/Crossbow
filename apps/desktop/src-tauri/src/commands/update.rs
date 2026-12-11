@@ -3,10 +3,15 @@ use crate::*;
 use tauri::{AppHandle, State};
 
 #[tauri::command]
-pub(crate) fn set_update_auto_download(
-    state: State<AppState>,
-    enabled: bool,
-) -> Result<(), String> {
+pub(crate) async fn set_update_auto_download(app: AppHandle, enabled: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_update_auto_download_blocking(&app.state::<AppState>(), enabled)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn set_update_auto_download_blocking(state: &AppState, enabled: bool) -> Result<(), String> {
     {
         let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
         store.transaction(|data| {
@@ -18,8 +23,17 @@ pub(crate) fn set_update_auto_download(
     u.auto_download = enabled;
     Ok(())
 }
+
 #[tauri::command]
-pub(crate) fn set_update_auto_check(state: State<AppState>, enabled: bool) -> Result<(), String> {
+pub(crate) async fn set_update_auto_check(app: AppHandle, enabled: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_update_auto_check_blocking(&app.state::<AppState>(), enabled)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn set_update_auto_check_blocking(state: &AppState, enabled: bool) -> Result<(), String> {
     {
         let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
         store.transaction(|data| {
@@ -31,6 +45,7 @@ pub(crate) fn set_update_auto_check(state: State<AppState>, enabled: bool) -> Re
     u.auto_check = enabled;
     Ok(())
 }
+
 #[tauri::command]
 pub(crate) fn update_settings_get(state: State<AppState>) -> crossbow_core::model::UpdateSettings {
     state
