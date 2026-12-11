@@ -46,6 +46,11 @@ const PAGES = [
 type PageId = (typeof PAGES)[number];
 const isPage = (value: string): value is PageId => PAGES.includes(value as PageId);
 
+function initialPageFromLocation(): PageId {
+  const requested = new URLSearchParams(window.location.search).get("goto");
+  return requested && isPage(requested) ? requested : "home";
+}
+
 /// 从版本串提取短版本：mihomo「… v1.19.32 …」→ v1.19.32；sing-box「sing-box version 1.14.2」→ 1.14.2
 function shortVersion(version: string | undefined): string {
   const v = version ?? "";
@@ -81,9 +86,9 @@ export default function App() {
   const isWindows = navigator.userAgent.includes("Windows");
   const isMacos = navigator.userAgent.includes("Macintosh");
   const [destination,setDestination]=useState<NavigationTarget|null>(null);
-  const [page, setPage] = useState<PageId>("home");
-  const [settingSection, setSettingSection] = useState<"general" | "network" | "app">(
-    "general",
+  const [page, setPage] = useState<PageId>(initialPageFromLocation);
+  const [settingSection, setSettingSection] = useState<"general" | "network" | "app">(() =>
+    initialPageFromLocation() === "settings" ? "app" : "general",
   );
   const [configTab, setConfigTab] = useState<"sources" | "rules" | "overrides">("sources");
   const [profileName, setProfileName] = useState("");
