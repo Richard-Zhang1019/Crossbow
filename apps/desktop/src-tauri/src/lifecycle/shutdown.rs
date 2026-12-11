@@ -1,10 +1,44 @@
 //! 可取消的退出准备：恢复网络成功后才停止内核，失败后允许重试。
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::time::Duration;
 
 const IDLE: u8 = 0;
 const PREPARING: u8 = 1;
 const READY: u8 = 2;
+
+/// 退出准备最长可以让系统注销/关机等多久。正常的准备远用不到这么久；超过它
+/// 说明准备卡住了，再等下去系统只会一直挂着。
+pub(crate) const EXIT_REPLY_DEADLINE: Duration = Duration::from_secs(300);
+/// 看门狗查看准备是否还在进行的间隔。
+pub(crate) const EXIT_REPLY_POLL: Duration = Duration::from_millis(200);
+
+/// 等待退出准备交付它自己的回复。返回 `true` 表示需要看门狗补交付。
+///
+/// 准备线程已经结束却仍没有回复，说明回复丢了，立即补交付。准备还在进行时只有
+/// 到了绝对上限才补：恢复网络、停止内核都可能要等用户授权，中途放行会让应用在
+/// 恢复途中被系统结束，留下指向已死端口的系统代理和没人管的内核。
+///
+/// `request` 已不是挂起的那一个（回复过了，或被更早的看门狗接手）时返回
+/// `false`，旧请求的看门狗不会替新请求做决定。
+pub(crate) fn await_exit_reply(
+    pending: &AtomicU64,
+    request: u64,
+    mut preparation_running: impl FnMut() -> bool,
+    mut elapsed: impl FnMut() -> Duration,
+    mut pause: impl FnMut(),
+) -> bool {
+    loop {
+        if pending.load(Ordering::SeqCst) != request {
+            return false;
+        }
+        if preparation_running() && elapsed() < EXIT_REPLY_DEADLINE {
+            pause();
+        } else {
+            return true;
+        }
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct ExitState(AtomicU8);
@@ -130,6 +164,102 @@ mod tests {
         assert_eq!(*events.borrow(), ["restore", "stop", "release"]);
         assert!(!exit.begin());
         assert!(exit.ready());
+    }
+
+    /// 回复已经交付：看门狗不再做任何事。
+    #[test]
+    fn watchdog_stands_down_once_the_reply_is_delivered() {
+        let pending = AtomicU64::new(7);
+        let mut pauses = 0;
+        let take_over = await_exit_reply(
+            &pending,
+            7,
+            || true,
+            || Duration::ZERO,
+            || {
+                pauses += 1;
+                if pauses == 3 {
+                    pending.store(0, Ordering::SeqCst);
+                }
+            },
+        );
+        assert!(!take_over);
+        assert_eq!(pauses, 3);
+    }
+
+    /// 准备线程结束了却仍没有回复：立即补交付，系统注销不会挂住。
+    #[test]
+    fn watchdog_takes_over_as_soon_as_the_preparation_ends_without_a_reply() {
+        let pending = AtomicU64::new(7);
+        let mut checks = 0;
+        let take_over = await_exit_reply(
+            &pending,
+            7,
+            || {
+                checks += 1;
+                checks <= 5
+            },
+            || Duration::from_secs(1),
+            || {},
+        );
+        assert!(take_over);
+        assert_eq!(checks, 6);
+    }
+
+    /// 准备还在进行（例如在等管理员授权）：继续等它自己回复，过了绝对上限才补交付。
+    #[test]
+    fn watchdog_waits_for_a_running_preparation_until_the_deadline() {
+        let pending = AtomicU64::new(7);
+        let clock = std::cell::Cell::new(Duration::ZERO);
+        let mut pauses = 0;
+        let take_over = await_exit_reply(
+            &pending,
+            7,
+            || true,
+            || clock.get(),
+            || {
+                pauses += 1;
+                clock.set(clock.get() + EXIT_REPLY_POLL);
+            },
+        );
+        assert!(take_over);
+        assert_eq!(
+            pauses,
+            u32::try_from(EXIT_REPLY_DEADLINE.as_millis()).unwrap()
+                / u32::try_from(EXIT_REPLY_POLL.as_millis()).unwrap()
+        );
+    }
+
+    /// 真实的准备线程：它结束后回复仍没有来，看门狗很快接手，而不是等到绝对上限。
+    #[test]
+    fn watchdog_takes_over_promptly_after_a_real_preparation_thread_ends() {
+        let pending = AtomicU64::new(7);
+        let preparation = std::thread::spawn(|| std::thread::sleep(Duration::from_millis(300)));
+        let started = std::time::Instant::now();
+        let take_over = await_exit_reply(
+            &pending,
+            7,
+            || !preparation.is_finished(),
+            || started.elapsed(),
+            || std::thread::sleep(EXIT_REPLY_POLL),
+        );
+        preparation.join().unwrap();
+        assert!(take_over);
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    /// 这一轮请求已经回复过，或被更早的看门狗接手：不替别的请求做决定。
+    #[test]
+    fn an_obsolete_watchdog_does_not_answer_another_request() {
+        for pending in [AtomicU64::new(8), AtomicU64::new(0)] {
+            assert!(!await_exit_reply(
+                &pending,
+                7,
+                || false,
+                || Duration::ZERO,
+                || { panic!("请求已不是挂起的那一个，不应等待") }
+            ));
+        }
     }
 
     /// 成功交接更新时保留内核与代理，只释放旧 GUI 的会话资源。

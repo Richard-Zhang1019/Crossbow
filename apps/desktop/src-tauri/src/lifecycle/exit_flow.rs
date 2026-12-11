@@ -217,15 +217,19 @@ pub(crate) fn prepare_update_restart(app: &AppHandle) -> Result<(), String> {
 }
 
 /// 第一阶段阻止退出，后台完成恢复；失败时回到可重试状态并展示统一通知。
-pub(crate) fn request_process_exit(app: &AppHandle, code: Option<i32>) {
-    let Some(state) = app.try_state::<AppState>() else {
-        return;
-    };
+///
+/// 返回准备线程，供原生退出请求的看门狗判断准备是否还在进行。`None` 表示没有
+/// 发起：应用状态不可用，或者已经有一轮退出准备在进行。
+pub(crate) fn request_process_exit(
+    app: &AppHandle,
+    code: Option<i32>,
+) -> Option<std::thread::JoinHandle<()>> {
+    let state = app.try_state::<AppState>()?;
     if !state.exit.begin() {
-        return;
+        return None;
     }
     let handle = app.clone();
-    std::thread::spawn(move || {
+    Some(std::thread::spawn(move || {
         let result = cleanup_before_process_exit(&handle, false);
         let callback_handle = handle.clone();
         if let Err(error) = handle.run_on_main_thread(move || {
@@ -233,7 +237,7 @@ pub(crate) fn request_process_exit(app: &AppHandle, code: Option<i32>) {
         }) {
             eprintln!("交付退出准备结果失败：{error}");
         }
-    });
+    }))
 }
 
 /// #572 轻量退出交接准备：内核 detach（描述符留档，进程继续跑）、跳过
