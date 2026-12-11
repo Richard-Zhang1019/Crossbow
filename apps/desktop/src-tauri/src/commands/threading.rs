@@ -128,7 +128,7 @@ fn src_dir() -> PathBuf {
 
 fn collect(dir: &Path, out: &mut Vec<Command>) {
     let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
-        .unwrap()
+        .expect("read src dir")
         .flatten()
         .map(|entry| entry.path())
         .collect();
@@ -137,9 +137,12 @@ fn collect(dir: &Path, out: &mut Vec<Command>) {
         if path.is_dir() {
             collect(&path, out);
         } else if path.extension().is_some_and(|extension| extension == "rs") {
-            let text = std::fs::read_to_string(&path).unwrap();
+            let text = std::fs::read_to_string(&path).expect("read rust source");
             out.extend(commands_in(&text).into_iter().map(|mut command| {
-                command.path = path.strip_prefix(src_dir()).unwrap().to_path_buf();
+                command.path = path
+                    .strip_prefix(src_dir())
+                    .expect("strip src prefix")
+                    .to_path_buf();
                 command
             }));
         }
@@ -217,7 +220,9 @@ fn block_end(source: &str, open: usize) -> usize {
     let mut depth = 0usize;
     let mut index = 0usize;
     while index < chars.len() {
-        let current = char_at(index).unwrap();
+        let Some(current) = char_at(index) else {
+            break;
+        };
         let next = char_at(index + 1);
         match current {
             '/' if next == Some('/') => {
@@ -234,7 +239,7 @@ fn block_end(source: &str, open: usize) -> usize {
                     }
                     if char_at(index) == Some('/') && char_at(index + 1) == Some('*') {
                         nested += 1;
-                        index += 1;
+                        index += 2;
                     } else if char_at(index) == Some('*') && char_at(index + 1) == Some('/') {
                         nested -= 1;
                         index += 2;
@@ -245,11 +250,13 @@ fn block_end(source: &str, open: usize) -> usize {
                         index += 1;
                     }
                 }
+                continue;
             }
-            'r' if raw_string_opens(&chars, index).is_some() => {
-                let hashes = raw_string_opens(&chars, index).unwrap();
-                index =
-                    raw_string_closes(&chars, index, hashes).unwrap_or(chars.len() - 1) + hashes;
+            'r' => {
+                if let Some(hashes) = raw_string_opens(&chars, index) {
+                    index = raw_string_closes(&chars, index, hashes).unwrap_or(chars.len() - 1)
+                        + hashes;
+                }
             }
             '"' => {
                 index += 1;
@@ -258,18 +265,20 @@ fn block_end(source: &str, open: usize) -> usize {
                 }
             }
             '\'' if next == Some('\\') => {
-                index += if char_at(index + 2) == Some('u') && char_at(index + 3) == Some('{') {
-                    chars[index..]
+                if char_at(index + 2) == Some('u') && char_at(index + 3) == Some('{') {
+                    index += chars[index..]
                         .iter()
                         .position(|(_, c)| *c == '}')
                         .unwrap_or(0)
-                        + 1
+                        + 1;
                 } else {
-                    4
-                };
+                    index += 4;
+                    continue;
+                }
             }
             '\'' if next.is_some_and(|c| c != '\'') && char_at(index + 2) == Some('\'') => {
                 index += 3;
+                continue;
             }
             '{' => depth += 1,
             '}' => {
@@ -393,17 +402,22 @@ fn scanner_reads_the_command_body_and_skips_literals() {
         "    let lifetime: &'static str = \"中文 'b' }\";\n",
         "    let tick = '\\u{1F600}';\n",
         "    let quote = '\\'';\n",
-        "    if flag == '{' { return Ok(()); }\n",
-        "}\n",
+        "    let adjacent = [flag == '{', flag == '\\n'];\n",
+        "    if adjacent[0] { return Ok(()); }/* tight */}\n",
+        "fn after_tight() {}\n",
+        "#[tauri::command]\n",
+        "fn tight_char() { let _ = '{'; let _ = '\\n';}\n",
         "fn after() {}\n",
     );
     let commands = commands_in(source);
-    assert_eq!(commands.len(), 1, "{commands:#?}");
+    assert_eq!(commands.len(), 2, "{commands:#?}");
     assert_eq!(commands[0].name, "example");
     assert!(commands[0].is_async);
     assert_eq!(commands[0].line, 2);
-    assert!(commands[0].body.contains("if flag == '{'"));
-    assert!(!commands[0].body.contains("fn after"));
+    assert!(commands[0].body.contains("adjacent[0]"));
+    assert!(!commands[0].body.contains("fn after_tight"));
+    assert_eq!(commands[1].name, "tight_char");
+    assert!(!commands[1].body.contains("fn after"));
 }
 
 #[test]
