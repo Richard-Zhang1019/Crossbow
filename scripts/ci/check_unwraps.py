@@ -46,6 +46,13 @@ TEST_ITEM = re.compile(
     r"(?:pub(?:\s*\([^)]*\))?\s+)?"
     r"(?:mod\s+\w+|(?:async\s+|unsafe\s+|const\s+)*fn\s+\w+|impl\b)[^{};]*\{"
 )
+# External test-only module declaration: `#[cfg(test)] mod foo;` in mod.rs/lib.rs.
+EXTERNAL_TEST_MOD = re.compile(
+    r"#\s*\[\s*cfg\s*\((?:(?!not\s*\()[^\]])*?\btest\b[^\]]*\]\s*"
+    r"(?:#\s*\[[^\]]*\]\s*)*"
+    r"(?:pub(?:\s*\([^)]*\))?\s+)?"
+    r"mod\s+(\w+)\s*;"
+)
 BRACE = re.compile(r"[{}]")
 BLOCK_COMMENT = re.compile(r"/\*|\*/")
 NON_CODE = re.compile(
@@ -111,22 +118,44 @@ def violations(source: str, limit: int, expect_limit: int = 0) -> list[str]:
     return findings
 
 
+def external_test_modules(directory: Path) -> set[Path]:
+    """Return file/dir paths declared via `#[cfg(test)] mod foo;` in mod.rs/lib.rs."""
+    excluded: set[Path] = set()
+    for path in directory.rglob("*.rs"):
+        if path.name not in ("mod.rs", "lib.rs"):
+            continue
+        code = code_only(path.read_text(encoding="utf-8"))
+        for match in EXTERNAL_TEST_MOD.finditer(code):
+            name = match.group(1)
+            excluded.add(path.parent / f"{name}.rs")
+            excluded.add(path.parent / name)
+    return excluded
+
+
+def is_excluded_test_module(path: Path, excluded: set[Path]) -> bool:
+    return path in excluded or any(parent in excluded for parent in path.parents)
+
+
 def budgets() -> dict[Path, int]:
     limits = {SRC / name: limit for name, limit in LIMITS.items()}
     for directory in SCAN_DIRS:
-        for path in (ROOT / directory).rglob("*.rs"):
-            limits[path] = LEGACY_LIMITS.get(str(path.relative_to(ROOT)), 0)
+        base = ROOT / directory
+        excluded = external_test_modules(base)
+        for path in base.rglob("*.rs"):
+            if is_excluded_test_module(path, excluded):
+                continue
+            limits[path] = LEGACY_LIMITS.get(path.relative_to(ROOT).as_posix(), 0)
     return limits
 
 
 def main() -> int:
     failures = [
-        f"{path.relative_to(ROOT)}: {finding}"
+        f"{path.relative_to(ROOT).as_posix()}: {finding}"
         for path, limit in sorted(budgets().items())
         for finding in violations(
             path.read_text(encoding="utf-8"),
             limit,
-            LEGACY_EXPECT_LIMITS.get(str(path.relative_to(ROOT)), 0),
+            LEGACY_EXPECT_LIMITS.get(path.relative_to(ROOT).as_posix(), 0),
         )
     ]
     if failures:

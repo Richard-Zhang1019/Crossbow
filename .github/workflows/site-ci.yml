@@ -11,6 +11,7 @@ on:
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
       - 'package.json'
+      - 'biome.json'
       - '.github/workflows/site-ci.yml'
       - '.github/workflows/site-deploy.yml'
   workflow_dispatch:
@@ -37,6 +38,10 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Biome lint (site sources)
+        run: pnpm exec biome lint apps/site/src
+      - name: Astro check (site)
+        run: pnpm --filter @crossbow/site exec astro check
       # astro build 之后 package.json 的 build 脚本还会跑 apps/site/tests。
       - run: pnpm --filter @crossbow/site build
       # verify 脚本驱动 runner 自带的 google-chrome，不下载浏览器。

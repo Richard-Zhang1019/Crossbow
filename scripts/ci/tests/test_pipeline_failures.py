@@ -183,6 +183,19 @@ class UnwrapGuardTest(unittest.TestCase):
         ):
             self.assertIn(expected, names)
 
+    def test_external_cfg_test_module_is_excluded(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            (base / "mod.rs").write_text(
+                "pub mod real;\n#[cfg(test)]\nmod threading;\n#[cfg(not(test))]\nmod prod;\n",
+                encoding="utf-8",
+            )
+            (base / "threading.rs").write_text("fn f() { x.expect(\"ok\"); }", encoding="utf-8")
+            (base / "prod.rs").write_text("fn f() { x.unwrap(); }", encoding="utf-8")
+            excluded = check_unwraps.external_test_modules(base)
+            self.assertTrue(check_unwraps.is_excluded_test_module(base / "threading.rs", excluded))
+            self.assertFalse(check_unwraps.is_excluded_test_module(base / "prod.rs", excluded))
+
     def test_ignores_test_code_and_literals(self):
         source = """
             /* outer /* .unwrap() */ comment */
