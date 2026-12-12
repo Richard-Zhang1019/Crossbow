@@ -886,7 +886,7 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
 name = "crossbow-core"
-version = "0.15.7"
+version = "0.15.8"
 dependencies = [
  "base64 0.22.1",
  "boa_engine",
@@ -903,7 +903,7 @@ dependencies = [
 
 [[package]]
 name = "crossbow-desktop"
-version = "0.15.7"
+version = "0.15.8"
 dependencies = [
  "block2",
  "chrono",
@@ -949,7 +949,7 @@ dependencies = [
 
 [[package]]
 name = "crossbow-service"
-version = "0.15.7"
+version = "0.15.8"
 dependencies = [
  "libc",
  "serde_json",
