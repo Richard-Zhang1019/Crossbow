@@ -1714,10 +1714,7 @@ pub(crate) fn update_tray_node_menu(handle: &AppHandle, testing: bool) {
         .node_menu
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .snapshot(
-            &tr(&lang, "节点选择", "Nodes"),
-            &tr(&lang, "当前", "Current"),
-        );
+        .snapshot(&tr(&lang, "节点", "Node"), &tr(&lang, "当前", "Current"));
     crate::tray::speed::update_node_menu(handle, &data.title, &data.rows, testing);
 }
 
@@ -1731,201 +1728,283 @@ pub(crate) fn tray_menu_data(state: &AppState) -> crate::tray::state::TrayMenuDa
         .ui
         .lang
         .clone();
-    let node_label = tr(&lang, "节点选择", "Nodes");
+    let node_label = tr(&lang, "节点", "Node");
     let current_label = tr(&lang, "当前", "Current");
     let tray = state.node_menu.lock().unwrap_or_else(|e| e.into_inner());
     tray.snapshot(&node_label, &current_label)
+}
+
+/// 托盘一级菜单所需的状态快照。与 `AppState` 解耦，行结构可以不依赖应用直接测试。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TrayMenuSpec {
+    pub lang: String,
+    /// 平台支持系统代理。不支持时整行不出现，而不是放一行灰色占位。
+    pub system_proxy_supported: bool,
+    pub system_proxy_on: bool,
+    /// `None`：该平台的托盘不提供 TUN 开关。
+    pub tun: Option<TunMenuState>,
+    /// `rule` | `global` | `direct`
+    pub mode: String,
+    pub profiles: Vec<TrayMenuProfile>,
+    pub active_profile: Option<String>,
+    /// 有新版本时多出的那一行；没有更新时为 `None`。
+    pub update_label: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TunMenuState {
+    Off,
+    On,
+    /// TUN 已开启，但内核没在运行，接管并未生效。
+    OnCoreStopped,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TrayMenuProfile {
+    pub id: String,
+    pub name: String,
+}
+
+/// 节点子菜单的只读数据；只有 macOS 的托盘提供这个子菜单。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TrayMenuNodes {
+    pub title: String,
+    pub testing: bool,
+    pub rows: Vec<TrayMenuNode>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TrayMenuNode {
+    pub name: String,
+    pub label: String,
+    pub selected: bool,
+}
+
+impl TrayMenuSpec {
+    fn active_profile_name(&self) -> Option<&str> {
+        let active = self.active_profile.as_deref()?;
+        self.profiles
+            .iter()
+            .find(|profile| profile.id == active)
+            .map(|profile| profile.name.as_str())
+    }
+}
+
+/// 一级菜单里「配置」行配置名的上限（显示列）。配置名来自订阅方，可能很长；
+/// 超出部分在子菜单里看完整名称。
+const PROFILE_TITLE_COLUMNS: usize = 22;
+
+/// 托盘一级菜单的行结构（#789）：接管 → 选择 → 操作 → 退出。
+///
+/// 每一行只有三种身份：勾选式开关、带当前值的选择、命令。状态写在各自那一行上，
+/// 不放禁用的占位行；同一个事实只出现一次（端口只在复制出的命令里，分流模式只在「模式」行）。
+pub(crate) fn build_menu_entries(
+    spec: &TrayMenuSpec,
+    nodes: Option<&TrayMenuNodes>,
+) -> Vec<crate::tray::menu::Entry> {
+    use crate::tray::menu::{clip_columns, Entry};
+    let lang = spec.lang.as_str();
+
+    // 接管：勾选 = 开启
+    let mut entries = Vec::new();
+    if spec.system_proxy_supported {
+        entries.push(Entry::check(
+            "toggle-proxy",
+            tr(lang, "系统代理", "System Proxy"),
+            spec.system_proxy_on,
+        ));
+    }
+    if let Some(tun) = spec.tun {
+        let title = match tun {
+            TunMenuState::OnCoreStopped => {
+                tr(lang, "TUN 模式（内核未运行）", "TUN Mode (Core Stopped)")
+            }
+            TunMenuState::Off | TunMenuState::On => tr(lang, "TUN 模式", "TUN Mode"),
+        };
+        entries.push(Entry::check("toggle-tun", title, tun != TunMenuState::Off));
+    }
+    entries.push(Entry::Separator);
+
+    // 选择：标题带当前值
+    let (mode_zh, mode_en) = match spec.mode.as_str() {
+        "direct" => ("直连", "Direct"),
+        "global" => ("全局", "Global"),
+        _ => ("规则", "Rule"),
+    };
+    let mode_text = tr(lang, mode_zh, mode_en);
+    entries.push(Entry::Submenu(
+        value_title(lang, "模式", "Mode", &mode_text),
+        vec![
+            Entry::check(
+                "mode-direct",
+                tr(lang, "直连", "Direct"),
+                spec.mode == "direct",
+            ),
+            Entry::check("mode-rule", tr(lang, "规则", "Rule"), spec.mode == "rule"),
+            Entry::check(
+                "mode-global",
+                tr(lang, "全局", "Global"),
+                spec.mode == "global",
+            ),
+        ],
+    ));
+    if let Some(nodes) = nodes {
+        let label = if nodes.testing {
+            tr(lang, "取消测速", "Cancel latency test")
+        } else {
+            tr(lang, "延迟测速", "Test latency")
+        };
+        let mut rows = vec![
+            Entry::action("tray-delay-test", label, true),
+            Entry::Separator,
+        ];
+        rows.extend(nodes.rows.iter().map(|row| {
+            Entry::check(
+                format!("node-{}", row.name),
+                row.label.clone(),
+                row.selected,
+            )
+        }));
+        entries.push(Entry::Submenu(nodes.title.clone(), rows));
+    }
+    if !spec.profiles.is_empty() {
+        let title = match spec.active_profile_name() {
+            Some(name) => value_title(
+                lang,
+                "配置",
+                "Profile",
+                &clip_columns(name, PROFILE_TITLE_COLUMNS),
+            ),
+            None => tr(lang, "配置", "Profile"),
+        };
+        entries.push(Entry::Submenu(
+            title,
+            spec.profiles
+                .iter()
+                .map(|profile| {
+                    Entry::check(
+                        format!("profile-{}", profile.id),
+                        profile.name.clone(),
+                        Some(profile.id.as_str()) == spec.active_profile.as_deref(),
+                    )
+                })
+                .collect(),
+        ));
+    }
+    entries.push(Entry::Separator);
+
+    // 操作
+    if let Some(label) = &spec.update_label {
+        entries.push(Entry::action("tray-update", label.clone(), true));
+    }
+    entries.extend([
+        Entry::action(
+            "tray-copy-terminal",
+            tr(lang, "复制终端代理命令", "Copy Terminal Proxy Command"),
+            true,
+        ),
+        Entry::action("open", tr(lang, "打开 Crossbow", "Open Crossbow"), true),
+        Entry::Separator,
+    ]);
+
+    // 退出：默认一行；「保留代理运行」是它的变体（macOS 按住 ⌥ 才出现）
+    entries.push(Entry::action(
+        "quit",
+        tr(lang, "退出 Crossbow", "Quit Crossbow"),
+        true,
+    ));
+    entries.push(Entry::alternate(
+        "quit-light",
+        tr(
+            lang,
+            "退出 Crossbow（保留代理运行）",
+            "Quit Crossbow (Keep Proxy Running)",
+        ),
+    ));
+    entries
+}
+
+/// 「标签：当前值」。中文用全角冒号，英文用半角冒号加空格。
+fn value_title(lang: &str, label_zh: &str, label_en: &str, value: &str) -> String {
+    format!(
+        "{}{}{}",
+        tr(lang, label_zh, label_en),
+        tr(lang, "：", ": "),
+        value
+    )
+}
+
+/// 从应用状态取出一级菜单的快照。
+fn tray_menu_spec(app: &AppHandle) -> TrayMenuSpec {
+    let state = app.state::<AppState>();
+    let system_proxy_supported = platform::capabilities().system_proxy;
+    let system_proxy_on = state.sysproxy.status().enabled;
+    let (lang, tun_enable, profiles, active_profile) = {
+        let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        let data = store.data();
+        (
+            data.ui.lang.clone(),
+            data.engine.tun_enable,
+            data.profiles
+                .iter()
+                .map(|profile| TrayMenuProfile {
+                    id: profile.id.clone(),
+                    name: profile.name.clone(),
+                })
+                .collect(),
+            data.active_profile.clone(),
+        )
+    };
+    let tun = if cfg!(target_os = "macos") {
+        Some(if !tun_enable {
+            TunMenuState::Off
+        } else if state.core().status() == CoreStatus::Running {
+            TunMenuState::On
+        } else {
+            TunMenuState::OnCoreStopped
+        })
+    } else {
+        None
+    };
+    #[cfg(target_os = "macos")]
+    let update_label = update_check::tray_label(app);
+    #[cfg(not(target_os = "macos"))]
+    let update_label = None;
+    let mode = state.mode.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    TrayMenuSpec {
+        lang,
+        system_proxy_supported,
+        system_proxy_on,
+        tun,
+        mode,
+        profiles,
+        active_profile,
+        update_label,
+    }
 }
 
 pub(crate) fn tray_menu_entries(
     app: &AppHandle,
     #[cfg(target_os = "macos")] data: &crate::tray::state::TrayMenuData,
 ) -> Vec<crate::tray::menu::Entry> {
-    use crate::tray::menu::Entry;
-    let state = app.state::<AppState>();
-    let lang = state
-        .store
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .data()
-        .ui
-        .lang
-        .clone();
-
-    let sp = state.sysproxy.status();
-    let tun_enabled = state
-        .store
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .data()
-        .engine
-        .tun_enable;
-    let proxy_label = if !platform::capabilities().system_proxy {
-        tr(
-            &lang,
-            "系统代理：当前平台暂不支持",
-            "System proxy: unavailable on this platform",
-        )
-    } else if sp.enabled {
-        format!(
-            "{} :{}",
-            tr(&lang, "系统代理：已开启", "System Proxy: On"),
-            sp.port
-        )
-    } else {
-        tr(&lang, "系统代理：已关闭", "System Proxy: Off")
-    };
-    let proxy = Entry::action(
-        "toggle-proxy",
-        proxy_label,
-        platform::capabilities().system_proxy,
-    );
+    let spec = tray_menu_spec(app);
     #[cfg(target_os = "macos")]
-    let tun_label = if tun_enabled {
-        if state.core().status() == CoreStatus::Running {
-            tr(&lang, "TUN 模式：运行中", "TUN mode: Running")
-        } else {
-            tr(
-                &lang,
-                "TUN 已开启 · 内核未运行",
-                "TUN enabled · core stopped",
-            )
-        }
-    } else {
-        tr(&lang, "TUN 模式：已关闭", "TUN mode: Off")
-    };
-    #[cfg(target_os = "macos")]
-    let tun_item = Entry::action("toggle-tun", tun_label, true);
-
-    let mode = state.mode.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let mode_text = tr(
-        &lang,
-        match mode.as_str() {
-            "direct" => "直连",
-            "global" => "全局",
-            _ => "规则",
-        },
-        match mode.as_str() {
-            "direct" => "Direct",
-            "global" => "Global",
-            _ => "Rule",
-        },
-    );
-    let mode_label = format!("{}：{}", tr(&lang, "模式", "Mode"), mode_text);
-    let mode_menu = Entry::Submenu(
-        mode_label,
-        vec![
-            Entry::check("mode-direct", tr(&lang, "直连", "Direct"), mode == "direct"),
-            Entry::check("mode-rule", tr(&lang, "规则", "Rule"), mode == "rule"),
-            Entry::check("mode-global", tr(&lang, "全局", "Global"), mode == "global"),
-        ],
-    );
-
-    let (profiles, active) = {
-        let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        (
-            store.data().profiles.clone(),
-            store.data().active_profile.clone(),
-        )
-    };
-    let profile_menu = Entry::Submenu(
-        tr(&lang, "配置", "Profiles"),
-        profiles
+    let nodes = (!data.rows.is_empty()).then(|| TrayMenuNodes {
+        title: crate::tray::speed::format_flag_spacing(&data.title),
+        testing: data.testing,
+        rows: data
+            .rows
             .iter()
-            .map(|profile| {
-                Entry::check(
-                    format!("profile-{}", profile.id),
-                    profile.name.clone(),
-                    active.as_deref() == Some(profile.id.as_str()),
-                )
+            .map(|row| TrayMenuNode {
+                name: row.name.clone(),
+                label: row.label.clone(),
+                selected: row.selected,
             })
             .collect(),
-    );
-
-    let mut entries = vec![proxy];
-    // 外部评审建议（2026-11-27 第 4 条）：顶部直接标出当前接管模式，
-    // 一行看清「分流模式 · 接管通道」，无需展开任何子菜单。
-    {
-        let takeover_text = if tun_enabled {
-            if sp.enabled {
-                tr(&lang, "系统代理 + TUN", "System proxy + TUN")
-            } else {
-                tr(&lang, "TUN", "TUN")
-            }
-        } else if sp.enabled {
-            if platform::capabilities().system_proxy {
-                format!("{} :{}", tr(&lang, "系统代理", "System proxy"), sp.port)
-            } else {
-                tr(&lang, "手动接入", "Manual setup")
-            }
-        } else {
-            tr(&lang, "未接管", "Not taking over")
-        };
-        entries.push(Entry::action(
-            "tray-status",
-            format!("{} · {}", mode_text, takeover_text),
-            false,
-        ));
-        entries.push(Entry::Separator);
-    }
-    #[cfg(target_os = "macos")]
-    entries.push(tun_item);
-    entries.extend([Entry::Separator, mode_menu]);
-    #[cfg(target_os = "macos")]
-    {
-        if !data.rows.is_empty() {
-            let label = if data.testing {
-                tr(&lang, "取消测速", "Cancel latency test")
-            } else {
-                tr(&lang, "延迟测速", "Test latency")
-            };
-            let mut nodes = vec![
-                Entry::action("tray-delay-test", label, true),
-                Entry::Separator,
-            ];
-            nodes.extend(data.rows.iter().map(|row| {
-                Entry::check(
-                    format!("node-{}", row.name),
-                    row.label.clone(),
-                    row.selected,
-                )
-            }));
-            entries.push(Entry::Submenu(
-                crate::tray::speed::format_flag_spacing(&data.title),
-                nodes,
-            ));
-        }
-    }
-    entries.extend([profile_menu, Entry::Separator]);
-    #[cfg(target_os = "macos")]
-    if let Some(label) = update_check::tray_label(app) {
-        entries.push(Entry::action("tray-update", label, true));
-    }
-    entries.extend([
-        Entry::action(
-            "tray-copy-terminal",
-            tr(&lang, "复制终端代理命令", "Copy terminal proxy command"),
-            true,
-        ),
-        Entry::action("open", tr(&lang, "打开主窗口", "Open Window"), true),
-        Entry::Separator,
-        Entry::action(
-            "quit",
-            tr(&lang, "退出（还原系统代理）", "Quit (restore proxy)"),
-            true,
-        ),
-        // #572 轻量退出：进程完全退出，内核与代理保持运行，下次启动收养
-        Entry::action(
-            "quit-light",
-            tr(
-                &lang,
-                "轻量退出（保留内核与代理）",
-                "Lightweight quit (keep core & proxy)",
-            ),
-            true,
-        ),
-    ]);
-    entries
+    });
+    #[cfg(not(target_os = "macos"))]
+    let nodes = None;
+    build_menu_entries(&spec, nodes.as_ref())
 }
 
 pub(crate) fn terminal_proxy_command(port: u16) -> String {
@@ -2184,5 +2263,248 @@ mod tests {
         let cmd = terminal_proxy_command(7897);
         assert!(cmd.contains("127.0.0.1:7897"));
         assert!(cmd.contains("socks5://127.0.0.1:7897"));
+    }
+
+    // ---- 托盘一级菜单的行结构（#789）----
+
+    fn menu_spec() -> TrayMenuSpec {
+        TrayMenuSpec {
+            lang: "zh".into(),
+            system_proxy_supported: true,
+            system_proxy_on: true,
+            tun: Some(TunMenuState::Off),
+            mode: "rule".into(),
+            profiles: vec![
+                TrayMenuProfile {
+                    id: "local".into(),
+                    name: "本地配置".into(),
+                },
+                TrayMenuProfile {
+                    id: "sub".into(),
+                    name: "示例订阅 A".into(),
+                },
+            ],
+            active_profile: Some("sub".into()),
+            update_label: None,
+        }
+    }
+
+    fn menu_nodes() -> TrayMenuNodes {
+        TrayMenuNodes {
+            title: "节点：🇯🇵 | 日本 01".into(),
+            testing: false,
+            rows: vec![
+                TrayMenuNode {
+                    name: "🇯🇵 | 日本 01".into(),
+                    label: "🇯🇵 | 日本 01".into(),
+                    selected: true,
+                },
+                TrayMenuNode {
+                    name: "🇭🇰 | 香港 01".into(),
+                    label: "🇭🇰 | 香港 01".into(),
+                    selected: false,
+                },
+            ],
+        }
+    }
+
+    /// 一级菜单的小结：分隔线记 `None`，其余记 `(是否可点, 是否勾选, 标题)`。
+    type Row = Option<(bool, Option<bool>, String)>;
+
+    fn outline(entries: &[crate::tray::menu::Entry]) -> Vec<Row> {
+        use crate::tray::menu::Entry;
+        entries
+            .iter()
+            .map(|entry| match entry {
+                Entry::Separator => None,
+                Entry::Action {
+                    title,
+                    enabled,
+                    checked,
+                    ..
+                } => Some((*enabled, *checked, title.clone())),
+                Entry::Alternate { title, .. } | Entry::Submenu(title, _) => {
+                    Some((true, None, title.clone()))
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn menu_rows_follow_takeover_choose_act_quit_without_a_disabled_placeholder() {
+        use crate::tray::menu::Entry;
+        let entries = build_menu_entries(&menu_spec(), Some(&menu_nodes()));
+        let rows = outline(&entries);
+        assert_eq!(
+            rows,
+            vec![
+                Some((true, Some(true), "系统代理".into())),
+                Some((true, Some(false), "TUN 模式".into())),
+                None,
+                Some((true, None, "模式：规则".into())),
+                Some((true, None, "节点：🇯🇵 | 日本 01".into())),
+                Some((true, None, "配置：示例订阅 A".into())),
+                None,
+                Some((true, None, "复制终端代理命令".into())),
+                Some((true, None, "打开 Crossbow".into())),
+                None,
+                Some((true, None, "退出 Crossbow".into())),
+                Some((true, None, "退出 Crossbow（保留代理运行）".into())),
+            ]
+        );
+        // 不再用禁用的菜单项充当标签。
+        assert!(rows.iter().flatten().all(|row| row.0));
+        // 默认退出是普通命令行；「保留代理运行」是它的变体，不是并列的第二条退出命令。
+        assert!(matches!(
+            &entries[10],
+            Entry::Action {
+                id,
+                enabled: true,
+                ..
+            } if id == "quit"
+        ));
+        assert!(matches!(&entries[11], Entry::Alternate { id, .. } if id == "quit-light"));
+    }
+
+    #[test]
+    fn rows_that_do_not_apply_are_left_out_instead_of_shown_disabled() {
+        let mut spec = menu_spec();
+        // 系统代理不支持的平台上没有这一行；Windows / Linux 的托盘没有 TUN 开关。
+        spec.system_proxy_supported = false;
+        spec.tun = None;
+        // 没有导入配置、没有新版本，也没有节点可列。
+        spec.profiles.clear();
+        spec.active_profile = None;
+        assert_eq!(
+            outline(&build_menu_entries(&spec, None)),
+            vec![
+                None,
+                Some((true, None, "模式：规则".into())),
+                None,
+                Some((true, None, "复制终端代理命令".into())),
+                Some((true, None, "打开 Crossbow".into())),
+                None,
+                Some((true, None, "退出 Crossbow".into())),
+                Some((true, None, "退出 Crossbow（保留代理运行）".into())),
+            ]
+        );
+    }
+
+    #[test]
+    fn tun_row_stays_checked_and_says_when_the_core_is_not_running() {
+        for (state, title, checked) in [
+            (TunMenuState::Off, "TUN 模式", false),
+            (TunMenuState::On, "TUN 模式", true),
+            (TunMenuState::OnCoreStopped, "TUN 模式（内核未运行）", true),
+        ] {
+            let mut spec = menu_spec();
+            spec.tun = Some(state);
+            let rows = outline(&build_menu_entries(&spec, None));
+            assert_eq!(rows[1], Some((true, Some(checked), title.into())));
+        }
+    }
+
+    #[test]
+    fn mode_submenu_marks_only_the_current_mode() {
+        use crate::tray::menu::Entry;
+        for (mode, title, marked) in [
+            ("rule", "模式：规则", 1),
+            ("global", "模式：全局", 2),
+            ("direct", "模式：直连", 0),
+        ] {
+            let mut spec = menu_spec();
+            spec.mode = mode.into();
+            let entries = build_menu_entries(&spec, None);
+            assert_eq!(outline(&entries)[3], Some((true, None, title.into())));
+            let Entry::Submenu(_, rows) = &entries[3] else {
+                panic!("模式行应为子菜单");
+            };
+            let checked: Vec<bool> = outline(rows)
+                .iter()
+                .flatten()
+                .map(|row| row.1 == Some(true))
+                .collect();
+            assert_eq!(checked, [marked == 0, marked == 1, marked == 2]);
+        }
+    }
+
+    #[test]
+    fn update_row_leads_the_action_group_and_the_node_submenu_keeps_its_test_row() {
+        use crate::tray::menu::Entry;
+        let mut spec = menu_spec();
+        spec.update_label = Some("发现新版本 v0.15.8".into());
+        let mut nodes = menu_nodes();
+        nodes.testing = true;
+        let entries = build_menu_entries(&spec, Some(&nodes));
+        assert_eq!(
+            &outline(&entries)[7..10],
+            &[
+                Some((true, None, "发现新版本 v0.15.8".into())),
+                Some((true, None, "复制终端代理命令".into())),
+                Some((true, None, "打开 Crossbow".into())),
+            ]
+        );
+        let Entry::Submenu(_, rows) = &entries[4] else {
+            panic!("节点行应为子菜单");
+        };
+        assert_eq!(
+            outline(rows),
+            vec![
+                Some((true, None, "取消测速".into())),
+                None,
+                Some((true, Some(true), "🇯🇵 | 日本 01".into())),
+                Some((true, Some(false), "🇭🇰 | 香港 01".into())),
+            ]
+        );
+    }
+
+    #[test]
+    fn english_rows_use_title_case_and_an_ascii_colon() {
+        let mut spec = menu_spec();
+        spec.lang = "en".into();
+        spec.mode = "global".into();
+        spec.tun = Some(TunMenuState::OnCoreStopped);
+        let titles = outline(&build_menu_entries(&spec, None))
+            .into_iter()
+            .flatten()
+            .map(|row| row.2)
+            .collect::<Vec<_>>();
+        // 配置名是数据，不翻译。
+        assert_eq!(
+            titles,
+            [
+                "System Proxy",
+                "TUN Mode (Core Stopped)",
+                "Mode: Global",
+                "Profile: 示例订阅 A",
+                "Copy Terminal Proxy Command",
+                "Open Crossbow",
+                "Quit Crossbow",
+                "Quit Crossbow (Keep Proxy Running)",
+            ]
+        );
+    }
+
+    #[test]
+    fn long_profile_name_is_clipped_in_the_root_row_and_kept_in_the_submenu() {
+        use crate::tray::menu::Entry;
+        let mut spec = menu_spec();
+        let long = "很长的订阅名称".repeat(8);
+        spec.profiles[1].name = long.clone();
+        let entries = build_menu_entries(&spec, None);
+        assert_eq!(
+            outline(&entries)[4],
+            Some((true, None, "配置：很长的订阅名称很长的…".into()))
+        );
+        let Entry::Submenu(_, rows) = &entries[4] else {
+            panic!("配置行应为子菜单");
+        };
+        assert_eq!(outline(rows)[1], Some((true, Some(true), long)));
+        // 当前配置指向不存在的配置时，标题退回光杆「配置」。
+        spec.active_profile = Some("missing".into());
+        assert_eq!(
+            outline(&build_menu_entries(&spec, None))[4],
+            Some((true, None, "配置".into()))
+        );
     }
 }

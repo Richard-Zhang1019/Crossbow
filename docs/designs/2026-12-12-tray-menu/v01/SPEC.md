@@ -2,14 +2,15 @@
 
 - **日期**：2026-12-12
 - **关联**：#789
-- **状态**：已确认方案 A（2026-12-12），实现中。决定：端口不进一级菜单；退出行保持简洁；Windows 托盘的 TUN 开关不在本次范围。
+- **状态**：已确认方案 A 并实现（2026-12-12）；本地检查通过，原生环境、CI、Linux 冒烟待验。决定：端口不进一级菜单；退出行保持简洁；Windows 托盘的 TUN 开关不在本次范围。
 - **基线**：`7afa97c`（托盘菜单的构造自 `v0.15.7` 起没有变化）
-- **拟改动位置**（选定后实现）：
-  - `apps/desktop/src-tauri/src/tray/wiring.rs`（`tray_menu_entries`：行结构、标题、状态文案）
-  - `apps/desktop/src-tauri/src/tray/speed.rs`（`build_native_menu`：⌥ 变体项；方案 B 另需分区标题项）
-  - `apps/desktop/src-tauri/src/tray/menu.rs`（行模型增加变体项；Windows / Linux 退化为独立一行）
-  - `apps/desktop/src-tauri/src/update_check.rs`（更新提示那行的文案）
+- **正式实现位置**：
+  - `apps/desktop/src-tauri/src/tray/wiring.rs`（`build_menu_entries`：行结构的纯函数；`tray_menu_spec`：从应用状态取快照）
+  - `apps/desktop/src-tauri/src/tray/speed.rs`（`build_native_menu`：变体项按 ⌥ alternate 构造）
+  - `apps/desktop/src-tauri/src/tray/menu.rs`（行模型增加 `Alternate`；`clip_columns`；Windows / Linux 上变体项退化为独立一行）
+  - `apps/desktop/src-tauri/src/update_check.rs`（更新提示那一行的文案）
   - `apps/desktop/src-tauri/src/lifecycle/exit_flow.rs`（退出后的系统通知摘要与新的说法对齐）
+  - `scripts/linux/smoke_daily.py`、`docs/WIREFRAMES.md`（跟随「打开 Crossbow」这个新文案）
 
 ## 1. 为什么有一行是灰的
 
@@ -128,11 +129,34 @@ macOS 的约定里灰色表示「此命令当前不可用」，所以会被读�
 2. **退出行**：始终是「退出 Crossbow」，不随状态附注。
 3. **「保留代理运行」藏进 ⌥ 之后不易发现**：本次不在主窗口另加入口；用户反馈找不到时再议。
 4. **Windows 端的 TUN 开关**：不在本次范围。
-5. **实现时的一处补充**（设计稿未画到）：「配置」行的配置名来自订阅方，可能很长；一级菜单超过 22 个显示列时截断加省略号，子菜单里仍是完整名称。「节点」行沿用现状，不截断。
+5. **实现时的补充**（设计稿未画到）：
+   - 「配置」行的配置名来自订阅方，可能很长；一级菜单超过 22 个显示列时截断加省略号，子菜单里仍是完整名称。「节点」行沿用现状，不截断。
+   - 退出后的系统通知摘要从「Crossbow 已轻量退出」改为「Crossbow 已退出（保留代理运行）」，与托盘里的说法一致。
+   - Linux 每日冒烟脚本与线框图文档跟随「打开 Crossbow」这个新文案。
 
-## 7. 实现与验证计划（选定后）
+## 7. 实现与验证记录（2026-12-12）
 
-- 实现：按上方拟改动位置修改；补托盘条目的单元测试，覆盖各状态下的行序列、标题、启用与勾选。
-- 本地：`cargo fmt`、`cargo clippy --all-targets -D warnings`、`cargo test --lib`、`python3 scripts/ci/check_unwraps.py`。
-- 实机：macOS 上逐状态核对（系统代理单开 / 双开 / TUN 开启但内核未运行 / 有新版本 / 中英文 / 浅色深色 / 按住 ⌥），并确认点击各行的行为与现状一致。
-- Windows：构建走 GitHub Actions；托盘实机待验。
+### 实现
+
+- 行结构收成一个纯函数 `build_menu_entries(spec, nodes)`：输入是状态快照 `TrayMenuSpec`，输出是行列表，不依赖应用，可以直接测。`tray_menu_spec` 只负责从 `AppState` 取快照，各把锁都是单独持有、用完即放。
+- 「保留代理运行」是行模型里新的一种行 `Entry::Alternate`：macOS 上与上一行同动作、同快捷键，只差 ⌥ 修饰键；其他平台退化为独立的一行。
+- 各行的 `id` 没有变，`handle_menu` 里的处理原样保留。
+
+### 本地检查（通过）
+
+```sh
+cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check
+cargo clippy --all-targets --manifest-path apps/desktop/src-tauri/Cargo.toml -- -D warnings
+cargo test --lib --manifest-path apps/desktop/src-tauri/Cargo.toml
+python3 scripts/ci/check_unwraps.py
+```
+
+- `cargo test --lib`：486 通过、0 失败、8 忽略。本次新增 10 项，覆盖的是这些场景：四种身份行的顺序与标题、任何状态下没有禁用行、TUN 的三种状态、不适用的行整行不出现（不支持系统代理的平台、没有 TUN 开关的平台、没有配置、没有节点）、模式子菜单只勾当前项、更新行只在有新版本时出现并排在操作组最前、英文用半角冒号和标题式大小写、长配置名只在一级行截断、行结构经 JSON 往返不变。
+- 非 macOS 的菜单构造在本机编译不到：临时放开它的编译条件做了一次类型检查，通过后恢复。
+- 截断测试报过 3 项失败：显示宽度函数下沉时误写成布尔转整数（汉字记 1 列、西文记 0 列）。修正后通过；这个函数 macOS 节点子菜单也在用。
+
+### 待验
+
+- **macOS 原生**：没有运行新构建（本机正式版正在接管流量，不并行运行开发构建）。需要在安装新构建后逐状态核对：系统代理单开、双开、TUN 开启但内核未运行、没有配置、有新版本、中英文、浅色深色，并确认点击各行的行为与改动前一致。
+- **按住 ⌥ 的变体**：依据的是 AppKit 的 alternate 机制（同动作、同快捷键、只差修饰键），还没有在真实菜单里看到效果。
+- **Windows / Linux**：构建走 GitHub Actions；Linux 每日冒烟已同步新文案但没有运行；两个平台的托盘实机待验。

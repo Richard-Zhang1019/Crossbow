@@ -328,11 +328,11 @@ fn notify_lightweight_exit(app: &AppHandle) {
     let mut notification = notify_rust::Notification::new();
     if english {
         notification
-            .summary("Crossbow quit lightly")
+            .summary("Crossbow quit (proxy still running)")
             .body("Core and proxy keep running. Reopen Crossbow to manage again.");
     } else {
         notification
-            .summary("Crossbow 已轻量退出")
+            .summary("Crossbow 已退出（保留代理运行）")
             .body("内核与代理仍在运行，重新打开应用即可恢复管理。");
     }
     let _ = notification.show();

@@ -325,7 +325,7 @@ pub fn update_settings(app: &AppHandle) -> (bool, bool) {
     (u.auto_check, u.auto_download)
 }
 
-/// 设置页展示用的双语摘要（托盘菜单项标题同源）。
+/// 托盘菜单「发现新版本」那一行的标题。点击本身就去更新，标题里不再重复「点击前往更新」。
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn tray_label(app: &AppHandle) -> Option<String> {
     let info = current(app)?;
@@ -335,11 +335,7 @@ pub fn tray_label(app: &AppHandle) -> Option<String> {
         .and_then(|l| l)?;
     Some(format!(
         "{} v{}",
-        tr(
-            &lang,
-            "发现新版本 · 点击前往更新",
-            "New version · click to update"
-        ),
+        tr(&lang, "发现新版本", "New Version"),
         info.version
     ))
 }

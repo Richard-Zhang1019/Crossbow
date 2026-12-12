@@ -4,7 +4,19 @@
   "date": "2026-12-12",
   "issue": 789,
   "baselineCommit": "7afa97c0e9bb70dadb42a37bcfac85aa34215eb8",
-  "status": "confirmed-option-a-implementation-in-progress",
+  "status": "implemented-local-checks-passed-native-pending",
+  "implementation": {
+    "branch": "feat/789-tray-menu",
+    "files": [
+      "apps/desktop/src-tauri/src/tray/wiring.rs",
+      "apps/desktop/src-tauri/src/tray/speed.rs",
+      "apps/desktop/src-tauri/src/tray/menu.rs",
+      "apps/desktop/src-tauri/src/update_check.rs",
+      "apps/desktop/src-tauri/src/lifecycle/exit_flow.rs",
+      "scripts/linux/smoke_daily.py",
+      "docs/WIREFRAMES.md"
+    ]
+  },
   "summary": "Redesign of the macOS tray menu. The disabled 'mode · takeover' summary row (added in 7076a50) reads as a broken command, the port and mode are stated twice, the two toggles look like read-only status, and the two quit rows are ambiguous. Three options are compared; option A is recommended: checkmark toggles, state on each row, no summary row, no port in the root menu, and a single Quit row with an Option-key alternate for keeping the proxy running.",
   "inputs": [
     "实机截图（macOS 27.2，Crossbow 0.15.7，系统代理开启、TUN 关闭、规则模式）",
