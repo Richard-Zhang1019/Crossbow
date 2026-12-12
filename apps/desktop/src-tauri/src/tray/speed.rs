@@ -19,12 +19,14 @@ use objc2_app_kit::NSAppearanceCustomization as _;
 use objc2_app_kit::NSAttributedStringNSStringDrawing as _;
 use objc2_app_kit::{
     NSAppearance, NSAppearanceNameDarkAqua, NSApplication, NSBaselineOffsetAttributeName,
-    NSCellImagePosition, NSColor, NSControlSize, NSEvent, NSFont, NSFontAttributeName,
-    NSFontWeightMedium, NSFontWeightRegular, NSForegroundColorAttributeName, NSImage, NSImageView,
-    NSLineBreakMode, NSMenu, NSMenuDelegate, NSMenuItem, NSMutableParagraphStyle,
-    NSParagraphStyleAttributeName, NSProgressIndicator, NSProgressIndicatorStyle, NSStatusBar,
-    NSStatusItem, NSTextAlignment, NSTextField, NSView,
+    NSCellImagePosition, NSColor, NSControlSize, NSEvent, NSEventModifierFlags, NSFont,
+    NSFontAttributeName, NSFontWeightMedium, NSFontWeightRegular, NSForegroundColorAttributeName,
+    NSImage, NSImageView, NSLineBreakMode, NSMenu, NSMenuDelegate, NSMenuItem,
+    NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSProgressIndicator,
+    NSProgressIndicatorStyle, NSStatusBar, NSStatusItem, NSTextAlignment, NSTextField, NSView,
 };
+// 显示宽度计算在 menu.rs，一级菜单的标题截断在各平台共用。
+pub(crate) use crate::tray::menu::display_width;
 use objc2_foundation::{
     NSAttributedString, NSAttributedStringKey, NSData, NSDictionary, NSNumber, NSObject,
     NSObjectProtocol, NSString,
@@ -182,29 +184,6 @@ fn with_status_menu<T>(f: impl FnOnce(&StatusMenu) -> T) -> Option<T> {
 }
 
 // ---------- 托盘节点子菜单：固定宽度、右对齐测速列 ----------
-
-// 近似显示宽度：CJK/全角/emoji 记 2，其余记 1。
-pub fn display_width(s: &str) -> usize {
-    s.chars()
-        .map(|c| {
-            let cp = c as u32;
-            if cp >= 0x1100
-                && ((0x1100..=0x115F).contains(&cp)
-                    || (0x2E80..=0xA4CF).contains(&cp)
-                    || (0xAC00..=0xD7A3).contains(&cp)
-                    || (0xF900..=0xFAFF).contains(&cp)
-                    || (0xFE30..=0xFE4F).contains(&cp)
-                    || (0xFF00..=0xFF60).contains(&cp)
-                    || (0xFFE0..=0xFFE6).contains(&cp)
-                    || cp >= 0x1F300)
-            {
-                2
-            } else {
-                1
-            }
-        })
-        .sum()
-}
 
 // 递归遍历托盘主菜单与子菜单，对测速可用态、节点富文本和勾选态做原地更新。
 // 不调用 set_menu——菜单打开时刷新可见、不关闭。
@@ -958,6 +937,25 @@ fn build_native_menu(title: &str, entries: &[Entry], target: &StatusMenu) -> Ret
                         item.setView(Some(&view));
                     }
                 }
+                item
+            }
+            // 与上一行同动作、同快捷键，只差修饰键：按住 ⌥ 时 AppKit 用它替换上一行显示。
+            // 两个条件缺一不可，否则 AppKit 会把它当成普通的一行。
+            Entry::Alternate { id, title } => {
+                let item = unsafe {
+                    let item = NSMenuItem::initWithTitle_action_keyEquivalent(
+                        NSMenuItem::alloc(mtm),
+                        &NSString::from_str(title),
+                        Some(objc2::sel!(performMenuAction:)),
+                        &NSString::from_str(""),
+                    );
+                    item.setTarget(Some(target));
+                    item.setRepresentedObject(Some(&NSString::from_str(id)));
+                    item
+                };
+                item.setKeyEquivalentModifierMask(NSEventModifierFlags::Option);
+                item.setAlternate(true);
+                item.setEnabled(true);
                 item
             }
         };

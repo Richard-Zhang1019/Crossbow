@@ -172,7 +172,7 @@ rules: ["MATCH,Daily"]
     def log_size():
         return sum(p.stat().st_size for p in (data / 'logs').glob('*.log'))
     def reopen(target):
-        click_menu(target, '打开主窗口')
+        click_menu(target, '打开 Crossbow')
         wait_until(lambda: any(w['title'] == 'Crossbow' for w in windows(app_pid)))
         wait_until(lambda: select_view(driver))
         wait_until(lambda: driver.js('return !!document.querySelector(".cb-home-page")'))
@@ -217,7 +217,7 @@ rules: ["MATCH,Daily"]
         record('local explicit proxy', probe())
         tray = wait_until(lambda: menu(app_pid))
         labels = [p.get('label') for _, p in menu_rows(tray)]
-        record('real tray registration and menu', '打开主窗口' in labels and any('退出' in (s or '') for s in labels), labels)
+        record('real tray registration and menu', '打开 Crossbow' in labels and any('退出' in (s or '') for s in labels), labels)
         for label, mode in [('直连', 'direct'), ('规则', 'rule')]:
             click_menu(tray, label)
             wait_until(lambda: driver.invoke('core_mode') == mode)
