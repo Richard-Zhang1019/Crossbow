@@ -26,7 +26,19 @@ if (-not $tool) {
     $toolPath = $tool.Source
 }
 
-& $toolPath sign /fd SHA256 /td SHA256 /tr https://timestamp.digicert.com `
-    /f $pfxPath /p $pfxPass $target
-if ($LASTEXITCODE -ne 0) { throw "signtool failed for $target" }
+# Timestamp endpoint compatibility: prefer RFC3161 over HTTPS, but some
+# signtool/Windows runner combinations reject the HTTPS endpoint. The HTTP
+# response is still an authenticated, signed RFC3161 timestamp.
+$timestampUrls = @("https://timestamp.digicert.com", "http://timestamp.digicert.com")
+$signed = $false
+foreach ($timestampUrl in $timestampUrls) {
+    & $toolPath sign /fd SHA256 /td SHA256 /tr $timestampUrl `
+        /f $pfxPath /p $pfxPass $target
+    if ($LASTEXITCODE -eq 0) {
+        $signed = $true
+        break
+    }
+    Write-Host "sign_windows: timestamp server $timestampUrl failed; retrying"
+}
+if (-not $signed) { throw "signtool failed for $target" }
 Write-Host "sign_windows: signed $target"
