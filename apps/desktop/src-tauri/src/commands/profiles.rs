@@ -43,6 +43,39 @@ fn plan_profile_removal(data: &crossbow_core::StoreSchema, id: &str) -> Result<R
     }
 }
 
+/// 删除当前档案并切到下一个。配置事务会把修改作用两次：草稿那次定下切到
+/// 哪个配置，内核按它启动；提交那次照此设置。所以事务期间新增或删除的配置
+/// 不会改变切换结果，内核运行的与存储记录的始终是同一份。
+///
+/// 删除方案在两次调用之间变了（不再是「切到下一个」）时置 `plan_changed`。
+fn switch_after_removal(
+    data: &mut crossbow_core::StoreSchema,
+    id: &str,
+    switched_to: &std::cell::Cell<Option<String>>,
+    plan_changed: &std::cell::Cell<bool>,
+) -> Result<(), String> {
+    if plan_profile_removal(data, id)? != RemovePlan::SwitchToNext {
+        plan_changed.set(true);
+        return Err(String::new());
+    }
+    data.remove_profile(id)?;
+    match switched_to.take() {
+        Some(next) if data.profile(&next).is_some() => {
+            data.active_profile = Some(next);
+            Ok(())
+        }
+        Some(_) => Err(tr_msg(
+            "原定切换到的配置已不存在，未删除，请重试",
+            "The profile to switch to no longer exists; nothing was deleted, please retry",
+        )
+        .into()),
+        None => {
+            switched_to.set(data.active_profile.clone());
+            Ok(())
+        }
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn remove_profile(app: AppHandle, id: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -127,23 +160,25 @@ fn remove_profile_blocking(app: &AppHandle, state: &AppState, id: String) -> Res
             }
         };
         if needs_switch {
-            let mut next_active = String::new();
-            let mut plan_changed = false;
+            let switched_to = std::cell::Cell::new(None::<String>);
+            let plan_changed = std::cell::Cell::new(false);
             let result = commit_config_change(state, |data| {
-                if plan_profile_removal(data, &id)? != RemovePlan::SwitchToNext {
-                    plan_changed = true;
-                    return Err(String::new());
-                }
-                data.remove_profile(&id)?;
-                next_active = data.active_profile.clone().unwrap_or_default();
-                Ok(())
+                switch_after_removal(data, &id, &switched_to, &plan_changed)
             });
-            if plan_changed {
+            if plan_changed.get() {
                 continue;
             }
             result?;
             scheduler::clear_retry(&id);
             refresh_tray(app);
+            let next_active = state
+                .store
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .data()
+                .active_profile
+                .clone()
+                .unwrap_or_default();
             let _ = app.emit("profile://switched", next_active.as_str());
             return Ok(());
         }
@@ -537,5 +572,99 @@ mod import_inspection_tests {
             plan_profile_removal(&data, "p2").unwrap(),
             RemovePlan::Inactive
         );
+    }
+}
+
+#[cfg(test)]
+mod removal_switch_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn profile(id: &str) -> Profile {
+        make_profile(id.into(), id.into(), ProfileKind::Local, None)
+    }
+
+    fn ids(data: &crossbow_core::StoreSchema) -> Vec<&str> {
+        data.profiles
+            .iter()
+            .map(|profile| profile.id.as_str())
+            .collect()
+    }
+
+    fn removing_active_a() -> crossbow_core::StoreSchema {
+        crossbow_core::StoreSchema {
+            profiles: ["a", "b", "c"].map(profile).to_vec(),
+            active_profile: Some("a".into()),
+            ..crossbow_core::StoreSchema::default()
+        }
+    }
+
+    /// 草稿和存储各前进一次，得到同一个切换结果。
+    #[test]
+    fn draft_and_commit_switch_to_the_same_profile() {
+        let committed = removing_active_a();
+        let switched_to = Cell::new(None);
+        let plan_changed = Cell::new(false);
+
+        let mut draft = committed.clone();
+        switch_after_removal(&mut draft, "a", &switched_to, &plan_changed).unwrap();
+        assert_eq!(ids(&draft), ["b", "c"]);
+        assert_eq!(draft.active_profile.as_deref(), Some("b"));
+
+        let mut latest = committed.clone();
+        switch_after_removal(&mut latest, "a", &switched_to, &plan_changed).unwrap();
+        assert_eq!(ids(&latest), ["b", "c"]);
+        assert_eq!(latest.active_profile.as_deref(), Some("b"));
+        assert!(!plan_changed.get());
+    }
+
+    /// 事务期间排在前面的配置变了：提交仍沿用内核按草稿启动的那个配置。
+    #[test]
+    fn commit_keeps_the_profile_the_core_was_started_with() {
+        let mut committed = removing_active_a();
+        let switched_to = Cell::new(None);
+        let plan_changed = Cell::new(false);
+        let mut draft = committed.clone();
+        switch_after_removal(&mut draft, "a", &switched_to, &plan_changed).unwrap();
+
+        committed.profiles.insert(0, profile("new"));
+        let mut latest = committed.clone();
+        switch_after_removal(&mut latest, "a", &switched_to, &plan_changed).unwrap();
+
+        assert_eq!(ids(&latest), ["new", "b", "c"]);
+        assert_eq!(latest.active_profile.as_deref(), Some("b"));
+    }
+
+    /// 草稿定下的配置在提交前没了：提交失败，由事务回退内核。
+    #[test]
+    fn commit_refuses_when_the_chosen_profile_is_gone() {
+        let mut committed = removing_active_a();
+        let switched_to = Cell::new(None);
+        let plan_changed = Cell::new(false);
+        let mut draft = committed.clone();
+        switch_after_removal(&mut draft, "a", &switched_to, &plan_changed).unwrap();
+
+        committed.profiles.retain(|profile| profile.id != "b");
+        let mut candidate = committed.clone();
+        let error =
+            switch_after_removal(&mut candidate, "a", &switched_to, &plan_changed).unwrap_err();
+        assert!(error.contains("已不存在"), "{error}");
+        assert!(!plan_changed.get());
+    }
+
+    /// 删除方案在两次调用之间变了：不删除，告诉调用方重新规划。
+    #[test]
+    fn a_changed_removal_plan_is_reported_instead_of_applied() {
+        let mut committed = removing_active_a();
+        let switched_to = Cell::new(None);
+        let plan_changed = Cell::new(false);
+        let mut draft = committed.clone();
+        switch_after_removal(&mut draft, "a", &switched_to, &plan_changed).unwrap();
+
+        committed.active_profile = Some("b".into());
+        let mut candidate = committed.clone();
+        assert!(switch_after_removal(&mut candidate, "a", &switched_to, &plan_changed).is_err());
+        assert!(plan_changed.get());
+        assert_eq!(ids(&candidate), ["a", "b", "c"]);
     }
 }

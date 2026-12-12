@@ -194,9 +194,9 @@ fn save(state: &AppState, draft: Draft) -> Result<(), String> {
             );
         }
         if let Some(slot) = data.rule_sets.iter_mut().find(|s| s.id == next.id) {
-            *slot = next;
+            *slot = next.clone();
         } else {
-            data.rule_sets.push(next);
+            data.rule_sets.push(next.clone());
         }
         if data.active_profile.is_some() {
             crossbow_core::render_config_with(
@@ -266,7 +266,7 @@ pub(crate) fn refresh(state: &AppState, id: &str) -> Result<(), String> {
                 .iter_mut()
                 .find(|s| s.id == id)
                 .ok_or_else(|| superseded().to_string())?;
-            set.payload = payload;
+            set.payload = payload.clone();
             set.updated_at = at;
             set.last_error = None;
             if data.active_profile.is_some() {

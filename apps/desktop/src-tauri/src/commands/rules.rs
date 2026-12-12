@@ -142,8 +142,8 @@ fn process_rule_set_blocking(
         match id.as_deref().unwrap_or_default() {
             "" => data.process_rules.push(ProcessRule {
                 id: gen_id(),
-                process,
-                target,
+                process: process.clone(),
+                target: target.clone(),
             }),
             existing => data
                 .process_rules
@@ -151,8 +151,8 @@ fn process_rule_set_blocking(
                 .find(|r| r.id == existing)
                 .ok_or_else(|| "rule not found".to_string())
                 .map(|rule| {
-                    rule.process = process;
-                    rule.target = target;
+                    rule.process = process.clone();
+                    rule.target = target.clone();
                 })?,
         }
         Ok(())
@@ -225,7 +225,9 @@ fn user_rules_set_blocking(
     mut rules: Vec<crossbow_core::user_rules::UserRule>,
 ) -> Result<(), String> {
     crossbow_core::user_rules::validate(&mut rules)?;
-    commit_config_change(state, |data| replace_user_rules(data, &expected, rules))
+    commit_config_change(state, |data| {
+        replace_user_rules(data, &expected, rules.clone())
+    })
 }
 
 fn replace_user_rules(

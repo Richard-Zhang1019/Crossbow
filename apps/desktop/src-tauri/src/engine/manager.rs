@@ -206,15 +206,37 @@ impl Shared {
             || pid.is_some_and(pid_is_alive),
         )?;
         if cleanup == crate::engine::restart::Cleanup::Released {
-            {
-                let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                inner.external_pid = None;
-                inner.external_binary = None;
-                inner.detached = false;
-            }
-            let _ = std::fs::remove_file(Self::descriptor_path(&self.work_dir));
+            self.release_hosted_lease();
         }
         Ok(cleanup)
+    }
+
+    /// 服务托管租约上的进程是否已经不在了：进程已退出，或者那个 PID 现在是别的
+    /// 程序。没有租约时视为已退出。
+    #[cfg(any(windows, target_os = "linux", test))]
+    fn hosted_process_exited(&self) -> bool {
+        let (pid, binary) = {
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            (inner.external_pid, inner.external_binary.clone())
+        };
+        let Some(pid) = pid else {
+            return true;
+        };
+        !pid_is_alive(pid)
+            || binary
+                .as_deref()
+                .is_some_and(|expected| process_matches_binary(pid, expected) == Some(false))
+    }
+
+    /// 释放服务托管租约：清掉进程身份和描述文件。
+    fn release_hosted_lease(&self) {
+        {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.external_pid = None;
+            inner.external_binary = None;
+            inner.detached = false;
+        }
+        let _ = std::fs::remove_file(Self::descriptor_path(&self.work_dir));
     }
 }
 
@@ -390,11 +412,37 @@ impl Shared {
                 .map(|pid| (pid, inner.external_binary.take()));
             (child, external)
         };
+        if child.is_some() && external.is_some() {
+            // Both handles can linger across a service/local transition. Stop the
+            // hosted lease first and the local child second; keep the descriptor
+            // until both are confirmed so a failed half remains retryable.
+            let external_stopped = self.terminate_inner(None, external, false);
+            let child_stopped = self.terminate_inner(child, None, false);
+            if external_stopped && child_stopped {
+                self.clear_stopped();
+            }
+            return external_stopped && child_stopped;
+        }
         self.terminate(child, external)
     }
 
     /// 终止已经从状态里取走的进程（`kill_child` 与启动失败收尾共用）。
     fn terminate(&self, child: Option<Child>, external: Option<(u32, Option<PathBuf>)>) -> bool {
+        self.terminate_inner(child, external, true)
+    }
+
+    fn clear_stopped(&self) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.detached = false;
+        let _ = std::fs::remove_file(Self::descriptor_path(&self.work_dir));
+    }
+
+    fn terminate_inner(
+        &self,
+        child: Option<Child>,
+        external: Option<(u32, Option<PathBuf>)>,
+        remove_descriptor: bool,
+    ) -> bool {
         let stopped = if let Some(mut child) = child {
             let pid = child.id();
             #[cfg(unix)]
@@ -472,7 +520,9 @@ impl Shared {
         if stopped {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.detached = false;
-            let _ = std::fs::remove_file(Self::descriptor_path(&self.work_dir));
+            if remove_descriptor {
+                let _ = std::fs::remove_file(Self::descriptor_path(&self.work_dir));
+            }
         }
         stopped
     }
@@ -1226,19 +1276,7 @@ impl CoreManager {
         }
         #[cfg(target_os = "linux")]
         match crate::network::linux_service::stop_core() {
-            Ok(true) => {
-                {
-                    let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-                    inner.stopping = true;
-                    inner.external_pid = None;
-                    inner.external_binary = None;
-                    inner.detached = false;
-                    inner.controller = None;
-                }
-                let _ = std::fs::remove_file(Shared::descriptor_path(&self.shared.work_dir));
-                self.shared.notify(CoreStatus::Stopped);
-                return true;
-            }
+            Ok(true) => return self.finish_hosted_stop(),
             Ok(false) => {}
             Err(error) => {
                 self.shared.notify(CoreStatus::Crashed(crate::trf!(
@@ -1249,22 +1287,26 @@ impl CoreManager {
             }
         }
         // Windows TUN 内核以 SYSTEM 运行，GUI 杀不动：先请服务停
-        #[cfg(target_os = "windows")]
-        {
-            if self.shared.request_service_stop().is_ok() {
-                {
-                    let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-                    inner.stopping = true;
-                    inner.external_pid = None;
-                    inner.external_binary = None;
-                    inner.detached = false;
-                    inner.controller = None;
-                }
-                let _ = std::fs::remove_file(Shared::descriptor_path(&self.shared.work_dir));
-                self.shared.notify(CoreStatus::Stopped);
-                return true;
-            }
+        #[cfg(any(target_os = "windows", test))]
+        if self.shared.request_service_stop().is_ok() {
+            return self.finish_hosted_stop();
         }
+        self.stop_tracked()
+    }
+
+    /// 服务已回复停止成功。回复成功不等于被跟踪的进程已经退出（服务停掉的可能
+    /// 是另一份内核）：确认退出才释放租约。还在运行就保留租约，交给
+    /// `stop_tracked` 确认，它终止不了时保留进程描述并如实报告。本地子进程照常收走。
+    #[cfg(any(windows, target_os = "linux", test))]
+    fn finish_hosted_stop(&self) -> bool {
+        if self.shared.hosted_process_exited() {
+            self.shared.release_hosted_lease();
+        }
+        self.stop_tracked()
+    }
+
+    /// 终止仍被跟踪的进程，确认退出才算停止。
+    fn stop_tracked(&self) -> bool {
         {
             let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.stopping = true;
@@ -5181,5 +5223,149 @@ pub(crate) mod tests {
                 "expected English-only error without CJK characters, got: {err}"
             );
         });
+    }
+
+    /// 测试用的活进程占位：只占住一个 PID，不承担任何工作。
+    fn spawn_sleeper() -> std::process::Child {
+        #[cfg(unix)]
+        return crate::process::command("sh")
+            .args(["-c", "sleep 60 # cb-752-sleeper"])
+            .spawn()
+            .unwrap();
+        #[cfg(windows)]
+        return crate::process::command("powershell")
+            .args(["-NoProfile", "-Command", "Start-Sleep -Seconds 60"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+    }
+
+    fn stop_manager_with_lease(pid: u32) -> (tempfile::TempDir, CoreManager) {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = CoreManager::new(std::env::current_exe().unwrap(), dir.path().into());
+        record_test_external_start(&manager, pid, 18080, "hosted");
+        (dir, manager)
+    }
+
+    /// 服务回复停止成功，被跟踪的进程确实退出了：释放租约、清掉描述文件。
+    #[test]
+    fn service_stop_releases_a_lease_whose_process_has_exited() {
+        let (dir, manager) = stop_manager_with_lease(exited_test_pid());
+        assert!(Shared::descriptor_path(dir.path()).exists());
+        manager.set_service_stop_hook(|| Ok(()));
+
+        assert!(manager.stop());
+
+        assert_eq!(manager.status(), CoreStatus::Stopped);
+        assert_eq!(manager.pid(), None);
+        assert!(!Shared::descriptor_path(dir.path()).exists());
+    }
+
+    /// 服务回复成功，但被跟踪的进程还在：保留租约和描述文件，如实报告没能确认退出。
+    /// 租约不带二进制身份，常规终止路径不会给这个活进程发信号。
+    #[test]
+    fn service_stop_keeps_the_lease_while_the_tracked_process_is_alive() {
+        let pid = std::process::id();
+        let (dir, manager) = stop_manager_with_lease(pid);
+        manager
+            .shared
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .external_binary = None;
+        let descriptor = std::fs::read(Shared::descriptor_path(dir.path())).unwrap();
+        manager.set_service_stop_hook(|| Ok(()));
+
+        assert!(!manager.stop());
+
+        assert!(matches!(manager.status(), CoreStatus::Crashed(_)));
+        assert_eq!(manager.pid(), Some(pid));
+        assert_eq!(
+            std::fs::read(Shared::descriptor_path(dir.path())).unwrap(),
+            descriptor
+        );
+    }
+
+    /// 服务回复成功时还挂着本地子进程：照常收走，不能留成没人管的进程。
+    #[test]
+    fn service_stop_still_reaps_a_local_child() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = CoreManager::new(std::env::current_exe().unwrap(), dir.path().into());
+        let sleeper = spawn_sleeper();
+        let pid = sleeper.id();
+        assert!(pid_is_alive(pid));
+        manager
+            .shared
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .child = Some(sleeper);
+        manager.set_service_stop_hook(|| Ok(()));
+
+        assert!(manager.stop());
+
+        assert_eq!(manager.status(), CoreStatus::Stopped);
+        assert_eq!(manager.pid(), None);
+        assert!(!pid_is_alive(pid), "local child was left running");
+    }
+
+    /// 那个 PID 已经分给了别的程序：原来的进程视作已退出，别的程序不受影响。
+    #[test]
+    fn service_stop_releases_a_lease_whose_pid_was_reused() {
+        let mut sleeper = spawn_sleeper();
+        let pid = sleeper.id();
+        let (_dir, manager) = stop_manager_with_lease(pid);
+        manager.set_service_stop_hook(|| Ok(()));
+
+        assert!(manager.stop());
+
+        assert_eq!(manager.status(), CoreStatus::Stopped);
+        assert_eq!(manager.pid(), None);
+        assert!(pid_is_alive(pid), "an unrelated process was signalled");
+        let _ = sleeper.kill();
+        let _ = sleeper.wait();
+    }
+
+    /// 本地 child 与 external lease 同时存在时，两者都要尝试收掉；
+    /// 无法确认 external 时保留租约描述，不能静默丢掉。
+    #[test]
+    fn stop_reaps_local_child_and_preserves_unverified_external_lease() {
+        let pid = std::process::id();
+        let (dir, manager) = stop_manager_with_lease(pid);
+        manager
+            .shared
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .external_binary = None;
+        let sleeper = spawn_sleeper();
+        let child_pid = sleeper.id();
+        manager
+            .shared
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .child = Some(sleeper);
+
+        assert!(!manager.stop());
+
+        assert!(matches!(manager.status(), CoreStatus::Crashed(_)));
+        assert_eq!(manager.pid(), Some(pid));
+        assert!(!pid_is_alive(child_pid), "local child was left running");
+        assert!(Shared::descriptor_path(dir.path()).exists());
+    }
+
+    /// 服务那边没有内核可停（普通内核）：照常走本地终止路径。
+    #[test]
+    fn unavailable_service_stop_falls_back_to_the_regular_path() {
+        let (dir, manager) = stop_manager_with_lease(exited_test_pid());
+        manager.set_service_stop_hook(|| Err("no core".into()));
+
+        assert!(manager.stop());
+
+        assert_eq!(manager.status(), CoreStatus::Stopped);
+        assert_eq!(manager.pid(), None);
+        assert!(!Shared::descriptor_path(dir.path()).exists());
     }
 }

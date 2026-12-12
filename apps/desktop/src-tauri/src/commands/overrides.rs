@@ -21,7 +21,6 @@ fn set_override_enabled_blocking(
     id: String,
     enabled: bool,
 ) -> Result<(), String> {
-    let affects_running = override_affects_active(state, &id);
     let edit = |data: &mut crossbow_core::StoreSchema| {
         let override_def = data
             .overrides
@@ -31,13 +30,7 @@ fn set_override_enabled_blocking(
         override_def.enabled = enabled;
         Ok(())
     };
-    if affects_running {
-        commit_config_change(state, edit)?;
-    } else {
-        let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        store.transaction(edit)?;
-    }
-    Ok(())
+    commit_config_edit(state, |data| override_affects_active(data, &id), edit)
 }
 
 /// 绑定/解绑覆写到 Profile。
@@ -61,10 +54,6 @@ fn toggle_override_binding_blocking(
     override_id: String,
     enabled: bool,
 ) -> Result<(), String> {
-    let affects_running = {
-        let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        store.data().active_profile.as_deref() == Some(profile_id.as_str())
-    };
     let edit = |data: &mut crossbow_core::StoreSchema| {
         let profile = data
             .profiles
@@ -73,20 +62,19 @@ fn toggle_override_binding_blocking(
             .ok_or("profile not found")?;
         if enabled {
             if !profile.override_ids.contains(&override_id) {
-                profile.override_ids.push(override_id);
+                profile.override_ids.push(override_id.clone());
             }
         } else {
             profile.override_ids.retain(|oid| oid != &override_id);
         }
         Ok(())
     };
-    if affects_running {
-        commit_config_change(state, edit)?;
-    } else {
-        let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        store.transaction(edit)?;
-    }
-    Ok(())
+    // 挂在当前档案上才影响正在运行的配置。
+    commit_config_edit(
+        state,
+        |data| data.active_profile.as_deref() == Some(profile_id.as_str()),
+        edit,
+    )
 }
 
 /// 删除覆写（并从所有 Profile 摘除引用）。
@@ -100,7 +88,6 @@ pub(crate) async fn remove_override(app: AppHandle, id: String) -> Result<(), St
 }
 
 fn remove_override_blocking(app: &AppHandle, state: &AppState, id: String) -> Result<(), String> {
-    let affects_running = override_affects_active(state, &id);
     let edit = |data: &mut crossbow_core::StoreSchema| {
         data.overrides.retain(|o| o.id != id);
         for profile in data.profiles.iter_mut() {
@@ -108,12 +95,7 @@ fn remove_override_blocking(app: &AppHandle, state: &AppState, id: String) -> Re
         }
         Ok(())
     };
-    if affects_running {
-        commit_config_change(state, edit)?;
-    } else {
-        let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        store.transaction(edit)?;
-    }
+    commit_config_edit(state, |data| override_affects_active(data, &id), edit)?;
     refresh_tray(app);
     Ok(())
 }
@@ -138,28 +120,26 @@ fn update_override_blocking(
     content: Option<String>,
     name: Option<String>,
 ) -> Result<(), String> {
-    let affects_running = content.is_some() && override_affects_active(state, &id);
+    // 只改名字不影响内核。
     let edit = |data: &mut crossbow_core::StoreSchema| {
         let o = data
             .overrides
             .iter_mut()
             .find(|o| o.id == id)
             .ok_or("override not found")?;
-        if let Some(c) = content {
-            o.content = c;
+        if let Some(c) = &content {
+            o.content = c.clone();
         }
-        if let Some(n) = name {
-            o.name = n;
+        if let Some(n) = &name {
+            o.name = n.clone();
         }
         Ok(())
     };
-    if affects_running {
-        commit_config_change(state, edit)?;
-    } else {
-        let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        store.transaction(edit)?;
-    }
-    Ok(())
+    commit_config_edit(
+        state,
+        |data| content.is_some() && override_affects_active(data, &id),
+        edit,
+    )
 }
 
 /// 校验通过后应用覆写：复位安全模式，运行中则热重启。

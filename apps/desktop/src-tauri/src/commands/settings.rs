@@ -342,7 +342,7 @@ fn set_dns_settings_blocking(state: &AppState, settings: DnsSettings) -> Result<
         state,
         |data| {
             let use_overrides = !state.safe_mode.load(std::sync::atomic::Ordering::SeqCst);
-            stage_dns_settings(data, settings, use_overrides)
+            stage_dns_settings(data, settings.clone(), use_overrides)
         },
         false,
     )

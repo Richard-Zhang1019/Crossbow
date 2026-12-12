@@ -4,7 +4,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
     OnceLock,
 };
-use std::time::Duration;
+use std::time::Instant;
 
 use objc2::{
     runtime::{AnyObject, ClassBuilder, Sel},
@@ -16,7 +16,6 @@ use tauri::{AppHandle, Manager};
 static APP: OnceLock<AppHandle> = OnceLock::new();
 static PENDING: AtomicU64 = AtomicU64::new(0);
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
-const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn take_request(pending: &AtomicU64, request: u64) -> bool {
     pending
@@ -30,44 +29,66 @@ extern "C" fn should_terminate(
     _: Sel,
     _: *mut NSApplication,
 ) -> NSApplicationTerminateReply {
-    if let Some(app) = APP.get() {
-        if PENDING.load(Ordering::SeqCst) != 0 {
-            // 上一轮仍在等交付且看门狗未超时：不再重复发起（request_process_exit
-            // 的 begin()==false 本就是 no-op），维持 TerminateLater（#369 review P3）。
-            return NSApplicationTerminateReply::TerminateLater;
-        }
-        if app
-            .try_state::<crate::AppState>()
-            .is_some_and(|state| state.exit.ready())
-        {
-            PENDING.store(0, Ordering::SeqCst);
-            return NSApplicationTerminateReply::TerminateNow;
-        }
-        let request = NEXT_REQUEST.fetch_add(1, Ordering::SeqCst);
-        PENDING.store(request, Ordering::SeqCst);
-        crate::request_process_exit(app, None);
-        spawn_reply_watchdog(app.clone(), request);
+    let Some(app) = APP.get() else {
+        return NSApplicationTerminateReply::TerminateCancel;
+    };
+    let Some(state) = app.try_state::<crate::AppState>() else {
+        // 应用状态还没建立：没有内核和系统代理需要恢复。
+        return NSApplicationTerminateReply::TerminateNow;
+    };
+    if PENDING.load(Ordering::SeqCst) != 0 {
+        // 上一轮仍在等交付：不再重复发起，维持 TerminateLater（#369 review P3）。
         return NSApplicationTerminateReply::TerminateLater;
     }
-    NSApplicationTerminateReply::TerminateCancel
+    if state.exit.ready() {
+        PENDING.store(0, Ordering::SeqCst);
+        return NSApplicationTerminateReply::TerminateNow;
+    }
+    let request = NEXT_REQUEST.fetch_add(1, Ordering::SeqCst);
+    PENDING.store(request, Ordering::SeqCst);
+    let preparation = crate::request_process_exit(app, None);
+    spawn_reply_watchdog(app.clone(), request, preparation);
+    NSApplicationTerminateReply::TerminateLater
 }
 
-/// 交付丢失兜底（#559）：`should_terminate` 返回 TerminateLater 的前提是
-/// 进行中的退出准备必然经 `finish_process_exit` 交付 reply。准备线程 panic
-/// 或 `run_on_main_thread` 失败都会打破该前提——PENDING 永真、系统注销/
-/// 关机永久挂起。看门狗超时后在主线程补交付 reply 放行。
-fn spawn_reply_watchdog(app: AppHandle, request: u64) {
+/// 交付丢失兜底（#559）：`should_terminate` 返回 TerminateLater 的前提是进行中的
+/// 退出准备经 `finish_process_exit` 交付回复。准备线程异常结束或 `run_on_main_thread`
+/// 失败都会打破该前提——PENDING 一直有值，系统注销/关机没有回复。
+///
+/// 什么时候补交付见 `shutdown::await_exit_reply`：准备还在进行时不补，恢复网络和
+/// 停止内核本身可能很慢，root TUN 内核还要等管理员授权。
+fn spawn_reply_watchdog(
+    app: AppHandle,
+    request: u64,
+    preparation: Option<std::thread::JoinHandle<()>>,
+) {
     std::thread::spawn(move || {
-        // A monotonic delay and immutable generation prevent an old watchdog
-        // from claiming a request started after cancellation.
-        std::thread::sleep(REPLY_TIMEOUT);
-        if PENDING.load(Ordering::SeqCst) != request {
+        // None 表示 request_process_exit 没有发起线程（另一轮准备已在进行，
+        // 或状态不可用）；只有前者需要继续等。若本轮线程已结束，即使 ExitState
+        // 仍是 PREPARING，也说明回复已丢失，应立即接手。
+        let running = || match preparation.as_ref() {
+            Some(thread) => !thread.is_finished(),
+            None => app
+                .try_state::<crate::AppState>()
+                .is_some_and(|state| state.exit.preparing()),
+        };
+        let started = Instant::now();
+        if !crate::lifecycle::shutdown::await_exit_reply(
+            &PENDING,
+            request,
+            running,
+            || started.elapsed(),
+            || std::thread::sleep(crate::lifecycle::shutdown::EXIT_REPLY_POLL),
+        ) {
             return;
         }
+        // 准备线程排进主线程的结果排在前面，这里的检查排在它后面执行。
         let main = app.clone();
         if let Err(error) = app.run_on_main_thread(move || {
             if take_request(&PENDING, request) {
-                eprintln!("shutdown watchdog: exit reply overdue; allowing system terminate");
+                eprintln!(
+                    "shutdown watchdog: exit reply was not delivered; allowing system terminate"
+                );
                 if let Some(state) = main.try_state::<crate::AppState>() {
                     state.exit.cancel();
                 }

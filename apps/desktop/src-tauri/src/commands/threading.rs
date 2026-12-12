@@ -69,8 +69,8 @@ const ASYNC_OK: &[&str] = &["open_diagnosis_guide", "open_feedback_page"];
 /// `try_lock` 时放行。
 const BLOCKING: &[(&str, &str)] = &[
     (
-        "commit_config_change",
-        "提交配置事务（渲染、热重载或重启内核）",
+        "commit_config_",
+        "提交配置事务或等待内核操作锁（渲染、热重载或重启内核）",
     ),
     ("render_config", "渲染整份配置"),
     ("render_current", "渲染整份配置"),

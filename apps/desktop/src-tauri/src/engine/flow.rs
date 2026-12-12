@@ -5,29 +5,34 @@ const CONFIG_OUTBOUND_PROBE_TARGETS: [&str; 2] = [
     "https://www.gstatic.com/generate_204",
     "https://cp.cloudflare.com/generate_204",
 ];
-/// 渲染当前配置（记录覆写错误到 store，供 UI 展示）。
+/// 渲染一份存储内容；覆写错误记在这份内容上，供 UI 展示。
+fn render_schema(
+    schema: &mut crossbow_core::StoreSchema,
+    use_overrides: bool,
+) -> Result<crossbow_core::Rendered, String> {
+    match crossbow_core::render_config_with(schema, use_overrides) {
+        Ok(r) => {
+            platform::validate_config(schema.engine.engine, &r.config)?;
+            // 不在这里落盘。配置事务确认之前，存储里只能有已提交的状态；
+            // 渲染出来的覆写错误留在内存里，随下一次成功的保存写盘。
+            schema.clear_override_errors();
+            Ok(r)
+        }
+        Err(crossbow_core::RenderError::OverrideFailed { id, detail, .. }) => {
+            schema.set_override_error(&id, Some(detail.clone()));
+            Err(trf!("覆写执行失败：{detail}", "Override failed: {detail}"))
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// 渲染已提交的当前配置（记录覆写错误到 store，供 UI 展示）。
 pub(crate) fn render_current(
     state: &AppState,
     use_overrides: bool,
 ) -> Result<crossbow_core::Rendered, String> {
     let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    match crossbow_core::render_config_with(store.data(), use_overrides) {
-        Ok(r) => {
-            platform::validate_config(store.data().engine.engine, &r.config)?;
-            // 不在这里落盘。配置切换要等内核就绪后才保存；这里保存会把
-            // 尚未确认的内存修改写进磁盘。覆写错误的清除留在内存里，
-            // 下一次成功的保存会带上。
-            store.data_mut().clear_override_errors();
-            Ok(r)
-        }
-        Err(crossbow_core::RenderError::OverrideFailed { id, detail, .. }) => {
-            store
-                .data_mut()
-                .set_override_error(&id, Some(detail.clone()));
-            Err(trf!("覆写执行失败：{detail}", "Override failed: {detail}"))
-        }
-        Err(e) => Err(e.to_string()),
-    }
+    render_schema(store.data_mut(), use_overrides)
 }
 
 /// 渲染当前档案并确保内核运行；替换运行中的内核使用 `core_restart`。
@@ -57,7 +62,7 @@ pub(crate) fn start_core_holding_op(
         CoreStatus::Starting => return wait_core_running(state).map_err(Into::into),
         _ => {}
     }
-    start_core_locked_checked(state)
+    start_core_locked_checked(state, None)
 }
 
 /// A successful spawn only means the process exists. Do not expose TUN or
@@ -80,24 +85,39 @@ pub(crate) fn wait_core_running(state: &AppState) -> Result<(), String> {
 
 /// 调用方必须已持有 core_op（start_core / restart_core 入口）。
 pub(crate) fn start_core_locked(state: &AppState) -> Result<(), String> {
-    start_core_locked_checked(state).map_err(|error| error.message)
+    start_core_locked_checked(state, None).map_err(|error| error.message)
 }
 
+/// `candidate` 是配置事务正在应用的草稿：内核按它渲染、启动。`None` 表示
+/// 按已提交的存储启动。
 fn start_core_locked_checked(
     state: &AppState,
+    candidate: Option<&mut crossbow_core::StoreSchema>,
 ) -> Result<(), crate::engine::manager::CoreStartError> {
     let safe = state.safe_mode.load(std::sync::atomic::Ordering::SeqCst);
-    let is_singbox = {
-        let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        store.data().engine.engine == crossbow_core::Engine::SingBox
+    // 引擎设置跟内核要跑的那份配置走：应用草稿时，存储里还是旧状态。
+    let engine = match &candidate {
+        Some(draft) => draft.engine.clone(),
+        None => state
+            .store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .data()
+            .engine
+            .clone(),
     };
+    let is_singbox = engine.engine == crossbow_core::Engine::SingBox;
     let need = if is_singbox { "sing-box" } else { "mihomo" };
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables, unused_mut))]
     let mut binary = ensure_engine_binary(state, need)?;
-    let rendered = render_current(state, !safe)?;
+    let rendered = match candidate {
+        // 覆写错误记在草稿上，不进存储。
+        Some(draft) => render_schema(draft, !safe)?,
+        None => render_current(state, !safe)?,
+    };
     // CoreManager::start synchronously notifies the status callback, which also
-    // reads the store. Release this guard inside runtime_for before TUN or regular startup.
-    let rt = runtime_for(state, 0, String::new());
+    // reads the store. No store guard may still be held here.
+    let rt = runtime_from(&engine, 0, String::new());
     // TUN 模式：内核需 root 权限创建 utun。用 osascript 管理员授权把内核
     // 二进制 setuid root（一次性），再由应用正常拉起（子进程继承 root）。
     if rt.tun_enable {
@@ -165,19 +185,13 @@ fn start_core_locked_checked(
                 )
                 .into());
             }
-            let wireguard_coexist = state
-                .store
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .data()
-                .engine
-                .linux_wireguard_coexist;
             crossbow_service::linux_network::ensure_available_with_wireguard(
                 None,
                 &[],
-                wireguard_coexist,
+                engine.linux_wireguard_coexist,
             )?;
-            let spawner = crate::network::linux_service::make_core_spawner(wireguard_coexist)?;
+            let spawner =
+                crate::network::linux_service::make_core_spawner(engine.linux_wireguard_coexist)?;
             return state.core().start_with_spawner_checked(
                 &rendered.config,
                 &rt,
@@ -269,31 +283,56 @@ pub(crate) fn ensure_unprivileged_core_binary(
 
 /// 改存储里的配置，并让正在跑的内核跟上。
 ///
-/// 先记住改之前的存储和运行配置，再在内存里改。渲染失败、热重载失败、
-/// 重启失败，都把内存和磁盘退回改之前，并尽量把旧内核拉回来。新状态只有
-/// 在内核确认就绪且配置切换未破坏已验证的出口，或内核本来没在跑时，才落盘。
+/// 修改先落在草稿上，内核用草稿渲染、启动（见 `StagedConfig`）。渲染失败、
+/// 热重载失败、重启失败，或者新配置破坏了原本可用的出口，就把内核和系统
+/// 代理退回改之前；已提交的存储从头到尾没动过。新状态只有在内核确认就绪
+/// 且出口没有变差，或内核本来没在跑时，才写进存储。
+///
+/// `mutate` 会被调用两次：一次作用在草稿上，一次在提交时作用到当时最新的
+/// 已提交状态上。它只改自己关心的字段，才能保住事务期间别的修改。
 ///
 /// TUN 开关不走这里。它要换特权进程，仍由各平台 `toggle_tun` 处理。
 pub(crate) fn commit_config_change(
     state: &AppState,
-    mutate: impl FnOnce(&mut crossbow_core::StoreSchema) -> Result<(), String>,
+    mutate: impl Fn(&mut crossbow_core::StoreSchema) -> Result<(), String>,
 ) -> Result<(), String> {
     commit_config_change_inner(state, mutate, false)
 }
 
 pub(crate) fn commit_config_change_inner(
     state: &AppState,
-    mutate: impl FnOnce(&mut crossbow_core::StoreSchema) -> Result<(), String>,
+    mutate: impl Fn(&mut crossbow_core::StoreSchema) -> Result<(), String>,
     exit_safe_mode: bool,
 ) -> Result<(), String> {
     let op = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
     commit_config_change_locked(state, &op, mutate, exit_safe_mode)
 }
 
+/// 改动只写存储，但「要不要让内核跟上」取决于当前配置的命令走这里：
+/// 判断和写入都在 core_op 里完成，当前配置不会在两者之间被别的事务换掉。
+/// 影响正在运行的配置就走完整的配置事务，否则只写存储。
+pub(crate) fn commit_config_edit(
+    state: &AppState,
+    affects_running: impl Fn(&crossbow_core::StoreSchema) -> bool,
+    edit: impl Fn(&mut crossbow_core::StoreSchema) -> Result<(), String>,
+) -> Result<(), String> {
+    let op = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
+    let affects = affects_running(state.store.lock().unwrap_or_else(|e| e.into_inner()).data());
+    if affects {
+        commit_config_change_locked(state, &op, edit, false)
+    } else {
+        state
+            .store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .transaction(edit)
+    }
+}
+
 pub(crate) fn commit_config_change_locked(
     state: &AppState,
     _op: &std::sync::MutexGuard<'_, ()>,
-    mutate: impl FnOnce(&mut crossbow_core::StoreSchema) -> Result<(), String>,
+    mutate: impl Fn(&mut crossbow_core::StoreSchema) -> Result<(), String>,
     exit_safe_mode: bool,
 ) -> Result<(), String> {
     state.exit.ensure_open()?;
@@ -305,34 +344,22 @@ pub(crate) fn commit_config_change_locked(
         .unwrap_or_else(|e| e.into_inner())
         .data()
         .clone();
+    // 修改落在草稿上。确认之前存储不动，期间别的命令保存的仍是已提交的状态。
+    let staged = crate::engine::config_transition::StagedConfig::stage(&before, &mutate)?;
+    if staged.after.engine.tun_enable != before.engine.tun_enable {
+        return Err(tr_msg(
+            "TUN 开关不走配置切换",
+            "TUN switch does not use configuration transactions",
+        )
+        .into());
+    }
     let previous_safe = state.safe_mode.load(std::sync::atomic::Ordering::SeqCst);
     let proxy = state.sysproxy.status();
-    {
-        let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        if let Err(error) = mutate(store.data_mut()) {
-            *store.data_mut() = before;
-            return Err(error);
-        }
-        if store.data().engine.tun_enable != before.engine.tun_enable {
-            *store.data_mut() = before;
-            return Err(tr_msg(
-                "TUN 开关不走配置切换",
-                "TUN switch does not use configuration transactions",
-            )
-            .into());
-        }
-    }
     if exit_safe_mode {
         state
             .safe_mode
             .store(false, std::sync::atomic::Ordering::SeqCst);
     }
-    let after = state
-        .store
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .data()
-        .clone();
     let old_config = state.core().current_config();
     let status = state.core().status();
     let running = matches!(status, CoreStatus::Running | CoreStatus::Starting);
@@ -344,6 +371,7 @@ pub(crate) fn commit_config_change_locked(
         cached_config: old_config.is_some(),
         service_managed: cfg!(any(windows, target_os = "linux")) && before.engine.tun_enable,
     };
+    let after = &staged.after;
     let plan = if crate::engine::config_transition::needs_new_process(
         before.engine.engine,
         after.engine.engine,
@@ -377,11 +405,13 @@ pub(crate) fn commit_config_change_locked(
     let mut transaction = ConfigChange {
         state,
         before,
+        staged,
         previous_safe,
         proxy,
         old_config,
         plan,
         verify_outbound,
+        rendered: false,
         touched_core: false,
         restarted: false,
         stopped: false,
@@ -416,18 +446,23 @@ pub(crate) fn commit_config_change_locked(
 pub(crate) struct ConfigChange<'a> {
     state: &'a AppState,
     before: crossbow_core::StoreSchema,
+    /// 本次修改和内核将要运行的草稿。提交时重新作用到最新的已提交状态上。
+    staged: crate::engine::config_transition::StagedConfig<'a>,
     previous_safe: bool,
     proxy: SysProxyStatus,
     old_config: Option<String>,
     plan: crate::engine::config_transition::Plan,
     verify_outbound: bool,
+    /// 草稿已渲染通过。内核本来没在跑的事务不渲染。
+    rendered: bool,
     touched_core: bool,
     restarted: bool,
     stopped: bool,
 }
 
 impl ConfigChange<'_> {
-    fn restart(&mut self) -> Result<(), String> {
+    /// `staged`：应用新配置，内核按草稿启动；否则是回退，内核按已提交的存储启动。
+    fn restart(&mut self, staged: bool) -> Result<(), String> {
         self.restarted = true;
         if !self.state.core().stop() {
             return Err(tr_msg(
@@ -438,7 +473,10 @@ impl ConfigChange<'_> {
         }
         self.stopped = true;
         self.touched_core = true;
-        start_core_locked(self.state).and_then(|()| wait_core_running(self.state))
+        let candidate = staged.then_some(&mut self.staged.after);
+        start_core_locked_checked(self.state, candidate)
+            .map_err(|error| error.message)
+            .and_then(|()| wait_core_running(self.state))
     }
 
     fn restore_runtime(&mut self) -> Result<(), String> {
@@ -462,7 +500,7 @@ impl ConfigChange<'_> {
             }
         }
         // Stop failed candidates and their restart watchers before restoring.
-        self.restart().map_err(|error| match reload_error {
+        self.restart(false).map_err(|error| match reload_error {
             Some(reload) => trf!(
                 "旧配置重载失败：{reload}；重启失败：{error}",
                 "Reloading previous config failed: {reload}; restart failed: {error}"
@@ -488,24 +526,25 @@ impl crate::engine::config_transition::Transaction for ConfigChange<'_> {
         }
         // Render/validate before stopping a healthy core. A broken override must
         // not interrupt the current network merely to discover it cannot render.
-        let rendered = render_current(
-            self.state,
-            !self
-                .state
-                .safe_mode
-                .load(std::sync::atomic::Ordering::SeqCst),
-        )?;
+        let use_overrides = !self
+            .state
+            .safe_mode
+            .load(std::sync::atomic::Ordering::SeqCst);
+        let rendered = render_schema(&mut self.staged.after, use_overrides)?;
+        self.rendered = true;
         let controller = self.state.core().controller();
         let (port, secret) = controller.unwrap_or((0, String::new()));
-        let final_config =
-            crossbow_core::apply_runtime(&rendered.config, &runtime_for(self.state, port, secret))?;
+        let final_config = crossbow_core::apply_runtime(
+            &rendered.config,
+            &runtime_from(&self.staged.after.engine, port, secret),
+        )?;
         if self.plan == crate::engine::config_transition::Plan::HotReload {
             self.touched_core = true;
             if let Err(error) = reload_final_config(self.state, &final_config) {
                 self.state
                     .core()
                     .log_decision(&format!("hot reload failed, restarting: {error}"));
-                self.restart().map_err(|restart| {
+                self.restart(true).map_err(|restart| {
                     trf!(
                         "热重载失败：{error}；重启失败：{restart}",
                         "Hot reload failed: {error}; restart failed: {restart}"
@@ -513,28 +552,24 @@ impl crate::engine::config_transition::Transaction for ConfigChange<'_> {
                 })?;
             }
         } else {
-            self.restart()?;
+            self.restart(true)?;
         }
         // Proxy retargeting is part of the transaction, before persistence.
         if self.proxy.enabled {
-            let store = self.state.store.lock().unwrap_or_else(|e| e.into_inner());
-            let port = store.data().engine.mixed_port;
-            let tun = store.data().engine.tun_enable;
-            drop(store);
             restore_config_proxy(
                 self.state,
                 SysProxyStatus {
                     enabled: true,
-                    port,
+                    port: self.staged.after.engine.mixed_port,
                 },
-                tun,
+                self.staged.after.engine.tun_enable,
             )?;
         }
         Ok(())
     }
 
     fn persist(&mut self) -> Result<(), String> {
-        persist_schema(self.state)
+        self.staged.commit(&self.state.store, self.rendered)
     }
 
     fn rollback(&mut self) -> Result<(), String> {
@@ -542,13 +577,7 @@ impl crate::engine::config_transition::Transaction for ConfigChange<'_> {
             .safe_mode
             .store(self.previous_safe, std::sync::atomic::Ordering::SeqCst);
         let mut errors = Vec::new();
-        // Disk failure must not prevent restoring the old runtime/network.
-        if let Err(error) = restore_store(&self.state.store, &self.before) {
-            errors.push(trf!(
-                "旧状态保存失败：{error}",
-                "Failed to save previous state: {error}"
-            ));
-        }
+        // The committed store was never modified; only the runtime needs restoring.
         let runtime_ok = match self.restore_runtime() {
             Ok(()) => true,
             Err(error) => {
@@ -618,13 +647,13 @@ pub(crate) fn restore_config_proxy(
     }
 }
 
-pub(crate) fn runtime_for(
-    state: &AppState,
+/// 内核这次启动要用的运行参数。`engine` 取自内核将要运行的那份配置：配置
+/// 事务应用草稿时，存储里还是旧状态。
+fn runtime_from(
+    engine: &crossbow_core::EngineConfig,
     controller_port: u16,
     controller_secret: String,
 ) -> RuntimeConfig {
-    let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    let engine = &store.data().engine;
     // v6 双栈注入与原生 v6 可达性联动（#136）：v4-only 网络上 DIRECT
     // 的 v6 目的地发不出去，只会在日志里刷 no route to host。
     #[cfg(target_os = "macos")]
@@ -651,22 +680,6 @@ fn runtime_from_engine(
         native_ipv6,
         unified_delay: engine.unified_delay,
     }
-}
-
-pub(crate) fn persist_schema(state: &AppState) -> Result<(), String> {
-    let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    store.save().map_err(|e| e.to_string())
-}
-
-/// Restore in-memory state before attempting I/O; a failed save must not
-/// leave the rejected candidate visible to the next operation.
-pub(crate) fn restore_store(
-    store: &Mutex<Store>,
-    before: &crossbow_core::StoreSchema,
-) -> Result<(), String> {
-    let mut store = store.lock().unwrap_or_else(|e| e.into_inner());
-    *store.data_mut() = before.clone();
-    store.save().map_err(|e| e.to_string())
 }
 
 pub(crate) fn recover_config_network(state: &AppState) -> Result<(), String> {
