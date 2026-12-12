@@ -167,6 +167,15 @@ fn set_mixed_port_blocking(app: &AppHandle, state: &AppState, port: u16) -> Resu
         Ok(())
     })?;
     let _ = app.emit("sysproxy://status", state.sysproxy.status());
+    // 页脚端口、概览卡片等随 engine 配置展示：改端口后必须重新取引擎配置（#753）。
+    let engine = {
+        let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        match store.data().engine.engine {
+            crossbow_core::Engine::SingBox => "singbox",
+            crossbow_core::Engine::Mihomo => "mihomo",
+        }
+    };
+    let _ = app.emit("engine://changed", engine);
     Ok(())
 }
 

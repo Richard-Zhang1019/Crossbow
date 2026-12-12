@@ -715,6 +715,9 @@ pub(crate) fn recover_config_network(state: &AppState) -> Result<(), String> {
 }
 
 #[derive(serde::Serialize)]
+// 前端 ipc.ts 的类型是 { enabled, ready, coreRunning }（camelCase）：缺这个重命名时
+// core_running 会发出而 coreRunning 恒为 undefined（#753）。
+#[serde(rename_all = "camelCase")]
 pub(crate) struct TunStatus {
     pub(crate) enabled: bool,
     /// 内核二进制已 setuid root（可无感开 TUN）

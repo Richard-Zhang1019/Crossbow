@@ -273,6 +273,8 @@ fn rename_profile_blocking(
         })?;
     }
     refresh_tray(app);
+    // 页头配置名与切换器读的是配置列表：重命名后通知它们重读（#753）。
+    let _ = app.emit("profile://updated", id);
     Ok(())
 }
 
