@@ -1823,7 +1823,9 @@ pub(crate) fn build_menu_entries(
         };
         entries.push(Entry::check("toggle-tun", title, tun != TunMenuState::Off));
     }
-    entries.push(Entry::Separator);
+    if !entries.is_empty() {
+        entries.push(Entry::Separator);
+    }
 
     // 选择：标题带当前值
     let (mode_zh, mode_en) = match spec.mode.as_str() {
@@ -2378,7 +2380,6 @@ mod tests {
         assert_eq!(
             outline(&build_menu_entries(&spec, None)),
             vec![
-                None,
                 Some((true, None, "模式：规则".into())),
                 None,
                 Some((true, None, "复制终端代理命令".into())),

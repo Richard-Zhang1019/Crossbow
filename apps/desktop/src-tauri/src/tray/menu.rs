@@ -91,10 +91,10 @@ pub(crate) fn clip_columns(s: &str, max: usize) -> String {
         out.push(ch);
     }
     let is_regional = |c: char| (0x1F1E6..=0x1F1FF).contains(&(c as u32));
-    if let (Some(last), Some(next)) = (out.chars().next_back(), s[out.len()..].chars().next()) {
-        if is_regional(last) && is_regional(next) {
-            out.pop();
-        }
+    if s[out.len()..].chars().next().is_some_and(is_regional)
+        && out.chars().rev().take_while(|&c| is_regional(c)).count() % 2 == 1
+    {
+        out.pop();
     }
     out.push('…');
     out
@@ -183,6 +183,9 @@ mod tests {
         // 旗标由两个区域指示符组成，各记 1 列。上限落在两者之间时整面旗标一起让位，落在外面时保留。
         assert_eq!(clip_columns("ab🇯🇵cd", 4), "ab…");
         assert_eq!(clip_columns("ab🇯🇵cd", 5), "ab🇯🇵…");
+        // 相邻旗标之间正好截断时，前面的完整旗标不应被误删一半。
+        assert_eq!(clip_columns("🇯🇵🇭🇰ab", 3), "🇯🇵…");
+        assert_eq!(clip_columns("🇯🇵🇭🇰ab", 4), "🇯🇵…");
     }
 
     /// macOS 的托盘跑在独立进程里，行结构经 JSON 往返；变体项必须能原样过线。
