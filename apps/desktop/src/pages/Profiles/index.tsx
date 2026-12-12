@@ -5,7 +5,7 @@ import type { NavigationTarget } from "@/lib/workflow";
 import ConfigRecovery from "@/components/ConfigRecovery";
 import { Button, ButtonBase } from "@/components/Button";
 import { subscriptionCleanup } from "@/lib/unlisten";
-import { notify, notificationText } from "@/notifications/service";
+import { notify } from "@/notifications/service";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ipc, type PackagePreview, type Profile, type ProfileStatus } from "@/services/ipc";
@@ -14,7 +14,7 @@ import OverridePanel from "@/pages/OverridePanel";
 import RuleSets from "@/components/RuleSets";
 import UserRules from "@/components/UserRules";
 import ProcessRules from "@/components/ProcessRules";
-import { useT } from "@/i18n/i18n";
+import { lookup, useT } from "@/i18n/i18n";
 import Modal from "@/components/Modal";
 import { Icon } from "@/components/Icon";
 import PopoverPanel from "@/components/PopoverPanel";
@@ -70,6 +70,9 @@ export default function ProfilesPage({
   const [canImport, setCanImport] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
+  // 删除配置不可恢复（本地副本与绑定一并移除）：这一处值得一次确认，
+  // 规则、规则集、自定义组等能重建或已有快照的删除不加。
+  const [confirmRemove, setConfirmRemove] = useState<Profile | null>(null);
   const [pkgBusy, setPkgBusy] = useState<"export" | "preview" | "import" | null>(null);
   const [exportingPackage, setExportingPackage] = useState(false);
   const [pkgPreview, setPkgPreview] = useState<PackagePreview | null>(null);
@@ -125,8 +128,9 @@ export default function ProfilesPage({
       for (const [index, task] of tasks.entries()) {
         // A transient read failure should still let the user import the profile.
         const previous = await ipc.activeProfileId().catch(() => undefined);
-        const result = await notify.run(`profile-import-${index}`, "", task, notificationText("import.done"), {
+        const result = await notify.run(`profile-import-${index}`, "", task, undefined, {
           titleKey: "profiles.title",
+          successCode: "import.done",
           // #632：导入成功不提供「选择节点」动作——节点页展示的是当前仍生效的旧
           // 订阅，会把用户引到错误的来源。只有首次导入（尚无激活配置）保留设置引导；
           // activeProfileId 读取失败（undefined）同样不产生带错误上下文的跳转。
@@ -148,6 +152,8 @@ export default function ProfilesPage({
   }, [refresh]);
 
   useEffect(() => {
+    // 拖入文件按订阅导入，只在「订阅」标签页生效：规则 / 覆写页里拖文件不应被当成订阅。
+    if (tab !== "sources") return;
     let un: (() => void) | undefined;
     let disposed = false;
     getCurrentWebview()
@@ -170,7 +176,7 @@ export default function ProfilesPage({
       disposed = true;
       un?.();
     };
-  }, [importProfiles]);
+  }, [importProfiles, tab]);
 
   const run = async (
     key: string,
@@ -178,7 +184,7 @@ export default function ProfilesPage({
   ) => {
     setBusy(key);
     try {
-      const outcome=await notify.run(`profile-${key}`, t("profiles.title"), fn,
+      await notify.run(`profile-${key}`, t("profiles.title"), fn,
         undefined,
         {
         feedback: /^(update|activate|remove|interval|rename)-/.test(key)
@@ -186,7 +192,7 @@ export default function ProfilesPage({
           : "task",
         titleKey: "profiles.title",
       });
-      if(outcome.ok&&key.startsWith("activate-"))window.dispatchEvent(new CustomEvent("cb:profile-switched"));
+      // 切换配置由后端的 profile://switched 事件通知各页（App 转发），这里不再重复发 DOM 事件。
       if (!mounted.current) return;
       await refresh();
     } finally {
@@ -205,7 +211,7 @@ export default function ProfilesPage({
       await run();
     } catch (error) {
       const code = String(error);
-      notify.error(code.startsWith("pkg.error") ? t(code) : t("pkg.errorCommit"), `pkg-${operation}`);
+      notify.error(code.startsWith("pkg.error") ? lookup(code) : t("pkg.errorCommit"), `pkg-${operation}`);
     } finally {
       packageOperation.current = false;
       if (mounted.current) setPkgBusy(null);
@@ -214,7 +220,7 @@ export default function ProfilesPage({
   const exportPackage = () => runPackageOperation("export", async () => {
     const saved = await ipc.exportConfigPackage();
     if (mounted.current) setExportingPackage(false);
-    if (saved) notify.success(t("pkg.exported"), "pkg-export");
+    if (saved) notify.success("pkg.exported", "pkg-export");
   });
   const importPackage = () => runPackageOperation("preview", async () => {
     const preview = await ipc.previewConfigPackage();
@@ -229,7 +235,7 @@ export default function ProfilesPage({
     if (!pkgPreview) return;
     try {
       await ipc.importConfigPackage(pkgPreview.id);
-      notify.success(t("pkg.imported"), "pkg-import");
+      notify.success("pkg.imported", "pkg-import");
     } finally {
       // The backend consumes the preview even if commit fails. Retry starts
       // with a fresh preview and current conflict counts.
@@ -491,11 +497,7 @@ export default function ProfilesPage({
                     ipc.setActiveProfile(selected.id),
                   )
                 }
-                onRemove={() =>
-                  run(`remove-${selected.id}`, () =>
-                    ipc.removeProfile(selected.id),
-                  )
-                }
+                onRemove={() => setConfirmRemove(selected)}
                 onSetInterval={(min) =>
                   run(`interval-${selected.id}`, () =>
                     ipc.setProfileInterval(selected.id, min),
@@ -510,6 +512,25 @@ export default function ProfilesPage({
             )}
           </div>
         </div>
+      )}
+      {confirmRemove && (
+        <Modal
+          open
+          title={t("profiles.remove")}
+          okText={t("profiles.remove")}
+          cancelText={t("common.cancel")}
+          okButtonProps={{ tone: "danger" }}
+          onCancel={() => setConfirmRemove(null)}
+          onOk={async () => {
+            const target = confirmRemove;
+            setConfirmRemove(null);
+            await run(`remove-${target.id}`, () => ipc.removeProfile(target.id));
+          }}
+          closeDisabled={busy !== null}
+        >
+          <p className="cb-control-note">{t("profiles.removeConfirm")}</p>
+          <p><b>{confirmRemove.name}</b></p>
+        </Modal>
       )}
       {importing && (
         <Modal open footer={<div className="actions">

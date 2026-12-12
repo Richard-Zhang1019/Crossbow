@@ -546,8 +546,13 @@ async function scenarioPollingLanguage(page) {
   });
   await page.locator(".cb-primary-nav button", { hasText: "Overview" }).waitFor();
   await page.clock.fastForward(60_001);
-  await eventually(page, "已挂载轮询读取当前语言", () => page.evaluate(() =>
-    window.__cb.notices.some(n => n.source === "coexist" && n.title === "Another proxy is running")));
+  // #753：通知发布只传文案码，标题与提示语在展示时按当前语言解析，
+  // 所以既有轮询发布的记录与语言无关，不携带任何预翻译的句子。
+  await eventually(page, "已挂载轮询发布冲突通知", () => page.evaluate(() =>
+    window.__cb.notices.some(n => n.source === "coexist" && n.code === "coexist.conflict"
+      && !n.title && !n.description)));
+  // 展示时按当前语言解析由 notifications/presentation.test.mjs 覆盖；这里不做
+  // 界面点击（本场景装了假时钟，rAF 不推进，Playwright 的点击会卡在稳定性检查上）。
   await assertNoUnknownCommands(page);
 }
 

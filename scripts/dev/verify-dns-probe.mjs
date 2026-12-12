@@ -33,7 +33,13 @@ try {
   await page.locator(".cb-system-foot", { hasText: "Crossbow v" }).waitFor();
 
   await page.evaluate((base) => {
-    const f = window.__cb.dnsProbe = { fail: false, entry: base, delay: 0 };
+    const f = window.__cb.dnsProbe = { fail: false, entry: base, delay: 0, notices: [] };
+    // 失败只经统一通知报告一次（#753）：拦截发布内容做断言。
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = (cmd, args) => {
+      if (cmd === "notification_publish") f.notices.push(args.notice);
+      return invoke(cmd, args);
+    };
     window.__cb.setCommands({
       diagnose_dns: async ({ domain, recordType }) => {
         if (f.delay) await new Promise(resolve => setTimeout(resolve, f.delay));
@@ -68,8 +74,11 @@ try {
   await page.evaluate(() => { window.__cb.dnsProbe.fail = true; });
   await input.fill("例子.cn");
   await submit.click();
-  await card.locator(".cb-dnsprobe-error").waitFor();
-  assert((await card.locator(".cb-dnsprobe-error").textContent()).includes("ASCII"), "应展示后端给出的具体原因");
+  await page.waitForFunction(() => window.__cb.dnsProbe.notices.some(n => n.source === "diagnostics-dns"));
+  const failure = await page.evaluate(() => window.__cb.dnsProbe.notices.find(n => n.source === "diagnostics-dns"));
+  assert(failure.kind === "error" && failure.details.includes("ASCII"), "统一通知应保留后端给出的具体原因");
+  assert(failure.titleKey === "dnsprobe.failed", "标题用字典键，展示时才解析");
+  assert.equal(await card.locator('[role="alert"]').count(), 0, "页面不再重复渲染行内错误提示");
   await capture("error");
 
   await page.evaluate(() => { window.__cb.dnsProbe.fail = false; });

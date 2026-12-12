@@ -1,6 +1,7 @@
 import SegmentedControl from "@/components/SegmentedControl";
 import { Button, ButtonBase } from "@/components/Button";
 import { Icon } from "@/components/Icon";
+import Modal from "@/components/Modal";
 import NodeName from "@/components/NodeName";
 import { notify } from "@/notifications/service";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -38,6 +39,8 @@ export default function StatsPage() {
   const controlBusy = useRef(false);
   const controlRequest = useRef(0);
   const [clearing, setClearing] = useState(false);
+  // 清除本地统计不可恢复：单点确认，其余开关类操作保持即时。
+  const [confirmClear, setConfirmClear] = useState(false);
   const [result, setResult] = useState<{ days: number; report: TrafficStatsReport } | null>(null);
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -90,11 +93,11 @@ export default function StatsPage() {
         setSelected(null);
         setResult(null);
         await loadControl();
-        notify.info(t('stats.cleared'), 'stats-clear');
+        notify.info('stats.cleared', 'stats-clear');
       } else {
         await ipc.setTrafficStatsPaused(!paused);
         setPaused(!paused);
-        notify.info(paused ? t('stats.resumed') : t('stats.pausedNotice'), 'stats-control');
+        notify.info(paused ? 'stats.resumed' : 'stats.pausedNotice', 'stats-control');
       }
     } catch (error) {
       notify.error(error, clear ? 'stats-clear' : 'stats-control');
@@ -132,10 +135,13 @@ export default function StatsPage() {
       <div className="cb-stats-controls"><SegmentedControl label={t('stats.range')} value={String(days)} onChange={v => {if(v){setDays(Number(v));setSelected(null);}}} options={RANGES.map(r => ({value:String(r.days),label:t(r.labelKey)}))}/><Button context="toolbar" iconOnly aria-label={t('stats.refresh')} title={t('stats.refresh')} onClick={() => { void load(); void loadControl(); }} disabled={controlPending} loading={loading}><Icon name="refresh" size={16}/></Button>
         <div className="cb-stats-privacy">
           <Button context="toolbar" disabled={paused === null || controlPending} loading={controlPending && !clearing} onClick={() => void changeControl(false)}>{paused ? t('stats.resumeRecord') : t('stats.pauseRecord')}</Button>
-          <Button context="toolbar" tone="danger" disabled={controlPending} loading={clearing} onClick={() => void changeControl(true)}>{t('stats.clearLocal')}</Button>
+          <Button context="toolbar" tone="danger" disabled={controlPending} loading={clearing} onClick={() => setConfirmClear(true)}>{t('stats.clearLocal')}</Button>
         </div>
       </div>
     </header>
+    {confirmClear && <Modal open title={t('stats.clearLocal')} okText={t('stats.clearLocal')} cancelText={t('common.cancel')} okButtonProps={{tone:"danger"}} closeDisabled={controlPending} onCancel={() => setConfirmClear(false)} onOk={async () => { setConfirmClear(false); await changeControl(true); }}>
+      <p className="cb-control-note">{t('stats.clearConfirm')}</p>
+    </Modal>}
     {paused && <p className="cb-stats-paused-note" role="status">{t('stats.pausedActive')}</p>}
     {failed && <div className="cb-stats-read-state" role="status"><span>{t('stats.loadFailed')}{report ? ` · ${t('stats.previous')}` : ''}</span><Button size="small" onClick={() => void load()}>{t('stats.retry')}</Button></div>}
     {!report ? <div className="cb-stats-empty" role="status">{t(loading ? 'stats.loading' : failed ? 'stats.loadFailed' : 'stats.empty')}</div> : total === 0 ? <div className="cb-stats-empty" role="status"><Icon name="activity" size={24}/><h2>{t('stats.emptyTitle')}</h2><p>{t('stats.empty')}</p></div> : <>

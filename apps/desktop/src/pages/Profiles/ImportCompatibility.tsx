@@ -27,7 +27,7 @@ export default function ImportCompatibility({content,onReady}:{content:string;on
   useEffect(()=>{
     if(!report)return;
     let current=true;setVersion("—");
-    void ipc.coreBinaryInfoFor(report.engine).then(info=>{if(current)setVersion(info.version||"—");},error=>{if(current)notify.error(error,"import-engine-info");});
+    void ipc.coreBinaryInfoFor(report.engine).then(info=>{if(current){setVersion(info.version||"—");void notify.resolve("import-engine-info");}},error=>{if(current)notify.error(error,"import-engine-info");});
     return()=>{current=false;};
   },[report?.engine]);
   return <section className="cb-import-compatibility" aria-label={t("importCaps.title")} aria-busy={!report&&!failed}>

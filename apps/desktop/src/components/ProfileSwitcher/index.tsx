@@ -61,14 +61,16 @@ export default function ProfileSwitcher({
       t("profiles.setActive"),
       () => ipc.setActiveProfile(id),
       undefined,
-      { feedback: "error-only" },
+      { feedback: "error-only", titleKey: "profiles.setActive" },
     );
     if (result.ok && alive.current) {
+      // 后端在切换成功时发 profile://switched，由 App 转成 cb:profile-switched 通知各页，
+      // 页头名称随之更新并经 currentName 让本组件重读列表；这里不再重复发事件、重复读取。
       setActive(id);
-      window.dispatchEvent(new CustomEvent("cb:profile-switched"));
       close();
+    } else if (alive.current) {
+      await load(); // 失败：以后端真实状态为准
     }
-    if (alive.current) await load();
     flight.current = false;
     if (alive.current) setBusy(null);
   };

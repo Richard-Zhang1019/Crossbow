@@ -1,8 +1,13 @@
 import type { CheckResult, DiagnosticReport, FaultEvidence, FaultEvidenceProbe } from "@/services/ipc";
+import type { TKey } from "@/i18n/i18n";
 
-export function faultProbeText(probe: FaultEvidenceProbe, text: (key: string) => string) {
-  const known = ["ok", "timeout", "connect", "tls", "dns", "http_status", "unknown"];
-  const kind = known.includes(probe.class) ? probe.class : "unknown";
+const PROBE_CLASSES = ["ok", "timeout", "connect", "tls", "dns", "http_status", "unknown"] as const;
+
+export function faultProbeText(probe: FaultEvidenceProbe, text: (key: TKey) => string) {
+  // 探测分类来自后端：白名单内的类别都有 fault.class.* 文案，其余归入 unknown。
+  const kind = (PROBE_CLASSES as readonly string[]).includes(probe.class)
+    ? (probe.class as (typeof PROBE_CLASSES)[number])
+    : "unknown";
   const status = probe.httpStatus;
   const showStatus = (kind === "ok" || kind === "http_status") && status != null
     && Number.isInteger(status) && status >= 100 && status <= 599;

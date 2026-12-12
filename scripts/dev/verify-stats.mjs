@@ -47,7 +47,9 @@ if(after){
  await pause.click();await sleep(220);
  if(!await pause.isVisible())throw Error('failed pause must not pretend to succeed');
  await p.evaluate(()=>{window.__cb.statsPrivacy.failWrite=false});
- await p.getByRole('button',{name:'清除本地统计',exact:true}).click();await sleep(150);
+ // #753：清除本地统计不可恢复，先出确认；确认后才真正清除。
+ await p.getByRole('button',{name:'清除本地统计',exact:true}).click();
+ await p.locator('.cb-modal, [role="dialog"]').getByRole('button',{name:'清除本地统计',exact:true}).click();await sleep(150);
  if(await p.getByText('youtube.com',{exact:true}).isVisible())throw Error('clear did not refresh confirmed data');
 }
 if(errors.length)throw Error(errors.join('\n'));console.log('Stats production preview passed: '+dir);

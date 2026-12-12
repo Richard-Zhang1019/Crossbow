@@ -4,7 +4,7 @@ import { Button } from "@/components/Button";
 import { ControlRow, Input } from "@/components/Controls";
 import { notify } from "@/notifications/service";
 import { ipc, type DnsMode, type DnsSettings } from "@/services/ipc";
-import { useT } from "@/i18n/i18n";
+import { lookup, useT } from "@/i18n/i18n";
 import { isBootstrapDisabled, validateDnsDraft, type DnsValidationIssue } from "./dnsValidation";
 
 const toList = (value: string) => value.split(/[\n,，]/).map(item => item.trim()).filter(Boolean);
@@ -87,7 +87,7 @@ export function DnsSettingsCard({
         onSaved?.();
       }
       void notify.resolve("dns-settings");
-      notify.success(t("dns.saved"), "dns-settings");
+      notify.success("dns.saved", "dns-settings");
     } catch (error) {
       // The committed settings remain unchanged; keep this draft available to correct/retry.
       notify.error(error, "dns-settings");
@@ -142,7 +142,7 @@ export function DnsSettingsCard({
       </>}
       {validation && (
         <p id="dns-validation-error" className="cb-field-error" role="alert">
-          {t(validation.key)}
+          {lookup(validation.key)}
         </p>
       )}
       {saved && <div className="cb-dns-actions">

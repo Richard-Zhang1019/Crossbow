@@ -2,8 +2,9 @@ import { Button, ButtonBase } from "@/components/Button";
 import "./SiteConnectivity.css";
 import { useEffect, useRef, useState } from "react";
 import { ipc, type SiteResult } from "@/services/ipc";
-import { useT } from "@/i18n/i18n";
+import { translate, useT } from "@/i18n/i18n";
 import { notify } from "@/notifications/service";
+import { subscriptionCleanup } from "@/lib/unlisten";
 import { ProgressRing } from "@/components/ProgressRing";
 
 const SITES = [
@@ -49,18 +50,26 @@ export default function SiteConnectivity({
       .coreStatus()
       .then((status) => {
         if (!receivedEvent) receive(status);
+        void notify.resolve("sites-core-state");
       })
       .catch((error) => {
         if (alive) notify.error(error, "sites-core-state");
       });
-    const off = ipc.onCoreStatus((status) => {
-      receivedEvent = true;
-      receive(status);
-    });
+    const cleanup = subscriptionCleanup(
+      ipc.onCoreStatus((status) => {
+        receivedEvent = true;
+        receive(status);
+      }),
+      (error) => {
+        if (alive) notify.error(error, "sites-core-state");
+      },
+    );
     return () => {
       alive = false;
       mounted.current = false;
-      void off.then((unlisten) => unlisten());
+      // 卸载后到达的测试结果不再属于任何上下文：递增代数，让它们被丢弃。
+      generation.current++;
+      cleanup();
     };
   }, []);
 
@@ -110,11 +119,7 @@ export default function SiteConnectivity({
       if(outbound&&after&&JSON.stringify(outbound.chain)!==JSON.stringify(after.chain))setResults(current=>Object.fromEntries(Object.entries(current).map(([id,row])=>[id,ids.includes(id)?{...row,pathChanged:true}:row])));
       // 结果原位刷新即反馈（#140）；仅命令级失败按约定保留 error
       if (failures.length) {
-        notify.error(
-          failures.map(String).join("; "),
-          "site-connectivity-test",
-          t("sites.done"),
-        );
+        notify.error(failures.map(String).join("; "), "site-connectivity-test", "sites.done");
       } else {
         void notify.resolve("site-connectivity-test");
       }
@@ -161,7 +166,7 @@ export default function SiteConnectivity({
                 : result.status === "restricted" ||
                     result.status === "http_error"
                   ? `HTTP ${result.http_status}`
-                  : t(`sites.error.${result.error ?? "network"}`);
+                  : translate(`sites.error.${result.error ?? "network"}`) ?? t("sites.error.network");
           const color = pending
             ? "var(--cb-accent)"
             : result?.status === "ok"

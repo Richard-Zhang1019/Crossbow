@@ -8,6 +8,7 @@ import { Input } from "@/components/Controls";
 import { notify } from "@/notifications/service";
 import { ipc, type ProcessRuleStatus } from "@/services/ipc";
 import { useT } from "@/i18n/i18n";
+import {subscriptionCleanup} from "@/lib/unlisten";
 import "./ProcessRules.css";
 
 type Draft = { id: string | null; process: string; target: string };
@@ -32,6 +33,7 @@ export default function ProcessRules({
       if (alive.current && sequence.current === request) {
         setStatus(next);
         setReadError(false);
+        void notify.resolve("process-rules-read");
       }
     } catch (error) {
       if (alive.current && sequence.current === request) {
@@ -46,11 +48,11 @@ export default function ProcessRules({
     const off = [
       ipc.onProfileSwitched(() => void load()),
       ipc.onProfileUpdated(() => void load()),
-    ];
+    ].map((promise) => subscriptionCleanup(promise));
     return () => {
       alive.current = false;
       sequence.current++;
-      off.forEach((p) => void p.then((f) => f()));
+      off.forEach((cleanup) => cleanup());
     };
   }, [load]);
   useEffect(() => {
@@ -79,9 +81,11 @@ export default function ProcessRules({
     try {
       const result = await notify.run(
         draft.id ? `process-rule-${draft.id}` : "process-rule-new",
-        t("studio.processRules"),
+        "",
         () => ipc.setProcessRule(draft.id, process, draft.target),
-        t("pr.saved"),
+        undefined,
+        // 保存结果直接体现在列表里：成功不弹浮层，失败才报告。
+        { feedback: "error-only", titleKey: "studio.processRules" },
       );
       if (alive.current && result.ok) {
         setEditing(null);
@@ -99,9 +103,10 @@ export default function ProcessRules({
     try {
       const result = await notify.run(
         `process-rule-remove-${id}`,
-        t("studio.processRules"),
+        "",
         () => ipc.removeProcessRule(id),
-        t("pr.removed"),
+        undefined,
+        { feedback: "error-only", titleKey: "studio.processRules" },
       );
       if (alive.current && result.ok) await load();
     } finally {

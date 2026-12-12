@@ -409,6 +409,15 @@ pub async fn restore_config_snapshot(app: AppHandle, id: String) -> Result<(), S
         })?;
         crate::scheduler::clear_all_retries();
         let _ = app.emit("profile://updated", "");
+        // 快照也记录了当时的当前配置：恢复后若换了配置，页头名称与各页数据都要跟着切（#753）。
+        let active = state
+            .store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .data()
+            .active_profile
+            .clone();
+        let _ = app.emit("profile://switched", active.as_deref().unwrap_or(""));
         crate::refresh_tray(&app);
         Ok(())
     })
