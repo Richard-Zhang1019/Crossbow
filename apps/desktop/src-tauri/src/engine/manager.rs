@@ -412,11 +412,37 @@ impl Shared {
                 .map(|pid| (pid, inner.external_binary.take()));
             (child, external)
         };
+        if child.is_some() && external.is_some() {
+            // Both handles can linger across a service/local transition. Stop the
+            // hosted lease first and the local child second; keep the descriptor
+            // until both are confirmed so a failed half remains retryable.
+            let external_stopped = self.terminate_inner(None, external, false);
+            let child_stopped = self.terminate_inner(child, None, false);
+            if external_stopped && child_stopped {
+                self.clear_stopped();
+            }
+            return external_stopped && child_stopped;
+        }
         self.terminate(child, external)
     }
 
     /// 终止已经从状态里取走的进程（`kill_child` 与启动失败收尾共用）。
     fn terminate(&self, child: Option<Child>, external: Option<(u32, Option<PathBuf>)>) -> bool {
+        self.terminate_inner(child, external, true)
+    }
+
+    fn clear_stopped(&self) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.detached = false;
+        let _ = std::fs::remove_file(Self::descriptor_path(&self.work_dir));
+    }
+
+    fn terminate_inner(
+        &self,
+        child: Option<Child>,
+        external: Option<(u32, Option<PathBuf>)>,
+        remove_descriptor: bool,
+    ) -> bool {
         let stopped = if let Some(mut child) = child {
             let pid = child.id();
             #[cfg(unix)]
@@ -494,7 +520,9 @@ impl Shared {
         if stopped {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.detached = false;
-            let _ = std::fs::remove_file(Self::descriptor_path(&self.work_dir));
+            if remove_descriptor {
+                let _ = std::fs::remove_file(Self::descriptor_path(&self.work_dir));
+            }
         }
         stopped
     }
@@ -5297,6 +5325,35 @@ pub(crate) mod tests {
         assert!(pid_is_alive(pid), "an unrelated process was signalled");
         let _ = sleeper.kill();
         let _ = sleeper.wait();
+    }
+
+    /// 本地 child 与 external lease 同时存在时，两者都要尝试收掉；
+    /// 无法确认 external 时保留租约描述，不能静默丢掉。
+    #[test]
+    fn stop_reaps_local_child_and_preserves_unverified_external_lease() {
+        let pid = std::process::id();
+        let (dir, manager) = stop_manager_with_lease(pid);
+        manager
+            .shared
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .external_binary = None;
+        let sleeper = spawn_sleeper();
+        let child_pid = sleeper.id();
+        manager
+            .shared
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .child = Some(sleeper);
+
+        assert!(!manager.stop());
+
+        assert!(matches!(manager.status(), CoreStatus::Crashed(_)));
+        assert_eq!(manager.pid(), Some(pid));
+        assert!(!pid_is_alive(child_pid), "local child was left running");
+        assert!(Shared::descriptor_path(dir.path()).exists());
     }
 
     /// 服务那边没有内核可停（普通内核）：照常走本地终止路径。
