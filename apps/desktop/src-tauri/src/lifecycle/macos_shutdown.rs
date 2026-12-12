@@ -63,11 +63,14 @@ fn spawn_reply_watchdog(
     preparation: Option<std::thread::JoinHandle<()>>,
 ) {
     std::thread::spawn(move || {
-        // `None`：另有一轮退出准备在进行，同样要等它。
-        let running = || {
-            preparation
-                .as_ref()
-                .is_none_or(|thread| !thread.is_finished())
+        // None 表示 request_process_exit 没有发起线程（另一轮准备已在进行，
+        // 或状态不可用）；只有前者需要继续等。若本轮线程已结束，即使 ExitState
+        // 仍是 PREPARING，也说明回复已丢失，应立即接手。
+        let running = || match preparation.as_ref() {
+            Some(thread) => !thread.is_finished(),
+            None => app
+                .try_state::<crate::AppState>()
+                .is_some_and(|state| state.exit.preparing()),
         };
         let started = Instant::now();
         if !crate::lifecycle::shutdown::await_exit_reply(

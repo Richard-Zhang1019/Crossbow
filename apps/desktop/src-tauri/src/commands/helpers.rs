@@ -261,10 +261,6 @@ pub(crate) fn refresh_profile_blocking(state: &AppState, id: &str) -> Result<Pro
     let traffic = fetched.traffic;
     let updated_at = now_secs();
     let safe = state.safe_mode.load(std::sync::atomic::Ordering::SeqCst);
-    let core_running = matches!(
-        state.core().status(),
-        CoreStatus::Running | CoreStatus::Starting
-    );
     // 当前档案才需要让内核跟上。其它档案只落盘，避免把正在用的网拆掉。
     // 是不是当前档案在 core_op 里判断：判断与写入之间当前配置不会被换掉。
     let apply = commit_config_edit(
@@ -272,10 +268,9 @@ pub(crate) fn refresh_profile_blocking(state: &AppState, id: &str) -> Result<Pro
         |data| data.active_profile.as_deref() == Some(id),
         |data| {
             data.update_profile_content(id, content.clone(), updated_at, traffic)?;
-            // 内核会验证当前档案的自定义组；其余情况在这里检查。
-            if !core_running || data.active_profile.as_deref() != Some(id) {
-                crossbow_core::check_profile_custom_groups(data, id, !safe)?;
-            }
+            // Validate here as well as in the renderer: if the core stops between
+            // the transaction decision and PersistOnly, no render will run.
+            crossbow_core::check_profile_custom_groups(data, id, !safe)?;
             Ok(())
         },
     );

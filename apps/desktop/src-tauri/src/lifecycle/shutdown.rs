@@ -56,6 +56,11 @@ impl ExitState {
         self.0.load(Ordering::SeqCst) == READY
     }
 
+    /// 已有一轮退出准备正在进行。
+    pub(crate) fn preparing(&self) -> bool {
+        self.0.load(Ordering::SeqCst) == PREPARING
+    }
+
     /// 仅在进入内核事务时检查，不打断已经取得操作锁的事务。
     pub(crate) fn ensure_open(&self) -> Result<(), String> {
         if self.0.load(Ordering::SeqCst) == IDLE {
