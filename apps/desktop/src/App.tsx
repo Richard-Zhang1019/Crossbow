@@ -1,7 +1,7 @@
 import ProfileSwitcher from "@/components/ProfileSwitcher";
 import { UpdateEntry } from "@/components/UpdateEntry";
 import { parseNavigation, type NavigationTarget } from "@/lib/workflow";
-import { subscriptionCleanup, unsubscribe } from "@/lib/unlisten";
+import { subscriptionCleanup, subscribeAll, unsubscribe } from "@/lib/unlisten";
 import { ButtonBase } from "@/components/Button";
 import { Icon } from "@/components/Icon";
 import { notify, resolveRestartHints } from "@/notifications/service";
@@ -108,22 +108,20 @@ export default function App() {
       diagnosisRevision.current += 1;
       setDiagnosisRevision(diagnosisRevision.current);
     };
-    const subscriptions = [
-      ipc.onCoreStatus(invalidate),
-      ipc.onSysproxyStatus(invalidate),
-      ipc.onTunStatus(invalidate),
-      ipc.onProfileSwitched(invalidate),
-      ipc.onProxySelectionChanged(invalidate),
-      ipc.onCoreMode(invalidate),
-    ];
-    const ready = Promise.all(subscriptions).then(() => {});
-    void ready.catch(invalidate);
-    setDiagnosisListeners(ready);
+    // 首页「验证连接」和诊断检查都等这个 ready：它不能是 rejected 的 Promise，
+    // 否则一次订阅失败会让两者到重启前都不可用（#753）。失败的订阅在组内重试。
+    const group = subscribeAll([
+      () => ipc.onCoreStatus(invalidate),
+      () => ipc.onSysproxyStatus(invalidate),
+      () => ipc.onTunStatus(invalidate),
+      () => ipc.onProfileSwitched(invalidate),
+      () => ipc.onProxySelectionChanged(invalidate),
+      () => ipc.onCoreMode(invalidate),
+    ]);
+    setDiagnosisListeners(group.ready);
     return () => {
       active = false;
-      for (const subscription of subscriptions) {
-        unsubscribe(subscription);
-      }
+      group.cancel();
     };
   }, []);
 
@@ -132,7 +130,9 @@ export default function App() {
     ipc
       .platformCapabilities()
       .then((value) => {
-        if (active) setCapabilities(value);
+        if (!active) return;
+        setCapabilities(value);
+        void notify.resolve("platform-capabilities");
       })
       .catch((error) => notify.error(error, "platform-capabilities"));
     return () => {
@@ -177,22 +177,27 @@ export default function App() {
       } catch { /* The switcher exposes its own read failure and retry. */ }
     };
     void refresh();
-    // 后端事件：托盘菜单切换配置也走 set_active_profile，前端据此同步
-    // 页头配置名并转发 DOM 事件（Home 等既有监听者一并刷新）。
-    const unBackend = ipc.onProfileSwitched(() => {
-      if (!alive) return;
-      window.dispatchEvent(new CustomEvent("cb:profile-switched"));
-      void refresh();
-    });
-    const cleanup = subscriptionCleanup(unBackend);
+    // 页头配置名只在挂载和后端事件时刷新，不随页面切换重订、重读（#753）。
+    // 切换配置的唯一来源是后端事件（页面内的切换器与托盘菜单都走 set_active_profile）：
+    // 这里只转发 DOM 事件，由下面的监听读一次，Home 等既有监听者各自刷新。
+    const cleanupBackend = subscriptionCleanup(ipc.onProfileSwitched(() => {
+      if (alive) window.dispatchEvent(new CustomEvent("cb:profile-switched"));
+    }));
+    // 重命名等只改配置列表、不切换配置的改动，同样要反映到页头名称。
+    const cleanupUpdated = subscriptionCleanup(ipc.onProfileUpdated(() => void refresh()));
     window.addEventListener("cb:profile-switched",refresh);
-    return () => { alive=false; window.removeEventListener("cb:profile-switched",refresh); cleanup(); };
-  }, [page]);
+    return () => {
+      alive=false;
+      window.removeEventListener("cb:profile-switched",refresh);
+      cleanupBackend(); cleanupUpdated();
+    };
+  }, []);
 
   const refreshCoreLabel = () => {
     ipc
       .getEngineConfig()
       .then((e) => {
+        void notify.resolve("app-settings-read");
         setMixedPort(e.mixed_port ?? null);
         return ipc
           .coreBinaryInfoFor(e.engine)
@@ -232,7 +237,10 @@ export default function App() {
     };
     ipc
       .getUiSettings()
-      .then((u) => updateTheme(u.theme))
+      .then((u) => {
+        void notify.resolve("app-settings-read");
+        updateTheme(u.theme);
+      })
       .catch((error) => notify.error(error, "app-settings-read"));
     const cleanup = subscriptionCleanup(ipc.onTheme(updateTheme));
     const mq = window.matchMedia("(prefers-color-scheme: dark)");

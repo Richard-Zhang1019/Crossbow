@@ -4,7 +4,7 @@ import PopoverPanel, { HelpPopover } from "@/components/PopoverPanel";
 import { Button, ButtonBase } from "@/components/Button";
 import NodeName from "@/components/NodeName";
 import { nodeNameText } from "@/components/NodeName/nodeFlags";
-import { notify, notificationText } from "@/notifications/service";
+import { notify } from "@/notifications/service";
 import { useOperationNotice } from "@/notifications/NotificationProvider";
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import {
@@ -35,8 +35,9 @@ import {
 } from "@/lib/terminalProxy";
 import { navigateTo, type NavigationTarget } from "@/lib/workflow";
 import { isPortUnavailable, nextSetupStep, readSetupProgress, writeSetupProgress, type SetupProgress } from "./firstConnection";
+import { mergeRateHistory, RATE_POINTS } from "./rateHistory";
 
-const POINTS = 120;
+const POINTS = RATE_POINTS;
 
 /** 概览：连接状态、路径与趋势，配合独立的接管控制区。 */
 export default function HomePage({ capabilities, connectionRevision, listeners, setupRequest }: {
@@ -96,6 +97,7 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
     let hadConflict = false;
     let hadSysproxyLost = false;
     let checkedSysproxyLost = false;
+    let readReported = false;
     const check = async () => {
       try {
         const findings = await ipc.coexistDetect();
@@ -106,10 +108,10 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
         const tunnel = findings.find((finding) => finding.kind === "tunnel");
         if (tunnel) {
           hadConflict = true;
+          // 标题与提示语由文案码在展示时解析（#753），技术细节进 details。
           notify.publish({
             kind: "warning",
-            title: t("home.coexistTitle"),
-            description: t("home.coexistHint"),
+            code: "coexist.conflict",
             details: findings.map((finding) => finding.detail).join("\n"),
             source: "coexist",
             operationId: "coexist",
@@ -134,7 +136,7 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
           if (!hadSysproxyLost) {
             notify.publish({
               kind: "warning",
-              title: t("home.sysproxyLostTitle"),
+              code: "coexist.sysproxyLost",
               description: sysproxyLost.detail,
               source: "coexist-sysproxy-lost",
               operationId: "coexist-sysproxy-lost",
@@ -148,12 +150,22 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
           void notify.resolve("coexist-sysproxy-lost");
         }
         checkedSysproxyLost = true;
+        // 只在报告过读取失败后才发恢复，不为每分钟一次的例行检查多发 IPC。
+        if (readReported) {
+          readReported = false;
+          void notify.resolve("coexist-read");
+        }
       } catch (error) {
-        if (active) notify.error(error, "coexist-read");
+        if (active) {
+          readReported = true;
+          notify.error(error, "coexist-read");
+        }
       }
     };
     void check();
-    const timer = window.setInterval(check, 60_000);
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void check();
+    }, 60_000);
     return () => {
       active = false;
       window.clearInterval(timer);
@@ -162,7 +174,7 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
 
   const refresh = useCallback(async () => {
     if (!mounted.current) return;
-    const errors: { key: string; version: number }[] = [];
+    const errors: { key: string; version: number; detail?: string }[] = [];
     const read = async <T,>(key: string, task: () => Promise<T>, commit: (value: T) => void) => {
       const version = readGate.current.begin(key);
       try {
@@ -170,9 +182,9 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
         if (!mounted.current || !readGate.current.current(key, version)) return;
         commit(value); confirm(key);
         return value;
-      } catch {
+      } catch (error) {
         if (!mounted.current || !readGate.current.current(key, version)) return;
-        errors.push({ key, version });
+        errors.push({ key, version, detail: `${key}: ${String(error)}` });
         setReadErrors(old => new Set([...old, key]));
       }
     };
@@ -190,7 +202,9 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
       read("engine", ipc.getEngineConfig, setEngine),
       status?.state === "Running" ? read("outbound", ipc.currentOutbound, setOutbound) : Promise.resolve(),
     ]);
-    if (mounted.current && errors.some(({key, version}) => readGate.current.current(key, version))) notify.error(t("home.stateReadFailed"), "home-state-read");
+    // 通用标题 + 各字段的原始错误：只给一句话，用户无从判断是哪一项、为什么失败。
+    const failedNow = errors.filter(({key, version}) => readGate.current.current(key, version));
+    if (mounted.current && failedNow.length) notify.error(failedNow.map(({detail}) => detail).join("\n"), "home-state-read", "home.stateReadFailed");
     else if (mounted.current) void notify.resolve("home-state-read");
   }, [confirm]);
 
@@ -214,7 +228,7 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
       }
       const version = readGate.current.begin("tun");
       void ipc.tunStatus().then(value => {
-        if (active && readGate.current.current("tun", version)) { setTun(value); confirm("tun"); }
+        if (active && readGate.current.current("tun", version)) { setTun(value); confirm("tun"); void notify.resolve("tun-state-read"); }
       }).catch(e => {
         if (active && readGate.current.current("tun", version)) notify.error(e, "tun-state-read");
       });
@@ -244,11 +258,12 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
 
     // 速率历史预填（#181）：后端环形缓冲由托盘通道每秒喂入，与页面
     // 存亡无关——切页回来不再从空白重画
+    // 回包可能晚于实时帧：合并而不是覆盖，已经到的实时数据不能被旧历史顶掉。
     void ipc
       .trafficHistory()
       .then((history) => {
         if (active && mounted.current && history.length > 0)
-          setRates(history.slice(-POINTS));
+          setRates((live) => mergeRateHistory(history, live));
       })
       .catch(() => {});
 
@@ -260,6 +275,8 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
         ipc.subscribeTraffic(subscriber),
         ipc.subscribeConnections(subscriber),
       ]);
+    }).then(() => {
+      if (active) void notify.resolve("home-events");
     }).catch(error => {
       if (active) notify.error(error, "home-events");
     });
@@ -299,13 +316,19 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
   // 一次。重订借后端替换语义——新读线程以当前 port/secret 顶替旧通道，
   // 冻结在死端口上的旧读线程随之退场。
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (!mounted.current) return;
+    const heal = () => {
+      // 页面在后台时不做定时对齐；回到前台立即补一次，不必等下一个拍点。
+      if (!mounted.current || document.hidden) return;
       void refresh();
       ipc.subscribeTraffic(subscriber).catch(() => {});
       ipc.subscribeConnections(subscriber).catch(() => {});
-    }, 30_000);
-    return () => window.clearInterval(timer);
+    };
+    const timer = window.setInterval(heal, 30_000);
+    document.addEventListener("visibilitychange", heal);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", heal);
+    };
   }, [refresh]);
 
   const toggleProxy = async () => {
@@ -313,10 +336,11 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
     setBusy(true);
     try {
       await ipc.sysproxyToggle();
-      await refresh();
     } catch {
       // The command reports failure through the backend-owned notification.
     } finally {
+      // 成功和失败都回读：失败后界面上必须是后端的真实状态，不能停在点击前的样子。
+      await refresh();
       setBusy(false);
     }
   };
@@ -781,7 +805,7 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
                 <p>{t("studio.mode")}</p>
                 <SegmentedControl label={t("studio.mode")} value={known.has("mode")?mode:""} disabled={busy||!known.has("mode")||readErrors.has("mode")}
                   options={CORE_MODES.map(m=>({value:m,label:t(`mode.${m}`)}))}
-                  onChange={value=>{if(!value)return;void notify.run("core-mode",notificationText("core.mode"),()=>ipc.setCoreMode(value as CoreMode),undefined,{feedback:"error-only"})}}/>
+                  onChange={value=>{if(!value)return;void notify.run("core-mode","",()=>ipc.setCoreMode(value as CoreMode),undefined,{feedback:"error-only",code:"core.mode"})}}/>
 
               </div>
             </section>

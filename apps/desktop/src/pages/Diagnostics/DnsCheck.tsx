@@ -27,7 +27,6 @@ export default function DnsCheck({ revision }: { revision: MutableRefObject<numb
   const [domain, setDomain] = useState("");
   const [recordType, setRecordType] = useState<"A" | "AAAA">("A");
   const [running, setRunning] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<DnsHistoryEntry[]>([]);
   const [selected, setSelected] = useState(0);
   const { copied, copy, clear: clearCopy } = useClipboardFeedback<string>("diagnostics-dns-copy");
@@ -41,7 +40,6 @@ export default function DnsCheck({ revision }: { revision: MutableRefObject<numb
     const id=++request.current;pending.current=true;
     const startedRevision = revision.current;
     setRunning(true);
-    setError(null);
     try {
       const probe = await ipc.diagnoseDns(name, recordType);
       if(id!==request.current || revision.current!==startedRevision)return;
@@ -51,8 +49,7 @@ export default function DnsCheck({ revision }: { revision: MutableRefObject<numb
       void notify.resolve("diagnostics-dns");
     } catch (failure) {
       if(id!==request.current || revision.current!==startedRevision)return;
-      setError(String(failure));
-      notify.error(failure, "diagnostics-dns", t("dnsprobe.failed"));
+      notify.error(failure, "diagnostics-dns", "dnsprobe.failed");
     } finally {
       if(id===request.current){pending.current=false;setRunning(false);}
     }
@@ -112,7 +109,6 @@ export default function DnsCheck({ revision }: { revision: MutableRefObject<numb
           </Button>
           {running&&<Button onClick={cancel}>{t("pr.cancel")}</Button>}
         </form>
-        {error && <p className="cb-dnsprobe-error" role="alert">{error}</p>}
         <p className="cb-dnsprobe-hint">{t("dnsprobe.privacy")}</p>
         {shown && (
           <div className="cb-dnsprobe-result" aria-live="polite">

@@ -15,11 +15,20 @@ import {
 import Select from "@/components/Select";
 import Modal from "@/components/Modal";
 import type { NavigationTarget } from "@/lib/workflow";
-import { useT } from "@/i18n/i18n";
+import { asLang, useT, type Lang, type TKey } from "@/i18n/i18n";
+import { subscriptionCleanup } from "@/lib/unlisten";
 import { LanSharing } from "./LanSharing";
 import { DnsSettingsCard } from "./DnsSettings";
 import { ProxyBypass } from "./ProxyBypass";
 
+
+/** 保存设置的失败标题：多数是 settings.<key>，这几项的字典键与之不同。 */
+const SETTING_TITLE_KEYS = {
+  logs: "settings.logsSave",
+  retention: "settings.logsRetention",
+  "auto-check": "settings.autoCheck",
+  "auto-download": "settings.autoDownload",
+} as const satisfies Record<string, TKey>;
 
 /** 设置页（M0-S4）：内核端口/局域网、外观主题、开机自启、内核版本。 */
 export default function SettingsPage({
@@ -44,7 +53,7 @@ export default function SettingsPage({
   const [autostart, setAutostart] = useState(false);
   const [appVersion, setAppVersion] = useState<string>("…");
   const [version, setVersion] = useState<string>("…");
-  const [lang, setLangState] = useState<"zh" | "en">("zh");
+  const [lang, setLangState] = useState<Lang>("zh");
   const [engineBin, setEngineBin] = useState<
     { engine: "mihomo" | "singbox"; info: CoreBinaryInfo } | null
   >(null);
@@ -131,6 +140,7 @@ export default function SettingsPage({
     const revision = settingsGate.current.begin("load");
     latestTunEvent.current = null;
     let failed = false;
+    const problems: string[] = [];
     const read = async <T,>(key: string, task: () => Promise<T>, commit: (value: T) => void) => {
       const fieldRevision = settingsGate.current.begin(key);
       const current = () => settingsGate.current.current("load", revision) && settingsGate.current.current(key, fieldRevision);
@@ -140,9 +150,10 @@ export default function SettingsPage({
         commit(value);
         setSettingsKnown(old => new Set([...old, key]));
         setSettingsErrors(old => { const next = new Set(old); next.delete(key); return next; });
-      } catch {
+      } catch (error) {
         if (!current()) return;
         failed = true;
+        problems.push(`${key}: ${String(error)}`);
         setSettingsErrors(old => new Set([...old, key]));
       }
     };
@@ -152,7 +163,7 @@ export default function SettingsPage({
         if (!dirtyPort.current) setPortDraft(String(e.mixed_port));
         if (!engineTouched.current) { setSelectedEngine(e.engine); selectedEngineRef.current = e.engine; }
       }),
-      read("ui", ipc.getUiSettings, ui => { setLangState(ui.lang as "zh" | "en"); setLightweight(ui.lightweight_close); setDeeplinkConfirm(ui.deep_link_import_confirm ?? true); setTheme(ui.theme); }),
+      read("ui", ipc.getUiSettings, ui => { setLangState(asLang(ui.lang)); setLightweight(ui.lightweight_close); setDeeplinkConfirm(ui.deep_link_import_confirm ?? true); setTheme(ui.theme); }),
       read("activity", ipc.getActivityReporting, setActivityReporting),
       read("autostart", ipc.autostartStatus, setAutostart),
       read("tun", ipc.tunStatus, value => setTun({ ...value, enabled: latestTunEvent.current ?? value.enabled })),
@@ -179,9 +190,14 @@ export default function SettingsPage({
       });
     }
     if (!settingsGate.current.current("load", revision)) return;
-    if (failed) notify.error(t("settings.readFailed"), "settings-read");
+    // 通用标题 + 各字段原始错误：只给一句话，用户无从判断是哪一项、为什么失败。
+    if (failed) notify.error(problems.join("\n"), "settings-read", "settings.readFailed");
     else void notify.resolve("settings-read");
-    void ipc.updateStateGet().then(setUpdateState).catch(e => notify.error(e, "update-state-read"));
+    void ipc.updateStateGet().then(state => {
+      if (!settingsGate.current.current("load", revision)) return;
+      setUpdateState(state);
+      void notify.resolve("update-state-read");
+    }).catch(e => { if (settingsGate.current.current("load", revision)) notify.error(e, "update-state-read"); });
     void ipc.getDnsSettings().then((dns) => {
       if (!settingsGate.current.current("load", revision)) return;
       setDnsSummary({
@@ -216,7 +232,9 @@ export default function SettingsPage({
     ipc
       .appVersion()
       .then((version) => {
-        if (alive) setAppVersion(version);
+        if (!alive) return;
+        setAppVersion(version);
+        void notify.resolve("app-version-read");
       })
       .catch((error) => {
         if (alive) {
@@ -245,18 +263,21 @@ export default function SettingsPage({
       latestTunEvent.current = enabled;
       setTun(current => ({ enabled, ready: current?.ready ?? false }));
     });
+    const cleanup = subscriptionCleanup(un);
     return () => {
       alive = false;
-      void un.then((off) => off());
+      cleanup();
     };
   }, []);
 
   useEffect(() => {
-    const un = ipc.onUpdateState((state) => {
-      setUpdateState(state);
-    });
+    let alive = true;
+    const cleanup = subscriptionCleanup(ipc.onUpdateState((state) => {
+      if (alive) setUpdateState(state);
+    }));
     return () => {
-      void un.then((off) => off());
+      alive = false;
+      cleanup();
     };
   }, []);
 
@@ -274,15 +295,10 @@ export default function SettingsPage({
     try {
       const result = await notify.run(`setting-${key}`, title, task, success, {
         feedback: "error-only",
+        // 字典里没有的键由通知展示端回落到通用标题。
         titleKey:
-          (
-            {
-              logs: "settings.logsSave",
-              retention: "settings.logsRetention",
-              "auto-check": "settings.autoCheck",
-              "auto-download": "settings.autoDownload",
-            } as Record<string, string>
-          )[key] ?? `settings.${key}`,
+          (SETTING_TITLE_KEYS as Partial<Record<string, TKey>>)[key] ??
+          (`settings.${key}` as TKey),
       });
       if (result.ok) await commit();
       else await load();
@@ -314,7 +330,7 @@ export default function SettingsPage({
           ? t("settings.updateTimeout")
           : error,
         "update-check",
-        t("settings.updateFailed"),
+        "settings.updateFailed",
       );
     } finally {
       updateCheckInFlight.current = false;
@@ -336,11 +352,7 @@ export default function SettingsPage({
     const port = parsePort(portDraft);
     if (port === null) {
       setPortInvalid(true);
-      notify.error(
-        t("settings.invalidPort"),
-        "setting-port",
-        t("settings.port"),
-      );
+      notify.error(t("settings.invalidPort"), "setting-port", "settings.port");
       return;
     }
     if (port === engine?.mixed_port) { closePortEditor(); return; }
@@ -389,6 +401,7 @@ export default function SettingsPage({
                   .then((info) => {
                     if (engineBinReq.current !== req) return;
                     setEngineBin({ engine: val, info });
+                    void notify.resolve("engine-info");
                   })
                   .catch((e) => {
                     if (engineBinReq.current !== req) return;
@@ -744,7 +757,7 @@ export default function SettingsPage({
           <Row label={t("settings.logsOpen")} hint={t("settings.logsOpenHint")}>
             <Button
               onClick={() =>
-                ipc.openLogsDir().catch((e) => notify.error(e, "open-logs"))
+                ipc.openLogsDir().then(() => void notify.resolve("open-logs"), (e) => notify.error(e, "open-logs"))
               }
             >
               {t("settings.logsOpenBtn")}
@@ -756,7 +769,7 @@ export default function SettingsPage({
             hint={t("settings.snapshotAuto")}
           />
           <Row label={t("feedback.entry")} hint={t("feedback.entryHint")}>
-            <Button onClick={() => ipc.openFeedbackPage().catch((e) => notify.error(e, "open-feedback"))}>
+            <Button onClick={() => ipc.openFeedbackPage().then(() => void notify.resolve("open-feedback"), (e) => notify.error(e, "open-feedback"))}>
               {t("feedback.entryBtn")}
             </Button>
           </Row>
@@ -855,8 +868,10 @@ export default function SettingsPage({
                     onClick={() =>
                       notify.run(
                         "update-install",
-                        t("settings.updateRestart"),
+                        "",
                         () => ipc.updateInstall(),
+                        undefined,
+                        { titleKey: "settings.updateRestart" },
                       )
                     }
                   >

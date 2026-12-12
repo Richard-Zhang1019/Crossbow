@@ -75,15 +75,12 @@ export function ProxyBypass({
         setDraft(formatLines(saved));
       }
       void notify.resolve("proxy-bypass");
-      notify.success(
-        clearing ? t("settings.bypass.cleared") : t("settings.bypass.saved"),
-        "proxy-bypass",
-      );
+      notify.success(clearing ? "settings.bypass.cleared" : "settings.bypass.saved", "proxy-bypass");
       if (mounted.current) {
         await onSaved();
       }
     } catch (error) {
-      notify.error(error, "proxy-bypass", t("settings.bypass.title"));
+      notify.error(error, "proxy-bypass", "settings.bypass.title");
     } finally {
       busy.current = false;
       if (mounted.current) setSaving(false);

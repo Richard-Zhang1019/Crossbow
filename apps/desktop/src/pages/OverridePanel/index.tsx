@@ -28,6 +28,9 @@ export default function OverridePanel({
   const [loadError, setLoadError] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
+  // 切换条目会丢掉未保存的草稿：只有真的改过才拦一次（#753）。
+  const [pendingSelectId, setPendingSelectId] = useState<string | null>(null);
+  const cancelRename = useRef(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState("");
   const [newName, setNewName] = useState("");
@@ -123,9 +126,10 @@ export default function OverridePanel({
     }
   };
 
-  const commitRename = async (id: string, name: string) => {
+  const commitRename = async (id: string, name: string, previous: string) => {
     setRenamingId(null);
-    if (!name.trim() || mutationInFlight.current) return;
+    // 没改名就失焦不该发一次更新（#753）。
+    if (!name.trim() || name.trim() === previous || mutationInFlight.current) return;
     mutationInFlight.current = true;
     setBusyAction(`rename:${id}`);
     try {
@@ -200,6 +204,24 @@ export default function OverridePanel({
     overrides.find((override) => override.id === selectedId) ?? overrides[0];
   return (
     <section className="cb-overrides-workspace">
+      {pendingSelectId && (
+        <Modal
+          open
+          title={t("ov.discardTitle")}
+          okText={t("ov.discard")}
+          cancelText={t("common.cancel")}
+          okButtonProps={{ tone: "danger" }}
+          onCancel={() => setPendingSelectId(null)}
+          onOk={async () => {
+            const next = pendingSelectId;
+            setPendingSelectId(null);
+            setSelectedId(next);
+            setDraft(null);
+          }}
+        >
+          <p className="cb-control-note">{t("ov.discardBody")}</p>
+        </Modal>
+      )}
       {createOpen && <Modal open footer={<div className="actions"><Button disabled={creating} onClick={onCreateClose}>{t("ov.cancel")}</Button><Button type="submit" form="cb-form-overridepanel" variant="primary" disabled={creating || busyAction !== null || !newName.trim()} loading={creating}>{t("ov.createAction")}</Button></div>} closeDisabled={creating} title={t("ov.create")} onCancel={()=>{if(!creating)onCreateClose()}}>
         <form id="cb-form-overridepanel" className="cb-override-create-form" onSubmit={e=>{e.preventDefault();void create(newKind)}}>
           <label htmlFor="new-override-name">{t("ov.namePlaceholder")}</label>
@@ -238,6 +260,11 @@ export default function OverridePanel({
                   onClick={() => {
                     if (mutationInFlight.current) return;
                     setRenamingId(null);
+                    // 当前条目有未保存的改动时先确认，避免静默丢弃。
+                    if (draft !== null && draft !== selected?.content && override.id !== selectedId) {
+                      setPendingSelectId(override.id);
+                      return;
+                    }
                     setSelectedId(override.id);
                     setDraft(null);
                   }}
@@ -261,10 +288,21 @@ export default function OverridePanel({
                       autoFocus
                       value={nameDraft}
                       onChange={(e) => setNameDraft(e.target.value)}
-                      onBlur={() => commitRename(selected.id, nameDraft)}
+                      onBlur={() => {
+                        if (cancelRename.current) {
+                          cancelRename.current = false;
+                          setRenamingId(null);
+                          return;
+                        }
+                        void commitRename(selected.id, nameDraft, selected.name);
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") e.currentTarget.blur();
-                        if (e.key === "Escape") setRenamingId(null);
+                        // Escape 放弃改名：标记后关闭输入框，失焦不再提交。
+                        if (e.key === "Escape") {
+                          cancelRename.current = true;
+                          e.currentTarget.blur();
+                        }
                       }}
                       className="cb-input"
                     />

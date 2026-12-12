@@ -269,6 +269,7 @@ export default function LogsPage() {
           setConnected(snapshot.connected);
         }
         setLoading(false);
+        void notify.resolve("logs-stream");
       });
     }).catch((error) => {
       if (!active) return;
@@ -380,7 +381,7 @@ export default function LogsPage() {
   const exportLogs = () => withLogExport(async () => {
     if (exportPreview && await ipc.exportLogLines(exportPreview.lines)) {
       setExportPreview(null);
-      notify.success(t("logs.exported"), "logs-export");
+      notify.success("logs.exported", "logs-export");
     }
   });
   const resume=()=>{pinned.current=true;setFollowing(true);if(boxRef.current)boxRef.current.scrollTop=boxRef.current.scrollHeight;};

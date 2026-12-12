@@ -12,13 +12,19 @@ import { notify } from "@/notifications/service";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, ButtonBase } from "@/components/Button";
 import { ipc, type NodeDelayOutcome, type NodeDelayContext, type GroupView, type NodeView } from "@/services/ipc";
-import { useT } from "@/i18n/i18n";
+import { lookup, useT } from "@/i18n/i18n";
 import { PageHead } from "@/pages/Home";
 import SiteConnectivity from "@/components/SiteConnectivity";
 import { Icon } from "@/components/Icon";
 import Modal from "@/components/Modal";
 import { navigateTo } from "@/lib/workflow";
-import { comparableNodeDelay, nodeDelayValue, runNodeDelayQueue, type NodeDelayDisplay } from "./nodeDelay";
+import { subscriptionCleanup } from "@/lib/unlisten";
+import {
+  comparableNodeDelay, nodeDelayValue, runNodeDelayQueue, type NodeDelayDisplay,
+} from "./nodeDelay";
+import {
+  NULL_RETRY_MS, phaseAfterReadFailure, shouldRetryNullSnapshot, type ProxiesPhase,
+} from "./loadPhase";
 
 /** 地区聚类（#141）：旗标优先，名称关键词兜底；顺序即 chips 顺序。 */
 const REGIONS: { key: string; flags: string[]; words: string[] }[] = [
@@ -111,7 +117,12 @@ export default function ProxiesPage() {
   const [groupName, setGroupName] = useState("");
   const [groupQuery, setGroupQuery] = useState("");
   const [groups, setGroups] = useState<GroupView[]>([]);
-  const [phase, setPhase] = useState<"loading" | "error" | "noConfig" | "missingCore" | "stopped" | "ready">("loading");
+  const [phase, setPhase] = useState<ProxiesPhase>("loading");
+  const phaseRef = useRef<ProxiesPhase>("loading");
+  const nullRetries = useRef(0);
+  // 只在确实报告过读取失败后才发恢复：后台每 5 秒轮询一次，不必每次都发一条 resolve。
+  const loadReported = useRef(false);
+  const retryTimer = useRef<number | undefined>(undefined);
   const [starting, setStarting] = useState(false);
   const [testing, setTesting] = useState<string | null>(null);
   const [testingNodes, setTestingNodes] = useState<Set<string>>(new Set());
@@ -147,7 +158,11 @@ export default function ProxiesPage() {
 
   const load = useCallback(async (silent = false) => {
     const revision = ++snapshotRevision.current;
-    if (!silent && currentGroups.current.length === 0) setPhase("loading");
+    // 主动读取（进入页面、刷新按钮、事件触发）重新计算空快照的重读额度。
+    if (!silent) nullRetries.current = 0;
+    // 阶段只经这里落地：异步回调里通过 phaseRef 读到的是当前值，不是闭包里的旧值。
+    const to = (next: ProxiesPhase) => { phaseRef.current = next; setPhase(next); };
+    if (!silent && currentGroups.current.length === 0) to("loading");
     try {
       const [profile, core] = await Promise.all([ipc.activeProfileId(), ipc.coreStatus()]);
       if (revision !== snapshotRevision.current) return;
@@ -163,19 +178,36 @@ export default function ProxiesPage() {
         if (revision !== snapshotRevision.current) return;
         const missing = profile && core.state !== "Starting" && engine !== null && !engine.core_installed;
         updateSnapshot(null, []);
-        setPhase(!profile ? "noConfig" : missing ? "missingCore" : "stopped");
+        to(!profile ? "noConfig" : missing ? "missingCore" : "stopped");
         return;
       }
       const snapshot = await ipc.proxiesTestSnapshot();
-      if (revision === snapshotRevision.current && snapshot) {
+      if (revision !== snapshotRevision.current) return;
+      if (snapshot) {
+        nullRetries.current = 0;
         updateSnapshot(snapshot.context, snapshot.groups);
-        setPhase("ready");
+        to("ready");
+        if (loadReported.current) {
+          loadReported.current = false;
+          void notify.resolve("proxies-load");
+        }
+      } else if (phaseRef.current === "loading") {
+        // 读取期间内核上下文变了（重启竞态）时后端返回 null：首屏还停在加载中就尽快
+        // 重读，连续落空则转为错误态，由 5 秒轮询接手，不让加载态无限转下去。
+        if (shouldRetryNullSnapshot(nullRetries.current)) {
+          nullRetries.current += 1;
+          window.clearTimeout(retryTimer.current);
+          retryTimer.current = window.setTimeout(() => { void load(true); }, NULL_RETRY_MS);
+        } else to("error");
       }
     } catch (e) {
-      if (revision === snapshotRevision.current) {
-        setPhase("error");
-        if (!silent) notify.error(e, "proxies-load");
+      if (revision !== snapshotRevision.current) return;
+      if (!silent) {
+        loadReported.current = true;
+        notify.error(e, "proxies-load");
       }
+      // 屏幕上已有节点网格时保留它和用户当前的筛选，下一轮轮询会重读。
+      to(phaseAfterReadFailure(phaseRef.current, currentGroups.current.length > 0));
     }
   }, [updateSnapshot]);
 
@@ -190,11 +222,13 @@ export default function ProxiesPage() {
       void load();
     };
     window.addEventListener("cb:profile-switched", switched);
+    const cleanup = subscriptionCleanup(un);
     return () => {
       window.removeEventListener("cb:profile-switched", switched);
+      window.clearTimeout(retryTimer.current);
       ++snapshotRevision.current;
       stopTest();
-      void un.then(f => f());
+      cleanup();
     };
   }, [load, stopTest, updateSnapshot]);
 
@@ -549,7 +583,7 @@ function GroupCard({
   const regionLabel = (key: string) =>
     key === OTHER_REGION
       ? t("proxies.regionOther")
-      : t(`proxies.region.${key}`);
+      : lookup(`proxies.region.${key}`);
 
   return (
     <section className="cb-node-group">

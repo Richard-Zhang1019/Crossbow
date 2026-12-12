@@ -1,6 +1,7 @@
 import { notificationDestination } from "@/lib/workflow";
 import { invoke } from "@tauri-apps/api/core";
-import { currentLang } from "@/i18n/i18n";
+import { currentLang, translate, type TKey } from "@/i18n/i18n";
+import { interpolate } from "@/lib/interpolate";
 import { isCoreRestartingError } from "./restart";
 
 export type NotificationKind =
@@ -118,6 +119,12 @@ const copy = {
   "core.installReady": ["内核已下载", "Core downloaded"],
   "core.installFailed": ["内核下载或安装失败", "Could not download or install the core"],
   "core.install": ["下载安装内核", "Install core"],
+  "coexist.conflict": ["检测到其他代理软件正在运行", "Another proxy is running"],
+  "coexist.conflict.hint": [
+    "同时开启两家的 TUN / 系统代理会互相抢占流量与端口，建议只保留一个代理软件接管。",
+    "Running both clients' TUN / system proxy at once makes them fight over traffic and ports — keep only one in charge.",
+  ],
+  "coexist.sysproxyLost": ["系统代理设置丢失", "System proxy settings lost"],
   "coexist.resolved": ["代理冲突提示已解除", "Proxy conflict cleared"],
   "ruleset.updateFailed": ["规则集更新失败，保留原缓存", "Rule set update failed; previous cache retained"],
   "customGroups.degraded": [
@@ -258,15 +265,22 @@ const copy = {
     "Crossbow core guard",
   ],
 } as const;
+/** 通知里可按当前语言解析的文案码：上面的 copy 表，或 i18n 字典里的键。 */
+export type NotificationCode = keyof typeof copy | TKey;
+
+/**
+ * 通知码 → 当前语言文案。copy 表优先；前端发布的结果通知也可以直接引用
+ * i18n 字典的键，不必把同一句话再抄进 copy 表。未登记的码原样返回。
+ */
 export function notificationText(
   code: string,
   params?: Record<string, string | number>,
 ): string {
-  const text = copy[code as keyof typeof copy];
-  let value: string = text?.[currentLang() === "en" ? 1 : 0] ?? code;
-  for (const [key, replacement] of Object.entries(params ?? {}))
-    value = value.replace(`{${key}}`, String(replacement));
-  return value;
+  const entry: unknown = copy[code as keyof typeof copy];
+  const value =
+    (Array.isArray(entry) ? (entry[currentLang() === "en" ? 1 : 0] as string) : translate(code)) ??
+    code;
+  return interpolate(value, params);
 }
 
 export function notificationHint(code: string): string {
@@ -317,7 +331,12 @@ function publish(input: NotificationInput): Promise<unknown> {
 }
 export interface TaskFeedback {
   feedback?: "task" | "error-only";
-  titleKey?: string;
+  /** 标题的字典键：展示时才按当前语言解析，切语言后历史记录不滞留原语种。 */
+  titleKey?: TKey;
+  /** 失败通知的文案码：没有合适的字典键做标题时用它，展示时按当前语言解析。 */
+  code?: NotificationCode;
+  /** 成功结果的文案码（见 notificationText），替代预翻译的 success 字符串。 */
+  successCode?: NotificationCode;
   /** 成功通知附带的跳转动作（条 7：导入成功 → 选节点） */
   nextActions?: NotificationAction[];
 }
@@ -355,22 +374,27 @@ export const notify = {
       operationId: source,
     });
   },
-  success(description: string, source: string, title = "") {
+  /**
+   * 成功与提示只传文案码，展示时按当前语言解析。可直接感知的成功操作
+   * （普通设置、开关、切换）不要调用，见 NOTIFICATIONS.md「通知中心与降噪」。
+   */
+  success(code: NotificationCode, source: string, titleKey?: TKey) {
     publish({
       kind: "success",
-      title,
-      description,
+      code,
+      titleKey,
       source,
       operationId: source,
     });
   },
-  info(description: string, source: string) {
-    publish({ kind: "info", description, source, operationId: source });
+  info(code: NotificationCode, source: string, titleKey?: TKey) {
+    publish({ kind: "info", code, titleKey, source, operationId: source });
   },
-  error(error: unknown, source: string, title = "") {
+  /** 失败一律经过这里：原始错误放 details（已脱敏），标题用字典键。 */
+  error(error: unknown, source: string, titleKey?: TKey) {
     publish({
       kind: "error",
-      title,
+      titleKey,
       details: String(error),
       source,
       operationId: source,
@@ -390,7 +414,10 @@ export const notify = {
       operationId,
       dedupeKey: source,
       titleKey: options.titleKey ?? "",
+      code: options.code ?? "",
     };
+    // 标题已由键或码给出时不再写入预翻译的句子。
+    const keyed = !!(options.titleKey || options.code);
     // Short actions should not flash a loading card. Local controls already
     // provide feedback for settings, selections and other direct manipulation.
     const timer =
@@ -400,13 +427,22 @@ export const notify = {
             void publish({
               ...metadata,
               kind: "progress",
-              title: options.titleKey ? "" : title,
+              title: keyed ? "" : title,
             });
           }, 800);
     try {
       const value = await task();
       window.clearTimeout(timer);
       if (options.feedback === "error-only") await notify.resolve(source);
+      else if (options.successCode)
+        await publish({
+          ...metadata,
+          kind: "success",
+          code: options.successCode,
+          title: "",
+          description: "",
+          actions: options.nextActions ?? [],
+        });
       else
         await publish({
           ...metadata,
@@ -425,7 +461,7 @@ export const notify = {
           ...metadata,
           kind: "info",
           code: "core.restarting",
-          title: options.titleKey ? "" : title,
+          title: keyed ? "" : title,
           description: notificationText("core.restarting"),
         });
         return { ok: false };
@@ -433,7 +469,7 @@ export const notify = {
       await publish({
         ...metadata,
         kind: "error",
-        title: options.titleKey ? "" : title,
+        title: keyed ? "" : title,
         details: String(error),
         actions: notificationDestination(source),
       });

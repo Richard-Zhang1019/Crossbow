@@ -5,7 +5,10 @@ import {SearchField} from "@/components/Controls";
 import Modal from "@/components/Modal";
 import Select from "@/components/Select";
 import { unsubscribe } from "@/lib/unlisten";
-import { navigateTo, sortConnections, connectionDetails } from "@/lib/workflow";
+import {
+  aggregateByProcess, connectionDetails, filterConnections, navigateTo, sortConnections, type ProcessAgg,
+} from "@/lib/workflow";
+import type { TKey } from "@/i18n/i18n";
 import { ButtonBase, Button } from "@/components/Button";
 import PopoverPanel from "@/components/PopoverPanel";
 import NodeName from "@/components/NodeName";
@@ -18,6 +21,15 @@ import { ipc, type ConnRow, type ConnSnapshot } from "@/services/ipc";
 import { useT } from "@/i18n/i18n";
 
 const ROW_H = 48;
+/** 连接详情的字段名：键集合与 connectionDetails 一一对应，缺项在编译期报错。 */
+const DETAIL_LABELS = {
+  Target: "col.target", Network: "workflow.network", Type: "workflow.type", Rule: "col.rule",
+  Chain: "col.chains", Process: "col.process", ID: "workflow.id",
+} as const satisfies Record<keyof ReturnType<typeof connectionDetails>, TKey>;
+function detailFields(row: ConnRow) {
+  const details = connectionDetails(row);
+  return (Object.keys(DETAIL_LABELS) as (keyof typeof DETAIL_LABELS)[]).map(key => [key, details[key]] as const);
+}
 // 末列「操作」：单轨放 ⋯ 触发下拉菜单（规则/断开收进菜单，行内不放两个
 // 直露按钮）。grid 每子元素占一轨，轨道数必须与行内子元素数一致，
 // 否则多出的子元素会落到隐式第二行掉出 48px 行高（#573/#588）。
@@ -38,6 +50,12 @@ export default function ConnectionsPage() {
   const [sort, setSort] = useState("default");
   const { copied, copy, clear: clearCopyFeedback } = useClipboardFeedback<string>("connection-copy");
   const [filter, setFilter] = useState("");
+  // 「只看未知进程」：点击未知进程那一行进入。搜索框显示它的名字，编辑或清空即退出。
+  const [unknownOnly, setUnknownOnly] = useState(false);
+  const editFilter = (value: string) => {
+    setUnknownOnly(false);
+    setFilter(value);
+  };
   const [paused, setPaused] = useState(false);
   const [view, setView] = useState<"list" | "apps">("list");
   const latest = useRef<ConnSnapshot>(snapshot);
@@ -56,6 +74,8 @@ export default function ConnectionsPage() {
     });
     const subscribed = un.then(() => {
       if (active) return ipc.subscribeConnections(subscriber, true);
+    }).then(() => {
+      if (active) void notify.resolve("connections-stream");
     }).catch(error => {
       if (active) notify.error(error, "connections-stream");
     });
@@ -75,6 +95,7 @@ export default function ConnectionsPage() {
       const prune = (s: ConnSnapshot) => ({ ...s, rows: s.rows.filter((r) => r.id !== id) });
       setSnapshot(prune);
       latest.current = prune(latest.current);
+      void notify.resolve("connections-operation");
     } catch (e) {
       notify.error(e, "connections-operation");
     }
@@ -87,17 +108,12 @@ export default function ConnectionsPage() {
     setPaused(next);
   };
 
-  const rows = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    const matching = !q ? snapshot.rows : snapshot.rows.filter((r) =>
-      [r.host, r.rule, r.chains, r.process].some((f) =>
-        f.toLowerCase().includes(q),
-      ),
-    );
-    return sortConnections(matching, sort);
-  }, [snapshot, filter, sort]);
+  const rows = useMemo(
+    () => sortConnections(filterConnections(snapshot.rows, filter, unknownOnly), sort),
+    [snapshot, filter, sort, unknownOnly],
+  );
 
-  const apps = useMemo(() => aggregateByProcess(rows), [rows]);
+  const apps = useMemo(() => aggregateByProcess(rows, sort), [rows, sort]);
   const selected = snapshot.rows.find(r => r.id === inspected?.id) ?? inspected;
   const copyDetails = (value: string, key = "all") => copy(key, () => value);
 
@@ -106,15 +122,15 @@ export default function ConnectionsPage() {
       <div className="cb-connection-toolbar">
         <SegmentedControl label={t("conn.title")} value={view} onChange={setView} options={[{value:"list",label:t("conn.viewList")},{value:"apps",label:t("conn.viewApps")}]} />
         <SearchField label={t("conn.filter")}
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
+          value={unknownOnly ? t("conn.unknownProcess") : filter}
+          onChange={(e) => editFilter(e.target.value)}
           placeholder={t("conn.filter")}
           className="cb-connection-search"
         />
         <span className="cb-connections-meta">
           {`${snapshot.truncated ? t("conn.rowCountTruncated", {n: snapshot.truncated, shown: rows.length}) : t("conn.rowCount", {n: rows.length})} · ↑${fmtBytes(snapshot.upload_total)} ↓${fmtBytes(snapshot.download_total)} · ${t("conn.mem")} ${fmtBytes(snapshot.memory)}`}
         </span>
-        <Select label={t("conn.sort")} value={sort} onChange={setSort} options={["default","down","up","age"].map(value=>({value,label:t(`conn.sort.${value}`)}))} />
+        <Select label={t("conn.sort")} value={sort} onChange={setSort} options={(["default","down","up","age"] as const).map(value=>({value,label:t(`conn.sort.${value}`)}))} />
         <Button aria-pressed={paused} onClick={togglePause}>
           {paused ? t("conn.paused") : t("conn.pause")}
         </Button>
@@ -185,7 +201,9 @@ export default function ConnectionsPage() {
                 key={app.process}
                 agg={app}
                 onInspect={() => {
-                  setFilter(app.process);
+                  // 未知进程的行没有可匹配的进程名，只能用开关表示「只看这些」。
+                  editFilter(app.process);
+                  if (!app.process) setUnknownOnly(true);
                   setView("list");
                 }}
               />
@@ -198,7 +216,7 @@ export default function ConnectionsPage() {
         {selected.process && <Button onClick={()=>navigateTo({page:"profiles",control:"cb-process-rule",source:selected.process})}>{t("pr.fromConnection")}</Button>}
         <span role="status" style={{marginInlineStart:"auto"}}>{copied?t("workflow.copied"):""}</span><Button variant="primary" onClick={()=>void copyDetails(JSON.stringify({...connectionDetails(selected),upload:selected.up,download:selected.down,elapsed_ms:selected.elapsed_ms},null,2))}>{t("workflow.copyAll")}</Button></div>} title={t("conn.details")} onCancel={() => { clearCopyFeedback(); setInspected(null); }}>
         {!snapshot.rows.some(r=>r.id===selected.id) && <p className="cb-control-note">{t("conn.closedDetail")}</p>}
-        <dl className="cb-connection-details">{Object.entries(connectionDetails(selected)).map(([key,value])=><div key={key} style={{gridTemplateColumns:"84px minmax(0,1fr)"}}><dt>{t(({Target:"col.target",Network:"workflow.network",Type:"workflow.type",Rule:"col.rule",Chain:"col.chains",Process:"col.process",ID:"workflow.id"} as Record<string,string>)[key])}</dt><dd className="cb-selectable">{value||"—"}<IconAction style={{marginInlineStart:"var(--cb-space-4)"}} icon="copy" success={copied===key} disabled={!value} onClick={()=>void copyDetails(value,key)} label={copied===key ? t("workflow.copied") : `${t("workflow.copy")} ${t(({Target:"col.target",Network:"workflow.network",Type:"workflow.type",Rule:"col.rule",Chain:"col.chains",Process:"col.process",ID:"workflow.id"} as Record<string,string>)[key])}`} /></dd></div>)}</dl>
+        <dl className="cb-connection-details">{selected && detailFields(selected).map(([key, value])=><div key={key} style={{gridTemplateColumns:"84px minmax(0,1fr)"}}><dt>{t(DETAIL_LABELS[key])}</dt><dd className="cb-selectable">{value||"—"}<IconAction style={{marginInlineStart:"var(--cb-space-4)"}} icon="copy" success={copied===key} disabled={!value} onClick={()=>void copyDetails(value,key)} label={copied===key ? t("workflow.copied") : `${t("workflow.copy")} ${t(DETAIL_LABELS[key])}`} /></dd></div>)}</dl>
         <p className="cb-control-note">{t("ur.priority")}</p>
 
       </Modal>}
@@ -272,7 +290,8 @@ function Row({ row, onClose, onInspect, onRule }: { row: ConnRow; onClose: () =>
       >
         {(close) => (
           <div className="cb-row-menu">
-            <ButtonBase
+            {/* 没有进程名的连接建不了进程规则，不提供这个入口。 */}
+            {row.process && <ButtonBase
               className="cb-row-menu-item"
               onClick={() => {
                 close();
@@ -280,7 +299,7 @@ function Row({ row, onClose, onInspect, onRule }: { row: ConnRow; onClose: () =>
               }}
             >
               {t("conn.rule")}
-            </ButtonBase>
+            </ButtonBase>}
             <ButtonBase
               className="cb-row-menu-item cb-row-menu-item-danger"
               onClick={() => {
@@ -297,37 +316,7 @@ function Row({ row, onClose, onInspect, onRule }: { row: ConnRow; onClose: () =>
   );
 }
 
-// ---------- 按进程聚合 ----------
-
-interface ProcessAgg {
-  process: string;
-  count: number;
-  up: number;
-  down: number;
-  maxElapsed: number | null;
-}
-
-function aggregateByProcess(rows: ConnRow[]): ProcessAgg[] {
-  const map = new Map<string, ProcessAgg>();
-  for (const r of rows) {
-    const key = r.process || " ";
-    const cur = map.get(key) ?? {
-      process: key,
-      count: 0,
-      up: 0,
-      down: 0,
-      maxElapsed: null,
-    };
-    cur.count += 1;
-    cur.up += r.up;
-    cur.down += r.down;
-    if (r.elapsed_ms !== null) cur.maxElapsed = Math.max(cur.maxElapsed ?? 0, r.elapsed_ms);
-    map.set(key, cur);
-  }
-  return Array.from(map.values()).sort(
-    (a, b) => b.down + b.up - (a.down + a.up),
-  );
-}
+// ---------- 按进程聚合（aggregateByProcess 在 lib/workflow.ts）----------
 
 function AppRow({
   agg,

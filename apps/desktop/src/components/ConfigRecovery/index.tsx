@@ -23,6 +23,7 @@ export default function ConfigRecovery({
       if (alive.current) {
         setRows(rows);
         setPhase("ready");
+        void notify.resolve("snapshot-list");
       }
     } catch (e) {
       if (alive.current) {
@@ -45,9 +46,10 @@ export default function ConfigRecovery({
     setBusyId(row.id);
     const r = await notify.run(
       `snapshot-restore-${row.id}`,
-      t("backup.title"),
+      "",
       () => ipc.restoreConfigSnapshot(row.id),
-      t("backup.done"),
+      undefined,
+      { titleKey: "backup.title", successCode: "backup.done" },
     );
     // 成功/失败都要释放 busy：漏掉成功分支会让对话框首次恢复成功即卡死（#556）。
     if (r.ok) {

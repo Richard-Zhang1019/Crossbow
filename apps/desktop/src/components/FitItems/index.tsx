@@ -1,7 +1,7 @@
 import { ButtonBase } from "@/components/Button";
 import { fitGrid, fitRowHeight } from "./fitGrid";
 import "./FitItems.css";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "@/i18n/i18n";
 
 /** Paginate finite option lists instead of adding a second page scrollbar. */
@@ -39,6 +39,10 @@ export default function FitItems<T>({
     return () => observer.disconnect();
   }, []);
   const { columns, rows, count, pages } = fitGrid(size.width, size.height, items.length, minWidth, maxColumns, rowHeight, maxRows);
+  // 窗口变小、每页条数变少时页码跟着回落；否则之后再变大时会跳回原来的页码。
+  useEffect(() => {
+    setPage((current) => Math.min(current, Math.max(0, pages - 1)));
+  }, [pages]);
   const active = Math.min(page, pages - 1);
   const pageItems = items.slice(active * count, (active + 1) * count);
   const visibleRows = Math.max(1, Math.ceil(pageItems.length / columns));
