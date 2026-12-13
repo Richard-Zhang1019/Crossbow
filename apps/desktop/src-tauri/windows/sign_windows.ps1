@@ -36,11 +36,21 @@ if (-not $tool) {
     $toolPath = $tool.Source
 }
 
+# Microsoft signtool /tr expects http:// for RFC 3161 endpoints (https://
+# triggers "Invalid Timestamp URL" on Windows SDK signtool). The RFC 3161
+# response itself is cryptographically signed by the TSA; keep a second
+# independent TSA so a single-provider hiccup does not break signing/CI.
+$timestampUrls = @(
+    "http://timestamp.digicert.com",
+    "http://timestamp.sectigo.com"
+)
+
 # 只清理本次导入、且此前不在 CurrentUser\My 的证书，避免误删 runner 上的
 # 其他证书（例如同一步骤里测试框架自己创建的证书）。
 $existingThumbprints = @(Get-ChildItem Cert:\CurrentUser\My | ForEach-Object { $_.Thumbprint })
 $imported = @()
 try {
+    try {
     $securePass = ConvertTo-SecureString -String $pfxPass -AsPlainText -Force
     $imported = @(Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation Cert:\CurrentUser\My -Password $securePass)
     $cert = @($imported) | Where-Object { $_.HasPrivateKey } | Select-Object -First 1
@@ -49,14 +59,6 @@ try {
     }
     $thumbprint = $cert.Thumbprint
 
-    # Microsoft signtool /tr expects http:// for RFC 3161 endpoints (https://
-    # triggers "Invalid Timestamp URL" on Windows SDK signtool). The RFC 3161
-    # response itself is cryptographically signed by the TSA; keep a second
-    # independent TSA so a single-provider hiccup does not break signing/CI.
-    $timestampUrls = @(
-        "http://timestamp.digicert.com",
-        "http://timestamp.sectigo.com"
-    )
     $signed = $false
     foreach ($timestampUrl in $timestampUrls) {
         & $toolPath sign /fd SHA256 /td SHA256 /tr $timestampUrl /s My /sha1 $thumbprint $target
@@ -68,6 +70,20 @@ try {
     }
     if (-not $signed) { throw "signtool failed for $target" }
     Write-Host "sign_windows: signed $target"
+    } catch {
+        Write-Host "sign_windows: certificate-store signing failed: $($_.Exception.Message)"
+        $signed = $false
+        foreach ($timestampUrl in $timestampUrls) {
+            & $toolPath sign /fd SHA256 /td SHA256 /tr $timestampUrl /f $pfxPath /p $pfxPass $target
+            if ($LASTEXITCODE -eq 0) {
+                $signed = $true
+                break
+            }
+            Write-Host "sign_windows: fallback timestamp server $timestampUrl failed; retrying"
+        }
+        if (-not $signed) { throw "signtool failed for $target" }
+        Write-Host "sign_windows: signed $target (PFX fallback)"
+    }
 } finally {
     foreach ($cert in @($imported)) {
         if ($cert -and $cert.Thumbprint -and $existingThumbprints -notcontains $cert.Thumbprint) {
