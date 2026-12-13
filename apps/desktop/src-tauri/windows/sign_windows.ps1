@@ -13,9 +13,15 @@ if (-not $target) { throw "usage: sign_windows.ps1 <file-to-sign>" }
 
 $pfxPath = $env:WINDOWS_SIGN_PFX_PATH
 $pfxPass = $env:WINDOWS_SIGN_PFX_PASSWORD
-if (-not $pfxPath -or -not (Test-Path $pfxPath) -or -not $pfxPass) {
-    Write-Host "sign_windows: WINDOWS_SIGN_PFX_* not set, skipping signing for $target"
+if (-not $pfxPath) {
+    Write-Host "sign_windows: WINDOWS_SIGN_PFX_PATH not set, skipping signing for $target"
     exit 0
+}
+if (-not (Test-Path $pfxPath)) {
+    throw "WINDOWS_SIGN_PFX_PATH does not exist: $pfxPath"
+}
+if (-not $pfxPass) {
+    throw "WINDOWS_SIGN_PFX_PASSWORD not set while WINDOWS_SIGN_PFX_PATH is configured"
 }
 
 # windows-latest 自带 Windows SDK；signtool 不在 PATH 时按版本目录兜底查找
@@ -43,10 +49,14 @@ try {
     }
     $thumbprint = $cert.Thumbprint
 
-    # Timestamp endpoint compatibility: prefer RFC3161 over HTTPS, but some
-    # signtool/Windows runner combinations reject the HTTPS endpoint. The HTTP
-    # response is still an authenticated, signed RFC3161 timestamp.
-    $timestampUrls = @("https://timestamp.digicert.com", "http://timestamp.digicert.com")
+    # Microsoft signtool /tr expects http:// for RFC 3161 endpoints (https://
+    # triggers "Invalid Timestamp URL" on Windows SDK signtool). The RFC 3161
+    # response itself is cryptographically signed by the TSA; keep a second
+    # independent TSA so a single-provider hiccup does not break signing/CI.
+    $timestampUrls = @(
+        "http://timestamp.digicert.com",
+        "http://timestamp.sectigo.com"
+    )
     $signed = $false
     foreach ($timestampUrl in $timestampUrls) {
         & $toolPath sign /fd SHA256 /td SHA256 /tr $timestampUrl /s My /sha1 $thumbprint $target
@@ -61,7 +71,12 @@ try {
 } finally {
     foreach ($cert in @($imported)) {
         if ($cert -and $cert.Thumbprint -and $existingThumbprints -notcontains $cert.Thumbprint) {
-            Remove-Item -Path "Cert:\CurrentUser\My\$($cert.Thumbprint)" -Force -ErrorAction SilentlyContinue
+            $certPath = "Cert:\CurrentUser\My\$($cert.Thumbprint)"
+            if ($cert.HasPrivateKey) {
+                Remove-Item -Path $certPath -DeleteKey -Force -ErrorAction SilentlyContinue
+            } else {
+                Remove-Item -Path $certPath -Force -ErrorAction SilentlyContinue
+            }
         }
     }
 }

@@ -143,6 +143,14 @@ jobs:
           WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
         run: pnpm tauri build
 
+      - name: Clean up Authenticode certificate
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:WINDOWS_SIGN_PFX_PATH -and (Test-Path $env:WINDOWS_SIGN_PFX_PATH)) {
+            Remove-Item -Path $env:WINDOWS_SIGN_PFX_PATH -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Verify updater signature files exist
         shell: pwsh
         run: |

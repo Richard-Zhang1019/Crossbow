@@ -47,7 +47,7 @@ try {
     $password = [Convert]::ToBase64String($passwordBytes)
     $securePass = ConvertTo-SecureString -String $password -AsPlainText -Force
     Export-PfxCertificate -Cert "Cert:\CurrentUser\My\$thumbprint" -FilePath $pfxPath -Password $securePass | Out-Null
-    Remove-Item -Path "Cert:\CurrentUser\My\$thumbprint" -Force
+    Remove-Item -Path "Cert:\CurrentUser\My\$thumbprint" -DeleteKey -Force
 
     Copy-Item $sourceExe $signedCopy -Force
     $env:WINDOWS_SIGN_PFX_PATH = $pfxPath
@@ -65,15 +65,29 @@ try {
     if (Test-Path "Cert:\CurrentUser\My\$thumbprint") {
         throw 'sign_windows.ps1 left the imported private key certificate in CurrentUser\My'
     }
+
+    # C. Half-configured credentials (PFX path present, password missing) must fail loudly.
+    $env:WINDOWS_SIGN_PFX_PATH = $pfxPath
+    $env:WINDOWS_SIGN_PFX_PASSWORD = $null
+    $halfOutput = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $signScript $unsignedCopy 2>&1 | Out-String)
+    if ($LASTEXITCODE -eq 0 -or $halfOutput -notmatch 'WINDOWS_SIGN_PFX_PASSWORD') {
+        throw "half-configured credentials should fail loudly: exit=$LASTEXITCODE output=$halfOutput"
+    }
     Write-Host 'Windows Authenticode signing smoke test passed'
 } finally {
     $env:WINDOWS_SIGN_PFX_PATH = $previousPfxPath
     $env:WINDOWS_SIGN_PFX_PASSWORD = $previousPfxPassword
     if ($thumbprint -and (Test-Path "Cert:\CurrentUser\My\$thumbprint")) {
-        Remove-Item -Path "Cert:\CurrentUser\My\$thumbprint" -Force -ErrorAction SilentlyContinue
+        Remove-Item -Path "Cert:\CurrentUser\My\$thumbprint" -DeleteKey -Force -ErrorAction SilentlyContinue
     }
     Get-ChildItem Cert:\CurrentUser\My |
         Where-Object { $_.Subject -eq 'CN=Crossbow CI Smoke' } |
-        Remove-Item -Force -ErrorAction SilentlyContinue
+        ForEach-Object {
+            if ($_.HasPrivateKey) {
+                Remove-Item -Path $_.PSPath -DeleteKey -Force -ErrorAction SilentlyContinue
+            } else {
+                Remove-Item -Path $_.PSPath -Force -ErrorAction SilentlyContinue
+            }
+        }
     Remove-Item -Recurse -Force $tempDir -ErrorAction SilentlyContinue
 }
