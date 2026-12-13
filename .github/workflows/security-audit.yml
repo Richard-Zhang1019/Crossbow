@@ -43,7 +43,7 @@ jobs:
               exit 1
             fi
           fi
-      - uses: actions/dependency-review-action@v4
+      - uses: actions/dependency-review-action@v5
         if: steps.graph.outputs.status == 'enabled'
         with:
           fail-on-severity: high
