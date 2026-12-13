@@ -20,6 +20,7 @@ import { subscriptionCleanup } from "@/lib/unlisten";
 import { LanSharing } from "./LanSharing";
 import { DnsSettingsCard } from "./DnsSettings";
 import { ProxyBypass } from "./ProxyBypass";
+import "./Settings.css";
 
 
 /** 保存设置的失败标题：多数是 settings.<key>，这几项的字典键与之不同。 */

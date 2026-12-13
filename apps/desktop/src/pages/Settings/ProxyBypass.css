@@ -1,4 +1,4 @@
-.cb-proxy-bypass {
+@layer components {.cb-proxy-bypass {
   border-bottom: var(--cb-stroke-1) solid var(--cb-line);
 }
 
@@ -33,6 +33,12 @@
   outline: 0;
   border-color: var(--cb-accent);
   box-shadow: var(--cb-shadow-focus);
+}
+@media (forced-colors: active) {
+  .cb-proxy-bypass-input:focus-visible {
+    outline: var(--cb-stroke-2) solid Highlight;
+    outline-offset: var(--cb-stroke-1);
+  }
 }
 
 .cb-proxy-bypass-input::placeholder {
@@ -79,4 +85,5 @@
   align-items: center;
   gap: var(--cb-space-8);
   margin-left: auto;
+}
 }

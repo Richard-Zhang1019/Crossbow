@@ -27,8 +27,7 @@
       })();
     </script>
     <style>
-      /* #527 启动骨架：与工作台页同构（顶导航/标题/主列/侧列三卡），
-         纯 HTML+CSS 不依赖 bundle，首帧即绘。灰块呼吸错峰 85ms 波浪式。
+      /* #527 启动骨架：与工作台同构（顶导航/主列/右栏），纯 HTML+CSS 不依赖 bundle。
          React 挂载不碰它（#root 兄弟层），cb:boot-ready 后交叉淡出移除。 */
       #cb-boot {
         --bt-bg: #ffffff;
@@ -37,15 +36,20 @@
         --bt-surface-2: #f0f2f7;
         --bt-line: #e4e7ee;
         --bt-sk: #eef1f6;
+        --bt-nav-sk: #dfe3ec;
         position: fixed;
         inset: 0;
         z-index: 200;
-        background: var(--bt-bg);
+        background: var(--bt-chrome);
         display: grid;
-        grid-template-rows: 28px 68px minmax(0, 1fr) 30px;
+        grid-template-rows: 22px 52px minmax(0, 1fr) 26px;
         padding: 0 8px;
         pointer-events: none;
         transition: opacity 0.26s ease;
+      }
+      #cb-boot,
+      #cb-boot * {
+        box-sizing: border-box;
       }
       html.dark #cb-boot {
         --bt-bg: #1a1c21;
@@ -54,12 +58,13 @@
         --bt-surface-2: #30343d;
         --bt-line: #343840;
         --bt-sk: #2c313a;
+        --bt-nav-sk: #2c313a;
       }
       html.cb-boot-off #cb-boot {
         display: none;
       }
       html:not(.cb-boot-mac) #cb-boot {
-        grid-template-rows: 0 68px minmax(0, 1fr) 30px;
+        grid-template-rows: 0 52px minmax(0, 1fr) 26px;
       }
       #cb-boot.done {
         opacity: 0;
@@ -86,11 +91,15 @@
           opacity: 0.75;
         }
       }
+      .cbt-nav .cbt-sk,
+      .cbt-foot .cbt-sk {
+        background: var(--bt-nav-sk);
+      }
       .cbt-nav {
         display: flex;
         align-items: center;
         gap: 40px;
-        padding: 0 24px 0 0;
+        padding: 0 8px;
         min-width: 0;
       }
       .cbt-wordmark {
@@ -99,9 +108,9 @@
         gap: 8px;
       }
       .cbt-wordmark .cbt-sk {
-        width: 20px;
-        height: 20px;
-        border-radius: 6px;
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
         --i: 0;
       }
       .cbt-wordmark .cbt-wm-text {
@@ -126,21 +135,15 @@
       }
       .cbt-tools .cbt-profile {
         width: 108px;
-        height: 26px;
+        height: 34px;
         border-radius: 8px;
         --i: 6;
       }
-      .cbt-tools .cbt-diag {
-        width: 74px;
-        height: 26px;
+      .cbt-tools .cbt-bell {
+        width: 34px;
+        height: 34px;
         border-radius: 8px;
         --i: 7;
-      }
-      .cbt-tools .cbt-bell {
-        width: 26px;
-        height: 26px;
-        border-radius: 8px;
-        --i: 8;
       }
       .cbt-paper {
         background: var(--bt-bg);
@@ -150,20 +153,68 @@
         min-height: 0;
       }
       .cbt-content {
-        padding: 26px 30px 0;
         height: 100%;
+        padding: 26px clamp(18px, 2.3vw, 32px) 0;
         overflow: hidden;
-      }
-      .cbt-title {
-        width: 132px;
-        height: 19px;
-        margin-bottom: 26px;
-        --i: 9;
       }
       .cbt-grid {
         display: grid;
         grid-template-columns: minmax(0, 1fr) clamp(300px, 29vw, 368px);
         gap: 24px;
+        height: 100%;
+        min-height: 0;
+      }
+      .cbt-main {
+        display: flex;
+        flex-direction: column;
+        align-self: stretch;
+        width: 100%;
+        height: 100%;
+        min-width: 0;
+        min-height: 0;
+      }
+      .cbt-main::before,
+      .cbt-main::after {
+        content: "";
+        flex: 1 0 18px;
+      }
+      .cbt-lead {
+        order: 0;
+        flex: none;
+      }
+      .cbt-main::before {
+        order: 1;
+      }
+      .cbt-path {
+        order: 2;
+        flex: none;
+      }
+      .cbt-main::after {
+        order: 3;
+      }
+      .cbt-bottom {
+        display: contents;
+      }
+      .cbt-actions {
+        order: 4;
+      }
+      .cbt-bottom::before {
+        content: "";
+        order: 5;
+        flex: 0 0 16px;
+        max-height: 16px;
+      }
+      .cbt-chart {
+        order: 6;
+        flex: 0 0 35%;
+        height: 35%;
+        min-height: 120px;
+      }
+      .cbt-title {
+        width: 132px;
+        height: 19px;
+        margin-bottom: 26px;
+        --i: 8;
       }
       .cbt-statusline {
         display: flex;
@@ -175,33 +226,30 @@
         width: 9px;
         height: 9px;
         border-radius: 50%;
-        --i: 10;
+        --i: 9;
       }
       .cbt-statusline .cbt-core {
         width: 72px;
         height: 11px;
-        --i: 10;
+        --i: 9;
       }
       .cbt-statusline .cbt-mode {
         width: 40px;
         height: 18px;
         border-radius: 6px;
         margin-left: 6px;
-        --i: 11;
+        --i: 10;
       }
       .cbt-h2 {
         width: 224px;
         height: 17px;
         margin-bottom: 11px;
-        --i: 12;
+        --i: 11;
       }
       .cbt-hint {
         width: 78%;
         height: 11px;
-        --i: 13;
-      }
-      .cbt-path {
-        margin-top: 20px;
+        --i: 12;
       }
       .cbt-pathhead {
         display: flex;
@@ -213,13 +261,13 @@
       .cbt-pathhead .cbt-sk {
         width: 40px;
         height: 11px;
-        --i: 14;
+        --i: 13;
       }
       .cbt-pathhead .cbt-ob {
         width: 88px;
         height: 18px;
         border-radius: 6px;
-        --i: 14;
+        --i: 13;
       }
       .cbt-flow {
         position: relative;
@@ -248,14 +296,14 @@
         margin: 0 auto;
       }
       .cbt-node .cbt-sk {
-        --i: 15;
+        --i: 14;
         display: block;
       }
       .cbt-node:nth-child(3) .cbt-sk {
-        --i: 16;
+        --i: 15;
       }
       .cbt-node:nth-child(5) .cbt-sk {
-        --i: 17;
+        --i: 16;
       }
       .cbt-line {
         position: absolute;
@@ -269,12 +317,6 @@
         left: auto;
         right: calc(33% - 50px);
       }
-      .cbt-bottom {
-        margin-top: 22px;
-        display: flex;
-        gap: 20px;
-        align-items: flex-end;
-      }
       .cbt-actions {
         display: flex;
         flex-wrap: wrap;
@@ -287,14 +329,13 @@
         border-radius: 9px;
       }
       .cbt-actions .cbt-btn:first-child {
-        --i: 18;
+        --i: 17;
       }
       .cbt-actions .cbt-btn:last-child {
-        --i: 19;
+        --i: 18;
       }
       .cbt-chart {
-        flex: 1;
-        min-width: 0;
+        width: 100%;
         border-top: 1px solid var(--bt-line);
         padding-top: 14px;
       }
@@ -302,26 +343,31 @@
         width: 52%;
         height: 11px;
         margin-bottom: 12px;
-        --i: 20;
+        --i: 19;
       }
       .cbt-chart .cbt-plot {
         height: 86px;
         border-radius: 8px;
-        --i: 21;
+        --i: 20;
       }
       .cbt-chart .cbt-cf {
         width: 66%;
         height: 8px;
         margin-top: 10px;
-        --i: 22;
+        --i: 21;
       }
       .cbt-side {
-        display: grid;
+        display: flex;
+        flex-direction: column;
         gap: 16px;
-        align-content: start;
+        height: 100%;
         min-width: 0;
+        min-height: 0;
       }
       .cbt-card {
+        flex: 1;
+        min-height: 0;
+        border: 1px solid var(--bt-line);
         border-radius: 12px;
         background: var(--bt-surface);
         padding: 20px;
@@ -332,13 +378,10 @@
         margin-bottom: 13px;
       }
       .cbt-side .cbt-card:nth-child(1) .cbt-title {
-        --i: 23;
+        --i: 22;
       }
       .cbt-side .cbt-card:nth-child(2) .cbt-title {
-        --i: 27;
-      }
-      .cbt-side .cbt-card:nth-child(3) .cbt-title {
-        --i: 30;
+        --i: 25;
       }
       .cbt-trow {
         display: flex;
@@ -357,38 +400,16 @@
         flex: none;
       }
       .cbt-side .cbt-card:nth-child(1) .cbt-trow:nth-of-type(1) .cbt-sk {
-        --i: 24;
+        --i: 23;
       }
       .cbt-side .cbt-card:nth-child(1) .cbt-trow:nth-of-type(2) .cbt-sk {
-        --i: 25;
+        --i: 24;
       }
       .cbt-seg {
         width: 100%;
         height: 26px;
         border-radius: 8px;
-        --i: 26;
-      }
-      .cbt-hrow {
-        display: flex;
-        justify-content: space-between;
-        margin-bottom: 8px;
-      }
-      .cbt-hrow .cbt-k {
-        width: 42px;
-        height: 10px;
-      }
-      .cbt-hrow .cbt-v {
-        width: 52px;
-        height: 10px;
-      }
-      .cbt-side .cbt-card:nth-child(2) .cbt-hrow:nth-of-type(1) .cbt-sk {
-        --i: 28;
-      }
-      .cbt-side .cbt-card:nth-child(2) .cbt-hrow:nth-of-type(2) .cbt-sk {
-        --i: 29;
-      }
-      .cbt-side .cbt-card:nth-child(2) .cbt-hrow:nth-of-type(3) .cbt-sk {
-        --i: 29;
+        --i: 24;
       }
       .cbt-rate {
         display: grid;
@@ -399,7 +420,7 @@
       .cbt-rate .cbt-sk {
         height: 44px;
         border-radius: 9px;
-        --i: 31;
+        --i: 26;
       }
       .cbt-strip {
         display: grid;
@@ -409,7 +430,7 @@
       .cbt-strip .cbt-sk {
         height: 28px;
         border-radius: 7px;
-        --i: 32;
+        --i: 27;
       }
       .cbt-foot {
         display: flex;
@@ -420,13 +441,24 @@
       .cbt-foot .cbt-f1 {
         width: 96px;
         height: 9px;
-        --i: 33;
+        --i: 28;
       }
       .cbt-foot .cbt-f2 {
         width: 120px;
         height: 9px;
         margin-left: auto;
-        --i: 34;
+        --i: 29;
+      }
+      @media (max-height: 740px) {
+        #cb-boot {
+          grid-template-rows: 22px 52px minmax(0, 1fr) 24px;
+        }
+        html:not(.cb-boot-mac) #cb-boot {
+          grid-template-rows: 0 52px minmax(0, 1fr) 24px;
+        }
+        .cbt-content {
+          padding: 14px clamp(18px, 2.3vw, 32px);
+        }
       }
     </style>
   </head>
@@ -446,22 +478,22 @@
         </span>
         <span class="cbt-tools"
           ><span class="cbt-sk cbt-profile"></span
-          ><span class="cbt-sk cbt-diag"></span
           ><span class="cbt-sk cbt-bell"></span
         ></span>
       </div>
       <div class="cbt-paper">
         <div class="cbt-content">
-          <span class="cbt-sk cbt-title"></span>
           <div class="cbt-grid">
-            <div>
-              <div class="cbt-statusline">
-                <span class="cbt-sk cbt-dot"></span
-                ><span class="cbt-sk cbt-core"></span
-                ><span class="cbt-sk cbt-mode"></span>
+            <div class="cbt-main">
+              <div class="cbt-lead">
+                <div class="cbt-statusline">
+                  <span class="cbt-sk cbt-dot"></span
+                  ><span class="cbt-sk cbt-core"></span
+                  ><span class="cbt-sk cbt-mode"></span>
+                </div>
+                <span class="cbt-sk cbt-h2"></span>
+                <span class="cbt-sk cbt-hint"></span>
               </div>
-              <span class="cbt-sk cbt-h2"></span>
-              <span class="cbt-sk cbt-hint"></span>
               <div class="cbt-path">
                 <div class="cbt-pathhead">
                   <span class="cbt-sk"></span><span class="cbt-sk cbt-ob"></span>
@@ -511,22 +543,7 @@
                 </div>
                 <span class="cbt-sk cbt-seg"></span>
               </div>
-              <div class="cbt-card" style="padding: 16px 20px">
-                <span class="cbt-sk cbt-title"></span>
-                <div class="cbt-hrow">
-                  <span class="cbt-sk cbt-k"></span
-                  ><span class="cbt-sk cbt-v"></span>
-                </div>
-                <div class="cbt-hrow">
-                  <span class="cbt-sk cbt-k"></span
-                  ><span class="cbt-sk cbt-v"></span>
-                </div>
-                <div class="cbt-hrow" style="margin-bottom: 0">
-                  <span class="cbt-sk cbt-k"></span
-                  ><span class="cbt-sk cbt-v"></span>
-                </div>
-              </div>
-              <div class="cbt-card" style="padding: 16px 20px">
+              <div class="cbt-card">
                 <span class="cbt-sk cbt-title"></span>
                 <div class="cbt-rate">
                   <span class="cbt-sk"></span><span class="cbt-sk"></span>

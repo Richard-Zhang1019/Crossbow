@@ -8,6 +8,7 @@ import { notify } from "@/notifications/service";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ipc, type OverrideDef, type OverrideKind, type Profile } from "@/services/ipc";
 import { useT } from "@/i18n/i18n";
+import "./OverridePanel.css";
 
 /** 覆写面板：列表 + 新建 + 编辑器 + 绑定当前订阅。 */
 export default function OverridePanel({

@@ -19,6 +19,7 @@ import VirtualList from "@/components/VirtualList";
 import { fmtBytes, fmtDuration } from "@/lib/format";
 import { ipc, type ConnRow, type ConnSnapshot } from "@/services/ipc";
 import { useT } from "@/i18n/i18n";
+import "./Connections.css";
 
 const ROW_H = 48;
 /** 连接详情的字段名：键集合与 connectionDetails 一一对应，缺项在编译期报错。 */

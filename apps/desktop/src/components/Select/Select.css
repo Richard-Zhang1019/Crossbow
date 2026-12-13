@@ -1,4 +1,4 @@
-.cb-select {
+@layer components {.cb-select {
   display: inline-flex;
   min-width: 0;
   max-width: 100%;
@@ -158,4 +158,5 @@
   .cb-select-trigger:focus-visible {
     outline: var(--cb-stroke-2) solid Highlight;
   }
+}
 }

@@ -235,19 +235,34 @@
 }
 
 :root {
-  --cb-avatar-0-bg: rgba(122,162,255,.16);
-  --cb-avatar-0-fg: #7aa2ff;
-  --cb-avatar-1-bg: rgba(157,140,255,.16);
-  --cb-avatar-1-fg: #9d8cff;
-  --cb-avatar-2-bg: rgba(74,222,128,.14);
-  --cb-avatar-2-fg: #4ade80;
-  --cb-avatar-3-bg: rgba(251,191,36,.14);
-  --cb-avatar-3-fg: #fbbf24;
-  --cb-avatar-4-bg: rgba(248,113,113,.14);
-  --cb-avatar-4-fg: #f87171;
-  --cb-avatar-5-bg: rgba(34,211,238,.14);
-  --cb-avatar-5-fg: #22d3ee;
+  /* Avatar ink/background pairs must stay >= 4.5:1 over both sheet surfaces. */
+  --cb-avatar-0-bg: rgba(59, 102, 217, 0.12);
+  --cb-avatar-0-fg: #2f53b8;
+  --cb-avatar-1-bg: rgba(112, 72, 232, 0.12);
+  --cb-avatar-1-fg: #5b3cc4;
+  --cb-avatar-2-bg: rgba(26, 135, 90, 0.12);
+  --cb-avatar-2-fg: #196f4d;
+  --cb-avatar-3-bg: rgba(180, 105, 14, 0.13);
+  --cb-avatar-3-fg: #8a520a;
+  --cb-avatar-4-bg: rgba(204, 59, 68, 0.12);
+  --cb-avatar-4-fg: #a82c36;
+  --cb-avatar-5-bg: rgba(14, 116, 144, 0.12);
+  --cb-avatar-5-fg: #0d667d;
   --cb-type-compat-10_5: 10.5px;
+}
+:root.dark {
+  --cb-avatar-0-bg: rgba(122, 162, 255, 0.16);
+  --cb-avatar-0-fg: #8cb0ff;
+  --cb-avatar-1-bg: rgba(157, 140, 255, 0.16);
+  --cb-avatar-1-fg: #b0a3ff;
+  --cb-avatar-2-bg: rgba(74, 222, 128, 0.14);
+  --cb-avatar-2-fg: #4ade80;
+  --cb-avatar-3-bg: rgba(251, 191, 36, 0.14);
+  --cb-avatar-3-fg: #fbbf24;
+  --cb-avatar-4-bg: rgba(248, 113, 113, 0.14);
+  --cb-avatar-4-fg: #fb8585;
+  --cb-avatar-5-bg: rgba(34, 211, 238, 0.14);
+  --cb-avatar-5-fg: #22d3ee;
 }
 
 :root { --cb-node-region-scale: .85em; --cb-sans: -apple-system, sans-serif; }

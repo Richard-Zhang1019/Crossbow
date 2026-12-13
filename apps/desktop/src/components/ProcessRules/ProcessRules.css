@@ -1,13 +1,16 @@
-.cb-process-rules {
+@layer components {.cb-process-rules {
   width: 100%;
   display: flex;
   flex-direction: column;
+  flex: 1;
+  min-height: 0;
   gap: var(--cb-space-16);
 }
 .cb-process-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex: none;
   gap: var(--cb-space-16);
 }
 .cb-process-count {
@@ -23,6 +26,7 @@
 }
 .cb-process-table.cb-card {
   overflow: auto;
+  min-height: 0;
   background: transparent;
 }
 .cb-process-row,
@@ -99,6 +103,7 @@
   line-height: var(--cb-leading-1_7);
 }
 .cb-process-footnote {
+  flex: none;
   margin: 0;
   color: var(--cb-text-dim);
   font-size: var(--cb-type-secondary);
@@ -136,4 +141,5 @@
   .cb-process-row {
     transition: none;
   }
+}
 }
