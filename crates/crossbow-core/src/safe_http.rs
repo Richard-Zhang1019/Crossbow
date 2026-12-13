@@ -5,7 +5,7 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use url::Host;
 
@@ -14,6 +14,11 @@ pub(crate) const MAX_REDIRECTS: usize = 5;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HostPolicy {
     PublicOnly,
+    /// Allows non-gateway TUN Fake-IP DNS answers (`198.18.0.0/15` excluding
+    /// `.0.0/.0.1/.19.255.255`, and `fc00::/18` excluding `fc00::/fc00::1`)
+    /// for validated domain targets when Crossbow TUN is active.
+    /// Literal Fake-IP URLs and redirects remain blocked.
+    PublicOrTunFakeIp,
     #[cfg(test)]
     AllowLoopbackForTests,
 }
@@ -27,7 +32,7 @@ pub(crate) enum FetchError {
 
 fn allow_loopback(policy: HostPolicy) -> bool {
     match policy {
-        HostPolicy::PublicOnly => false,
+        HostPolicy::PublicOnly | HostPolicy::PublicOrTunFakeIp => false,
         #[cfg(test)]
         HostPolicy::AllowLoopbackForTests => true,
     }
@@ -83,12 +88,64 @@ fn is_blocked_v6(v6: Ipv6Addr, policy: HostPolicy) -> bool {
         return is_blocked_v4(mapped, policy);
     }
     let segs = v6.segments();
+    // Well-known NAT64 prefix (64:ff9b::/96): inspect embedded IPv4 rather
+    // than blocking all NAT64 traffic, so IPv6-only DNS64 networks still work
+    // while stopping embedded private/loopback/IMDS IPv4 targets.
+    if segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2..6] == [0, 0, 0, 0] {
+        let embedded = Ipv4Addr::new(
+            (segs[6] >> 8) as u8,
+            segs[6] as u8,
+            (segs[7] >> 8) as u8,
+            segs[7] as u8,
+        );
+        return is_blocked_v4(embedded, policy);
+    }
+    // Local-use NAT64 (64:ff9b:1::/48), 6to4 (2002::/16), Teredo (2001::/32),
+    // IPv6 documentation (2001:db8::/32), discard-only (0100::/64),
     // fc00::/7 (ULA / IPv6 IMDS fd00:ec2::254), fe80::/10 (link-local),
     // fec0::/10 (deprecated site-local), and deprecated IPv4-compatible IPv6.
-    (segs[0] & 0xfe00) == 0xfc00
+    (segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2] == 0x0001)
+        || segs[0] == 0x2002
+        || (segs[0] == 0x2001 && segs[1] == 0x0000)
+        || (segs[0] == 0x2001 && segs[1] == 0x0db8)
+        || segs[..4] == [0x0100, 0, 0, 0]
+        || (segs[0] & 0xfe00) == 0xfc00
         || (segs[0] & 0xffc0) == 0xfe80
         || (segs[0] & 0xffc0) == 0xfec0
         || segs[..6] == [0, 0, 0, 0, 0, 0]
+}
+
+fn is_tun_fake_ip_v4(v4: Ipv4Addr) -> bool {
+    let o = v4.octets();
+    o[0] == 198
+        && (o[1] == 18 || o[1] == 19)
+        && !(o[1] == 18 && o[2] == 0 && o[3] <= 1)
+        && !(o[1] == 19 && o[2] == 255 && o[3] == 255)
+}
+
+fn is_tun_fake_ip_v6(v6: Ipv6Addr) -> bool {
+    let s = v6.segments();
+    s[0] == 0xfc00 && (s[1] & 0xc000) == 0 && !(s[1..7] == [0, 0, 0, 0, 0, 0] && s[7] <= 1)
+}
+
+fn is_blocked_resolved_ip(ip: IpAddr, policy: HostPolicy) -> bool {
+    if policy == HostPolicy::PublicOrTunFakeIp {
+        match ip {
+            IpAddr::V4(v4) if is_tun_fake_ip_v4(v4) => return false,
+            IpAddr::V6(v6) if is_tun_fake_ip_v6(v6) => return false,
+            _ => {}
+        }
+    }
+    is_blocked_ip(ip, policy)
+}
+
+fn netloc_is_literal_ip(netloc: &str) -> bool {
+    let host = if let Some(rest) = netloc.strip_prefix('[') {
+        rest.split_once(']').map(|(h, _)| h)
+    } else {
+        netloc.rsplit_once(':').map(|(h, _)| h).or(Some(netloc))
+    };
+    host.is_some_and(|h| h.parse::<IpAddr>().is_ok())
 }
 
 fn is_blocked_domain(host: &str, policy: HostPolicy) -> bool {
@@ -163,33 +220,16 @@ pub(crate) fn check_resolved_addrs(
             "no resolved addresses",
         ));
     }
-    if addrs.iter().any(|addr| is_blocked_ip(addr.ip(), policy)) {
+    if addrs
+        .iter()
+        .any(|addr| is_blocked_resolved_ip(addr.ip(), policy))
+    {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "blocked target address",
         ));
     }
     Ok(addrs.to_vec())
-}
-
-/// A proxy from the environment resolves the target remotely; a local DNS check
-/// would be meaningless (and would break `HTTP_PROXY=http://127.0.0.1:port`).
-fn env_proxy_configured() -> bool {
-    [
-        "ALL_PROXY",
-        "all_proxy",
-        "HTTPS_PROXY",
-        "https_proxy",
-        "HTTP_PROXY",
-        "http_proxy",
-    ]
-    .iter()
-    .any(|key| {
-        std::env::var(key)
-            .ok()
-            .and_then(|value| ureq::Proxy::new(value).ok())
-            .is_some()
-    })
 }
 
 pub(crate) fn get_checked(
@@ -200,47 +240,54 @@ pub(crate) fn get_checked(
 ) -> Result<ureq::Response, FetchError> {
     let mut current = validate_url(raw_url, policy).map_err(FetchError::Policy)?;
     let blocked_dns = Arc::new(AtomicBool::new(false));
-    let mut builder = ureq::AgentBuilder::new().timeout(timeout).redirects(0);
+    let mut builder = ureq::AgentBuilder::new()
+        .try_proxy_from_env(false)
+        .timeout(timeout)
+        .redirects(0);
     if let Some(ua) = user_agent {
         builder = builder.user_agent(ua);
     }
-    #[cfg(test)]
-    let attach_resolver = match policy {
-        HostPolicy::AllowLoopbackForTests => {
-            builder = builder.try_proxy_from_env(false);
-            true
-        }
-        HostPolicy::PublicOnly => !env_proxy_configured(),
-    };
-    #[cfg(not(test))]
-    let attach_resolver = !env_proxy_configured();
-
-    if attach_resolver {
-        let blocked_flag = Arc::clone(&blocked_dns);
-        builder = builder.resolver(move |netloc: &str| {
-            let addrs: Vec<SocketAddr> = netloc.to_socket_addrs()?.collect();
-            check_resolved_addrs(&addrs, policy).inspect_err(|err| {
-                if err.kind() == io::ErrorKind::PermissionDenied {
-                    blocked_flag.store(true, Ordering::Relaxed);
-                }
-            })
-        });
-    }
+    let blocked_flag = Arc::clone(&blocked_dns);
+    builder = builder.resolver(move |netloc: &str| {
+        let effective_policy =
+            if policy == HostPolicy::PublicOrTunFakeIp && netloc_is_literal_ip(netloc) {
+                HostPolicy::PublicOnly
+            } else {
+                policy
+            };
+        let addrs: Vec<SocketAddr> = netloc.to_socket_addrs()?.collect();
+        check_resolved_addrs(&addrs, effective_policy).inspect_err(|err| {
+            if err.kind() == io::ErrorKind::PermissionDenied {
+                blocked_flag.store(true, Ordering::Relaxed);
+            }
+        })
+    });
     let agent = builder.build();
 
+    let deadline = Instant::now() + timeout;
     let mut hops = 0;
     loop {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return Err(FetchError::Transport(ureq::ErrorKind::Io));
+        };
+        if remaining.is_zero() {
+            return Err(FetchError::Transport(ureq::ErrorKind::Io));
+        }
         blocked_dns.store(false, Ordering::Relaxed);
-        let resp = agent.get(current.as_str()).call().map_err(|e| match e {
-            ureq::Error::Status(code, _) => FetchError::HttpStatus(code),
-            ureq::Error::Transport(err) => {
-                if blocked_dns.load(Ordering::Relaxed) {
-                    FetchError::Policy(blocked_host_error())
-                } else {
-                    FetchError::Transport(err.kind())
+        let resp = agent
+            .get(current.as_str())
+            .timeout(remaining)
+            .call()
+            .map_err(|e| match e {
+                ureq::Error::Status(code, _) => FetchError::HttpStatus(code),
+                ureq::Error::Transport(err) => {
+                    if blocked_dns.load(Ordering::Relaxed) {
+                        FetchError::Policy(blocked_host_error())
+                    } else {
+                        FetchError::Transport(err.kind())
+                    }
                 }
-            }
-        })?;
+            })?;
         let status = resp.status();
         if matches!(status, 301 | 302 | 303 | 307 | 308) {
             if hops >= MAX_REDIRECTS {
@@ -414,5 +461,113 @@ mod tests {
         resp.into_reader().read_to_string(&mut body).unwrap();
         assert_eq!(body, "ok");
         server.join().unwrap();
+    }
+
+    #[test]
+    fn validate_url_blocks_ipv6_transition_and_reserved_ranges() {
+        for bad in [
+            "http://[64:ff9b::169.254.169.254]/latest/meta-data/",
+            "http://[64:ff9b::127.0.0.1]/sub",
+            "http://[64:ff9b:1::1]/sub",
+            "http://[2002:7f00:0001::1]/sub",
+            "http://[2001::1]/sub",
+            "http://[2001:db8::1]/sub",
+            "http://[100::1]/sub",
+        ] {
+            assert!(
+                validate_url(bad, HostPolicy::PublicOnly).is_err(),
+                "expected PublicOnly to reject {bad}"
+            );
+        }
+        assert!(validate_url(
+            "https://[64:ff9b::93.184.216.34]/sub",
+            HostPolicy::PublicOnly
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn tun_fake_ip_policy_blocks_literal_urls_and_allows_only_non_gateway_dns_answers() {
+        for bad in [
+            "http://198.18.0.1/",
+            "http://198.18.0.2/",
+            "http://[fc00::2]/",
+            "http://[fd00:ec2::254]/",
+        ] {
+            assert!(
+                validate_url(bad, HostPolicy::PublicOrTunFakeIp).is_err(),
+                "literal Fake-IP URL must remain rejected: {bad}"
+            );
+        }
+
+        let fake_v4_a: SocketAddr = "198.18.0.2:443".parse().unwrap();
+        let fake_v4_b: SocketAddr = "198.19.0.10:443".parse().unwrap();
+        let fake_v6_a: SocketAddr = "[fc00::2]:443".parse().unwrap();
+        let fake_v6_b: SocketAddr = "[fc00:3fff::1]:443".parse().unwrap();
+        let loopback: SocketAddr = "127.0.0.1:443".parse().unwrap();
+
+        assert!(check_resolved_addrs(&[fake_v4_a], HostPolicy::PublicOnly).is_err());
+        assert!(check_resolved_addrs(&[fake_v6_a], HostPolicy::PublicOnly).is_err());
+
+        for allowed in [fake_v4_a, fake_v4_b, fake_v6_a, fake_v6_b] {
+            assert!(
+                check_resolved_addrs(&[allowed], HostPolicy::PublicOrTunFakeIp).is_ok(),
+                "expected PublicOrTunFakeIp to allow {allowed}"
+            );
+        }
+
+        for rejected in [
+            "198.18.0.0:443",
+            "198.18.0.1:443",
+            "198.19.255.255:443",
+            "[fc00::]:443",
+            "[fc00::1]:443",
+            "[fc00:4000::1]:443",
+            "[fd00:ec2::254]:443",
+            "127.0.0.1:80",
+        ] {
+            let addr: SocketAddr = rejected.parse().unwrap();
+            assert!(
+                check_resolved_addrs(&[addr], HostPolicy::PublicOrTunFakeIp).is_err(),
+                "expected PublicOrTunFakeIp to reject {rejected}"
+            );
+        }
+        assert!(
+            check_resolved_addrs(&[fake_v4_a, loopback], HostPolicy::PublicOrTunFakeIp).is_err()
+        );
+    }
+
+    #[test]
+    fn get_checked_enforces_cumulative_timeout_across_redirects() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            for hop in 0..2 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                std::thread::sleep(Duration::from_millis(120));
+                let location = format!("/next-{}", hop + 1);
+                let resp = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {location}\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let err = get_checked(
+            &format!("http://{addr}/start"),
+            Duration::from_millis(220),
+            None,
+            HostPolicy::AllowLoopbackForTests,
+        )
+        .unwrap_err();
+        server.join().unwrap();
+        assert!(
+            matches!(err, FetchError::Transport(ureq::ErrorKind::Io)),
+            "expected cumulative deadline Transport(Io), got {err:?}"
+        );
     }
 }

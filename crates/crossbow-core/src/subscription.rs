@@ -20,6 +20,20 @@ pub fn fetch_subscription(url: &str, timeout_secs: u64) -> Result<SubscriptionFe
     fetch_subscription_with_policy(url, timeout_secs, crate::safe_http::HostPolicy::PublicOnly)
 }
 
+/// 在 Crossbow 自身 TUN Fake-IP 接管生效时按显式策略拉取订阅。
+pub fn fetch_subscription_with_tun_fake_ip(
+    url: &str,
+    timeout_secs: u64,
+    allow_tun_fake_ip: bool,
+) -> Result<SubscriptionFetch> {
+    let policy = if allow_tun_fake_ip {
+        crate::safe_http::HostPolicy::PublicOrTunFakeIp
+    } else {
+        crate::safe_http::HostPolicy::PublicOnly
+    };
+    fetch_subscription_with_policy(url, timeout_secs, policy)
+}
+
 pub(crate) fn fetch_subscription_with_policy(
     url: &str,
     timeout_secs: u64,
@@ -53,7 +67,9 @@ pub(crate) fn fetch_subscription_with_policy(
     resp.into_reader()
         .take((MAX_SUBSCRIPTION_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
-        .map_err(|e| Error::Network(format!("read body: {e}")))?;
+        .map_err(|_| {
+            Error::Network(crate::i18n::tr("订阅读取失败", "Failed to read subscription").into())
+        })?;
     if bytes.len() > MAX_SUBSCRIPTION_BYTES {
         return Err(Error::Network(
             crate::i18n::tr(

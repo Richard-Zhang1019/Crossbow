@@ -207,12 +207,14 @@ mod tests {
         assert_eq!(mode(&target), 0o644);
         assert_eq!(target.metadata().unwrap().len(), 300 * 1024);
     }
+}
+
+#[cfg(test)]
+mod bounded_read_tests {
+    use super::*;
 
     #[test]
     fn read_bounded_regular_file_rejects_oversized_and_non_regular_files() {
-        use std::ffi::CString;
-        use std::os::unix::ffi::OsStrExt;
-
         let dir = tempfile::tempdir().unwrap();
         let regular = dir.path().join("ok.yaml");
         fs::write(&regular, b"proxies: []\n").unwrap();
@@ -228,7 +230,15 @@ mod tests {
             read_bounded_regular_file(dir.path(), 64).unwrap_err(),
             BoundedReadError::Read
         );
+    }
 
+    #[cfg(unix)]
+    #[test]
+    fn read_bounded_regular_file_rejects_fifo_without_blocking() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = tempfile::tempdir().unwrap();
         let fifo = dir.path().join("pipe");
         let c_fifo = CString::new(fifo.as_os_str().as_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);

@@ -205,6 +205,20 @@ pub fn fetch(url: &str, behavior: Behavior) -> Result<Vec<String>, String> {
     fetch_with_policy(url, behavior, crate::safe_http::HostPolicy::PublicOnly)
 }
 
+/// 在 Crossbow 自身 TUN Fake-IP 接管生效时按显式策略拉取规则集。
+pub fn fetch_with_tun_fake_ip(
+    url: &str,
+    behavior: Behavior,
+    allow_tun_fake_ip: bool,
+) -> Result<Vec<String>, String> {
+    let policy = if allow_tun_fake_ip {
+        crate::safe_http::HostPolicy::PublicOrTunFakeIp
+    } else {
+        crate::safe_http::HostPolicy::PublicOnly
+    };
+    fetch_with_policy(url, behavior, policy)
+}
+
 pub(crate) fn fetch_with_policy(
     url: &str,
     behavior: Behavior,

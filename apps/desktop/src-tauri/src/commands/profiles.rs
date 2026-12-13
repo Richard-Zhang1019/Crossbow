@@ -733,4 +733,12 @@ mod removal_switch_tests {
 
         assert!(read_profile_file(dir.path()).is_err());
     }
+
+    #[test]
+    fn import_profile_content_rejects_oversized_payload() {
+        assert!(validate_profile_content_size("proxies: []\n").is_ok());
+        let err = validate_profile_content_size(&"a".repeat(MAX_PROFILE_FILE_BYTES + 1))
+            .expect_err("oversized pasted content must be rejected");
+        assert!(err.contains("8 MiB"), "unexpected error: {err}");
+    }
 }

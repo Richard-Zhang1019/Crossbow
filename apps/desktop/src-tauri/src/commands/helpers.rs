@@ -26,6 +26,30 @@ pub(crate) fn gen_id() -> String {
 
 // ---------- Profile 命令 ----------
 
+pub(crate) fn tun_fake_ip_active(state: &AppState) -> bool {
+    if state.core().status() != CoreStatus::Running {
+        return false;
+    }
+    state
+        .store
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .data()
+        .engine
+        .tun_enable
+}
+
+pub(crate) fn validate_profile_content_size(content: &str) -> Result<(), String> {
+    if content.len() > crossbow_core::subscription::MAX_SUBSCRIPTION_BYTES {
+        return Err(tr_msg(
+            "配置内容超过 8 MiB 上限",
+            "Profile content exceeds 8 MiB limit",
+        )
+        .into());
+    }
+    Ok(())
+}
+
 /// 导入 URL 订阅的共享实现（命令与深链接共用）。
 pub(crate) fn import_url_blocking(
     state: &AppState,
@@ -41,7 +65,12 @@ pub(crate) fn import_url_blocking(
             url.to_owned(),
         );
     }
-    let fetched = fetch_subscription(url, 30).map_err(|e| e.to_string())?;
+    let fetched = crossbow_core::subscription::fetch_subscription_with_tun_fake_ip(
+        url,
+        30,
+        tun_fake_ip_active(state),
+    )
+    .map_err(|e| e.to_string())?;
     validate_profile_content(&fetched.content).map_err(|e| e.to_string())?;
     let fallback_name = tr_msg("订阅", "Subscription");
     let fallback = url
@@ -87,6 +116,7 @@ pub(crate) fn import_content_blocking(
     name: String,
     content: String,
 ) -> Result<Profile, String> {
+    validate_profile_content_size(&content)?;
     let content = crossbow_core::subscription::normalize_profile_content(&content)
         .map_err(|e| e.to_string())?;
     let mut profile = make_profile(gen_id(), name, ProfileKind::Local, None);
@@ -193,7 +223,7 @@ pub(crate) fn format_custom_group_warnings(
 /// 刷新一次订阅（命令与调度器共用）：拉取 → 校验 → 当前档案走配置切换
 /// （能热重载就热重载，失败退回旧内容）→ 记录结果。网络请求不持有 store 锁。
 pub(crate) fn refresh_profile_blocking(state: &AppState, id: &str) -> Result<Profile, String> {
-    let (generation, url) = {
+    let (generation, url, tun_active) = {
         let session = state
             .package_session
             .lock()
@@ -204,9 +234,12 @@ pub(crate) fn refresh_profile_blocking(state: &AppState, id: &str) -> Result<Pro
             .profile(id)
             .and_then(|p| p.url.clone())
             .ok_or("profile not found or has no url")?;
-        (session.generation, url)
+        let tun_active =
+            state.core().status() == CoreStatus::Running && store.data().engine.tun_enable;
+        (session.generation, url, tun_active)
     };
-    let fetched = fetch_subscription(&url, 30);
+    let fetched =
+        crossbow_core::subscription::fetch_subscription_with_tun_fake_ip(&url, 30, tun_active);
     let session = state
         .package_session
         .lock()

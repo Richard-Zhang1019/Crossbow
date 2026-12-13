@@ -523,11 +523,11 @@ pub fn redact(text: &str) -> String {
             urls: Regex::new(r#"(?i)[a-z][a-z0-9+.-]*://[^\s<>\"']+"#).ok()?,
             bearer: Regex::new(r#"(?i)bearer\s+[^\s,;"}]+"#).ok()?,
             auth_header: Regex::new(
-                r#"(?im)((?:proxy[-_])?authorization[\"']?\s*[:=]\s*)(?:\"[^\"]*\"|'[^']*'|[^\r\n;}`']+)"#,
+                r#"(?im)((?:proxy[-_])?authorization["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\r\n}`]+)"#,
             )
             .ok()?,
             cookie_header: Regex::new(
-                r#"(?im)((?:set[-_])?cookie[\"']?\s*[:=]\s*)(?:\"[^\"]*\"|'[^']*'|[^\r\n}`']+)"#,
+                r#"(?im)((?:set[-_])?cookie["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\r\n}`]+)"#,
             )
             .ok()?,
             keys: Regex::new(
@@ -1398,6 +1398,31 @@ mod tests {
         assert!(output.contains("uuid=[redacted]"));
         assert!(output.contains("private-key=[redacted]"));
         assert!(output.contains("\"private_key\":[redacted]"));
+    }
+
+    #[test]
+    fn redact_preserves_full_redaction_across_apostrophes_semicolons_and_escaped_quotes() {
+        let input = concat!(
+            "Cookie: note=it's; session=apostrophe_cookie_secret\n",
+            "Authorization: Custom a=1; sig=semicolon_auth_secret\n",
+            "Authorization: Digest realm='app', response=singlequote_auth_secret\n",
+            "{\"cookie\":\"a\\\"escaped_cookie_secret\",\"other\":\"keep_me\"}\n",
+            "{'cookie':'single_quoted_cookie_secret','other':'keep_single'}"
+        );
+        let output = redact(input);
+        for secret in [
+            "apostrophe_cookie_secret",
+            "semicolon_auth_secret",
+            "singlequote_auth_secret",
+            "escaped_cookie_secret",
+            "single_quoted_cookie_secret",
+        ] {
+            assert!(!output.contains(secret), "leaked {secret}: {output}");
+        }
+        assert!(output.contains("Cookie: [redacted]"));
+        assert!(output.contains("Authorization: [redacted]"));
+        assert!(output.contains("keep_me"));
+        assert!(output.contains("keep_single"));
     }
 
     #[test]
