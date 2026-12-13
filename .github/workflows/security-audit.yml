@@ -30,7 +30,7 @@ jobs:
         run: |
           status=$(gh api repos/${{ github.repository }} --jq '.security_and_analysis.dependency_graph.status // "disabled"' 2>/dev/null || echo disabled)
           echo "status=$status" >> "$GITHUB_OUTPUT"
-      - uses: actions/dependency-review-action@v4
+      - uses: actions/dependency-review-action@v5
         if: steps.graph.outputs.status == 'enabled'
         with:
           fail-on-severity: high
