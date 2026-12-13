@@ -112,6 +112,8 @@ jobs:
         id: desktop-scenarios
         env:
           CB_VERIFY_ARTIFACTS_ROOT: ${{ runner.temp }}/crossbow-desktop-evidence
+          CB_RULESETS_OUT: ${{ runner.temp }}/crossbow-rulesets
+          CB_PACKAGE_EVIDENCE: ${{ runner.temp }}/crossbow-package-policies
         run: |
           pnpm verify:desktop
           node scripts/dev/verify-stats.mjs
@@ -138,6 +140,9 @@ jobs:
           node scripts/dev/verify-copy-fit.mjs
           node scripts/dev/verify-window-drag.mjs
           node scripts/dev/verify-logs.mjs
+          node scripts/dev/verify-csp.mjs
+          node scripts/dev/verify-rule-sets.mjs
+          node scripts/dev/verify-package-policies.mjs
       - uses: actions/upload-artifact@v7
         if: failure() && steps.desktop-scenarios.outcome == 'failure'
         with:
@@ -194,11 +199,17 @@ jobs:
       - name: Astro check (site)
         run: pnpm --filter @crossbow/site exec astro check
       - run: node scripts/ci/run_node_tests.mjs
+      - name: Build frontend for scenarios
+        if: needs.changes.outputs.frontend == 'true'
+        working-directory: apps/desktop
+        run: pnpm build
       - name: Reproducible desktop scenarios
         id: desktop-scenarios
         if: needs.changes.outputs.frontend == 'true'
         env:
           CB_VERIFY_ARTIFACTS_ROOT: ${{ runner.temp }}/crossbow-desktop-evidence
+          CB_RULESETS_OUT: ${{ runner.temp }}/crossbow-rulesets
+          CB_PACKAGE_EVIDENCE: ${{ runner.temp }}/crossbow-package-policies
         run: |
           pnpm verify:desktop
           node scripts/dev/verify-stats.mjs
@@ -225,6 +236,9 @@ jobs:
           node scripts/dev/verify-copy-fit.mjs
           node scripts/dev/verify-window-drag.mjs
           node scripts/dev/verify-logs.mjs
+          node scripts/dev/verify-csp.mjs
+          node scripts/dev/verify-rule-sets.mjs
+          node scripts/dev/verify-package-policies.mjs
       - uses: actions/upload-artifact@v7
         if: failure() && steps.desktop-scenarios.outcome == 'failure'
         with:

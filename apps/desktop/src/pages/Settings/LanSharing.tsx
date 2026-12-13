@@ -55,10 +55,10 @@ function LanAccess({ id, port }: { id: string; port: number }) {
         setAddresses(result);
         void notify.resolve("lan-addresses");
       },
-      () => {
+      (error: unknown) => {
         if (!current) return;
         setFailed(true);
-        void notify.error(t("settings.lanReadFailed"), "lan-addresses");
+        void notify.error(error, "lan-addresses", "settings.lanReadFailed");
       },
     );
     return () => {

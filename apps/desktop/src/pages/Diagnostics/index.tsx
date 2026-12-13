@@ -6,7 +6,7 @@ import { notify, notificationText } from "@/notifications/service";
 import { useOperationNotice } from "@/notifications/NotificationProvider";
 import { Fragment, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { ipc, type CheckResult, type FaultEvidence, type FaultEvidenceLayer, type FaultEvidenceProbe, type FaultEvidenceHistory } from "@/services/ipc";
-import { currentLang, useT } from "@/i18n/i18n";
+import { currentLang, lookup, useT, type TKey } from "@/i18n/i18n";
 import { PageHead } from "@/pages/Home";
 import { ProgressRing } from "@/components/ProgressRing";
 import { DIAG_STEPS, navigateTo } from "@/lib/workflow";
@@ -27,7 +27,7 @@ function FaultState({ fault }: { fault: FaultEvidence }) {
   </span>;
 }
 
-function ProbePill({ probe, fallback, text }: { probe: FaultEvidenceProbe | null; fallback?: string; text: (key: string) => string }) {
+function ProbePill({ probe, fallback, text }: { probe: FaultEvidenceProbe | null; fallback?: string; text: (key: TKey) => string }) {
   if (!probe) return <span className="cb-fault-na">{fallback ?? "—"}</span>;
   const ok = probeOk(probe);
   return <span className={`cb-fault-pill ${ok ? "ok" : "bad"}`}>{faultProbeText(probe, text)}</span>;
@@ -38,7 +38,10 @@ function FaultSamples({ fault }: { fault: FaultEvidence }) {
   const layerText = (layer: FaultEvidenceLayer) =>
     `${t("fault.primary")} ${faultProbeText(layer.primary, t)}` +
     (layer.review ? ` · ${t("fault.review")} ${faultProbeText(layer.review, t)}` : "");
-  const layers: { key: string; ok: boolean; primary: ReactNode; review: ReactNode }[] = [
+  const layers: {
+    key: "mixedPort" | "controller" | "directCn" | "directGlobal" | "proxyHttps";
+    ok: boolean; primary: ReactNode; review: ReactNode;
+  }[] = [
     {
       key: "mixedPort",
       ok: fault.mixedPortOk,
@@ -348,7 +351,7 @@ export default function DiagnosticsPage({
         {!running && report && (
           <p>
             {t("diag.checkedAt", { time: new Date(report.completedAt).toLocaleString() })}
-            {canRepair && first && <> · {t("diag.firstBlockerMeta", { check: t(`check.${first.id}`) })}</>}
+            {canRepair && first && <> · {t("diag.firstBlockerMeta", { check: lookup(`check.${first.id}`) })}</>}
           </p>
         )}
       </div>
@@ -411,7 +414,7 @@ export default function DiagnosticsPage({
                         onClick={event => {
                           event.preventDefault();
                           void ipc.openDiagnosisGuide(event.currentTarget.href)
-                            .catch(error => notify.error(error, "diagnostics-guide"));
+                            .then(() => void notify.resolve("diagnostics-guide"), error => notify.error(error, "diagnostics-guide"));
                         }}>
                         {t("diag.summaryGuide")}
                       </a>
@@ -425,7 +428,7 @@ export default function DiagnosticsPage({
                       disabled={repairRunning}
                       onClick={() => void fix(row)}
                     >
-                      {t(`diag.fix.${row.fix}`)}
+                      {lookup(`diag.fix.${row.fix}`)}
                     </Button>
                   )}
                   {isFirstFailure && !row?.fix && id === "config_renders" && (

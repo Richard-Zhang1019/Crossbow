@@ -25,6 +25,7 @@ export default function RuleSets() {
       if (alive.current && request === revision.current) {
         setStatus(next);
         setFailed(false);
+        void notify.resolve("rulesets-read");
       }
     } catch (e) {
       if (alive.current && request === revision.current) {
@@ -40,7 +41,7 @@ export default function RuleSets() {
       ipc.onRuleSetsUpdated(() => void load()),
       ipc.onProfileSwitched(() => void load()),
       ipc.onProfileUpdated(() => void load()),
-    ].map(subscriptionCleanup);
+    ].map((promise) => subscriptionCleanup(promise));
     return () => {
       alive.current = false;
       ++revision.current;
@@ -54,10 +55,10 @@ export default function RuleSets() {
     try {
       const result = await notify.run(
         `ruleset-${key}`,
-        t("rs.title"),
+        "",
         task,
         undefined,
-        { feedback: "error-only" },
+        { feedback: "error-only", titleKey: "rs.title" },
       );
       if (alive.current) {
         if (result.ok && close) setDraft(null);

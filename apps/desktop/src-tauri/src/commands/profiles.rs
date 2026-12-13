@@ -273,6 +273,8 @@ fn rename_profile_blocking(
         })?;
     }
     refresh_tray(app);
+    // 页头配置名与切换器读的是配置列表：重命名后通知它们重读（#753）。
+    let _ = app.emit("profile://updated", id);
     Ok(())
 }
 
@@ -308,7 +310,7 @@ pub(crate) async fn import_profile_file(app: AppHandle, path: String) -> Result<
     .map_err(|e| e.to_string())?
 }
 
-const MAX_PROFILE_FILE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_PROFILE_FILE_BYTES: usize = crossbow_core::subscription::MAX_SUBSCRIPTION_BYTES;
 
 fn read_profile_file(path: &std::path::Path) -> Result<String, String> {
     use crate::platform::fs_perms::{read_bounded_regular_file, BoundedReadError};
@@ -334,6 +336,21 @@ fn read_profile_file(path: &std::path::Path) -> Result<String, String> {
     })
 }
 
+fn emit_import_profile_events(app: &AppHandle, state: &AppState, id: &str) {
+    let _ = app.emit("profile://updated", id);
+    let is_active = state
+        .store
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .data()
+        .active_profile
+        .as_deref()
+        == Some(id);
+    if is_active {
+        let _ = app.emit("profile://switched", id);
+    }
+}
+
 fn import_profile_file_blocking(
     app: &AppHandle,
     state: &AppState,
@@ -343,6 +360,7 @@ fn import_profile_file_blocking(
     let profile = import_content_blocking(state, profile_name_from_path(&path), content)
         .map_err(|e| format!("{path}: {e}"))?;
     refresh_tray(app);
+    emit_import_profile_events(app, state, &profile.id);
     Ok(profile)
 }
 
@@ -368,6 +386,7 @@ fn import_profile_content_blocking(
 ) -> Result<Profile, String> {
     let profile = import_content_blocking(state, name, content)?;
     refresh_tray(app);
+    emit_import_profile_events(app, state, &profile.id);
     Ok(profile)
 }
 
@@ -393,6 +412,7 @@ fn import_profile_url_blocking(
 ) -> Result<Profile, String> {
     let profile = import_url_blocking(state, &url, name.as_deref())?;
     refresh_tray(app);
+    emit_import_profile_events(app, state, &profile.id);
     Ok(profile)
 }
 

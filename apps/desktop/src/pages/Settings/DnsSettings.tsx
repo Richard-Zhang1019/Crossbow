@@ -4,7 +4,7 @@ import { Button } from "@/components/Button";
 import { ControlRow, Input } from "@/components/Controls";
 import { notify } from "@/notifications/service";
 import { ipc, type DnsMode, type DnsSettings } from "@/services/ipc";
-import { useT } from "@/i18n/i18n";
+import { lookup, useT } from "@/i18n/i18n";
 import { isBootstrapDisabled, validateDnsDraft, type DnsValidationIssue } from "./dnsValidation";
 
 const toList = (value: string) => value.split(/[\n,，]/).map(item => item.trim()).filter(Boolean);
@@ -17,9 +17,11 @@ const equal = (a: DnsSettings, b: DnsSettings) => signature(a) === signature(b);
 export function DnsSettingsCard({
   engine,
   onSaved,
+  onBusyChange,
 }: {
   engine: "mihomo" | "singbox" | undefined;
   onSaved?: () => void;
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const t = useT();
   const [mode, setMode] = useState<DnsMode>("inherit");
@@ -54,8 +56,14 @@ export function DnsSettingsCard({
   }, []);
   useEffect(() => {
     mounted.current = true;
+    return () => {
+      mounted.current = false;
+      generation.current++;
+      onBusyChange?.(false);
+    };
+  }, [onBusyChange]);
+  useEffect(() => {
     void load();
-    return () => { mounted.current = false; generation.current++; };
   }, [load]);
   useEffect(() => {
     setValidation(null);
@@ -79,6 +87,7 @@ export function DnsSettingsCard({
     setValidation(null);
     busy.current = true;
     setSaving(true);
+    onBusyChange?.(true);
     try {
       // One backend transaction owns validation, runtime apply, persistence and rollback.
       await ipc.setDnsSettings(draft);
@@ -87,12 +96,13 @@ export function DnsSettingsCard({
         onSaved?.();
       }
       void notify.resolve("dns-settings");
-      notify.success(t("dns.saved"), "dns-settings");
+      notify.success("dns.saved", "dns-settings");
     } catch (error) {
       // The committed settings remain unchanged; keep this draft available to correct/retry.
       notify.error(error, "dns-settings");
     } finally {
       busy.current = false;
+      onBusyChange?.(false);
       if (mounted.current) setSaving(false);
     }
   };
@@ -142,7 +152,7 @@ export function DnsSettingsCard({
       </>}
       {validation && (
         <p id="dns-validation-error" className="cb-field-error" role="alert">
-          {t(validation.key)}
+          {lookup(validation.key)}
         </p>
       )}
       {saved && <div className="cb-dns-actions">
