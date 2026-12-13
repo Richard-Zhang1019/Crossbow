@@ -43,10 +43,41 @@ pub(crate) async fn autostart_set(app: AppHandle, enable: bool) -> Result<(), St
         .map_err(|e| e.to_string())?
 }
 
+const AUTOSTART_ARG_MIGRATED_MARKER: &str = "autostart-arg-migrated";
+
+pub(crate) fn autostart_arg_migrated(data_dir: &std::path::Path) -> bool {
+    data_dir.join(AUTOSTART_ARG_MIGRATED_MARKER).exists()
+}
+
+pub(crate) fn mark_autostart_arg_migrated(data_dir: &std::path::Path) {
+    if let Err(error) = crate::platform::fs_perms::write_private(
+        &data_dir.join(AUTOSTART_ARG_MIGRATED_MARKER),
+        b"1",
+    ) {
+        eprintln!("[crossbow] write autostart migration marker: {error}");
+    }
+}
+
+pub(crate) fn refresh_autostart_if_enabled(
+    is_enabled: impl FnOnce() -> Result<bool, String>,
+    enable: impl FnOnce() -> Result<(), String>,
+) -> Result<bool, String> {
+    let registered =
+        is_enabled().map_err(|error| format!("failed to query autostart registration: {error}"))?;
+    if registered {
+        enable().map_err(|error| format!("failed to refresh autostart registration: {error}"))?;
+    }
+    Ok(registered)
+}
+
 fn autostart_set_blocking(app: &AppHandle, enable: bool) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let _autostart = state.autostart_op.lock().unwrap_or_else(|e| e.into_inner());
     let mgr = app.autolaunch();
     if enable {
-        mgr.enable().map_err(|e| e.to_string())
+        mgr.enable().map_err(|e| e.to_string())?;
+        mark_autostart_arg_migrated(&state.data_dir);
+        Ok(())
     } else {
         mgr.disable().map_err(|e| e.to_string())
     }
@@ -60,6 +91,8 @@ pub(crate) async fn autostart_status(app: AppHandle) -> Result<bool, String> {
 }
 
 fn autostart_status_blocking(app: &AppHandle) -> Result<bool, String> {
+    let state = app.state::<AppState>();
+    let _autostart = state.autostart_op.lock().unwrap_or_else(|e| e.into_inner());
     app.autolaunch().is_enabled().map_err(|e| e.to_string())
 }
 
@@ -179,29 +212,36 @@ pub(crate) async fn set_silent_start(app: AppHandle, enabled: bool) -> Result<()
 }
 
 fn set_silent_start_blocking(app: &AppHandle, enabled: bool) -> Result<(), String> {
-    // 静默启动依赖系统自启注册项带 --autostart（#793）：旧版本注册的
-    // 启动项没有该参数。开启静默启动时先幂等重注册，失败就返回错误且
-    // 不落盘，避免「设置显示已开启、开机却仍弹出主窗口」。
-    let refresh = {
-        let autolaunch = app.autolaunch();
-        silent_start_requires_registration_refresh(
-            enabled,
-            autolaunch.is_enabled().unwrap_or(false),
-        )
-        .then_some(autolaunch)
-    };
-    if let Some(autolaunch) = refresh {
-        autolaunch
-            .enable()
-            .map_err(|error| format!("failed to refresh autostart registration: {error}"))?;
-    }
     let state = app.state::<AppState>();
-    let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    persist_silent_start(&mut store, enabled)
+    let autolaunch = app.autolaunch();
+    set_silent_start_with(
+        &state.autostart_op,
+        &state.store,
+        &state.data_dir,
+        enabled,
+        || autolaunch.is_enabled().map_err(|e| e.to_string()),
+        || autolaunch.enable().map_err(|e| e.to_string()),
+    )
 }
 
-fn silent_start_requires_registration_refresh(enabled: bool, autostart_enabled: bool) -> bool {
-    enabled && autostart_enabled
+fn set_silent_start_with(
+    autostart_op: &std::sync::Mutex<()>,
+    store_mutex: &std::sync::Mutex<Store>,
+    data_dir: &std::path::Path,
+    enabled: bool,
+    is_enabled: impl FnOnce() -> Result<bool, String>,
+    enable: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    // 静默启动依赖系统自启注册项带 --autostart（#793）：旧版本注册的
+    // 启动项没有该参数。开启静默启动时先查询并幂等重注册，任一步失败
+    // 直接返回错误且不落盘，避免「设置显示已开启、开机却仍弹出主窗口」。
+    let _autostart = autostart_op.lock().unwrap_or_else(|e| e.into_inner());
+    if enabled {
+        refresh_autostart_if_enabled(is_enabled, enable)?;
+        mark_autostart_arg_migrated(data_dir);
+    }
+    let mut store = store_mutex.lock().unwrap_or_else(|e| e.into_inner());
+    persist_silent_start(&mut store, enabled)
 }
 
 fn persist_silent_start(store: &mut Store, enabled: bool) -> Result<(), String> {
@@ -491,11 +531,104 @@ mod tests {
     }
 
     #[test]
-    fn silent_start_refreshes_autostart_only_when_both_are_on() {
-        assert!(silent_start_requires_registration_refresh(true, true));
-        assert!(!silent_start_requires_registration_refresh(true, false));
-        assert!(!silent_start_requires_registration_refresh(false, true));
-        assert!(!silent_start_requires_registration_refresh(false, false));
+    fn silent_start_refresh_propagates_query_error_without_enabling_or_persisting() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = Store::open(directory.path()).unwrap();
+        store.save().unwrap();
+        let store_mutex = std::sync::Mutex::new(store);
+        let autostart_op = std::sync::Mutex::new(());
+        let mut enabled_called = false;
+
+        let err = set_silent_start_with(
+            &autostart_op,
+            &store_mutex,
+            directory.path(),
+            true,
+            || Err("registry unavailable".into()),
+            || {
+                enabled_called = true;
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("query autostart registration"));
+        assert!(!enabled_called);
+        assert!(!autostart_arg_migrated(directory.path()));
+        assert!(!store_mutex.lock().unwrap().data().ui.silent_start);
+        assert!(
+            !Store::open(directory.path())
+                .unwrap()
+                .data()
+                .ui
+                .silent_start
+        );
+    }
+
+    #[test]
+    fn silent_start_refresh_propagates_enable_error_when_autostart_enabled() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = Store::open(directory.path()).unwrap();
+        store.save().unwrap();
+        let store_mutex = std::sync::Mutex::new(store);
+        let autostart_op = std::sync::Mutex::new(());
+
+        let err = set_silent_start_with(
+            &autostart_op,
+            &store_mutex,
+            directory.path(),
+            true,
+            || Ok(true),
+            || Err("permission denied".into()),
+        )
+        .unwrap_err();
+        assert!(err.contains("refresh autostart registration"));
+        assert!(!autostart_arg_migrated(directory.path()));
+        assert!(!store_mutex.lock().unwrap().data().ui.silent_start);
+        assert!(
+            !Store::open(directory.path())
+                .unwrap()
+                .data()
+                .ui
+                .silent_start
+        );
+    }
+
+    #[test]
+    fn silent_start_refresh_skips_enable_when_autostart_disabled() {
+        let mut enabled_called = false;
+        let registered = refresh_autostart_if_enabled(
+            || Ok(false),
+            || {
+                enabled_called = true;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(!registered);
+        assert!(!enabled_called);
+    }
+
+    #[test]
+    fn silent_start_refresh_re_registers_when_autostart_enabled() {
+        let mut enabled_called = false;
+        let registered = refresh_autostart_if_enabled(
+            || Ok(true),
+            || {
+                enabled_called = true;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(registered);
+        assert!(enabled_called);
+    }
+
+    #[test]
+    fn autostart_arg_migration_marker_roundtrip() {
+        let directory = tempfile::tempdir().unwrap();
+        assert!(!autostart_arg_migrated(directory.path()));
+        mark_autostart_arg_migrated(directory.path());
+        assert!(autostart_arg_migrated(directory.path()));
     }
 
     #[test]

@@ -84,6 +84,7 @@ pub(crate) fn core_status_callback(handle: AppHandle) -> crate::engine::manager:
         // 托盘节点菜单数据：Running 时后台拉取组与延迟
         if *status == CoreStatus::Running {
             notifications::resolve_core_failure(&handle);
+            notifications::resolve(&handle, "core-auto-start");
             #[cfg(target_os = "macos")]
             refresh_tray_nodes(&handle, false);
         }

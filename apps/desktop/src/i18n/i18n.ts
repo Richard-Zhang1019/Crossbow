@@ -827,8 +827,7 @@ const zh = {
   "settings.silentStart": "静默启动",
   "settings.silentStartHint": "开机自启时隐藏主窗口，仅驻留托盘",
   "settings.autoStartCore": "启动时自动开启内核",
-  "settings.autoStartCoreHint":
-    "启动应用时自动运行代理内核并监听本地端口（不自动开启系统代理或 TUN）",
+  "settings.autoStartCoreHint": "仅启动代理内核监听本地端口，不单独修改系统代理或 TUN",
   "settings.autoEnableSysproxy": "启动时自动开启系统代理",
   "settings.autoEnableSysproxyHint": "启动应用时自动运行内核并在就绪后开启系统代理（不含 TUN）",
   "settings.activityReporting": "匿名使用统计",
@@ -1753,7 +1752,7 @@ const en = {
   "settings.silentStartHint": "Start hidden in the tray when launched at login",
   "settings.autoStartCore": "Auto-start core on launch",
   "settings.autoStartCoreHint":
-    "Start the proxy core on launch for local proxy ports without enabling system proxy or TUN",
+    "Start the core on launch for local ports; leaves system proxy and TUN unchanged",
   "settings.autoEnableSysproxy": "Auto-enable system proxy on launch",
   "settings.autoEnableSysproxyHint":
     "Start the core on launch and enable the system proxy once ready (without TUN)",
