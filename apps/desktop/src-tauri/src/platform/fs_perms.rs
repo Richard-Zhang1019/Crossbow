@@ -217,7 +217,7 @@ mod bounded_read_tests {
     fn read_bounded_regular_file_rejects_oversized_and_non_regular_files() {
         let dir = tempfile::tempdir().unwrap();
         let regular = dir.path().join("ok.yaml");
-        fs::write(&regular, b"proxies: []\n").unwrap();
+        std::fs::write(&regular, b"proxies: []\n").unwrap();
         assert_eq!(
             read_bounded_regular_file(&regular, 64).unwrap(),
             b"proxies: []\n"
