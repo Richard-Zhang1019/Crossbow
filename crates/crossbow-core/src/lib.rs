@@ -15,6 +15,7 @@ pub mod process_rules;
 pub mod render;
 pub mod rule_sets;
 pub mod runtime;
+mod safe_http;
 pub mod script_override;
 pub mod secure_write;
 mod share_links;

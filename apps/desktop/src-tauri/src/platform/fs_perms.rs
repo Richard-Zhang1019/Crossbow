@@ -42,6 +42,40 @@ pub(crate) fn open_private_truncate(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BoundedReadError {
+    TooLarge,
+    Read,
+}
+
+/// Read up to `max_bytes` from a non-blocking regular file (rejecting FIFOs,
+/// device nodes, directories, and payloads exceeding `max_bytes`).
+pub(crate) fn read_bounded_regular_file(
+    path: &Path,
+    max_bytes: usize,
+) -> Result<Vec<u8>, BoundedReadError> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NONBLOCK);
+    let file = options.open(path).map_err(|_| BoundedReadError::Read)?;
+    let metadata = file.metadata().map_err(|_| BoundedReadError::Read)?;
+    if !metadata.is_file() {
+        return Err(BoundedReadError::Read);
+    }
+    if metadata.len() > max_bytes as u64 {
+        return Err(BoundedReadError::TooLarge);
+    }
+    let mut bytes = Vec::new();
+    file.take(max_bytes as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| BoundedReadError::Read)?;
+    if bytes.len() > max_bytes {
+        return Err(BoundedReadError::TooLarge);
+    }
+    Ok(bytes)
+}
+
 /// Replace a snapshot or recovery journal only after writing its full contents.
 /// 实现已下沉 crossbow-core::secure_write（#595/#596 统一平台边界），
 /// 本封装保留 desktop 调用点与 O_NOFOLLOW 打开家族的桌面差异。
@@ -172,5 +206,45 @@ mod tests {
         assert!(trim_private_log(&link).is_err());
         assert_eq!(mode(&target), 0o644);
         assert_eq!(target.metadata().unwrap().len(), 300 * 1024);
+    }
+}
+
+#[cfg(test)]
+mod bounded_read_tests {
+    use super::*;
+
+    #[test]
+    fn read_bounded_regular_file_rejects_oversized_and_non_regular_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let regular = dir.path().join("ok.yaml");
+        std::fs::write(&regular, b"proxies: []\n").unwrap();
+        assert_eq!(
+            read_bounded_regular_file(&regular, 64).unwrap(),
+            b"proxies: []\n"
+        );
+        assert_eq!(
+            read_bounded_regular_file(&regular, 4).unwrap_err(),
+            BoundedReadError::TooLarge
+        );
+        assert_eq!(
+            read_bounded_regular_file(dir.path(), 64).unwrap_err(),
+            BoundedReadError::Read
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_bounded_regular_file_rejects_fifo_without_blocking() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("pipe");
+        let c_fifo = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+        assert_eq!(
+            read_bounded_regular_file(&fifo, 64).unwrap_err(),
+            BoundedReadError::Read
+        );
     }
 }

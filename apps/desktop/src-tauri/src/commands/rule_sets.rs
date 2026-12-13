@@ -150,7 +150,7 @@ fn save(state: &AppState, draft: Draft) -> Result<(), String> {
     let payload = if let Some(s) = reused {
         s.payload.clone()
     } else {
-        rule_sets::fetch(&url, draft.behavior)?
+        rule_sets::fetch_with_tun_fake_ip(&url, draft.behavior, tun_fake_ip_active(state))?
     };
     let next = RuleSet {
         id: previous
@@ -247,7 +247,11 @@ fn update_metadata(
 }
 pub(crate) fn refresh(state: &AppState, id: &str) -> Result<(), String> {
     let previous = snapshot(state, id)?;
-    let payload = match rule_sets::fetch(&previous.url, previous.behavior) {
+    let payload = match rule_sets::fetch_with_tun_fake_ip(
+        &previous.url,
+        previous.behavior,
+        tun_fake_ip_active(state),
+    ) {
         Ok(v) => v,
         Err(e) => {
             update_metadata(state, &previous, Some(e.clone()), None)?;

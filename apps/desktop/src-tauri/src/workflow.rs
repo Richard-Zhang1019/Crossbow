@@ -8,7 +8,6 @@ use crossbow_core::NodeChanges;
 use crossbow_core::Store;
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::io::Read;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 pub fn node_changes(before: &str, after: &str) -> Option<NodeChanges> {
@@ -215,29 +214,11 @@ fn package_target(data: &crossbow_core::StoreSchema) -> Result<[u8; 32], String>
 }
 
 fn read_config_package(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK);
-    }
-    let file = options.open(path).map_err(|_| "pkg.errorRead")?;
-    let metadata = file.metadata().map_err(|_| "pkg.errorRead")?;
-    if !metadata.is_file() {
-        return Err("pkg.errorRead".into());
-    }
-    if metadata.len() > MAX_PACKAGE_BYTES as u64 {
-        return Err("pkg.errorSize".into());
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_PACKAGE_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "pkg.errorRead")?;
-    if bytes.len() > MAX_PACKAGE_BYTES {
-        return Err("pkg.errorSize".into());
-    }
-    Ok(bytes)
+    use crate::platform::fs_perms::{read_bounded_regular_file, BoundedReadError};
+    read_bounded_regular_file(path, MAX_PACKAGE_BYTES).map_err(|err| match err {
+        BoundedReadError::TooLarge => "pkg.errorSize".into(),
+        BoundedReadError::Read => "pkg.errorRead".into(),
+    })
 }
 
 #[tauri::command]

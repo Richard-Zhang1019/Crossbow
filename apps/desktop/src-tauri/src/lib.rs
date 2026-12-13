@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use crate::engine::bridge::WsHub;
 pub(crate) use crossbow_core::i18n::tr as tr_msg;
-use crossbow_core::subscription::{fetch_subscription, now_secs, validate_profile_content};
+use crossbow_core::subscription::{now_secs, validate_profile_content};
 pub(crate) use crossbow_core::trf;
 use crossbow_core::{
     dns_settings::DnsSettings, Profile, ProfileKind, RuntimeConfig, Store, UiSettings,

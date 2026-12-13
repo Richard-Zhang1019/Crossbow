@@ -28,21 +28,8 @@ pub struct RuleSet {
     pub last_error: Option<String>,
 }
 pub fn canonical_url(raw: &str) -> Result<String, String> {
-    let mut url = url::Url::parse(raw.trim())
-        .map_err(|_| crate::i18n::tr("规则集 URL 无效", "Invalid rule-set URL"))?;
-    if !matches!(url.scheme(), "http" | "https")
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return Err(crate::i18n::tr(
-            "规则集仅支持不含用户凭据的 HTTP(S) URL",
-            "Rule sets require an HTTP(S) URL without embedded credentials",
-        )
-        .into());
-    }
-    url.set_fragment(None);
-    Ok(url.to_string())
+    crate::safe_http::validate_url(raw, crate::safe_http::HostPolicy::PublicOnly)
+        .map(|url| url.to_string())
 }
 fn domain(value: &str) -> bool {
     !value.is_empty()
@@ -215,30 +202,54 @@ pub fn parse_payload(body: &str, behavior: Behavior) -> Result<Vec<String>, Stri
     Ok(payload)
 }
 pub fn fetch(url: &str, behavior: Behavior) -> Result<Vec<String>, String> {
+    fetch_with_policy(url, behavior, crate::safe_http::HostPolicy::PublicOnly)
+}
+
+/// 在 Crossbow 自身 TUN Fake-IP 接管生效时按显式策略拉取规则集。
+pub fn fetch_with_tun_fake_ip(
+    url: &str,
+    behavior: Behavior,
+    allow_tun_fake_ip: bool,
+) -> Result<Vec<String>, String> {
+    let policy = if allow_tun_fake_ip {
+        crate::safe_http::HostPolicy::PublicOrTunFakeIp
+    } else {
+        crate::safe_http::HostPolicy::PublicOnly
+    };
+    fetch_with_policy(url, behavior, policy)
+}
+
+pub(crate) fn fetch_with_policy(
+    url: &str,
+    behavior: Behavior,
+    policy: crate::safe_http::HostPolicy,
+) -> Result<Vec<String>, String> {
     use std::io::Read;
-    let url = canonical_url(url)?;
-    let response = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
-        .get(&url)
-        .call()
-        .map_err(|e| match e {
-            ureq::Error::Status(code, _) => crate::trf!(
-                "规则集下载失败：HTTP {code}",
-                "Rule-set download failed: HTTP {code}"
-            ),
-            ureq::Error::Transport(e) => crate::trf!(
-                "规则集下载失败：{:?}",
-                "Rule-set download failed: {:?}",
-                e.kind()
-            ),
-        })?;
+    let url = crate::safe_http::validate_url(url, policy)?.to_string();
+    let response =
+        crate::safe_http::get_checked(&url, std::time::Duration::from_secs(30), None, policy)
+            .map_err(|e| match e {
+                crate::safe_http::FetchError::Policy(msg) => msg,
+                crate::safe_http::FetchError::HttpStatus(code) => crate::trf!(
+                    "规则集下载失败：HTTP {code}",
+                    "Rule-set download failed: HTTP {code}"
+                ),
+                crate::safe_http::FetchError::Transport(kind) => crate::trf!(
+                    "规则集下载失败：{kind:?}",
+                    "Rule-set download failed: {kind:?}"
+                ),
+            })?;
     let mut bytes = Vec::new();
     response
         .into_reader()
         .take((MAX_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|_| crate::i18n::tr("规则集读取失败", "Failed to read rule set"))?;
+    if bytes.len() > MAX_BYTES {
+        return Err(
+            crate::i18n::tr("规则集超过 2 MiB 上限", "Rule set exceeds 2 MiB limit").into(),
+        );
+    }
     let text = std::str::from_utf8(&bytes).map_err(|_| {
         crate::i18n::tr(
             "规则集不是 UTF-8 文本（不支持 MRS/SRS 二进制）",
@@ -512,6 +523,20 @@ mod tests {
         );
         assert!(canonical_url("file:///tmp/list").is_err());
         assert!(canonical_url("https://secret:pass@example.com/list").is_err());
+        for blocked in [
+            "http://127.0.0.1:8080/list",
+            "http://localhost/list",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[fd00:ec2::254]/list",
+            "http://10.0.0.1/list",
+            "http://metadata.google.internal/list",
+        ] {
+            assert!(
+                canonical_url(blocked).is_err(),
+                "expected {blocked} to be rejected"
+            );
+            assert!(fetch(blocked, Behavior::Domain).is_err());
+        }
         assert_eq!(
             headless(Behavior::Domain, "*.EXAMPLE.COM").unwrap(),
             headless(Behavior::Domain, "*.example.com").unwrap()
@@ -665,12 +690,27 @@ mod tests {
             }
         });
         let url = format!("http://{address}/PRIVATE_PATH?token=PRIVATE_TOKEN");
-        let mut cached = fetch(&url, Behavior::Domain).unwrap();
+        let mut cached = fetch_with_policy(
+            &url,
+            Behavior::Domain,
+            crate::safe_http::HostPolicy::AllowLoopbackForTests,
+        )
+        .unwrap();
         let previous = cached.clone();
-        cached = fetch(&url, Behavior::Domain).unwrap();
+        cached = fetch_with_policy(
+            &url,
+            Behavior::Domain,
+            crate::safe_http::HostPolicy::AllowLoopbackForTests,
+        )
+        .unwrap();
         assert_ne!(cached, previous);
         let previous = cached.clone();
-        let error = fetch(&url, Behavior::Domain).unwrap_err();
+        let error = fetch_with_policy(
+            &url,
+            Behavior::Domain,
+            crate::safe_http::HostPolicy::AllowLoopbackForTests,
+        )
+        .unwrap_err();
         assert!(!error.contains("PRIVATE_"));
         assert!(!error.contains("unsupported.example"));
         assert_eq!(cached, previous);

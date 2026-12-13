@@ -12,11 +12,22 @@ pub(crate) async fn set_core_mode(app: AppHandle, mode: String) -> Result<(), St
     .map_err(|e| e.to_string())?
 }
 
+fn validate_core_mode(mode: &str) -> Result<(), String> {
+    if crate::engine::api::MODES.contains(&mode) {
+        return Ok(());
+    }
+    Err(trf!(
+        "不支持的运行模式: {mode}",
+        "Unsupported core mode: {mode}"
+    ))
+}
+
 pub(crate) fn set_core_mode_blocking(
     app: &AppHandle,
     state: &AppState,
     mode: String,
 ) -> Result<(), String> {
+    validate_core_mode(&mode)?;
     if let Some((port, secret)) = state.core().controller() {
         crate::engine::api::Controller { port, secret }.patch_mode(&mode)?;
     }
@@ -421,5 +432,18 @@ proxies: []
         let mut data = crossbow_core::StoreSchema::default();
         select_engine(&mut data, crossbow_core::Engine::SingBox, true).unwrap();
         assert_eq!(data.engine.engine, crossbow_core::Engine::SingBox);
+    }
+
+    #[test]
+    fn core_mode_validation_rejects_arbitrary_modes() {
+        for valid in ["direct", "rule", "global"] {
+            assert!(validate_core_mode(valid).is_ok(), "{valid} must succeed");
+        }
+        for invalid in ["", "RULE", "tun", "invalid-mode", "rule\n"] {
+            assert!(
+                validate_core_mode(invalid).is_err(),
+                "{invalid:?} must be rejected"
+            );
+        }
     }
 }
