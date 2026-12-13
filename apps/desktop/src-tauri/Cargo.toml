@@ -51,7 +51,7 @@ dbus = "0.9"
 notify-rust = "4"
 dispatch2 = "0.3"
 core-foundation = "0.9"
-system-configuration = "0.7"
+system-configuration = "0.8"
 objc2 = "0.6"
 block2 = "0.6"
 objc2-web-kit = { version = "0.3", features = ["WKWebView"] }
