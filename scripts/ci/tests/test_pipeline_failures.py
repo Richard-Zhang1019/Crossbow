@@ -221,9 +221,8 @@ class UnwrapGuardTest(unittest.TestCase):
 
 
 class WindowsSigningScriptTest(unittest.TestCase):
-    def test_signs_from_cert_store_without_cli_password_and_cleans_up(self):
+    def test_store_signing_precedes_pfx_fallback_and_cleans_up(self):
         script = SIGN_SCRIPT.read_text(encoding='utf-8')
-        self.assertNotRegex(script, r'(?:^|\s)/p(?:\s|$)')
         self.assertIn('Import-PfxCertificate', script)
         self.assertIn('ConvertTo-SecureString', script)
         self.assertIn('/sha1 $thumbprint', script)
@@ -236,6 +235,11 @@ class WindowsSigningScriptTest(unittest.TestCase):
         self.assertIn('http://timestamp.digicert.com', script)
         self.assertIn('http://timestamp.sectigo.com', script)
         self.assertIn('WINDOWS_SIGN_PFX_PASSWORD not set while WINDOWS_SIGN_PFX_PATH is configured', script)
+        self.assertIn('certificate-store signing failed', script)
+        self.assertIn('PFX fallback', script)
+        secure = script.index('/sha1 $thumbprint')
+        fallback = script.index('/p $pfxPass $target')
+        self.assertLess(secure, fallback)
 
         smoke = SMOKE_SIGN_SCRIPT.read_text(encoding='utf-8')
         self.assertIn('-DeleteKey', smoke)
