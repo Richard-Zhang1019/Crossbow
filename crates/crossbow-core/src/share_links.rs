@@ -1217,9 +1217,12 @@ mod network_tests {
             assert!(count > 0);
             write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nSubscription-Userinfo: upload=1; download=2; total=3\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
         });
-        let fetched =
-            crate::subscription::fetch_subscription(&format!("http://{address}/subscription"), 2)
-                .unwrap();
+        let fetched = crate::subscription::fetch_subscription_with_policy(
+            &format!("http://{address}/subscription"),
+            2,
+            crate::safe_http::HostPolicy::AllowLoopbackForTests,
+        )
+        .unwrap();
         server.join().unwrap();
         assert_eq!(
             crate::subscription::parse_proxy_names(&fetched.content).unwrap(),
@@ -1242,9 +1245,10 @@ mod network_tests {
                 )
                 .unwrap();
         });
-        let error = crate::subscription::fetch_subscription(
+        let error = crate::subscription::fetch_subscription_with_policy(
             &format!("http://{address}/PRIVATE_PATH?token=PRIVATE_TOKEN"),
             2,
+            crate::safe_http::HostPolicy::AllowLoopbackForTests,
         )
         .err()
         .expect("403 must fail")

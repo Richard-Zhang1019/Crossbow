@@ -79,7 +79,10 @@ fn updater_with_proxy(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, 
         let handle = app.clone();
         builder = builder.on_before_exit(move || {
             if let Err(error) = crate::cleanup_before_process_exit(&handle, false) {
-                eprintln!("updater exit cleanup failed after network preflight: {error}");
+                eprintln!(
+                    "updater exit cleanup failed after network preflight: {}",
+                    crate::notifications::redact(&error.to_string())
+                );
             }
         });
     }
@@ -149,7 +152,10 @@ pub fn check_once(
                 let h = app.clone();
                 std::thread::spawn(move || {
                     if let Err(e) = download_and_prepare(&h) {
-                        eprintln!("update auto-download: {e}");
+                        eprintln!(
+                            "update auto-download: {}",
+                            crate::notifications::redact(&e.to_string())
+                        );
                     }
                 });
             }

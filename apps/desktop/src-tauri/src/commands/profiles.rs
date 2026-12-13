@@ -308,17 +308,38 @@ pub(crate) async fn import_profile_file(app: AppHandle, path: String) -> Result<
     .map_err(|e| e.to_string())?
 }
 
+const MAX_PROFILE_FILE_BYTES: usize = 8 * 1024 * 1024;
+
+fn read_profile_file(path: &std::path::Path) -> Result<String, String> {
+    use crate::platform::fs_perms::{read_bounded_regular_file, BoundedReadError};
+    let bytes =
+        read_bounded_regular_file(path, MAX_PROFILE_FILE_BYTES).map_err(|err| match err {
+            BoundedReadError::TooLarge => trf!(
+                "配置文件过大，超过 8 MiB 上限：{}",
+                "Profile file exceeds 8 MiB limit: {}",
+                path.display()
+            ),
+            BoundedReadError::Read => trf!(
+                "读取文件失败 {}：请确认目标是普通文件",
+                "Failed to read file {}: target must be a readable regular file",
+                path.display()
+            ),
+        })?;
+    String::from_utf8(bytes).map_err(|_| {
+        trf!(
+            "配置文件不是有效的 UTF-8 文本：{}",
+            "Profile file is not valid UTF-8 text: {}",
+            path.display()
+        )
+    })
+}
+
 fn import_profile_file_blocking(
     app: &AppHandle,
     state: &AppState,
     path: String,
 ) -> Result<Profile, String> {
-    let content = std::fs::read_to_string(&path).map_err(|e| {
-        trf!(
-            "读取文件失败 {path}: {e}",
-            "Failed to read file {path}: {e}"
-        )
-    })?;
+    let content = read_profile_file(std::path::Path::new(&path))?;
     let profile = import_content_blocking(state, profile_name_from_path(&path), content)
         .map_err(|e| format!("{path}: {e}"))?;
     refresh_tray(app);
@@ -440,7 +461,7 @@ fn inspect_import(
         ],
     };
     let input = content.trim();
-    if input.len() > 8 * 1024 * 1024 {
+    if input.len() > MAX_PROFILE_FILE_BYTES {
         report.status = "invalid";
         return report;
     }
@@ -666,5 +687,30 @@ mod removal_switch_tests {
         assert!(switch_after_removal(&mut candidate, "a", &switched_to, &plan_changed).is_err());
         assert!(plan_changed.get());
         assert_eq!(ids(&candidate), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn read_profile_file_enforces_regular_utf8_and_size_bounds() {
+        let dir = tempfile::tempdir().unwrap();
+        let ok = dir.path().join("ok.yaml");
+        std::fs::write(&ok, b"proxies: []\n").unwrap();
+        assert_eq!(read_profile_file(&ok).unwrap(), "proxies: []\n");
+
+        let large = dir.path().join("too-big.yaml");
+        std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .open(&large)
+            .unwrap()
+            .set_len(MAX_PROFILE_FILE_BYTES as u64 + 1)
+            .unwrap();
+        assert!(read_profile_file(&large).is_err());
+
+        let non_utf8 = dir.path().join("bin.yaml");
+        std::fs::write(&non_utf8, [0xff, 0xfe, 0xfd]).unwrap();
+        assert!(read_profile_file(&non_utf8).is_err());
+
+        assert!(read_profile_file(dir.path()).is_err());
     }
 }

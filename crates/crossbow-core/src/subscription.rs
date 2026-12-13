@@ -13,38 +13,66 @@ pub struct SubscriptionFetch {
     pub traffic: Option<TrafficInfo>,
 }
 
+pub const MAX_SUBSCRIPTION_BYTES: usize = 8 * 1024 * 1024;
+
 /// 拉取订阅原文与流量头。带超时与 UA（部分机场对非浏览器 UA 返回压缩/报错内容）。
 pub fn fetch_subscription(url: &str, timeout_secs: u64) -> Result<SubscriptionFetch> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(timeout_secs))
-        .user_agent("Crossbow/0.1 (clash-verge-compatible)")
-        .build();
-    let resp = agent.get(url).call().map_err(|e| {
+    fetch_subscription_with_policy(url, timeout_secs, crate::safe_http::HostPolicy::PublicOnly)
+}
+
+pub(crate) fn fetch_subscription_with_policy(
+    url: &str,
+    timeout_secs: u64,
+    policy: crate::safe_http::HostPolicy,
+) -> Result<SubscriptionFetch> {
+    use std::io::Read;
+
+    let resp = crate::safe_http::get_checked(
+        url,
+        std::time::Duration::from_secs(timeout_secs),
+        Some("Crossbow/0.1 (clash-verge-compatible)"),
+        policy,
+    )
+    .map_err(|e| match e {
         // Subscription URLs often contain credentials. Keep both URL and the
         // transport's free-form error text out of notifications and history.
-        let reason = match e {
-            ureq::Error::Status(code, _) => format!("HTTP {code}"),
-            ureq::Error::Transport(error) => format!("{:?}", error.kind()),
-        };
-        Error::Network(crate::trf!(
-            "订阅获取失败：{reason}",
-            "Subscription fetch failed: {reason}"
-        ))
+        crate::safe_http::FetchError::Policy(msg) => Error::Network(msg),
+        crate::safe_http::FetchError::HttpStatus(code) => Error::Network(crate::trf!(
+            "订阅获取失败：HTTP {code}",
+            "Subscription fetch failed: HTTP {code}"
+        )),
+        crate::safe_http::FetchError::Transport(kind) => Error::Network(crate::trf!(
+            "订阅获取失败：{kind:?}",
+            "Subscription fetch failed: {kind:?}"
+        )),
     })?;
-    if resp.status() >= 400 {
-        return Err(Error::Network(crate::trf!(
-            "订阅获取失败：HTTP {}",
-            "Subscription fetch failed: HTTP {}",
-            resp.status()
-        )));
-    }
     let traffic = resp
         .header("subscription-userinfo")
         .and_then(parse_userinfo);
-    let content = resp
-        .into_string()
+    let mut bytes = Vec::new();
+    resp.into_reader()
+        .take((MAX_SUBSCRIPTION_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
         .map_err(|e| Error::Network(format!("read body: {e}")))?;
-    let content = normalize_profile_content(&content)?;
+    if bytes.len() > MAX_SUBSCRIPTION_BYTES {
+        return Err(Error::Network(
+            crate::i18n::tr(
+                "订阅内容超过 8 MiB 上限",
+                "Subscription payload exceeds 8 MiB limit",
+            )
+            .into(),
+        ));
+    }
+    let raw = String::from_utf8(bytes).map_err(|_| {
+        Error::Network(
+            crate::i18n::tr(
+                "订阅响应不是有效的 UTF-8 文本",
+                "Subscription response is not valid UTF-8",
+            )
+            .into(),
+        )
+    })?;
+    let content = normalize_profile_content(&raw)?;
     Ok(SubscriptionFetch { content, traffic })
 }
 
@@ -194,5 +222,60 @@ proxies:
     fn validate_accepts_sample_rejects_garbage() {
         assert!(validate_profile_content(SAMPLE).is_ok());
         assert!(validate_profile_content("not: []").is_err());
+    }
+
+    #[test]
+    fn fetch_subscription_blocks_private_and_credentialed_urls() {
+        for bad in [
+            "http://127.0.0.1:8080/sub",
+            "http://localhost:8080/sub",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://10.0.0.1/sub",
+            "https://user:pass@example.com/sub",
+        ] {
+            assert!(
+                fetch_subscription(bad, 2).is_err(),
+                "expected SSRF rejection for {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn fetch_subscription_rejects_oversized_payload() {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut req = [0u8; 2048];
+            let _ = stream.read(&mut req);
+            let total = MAX_SUBSCRIPTION_BYTES + 64;
+            let header =
+                format!("HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nConnection: close\r\n\r\n");
+            let _ = stream.write_all(header.as_bytes());
+            let chunk = vec![b'a'; 64 * 1024];
+            let mut remaining = total;
+            while remaining > 0 {
+                let n = remaining.min(chunk.len());
+                if stream.write_all(&chunk[..n]).is_err() {
+                    break;
+                }
+                remaining -= n;
+            }
+        });
+        let err = fetch_subscription_with_policy(
+            &format!("http://{addr}/sub"),
+            5,
+            crate::safe_http::HostPolicy::AllowLoopbackForTests,
+        )
+        .err()
+        .expect("oversized subscription must fail")
+        .to_string();
+        server.join().unwrap();
+        assert!(
+            err.contains("8 MiB"),
+            "expected 8 MiB limit error, got: {err}"
+        );
     }
 }

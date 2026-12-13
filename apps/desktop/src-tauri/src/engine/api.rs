@@ -587,8 +587,9 @@ impl Controller {
 
     /// 断开单条连接。
     pub fn close_connection(&self, id: &str) -> Result<(), String> {
+        let path = connection_delete_path(id)?;
         let resp = self
-            .req("DELETE", &format!("/connections/{id}"))
+            .req("DELETE", &path)
             .call()
             .map_err(|e| format!("close connection: {e}"))?;
         if resp.status() < 300 {
@@ -727,6 +728,21 @@ impl Controller {
 pub(crate) fn dns_query_path(name: &str, record_type: &str) -> String {
     let encoded: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
     format!("/dns/query?name={encoded}&type={record_type}")
+}
+
+/// 校验并编码 `/connections/{id}` 单段路径，防止空 ID、路径穿越及查询/片段注入。
+fn connection_delete_path(id: &str) -> Result<String, String> {
+    if id.is_empty()
+        || id.len() > 256
+        || id == "."
+        || id.contains("..")
+        || id
+            .bytes()
+            .any(|b| b <= 0x20 || b == 0x7f || matches!(b, b'/' | b'\\' | b'?' | b'#' | b'%'))
+    {
+        return Err("invalid connection id".into());
+    }
+    Ok(build_path(&["/connections", id]))
 }
 
 /// 拼接并编码路径段（组名常含中文/空格/emoji）。
@@ -1657,6 +1673,43 @@ pub(crate) mod tests {
         .unwrap_err();
         assert!(error.contains("too large"));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn close_connection_validates_and_encodes_id() {
+        let id = "123e4567-e89b-12d3-a456-426614174000";
+        let (controller, server) = scripted_controller(vec![(
+            "DELETE",
+            format!("/connections/{id}"),
+            204,
+            String::new(),
+        )]);
+        controller.close_connection(id).unwrap();
+        server.join().unwrap();
+
+        let uncontacted = Controller {
+            port: 1,
+            secret: "synthetic".into(),
+        };
+        for invalid in [
+            "",
+            ".",
+            "..",
+            "../cache/fakeip/flush",
+            "a/b",
+            "a\\b",
+            "id?all=1",
+            "id#frag",
+            "..%2Fconfigs",
+            "id\r\n",
+            " id",
+        ] {
+            let err = uncontacted.close_connection(invalid).unwrap_err();
+            assert!(
+                err.contains("invalid connection id"),
+                "expected invalid connection id for {invalid:?}, got: {err}"
+            );
+        }
     }
 
     /// #603：真实内核的 `/dns/query`。需要联网解析上游，默认跳过；
