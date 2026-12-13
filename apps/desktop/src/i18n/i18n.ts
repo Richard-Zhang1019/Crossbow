@@ -823,7 +823,12 @@ const zh = {
   "settings.lang": "语言 / Language",
   "settings.systemSection": "系统",
   "settings.autostart": "开机自启",
-  "settings.autostartHint": "登录后自动启动（隐藏窗口，驻留托盘）",
+  "settings.autostartHint": "登录后自动启动 Crossbow",
+  "settings.silentStart": "静默启动",
+  "settings.silentStartHint": "开机自启时隐藏主窗口，仅驻留托盘",
+  "settings.autoStartCore": "启动时自动开启内核",
+  "settings.autoStartCoreHint":
+    "启动应用时自动运行代理内核并监听本地端口（不自动开启系统代理或 TUN）",
   "settings.activityReporting": "匿名使用统计",
   "settings.activityReportingHint":
     "默认开启。仅发送日期、平台、应用版本和每天更换的随机标识，用于统计活跃设备。",
@@ -1741,7 +1746,12 @@ const en = {
   "settings.lang": "语言 / Language",
   "settings.systemSection": "System",
   "settings.autostart": "Launch at login",
-  "settings.autostartHint": "Start hidden in the tray after login",
+  "settings.autostartHint": "Launch Crossbow automatically after login",
+  "settings.silentStart": "Silent startup",
+  "settings.silentStartHint": "Start hidden in the tray when launched at login",
+  "settings.autoStartCore": "Auto-start core on launch",
+  "settings.autoStartCoreHint":
+    "Start the proxy core on launch for local proxy ports without enabling system proxy or TUN",
   "settings.activityReporting": "Anonymous usage statistics",
   "settings.activityReportingHint":
     "On by default. Sends only the date, platform, app version, and a random ID that changes daily to count active devices.",

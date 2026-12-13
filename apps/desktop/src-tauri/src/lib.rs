@@ -61,6 +61,85 @@ pub(crate) mod notifications;
 pub(crate) mod platform;
 pub(crate) mod tray;
 
+/// 系统自启注册时附加的参数（#793）：开机启动不弹出主窗口。
+pub(crate) const AUTOSTART_ARG: &str = "--autostart";
+/// 手动以静默模式启动（#793）：隐藏主窗口、驻留托盘。
+pub(crate) const SILENT_ARG: &str = "--silent";
+
+/// 启动时窗口与内核的决策（#793）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StartupPlan {
+    pub(crate) silent: bool,
+    pub(crate) auto_start_core: bool,
+}
+
+/// 只由显式启动参数与已保存设置决定启动行为。has_deeplink 来自命令行或
+/// 平台在 setup 前记录的 crossbow:// URL：深链操作必须把主窗口带到前台，
+/// 不能被 --autostart / --silent 隐藏。argv[0] 是程序路径，永远跳过。
+pub(crate) fn resolve_startup_plan(
+    args: &[String],
+    ui: &UiSettings,
+    has_deeplink: bool,
+) -> StartupPlan {
+    let passed = |flag: &str| args.iter().skip(1).any(|arg| arg == flag);
+    StartupPlan {
+        silent: !has_deeplink && (passed(SILENT_ARG) || (passed(AUTOSTART_ARG) && ui.silent_start)),
+        auto_start_core: ui.auto_start_core,
+    }
+}
+
+/// Windows 托盘左键双击打开主窗口（#793）；右键仍由系统菜单响应。
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn tray_double_click_opens_main(event: &tauri::tray::TrayIconEvent) -> bool {
+    matches!(
+        event,
+        tauri::tray::TrayIconEvent::DoubleClick {
+            button: tauri::tray::MouseButton::Left,
+            ..
+        }
+    )
+}
+
+/// #793：启动时自动运行内核。只在存在有效激活配置时执行；只启动内核与
+/// 本地监听端口，系统代理与 TUN 保持原样（绝不因本开关自动接管流量）。
+fn start_core_on_launch(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let has_active_profile = {
+        let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        let data = store.data();
+        data.active_profile
+            .as_ref()
+            .is_some_and(|id| data.profile(id).is_some())
+    };
+    if !has_active_profile {
+        // 首次启动/配置被删除：静默跳过，由界面引导用户先导入配置。
+        return;
+    }
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let state = handle.state::<AppState>();
+        let operation = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
+        let result = state
+            .exit
+            .ensure_open()
+            .and_then(|()| match state.core().status() {
+                CoreStatus::Running => Ok(()),
+                CoreStatus::Starting => wait_core_running(&state),
+                _ => start_core_locked(&state).and_then(|()| wait_core_running(&state)),
+            });
+        drop(operation);
+        if let Err(error) = result {
+            // 真实状态由 core_status_callback 保留；这里只报告统一错误。
+            notifications::result(
+                &handle,
+                "core-auto-start",
+                "core.autoStartFailed",
+                Err(error),
+            );
+        }
+    });
+}
+
 // 跨域单件：进程管理、调度、服务端 IPC、应用更新、维护命令。
 pub(crate) mod process;
 pub(crate) mod scheduler;
@@ -632,7 +711,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
-            None,
+            Some(vec![AUTOSTART_ARG]),
         ))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -781,6 +860,9 @@ pub fn run() {
                 }
             }
 
+            // #793：启动决策需要读取 UI 设置；store 随后交给 AppState。
+            let startup_ui = store.data().ui.clone();
+
             app.manage(AppState {
                 instance_lock: Mutex::new(Some(instance_lock)),
                 exit: crate::lifecycle::shutdown::ExitState::default(),
@@ -822,6 +904,15 @@ pub fn run() {
             scheduler::spawn(app.handle().clone());
 
             // 深链接：crossbow://import?url=...
+            // #793：命令行与平台记录的启动深链共同决定是否强制显影；先收集
+            // 启动参数，再按同一批 URL 完成导入与启动决策。
+            let startup_args: Vec<String> = std::env::args_os()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            #[cfg_attr(target_os = "macos", allow(unused_mut))]
+            let mut has_deeplink = startup_args.iter().skip(1).any(|arg| {
+                url::Url::parse(arg).is_ok_and(|url| url.scheme() == "crossbow")
+            });
             {
                 let handle = app.handle().clone();
                 app.deep_link().on_open_url(move |event| {
@@ -834,10 +925,47 @@ pub fn run() {
                 // later argv deliveries.
                 #[cfg(any(target_os = "linux", windows))]
                 if let Some(urls) = app.deep_link().get_current()? {
+                    if !urls.is_empty() {
+                        has_deeplink = true;
+                    }
                     for url in urls {
                         handle_crossbow_url(app.handle(), url.as_str());
                     }
                 }
+            }
+            let startup_plan = resolve_startup_plan(&startup_args, &startup_ui, has_deeplink);
+            if startup_plan.silent {
+                // 静默启动保持主窗口隐藏；macOS 同时收起 Dock 图标。托盘
+                // 「打开主界面」与 RunEvent::Reopen 会恢复 Regular。
+                #[cfg(target_os = "macos")]
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            } else if let Some(win) = app.get_webview_window("main") {
+                // 主窗口在 tauri.conf 中默认隐藏：普通/深链启动在此显式呈现，
+                // 同时消除亮显前的白框闪烁。
+                if let Err(error) = win.show() {
+                    eprintln!("[crossbow] show main window: {error}");
+                }
+                if let Err(error) = win.set_focus() {
+                    eprintln!("[crossbow] focus main window: {error}");
+                }
+            }
+            // 老用户迁移：静默启动已开启、但系统自启注册项由旧版本创建
+            // （缺少 --autostart）时，后台幂等刷新一次；绝不阻塞启动线程。
+            if startup_ui.silent_start
+                && !startup_args
+                    .iter()
+                    .skip(1)
+                    .any(|arg| arg == AUTOSTART_ARG)
+            {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    let autolaunch = handle.autolaunch();
+                    if autolaunch.is_enabled().unwrap_or(false) {
+                        if let Err(error) = autolaunch.enable() {
+                            eprintln!("[crossbow] refresh autostart args: {error}");
+                        }
+                    }
+                });
             }
 
             // 托盘
@@ -852,11 +980,23 @@ pub fn run() {
             {
                 let menu =
                     crate::tray::menu::build(app.handle(), &tray_menu_entries(app.handle()))?;
-                let tray = TrayIconBuilder::new()
+                let builder = TrayIconBuilder::new()
                     .icon(tauri::include_image!("icons/32x32.png"))
                     .menu(&menu)
-                    .show_menu_on_left_click(true)
-                    .tooltip("Crossbow")
+                    .tooltip("Crossbow");
+                // #793：Windows 右键弹菜单、左键双击打开主窗口；Linux 保持
+                // 左键单击菜单（桌面环境习惯）。
+                #[cfg(target_os = "windows")]
+                let builder = builder.show_menu_on_left_click(false).on_tray_icon_event(
+                    |tray, event| {
+                        if tray_double_click_opens_main(&event) {
+                            show_main_window(tray.app_handle());
+                        }
+                    },
+                );
+                #[cfg(target_os = "linux")]
+                let builder = builder.show_menu_on_left_click(true);
+                let tray = builder
                     .on_menu_event(|app, event| handle_menu(app, event.id().as_ref()))
                     .build(app)?;
                 *app.state::<AppState>()
@@ -882,6 +1022,12 @@ pub fn run() {
                 // 增强入口：Dock/注销退出委托装不上时不阻塞启动，
                 // 退出恢复仍由 Tauri 的 ExitRequested 路径覆盖。
                 eprintln!("[crossbow] {error}");
+            }
+
+            // #793：等 AppState、托盘、流量/日志回调全部就绪后再自动启内核，
+            // 这样成功状态能沿既有 core_status_callback 刷新托盘速率、UI 与日志。
+            if startup_plan.auto_start_core && !adopted {
+                start_core_on_launch(app.handle());
             }
 
             Ok(())
@@ -1039,6 +1185,8 @@ pub fn run() {
             set_update_auto_download,
             set_lang,
             set_lightweight_close,
+            set_auto_start_core,
+            set_silent_start,
             set_deep_link_import_confirm,
             get_activity_reporting,
             set_activity_reporting,
@@ -1142,6 +1290,79 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn startup_ui(silent_start: bool, auto_start_core: bool) -> UiSettings {
+        UiSettings {
+            silent_start,
+            auto_start_core,
+            ..UiSettings::default()
+        }
+    }
+
+    fn plan(args: &[&str], ui: &UiSettings, has_deeplink: bool) -> StartupPlan {
+        let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+        resolve_startup_plan(&args, ui, has_deeplink)
+    }
+
+    #[test]
+    fn startup_plan_covers_manual_autostart_silent_and_deeplink_matrix() {
+        // 普通冷启动：窗口正常显示，是否启内核只看设置。
+        let manual = plan(&["crossbow"], &startup_ui(false, false), false);
+        assert!(!manual.silent);
+        assert!(!manual.auto_start_core);
+        assert!(
+            plan(&["crossbow"], &startup_ui(false, true), false).auto_start_core,
+            "auto_start_core must follow the saved setting"
+        );
+
+        // --autostart 只在用户开启静默启动后隐藏窗口。
+        assert!(
+            !plan(
+                &["crossbow", AUTOSTART_ARG],
+                &startup_ui(false, false),
+                false
+            )
+            .silent
+        );
+        assert!(
+            plan(
+                &["crossbow", AUTOSTART_ARG],
+                &startup_ui(true, false),
+                false
+            )
+            .silent
+        );
+        assert!(plan(&["crossbow", AUTOSTART_ARG], &startup_ui(true, true), false).auto_start_core);
+
+        // 显式 --silent 不依赖已保存设置。
+        assert!(plan(&["crossbow", SILENT_ARG], &startup_ui(false, false), false).silent);
+        assert!(plan(&["crossbow", SILENT_ARG], &startup_ui(true, false), false).silent);
+
+        // crossbow:// 深链必须把主窗口带到前台，覆盖两种静默来源。
+        assert!(!plan(&["crossbow", SILENT_ARG], &startup_ui(true, true), true).silent);
+        assert!(!plan(&["crossbow", AUTOSTART_ARG], &startup_ui(true, true), true).silent);
+        assert!(!plan(&["crossbow"], &startup_ui(true, false), true).silent);
+
+        // argv[0] 是程序路径，不能当成启动参数。
+        assert!(!plan(&[SILENT_ARG], &startup_ui(true, false), false).silent);
+        assert!(!plan(&[AUTOSTART_ARG], &startup_ui(true, false), false).silent);
+    }
+
+    #[test]
+    fn tray_double_click_only_opens_main_for_left_button() {
+        let event = |button| tauri::tray::TrayIconEvent::DoubleClick {
+            id: tauri::tray::TrayIconId("crossbow".into()),
+            position: tauri::PhysicalPosition::new(0.0, 0.0),
+            rect: tauri::Rect::default(),
+            button,
+        };
+        assert!(tray_double_click_opens_main(&event(
+            tauri::tray::MouseButton::Left
+        )));
+        assert!(!tray_double_click_opens_main(&event(
+            tauri::tray::MouseButton::Right
+        )));
+    }
 
     #[test]
     fn instance_lock_child() {

@@ -103,6 +103,7 @@ const copy = {
   "core.restarting": ["正在重启内核…", "Restarting core…"],
   "core.restarted": ["内核已重启", "Core restarted"],
   "core.restartFailed": ["内核重启失败", "Could not restart core"],
+  "core.autoStartFailed": ["启动时自动开启内核失败", "Could not auto-start core on launch"],
   "stage.preparing": ["正在准备下载内核…", "Preparing core download…"],
   "stage.downloading": ["正在下载内核…", "Downloading core…"],
   "stage.verifying": ["正在校验内核…", "Verifying core…"],

@@ -108,6 +108,73 @@ fn set_lightweight_close_blocking(state: &AppState, enabled: bool) -> Result<(),
 }
 
 #[tauri::command]
+pub(crate) async fn set_auto_start_core(app: AppHandle, enabled: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_auto_start_core_blocking(&app.state::<AppState>(), enabled)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn set_auto_start_core_blocking(state: &AppState, enabled: bool) -> Result<(), String> {
+    let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+    persist_auto_start_core(&mut store, enabled)
+}
+
+fn persist_auto_start_core(store: &mut Store, enabled: bool) -> Result<(), String> {
+    if store.data().ui.auto_start_core == enabled {
+        return Ok(());
+    }
+    store.transaction(|data| {
+        data.ui.auto_start_core = enabled;
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn set_silent_start(app: AppHandle, enabled: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || set_silent_start_blocking(&app, enabled))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn set_silent_start_blocking(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    // 静默启动依赖系统自启注册项带 --autostart（#793）：旧版本注册的
+    // 启动项没有该参数。开启静默启动时先幂等重注册，失败就返回错误且
+    // 不落盘，避免「设置显示已开启、开机却仍弹出主窗口」。
+    let refresh = {
+        let autolaunch = app.autolaunch();
+        silent_start_requires_registration_refresh(
+            enabled,
+            autolaunch.is_enabled().unwrap_or(false),
+        )
+        .then_some(autolaunch)
+    };
+    if let Some(autolaunch) = refresh {
+        autolaunch
+            .enable()
+            .map_err(|error| format!("failed to refresh autostart registration: {error}"))?;
+    }
+    let state = app.state::<AppState>();
+    let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+    persist_silent_start(&mut store, enabled)
+}
+
+fn silent_start_requires_registration_refresh(enabled: bool, autostart_enabled: bool) -> bool {
+    enabled && autostart_enabled
+}
+
+fn persist_silent_start(store: &mut Store, enabled: bool) -> Result<(), String> {
+    if store.data().ui.silent_start == enabled {
+        return Ok(());
+    }
+    store.transaction(|data| {
+        data.ui.silent_start = enabled;
+        Ok(())
+    })
+}
+
+#[tauri::command]
 pub(crate) async fn set_deep_link_import_confirm(
     app: AppHandle,
     enabled: bool,
@@ -293,6 +360,52 @@ mod tests {
                 .ui
                 .deep_link_import_confirm
         );
+    }
+
+    #[test]
+    fn failed_auto_start_core_save_preserves_previous_setting() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = Store::open(directory.path()).unwrap();
+        store.save().unwrap();
+        let _inject =
+            crossbow_core::secure_write::inject_path_at(&directory.path().join("store.json"), 2);
+
+        assert!(persist_auto_start_core(&mut store, true).is_err());
+        assert!(!store.data().ui.auto_start_core);
+        assert!(
+            !Store::open(directory.path())
+                .unwrap()
+                .data()
+                .ui
+                .auto_start_core
+        );
+    }
+
+    #[test]
+    fn failed_silent_start_save_preserves_previous_setting() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = Store::open(directory.path()).unwrap();
+        store.save().unwrap();
+        let _inject =
+            crossbow_core::secure_write::inject_path_at(&directory.path().join("store.json"), 2);
+
+        assert!(persist_silent_start(&mut store, true).is_err());
+        assert!(!store.data().ui.silent_start);
+        assert!(
+            !Store::open(directory.path())
+                .unwrap()
+                .data()
+                .ui
+                .silent_start
+        );
+    }
+
+    #[test]
+    fn silent_start_refreshes_autostart_only_when_both_are_on() {
+        assert!(silent_start_requires_registration_refresh(true, true));
+        assert!(!silent_start_requires_registration_refresh(true, false));
+        assert!(!silent_start_requires_registration_refresh(false, true));
+        assert!(!silent_start_requires_registration_refresh(false, false));
     }
 
     #[test]
