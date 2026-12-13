@@ -29,6 +29,7 @@ const SETTING_TITLE_KEYS = {
   "auto-check": "settings.autoCheck",
   "auto-download": "settings.autoDownload",
   autoStartCore: "settings.autoStartCore",
+  autoEnableSysproxy: "settings.autoEnableSysproxy",
   silentStart: "settings.silentStart",
 } as const satisfies Record<string, TKey>;
 
@@ -54,6 +55,7 @@ export default function SettingsPage({
   const [activityReporting, setActivityReporting] = useState(false);
   const [autostart, setAutostart] = useState(false);
   const [autoStartCore, setAutoStartCore] = useState(false);
+  const [autoEnableSysproxy, setAutoEnableSysproxy] = useState(false);
   const [silentStart, setSilentStart] = useState(false);
   const [appVersion, setAppVersion] = useState<string>("…");
   const [version, setVersion] = useState<string>("…");
@@ -190,6 +192,7 @@ export default function SettingsPage({
         setLightweight(ui.lightweight_close);
         setDeeplinkConfirm(ui.deep_link_import_confirm ?? true);
         setAutoStartCore(ui.auto_start_core ?? false);
+        setAutoEnableSysproxy(ui.auto_enable_sysproxy ?? false);
         setSilentStart(ui.silent_start ?? false);
         setTheme(ui.theme);
       }),
@@ -857,6 +860,24 @@ export default function SettingsPage({
                   }}
                 />
               </Row>
+              {capabilities?.system_proxy && (
+                <Row
+                  label={t("settings.autoEnableSysproxy")}
+                  hint={t("settings.autoEnableSysproxyHint")}
+                >
+                  <Switch
+                    checked={autoEnableSysproxy}
+                    onChange={async (v) => {
+                      await saveSetting(
+                        "autoEnableSysproxy",
+                        t("settings.autoEnableSysproxy"),
+                        () => ipc.setAutoEnableSysproxy(v),
+                        () => setAutoEnableSysproxy(v),
+                      );
+                    }}
+                  />
+                </Row>
+              )}
               <Row label={t("settings.lightweight")} hint={t("settings.lightweightHint")}>
                 <Switch
                   checked={lightweight}

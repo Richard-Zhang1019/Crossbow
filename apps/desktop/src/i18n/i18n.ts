@@ -829,6 +829,8 @@ const zh = {
   "settings.autoStartCore": "启动时自动开启内核",
   "settings.autoStartCoreHint":
     "启动应用时自动运行代理内核并监听本地端口（不自动开启系统代理或 TUN）",
+  "settings.autoEnableSysproxy": "启动时自动开启系统代理",
+  "settings.autoEnableSysproxyHint": "启动应用时自动运行内核并在就绪后开启系统代理（不含 TUN）",
   "settings.activityReporting": "匿名使用统计",
   "settings.activityReportingHint":
     "默认开启。仅发送日期、平台、应用版本和每天更换的随机标识，用于统计活跃设备。",
@@ -1752,6 +1754,9 @@ const en = {
   "settings.autoStartCore": "Auto-start core on launch",
   "settings.autoStartCoreHint":
     "Start the proxy core on launch for local proxy ports without enabling system proxy or TUN",
+  "settings.autoEnableSysproxy": "Auto-enable system proxy on launch",
+  "settings.autoEnableSysproxyHint":
+    "Start the core on launch and enable the system proxy once ready (without TUN)",
   "settings.activityReporting": "Anonymous usage statistics",
   "settings.activityReportingHint":
     "On by default. Sends only the date, platform, app version, and a random ID that changes daily to count active devices.",

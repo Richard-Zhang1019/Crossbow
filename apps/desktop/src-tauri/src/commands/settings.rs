@@ -132,6 +132,46 @@ fn persist_auto_start_core(store: &mut Store, enabled: bool) -> Result<(), Strin
 }
 
 #[tauri::command]
+pub(crate) async fn set_auto_enable_sysproxy(app: AppHandle, enabled: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_auto_enable_sysproxy_blocking(&app.state::<AppState>(), enabled)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn set_auto_enable_sysproxy_blocking(state: &AppState, enabled: bool) -> Result<(), String> {
+    let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+    persist_auto_enable_sysproxy_checked(&mut store, enabled, platform::capabilities().system_proxy)
+}
+
+/// 平台不支持系统代理时拒绝「开启」，但允许关闭，便于清理旧配置。
+fn persist_auto_enable_sysproxy_checked(
+    store: &mut Store,
+    enabled: bool,
+    system_proxy_supported: bool,
+) -> Result<(), String> {
+    if enabled && !system_proxy_supported {
+        return Err(tr_msg(
+            "当前平台仅支持显式 HTTP/SOCKS 代理，尚未支持系统代理接管",
+            "Only explicit HTTP/SOCKS proxy is supported on this platform; system proxy takeover is unavailable",
+        )
+        .into());
+    }
+    persist_auto_enable_sysproxy(store, enabled)
+}
+
+fn persist_auto_enable_sysproxy(store: &mut Store, enabled: bool) -> Result<(), String> {
+    if store.data().ui.auto_enable_sysproxy == enabled {
+        return Ok(());
+    }
+    store.transaction(|data| {
+        data.ui.auto_enable_sysproxy = enabled;
+        Ok(())
+    })
+}
+
+#[tauri::command]
 pub(crate) async fn set_silent_start(app: AppHandle, enabled: bool) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || set_silent_start_blocking(&app, enabled))
         .await
@@ -378,6 +418,56 @@ mod tests {
                 .data()
                 .ui
                 .auto_start_core
+        );
+    }
+
+    #[test]
+    fn auto_enable_sysproxy_rejected_on_unsupported_platform_and_disable_still_saves() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = Store::open(directory.path()).unwrap();
+        store.save().unwrap();
+
+        // 平台不支持系统代理：开启被拒且不落盘。
+        assert!(persist_auto_enable_sysproxy_checked(&mut store, true, false).is_err());
+        assert!(!store.data().ui.auto_enable_sysproxy);
+        assert!(
+            !Store::open(directory.path())
+                .unwrap()
+                .data()
+                .ui
+                .auto_enable_sysproxy
+        );
+
+        // 已保存的旧配置仍可关闭（关闭不需要平台能力）。
+        persist_auto_enable_sysproxy_checked(&mut store, true, true).unwrap();
+        assert!(store.data().ui.auto_enable_sysproxy);
+        persist_auto_enable_sysproxy_checked(&mut store, false, false).unwrap();
+        assert!(!store.data().ui.auto_enable_sysproxy);
+        assert!(
+            !Store::open(directory.path())
+                .unwrap()
+                .data()
+                .ui
+                .auto_enable_sysproxy
+        );
+    }
+
+    #[test]
+    fn failed_auto_enable_sysproxy_save_preserves_previous_setting() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = Store::open(directory.path()).unwrap();
+        store.save().unwrap();
+        let _inject =
+            crossbow_core::secure_write::inject_path_at(&directory.path().join("store.json"), 2);
+
+        assert!(persist_auto_enable_sysproxy(&mut store, true).is_err());
+        assert!(!store.data().ui.auto_enable_sysproxy);
+        assert!(
+            !Store::open(directory.path())
+                .unwrap()
+                .data()
+                .ui
+                .auto_enable_sysproxy
         );
     }
 

@@ -71,20 +71,27 @@ pub(crate) const SILENT_ARG: &str = "--silent";
 pub(crate) struct StartupPlan {
     pub(crate) silent: bool,
     pub(crate) auto_start_core: bool,
+    pub(crate) auto_enable_sysproxy: bool,
 }
 
 /// 只由显式启动参数与已保存设置决定启动行为。has_deeplink 来自命令行或
 /// 平台在 setup 前记录的 crossbow:// URL：深链操作必须把主窗口带到前台，
 /// 不能被 --autostart / --silent 隐藏。argv[0] 是程序路径，永远跳过。
+///
+/// 自动开启系统代理隐含先启内核（#793）；平台不支持系统代理时该字段被
+/// 忽略，避免在 Linux 上仅因旧配置就意外启动内核。
 pub(crate) fn resolve_startup_plan(
     args: &[String],
     ui: &UiSettings,
     has_deeplink: bool,
+    system_proxy_supported: bool,
 ) -> StartupPlan {
     let passed = |flag: &str| args.iter().skip(1).any(|arg| arg == flag);
+    let auto_enable_sysproxy = ui.auto_enable_sysproxy && system_proxy_supported;
     StartupPlan {
         silent: !has_deeplink && (passed(SILENT_ARG) || (passed(AUTOSTART_ARG) && ui.silent_start)),
-        auto_start_core: ui.auto_start_core,
+        auto_start_core: ui.auto_start_core || auto_enable_sysproxy,
+        auto_enable_sysproxy,
     }
 }
 
@@ -100,9 +107,11 @@ fn tray_double_click_opens_main(event: &tauri::tray::TrayIconEvent) -> bool {
     )
 }
 
-/// #793：启动时自动运行内核。只在存在有效激活配置时执行；只启动内核与
-/// 本地监听端口，系统代理与 TUN 保持原样（绝不因本开关自动接管流量）。
-fn start_core_on_launch(app: &AppHandle) {
+/// #793：启动时自动运行内核，可选在内核就绪后开启系统代理。只在存在有效
+/// 激活配置时执行；内核启动失败时绝不触碰系统代理。auto_enable_sysproxy
+/// 为 true 时先等内核 Running，再按当前混合端口/TUN 状态做一次带回滚的
+/// 系统代理启用；失败只保留真实未启用状态并报告统一通知。
+fn start_core_on_launch(app: &AppHandle, auto_enable_sysproxy: bool) {
     let state = app.state::<AppState>();
     let has_active_profile = {
         let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
@@ -119,23 +128,59 @@ fn start_core_on_launch(app: &AppHandle) {
     std::thread::spawn(move || {
         let state = handle.state::<AppState>();
         let operation = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
-        let result = state
-            .exit
-            .ensure_open()
-            .and_then(|()| match state.core().status() {
-                CoreStatus::Running => Ok(()),
-                CoreStatus::Starting => wait_core_running(&state),
-                _ => start_core_locked(&state).and_then(|()| wait_core_running(&state)),
-            });
-        drop(operation);
+        // 退出流程已开始时静默返回，不启动内核也不发错误通知。
+        if state.exit.ensure_open().is_err() {
+            return;
+        }
+        let result = match state.core().status() {
+            CoreStatus::Running => Ok(()),
+            CoreStatus::Starting => wait_core_running(&state),
+            _ => start_core_locked(&state).and_then(|()| wait_core_running(&state)),
+        };
         if let Err(error) = result {
-            // 真实状态由 core_status_callback 保留；这里只报告统一错误。
-            notifications::result(
-                &handle,
-                "core-auto-start",
-                "core.autoStartFailed",
-                Err(error),
-            );
+            drop(operation);
+            // 真实状态由 core_status_callback 保留；启动失败绝不触碰系统代理。
+            if state.exit.ensure_open().is_ok() {
+                notifications::result(
+                    &handle,
+                    "core-auto-start",
+                    "core.autoStartFailed",
+                    Err(error),
+                );
+            }
+            return;
+        }
+        if !auto_enable_sysproxy {
+            return;
+        }
+        // 内核等待期间用户可能已请求退出。
+        if state.exit.ensure_open().is_err() || state.core().status() != CoreStatus::Running {
+            return;
+        }
+        if state.sysproxy.status().enabled {
+            return;
+        }
+        let (port, tun_enabled) = {
+            let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                store.data().engine.mixed_port,
+                store.data().engine.tun_enable,
+            )
+        };
+        let result = enable_sysproxy_checked(&state, port, tun_enabled);
+        drop(operation);
+        let _ = handle.emit("sysproxy://status", state.sysproxy.status());
+        refresh_tray(&handle);
+        if let Err(error) = result {
+            // 保留内核运行与系统代理真实未启用状态，只报告失败。
+            if state.exit.ensure_open().is_ok() {
+                notifications::result(
+                    &handle,
+                    "sysproxy-auto-enable",
+                    "sysproxy.autoEnableFailed",
+                    Err(error),
+                );
+            }
         }
     });
 }
@@ -504,6 +549,48 @@ struct TrafficHistoryEntry {
     down: u64,
 }
 
+/// 内核必须处于 Running 才允许接管系统代理；启用后复查内核是否仍存活，
+/// 掉线时回滚系统代理，避免代理指向已停止的本地端口（#793 启动自动启用
+/// 与手动总开关共用）。
+pub(crate) fn enable_sysproxy_checked(
+    state: &AppState,
+    port: u16,
+    tun_enabled: bool,
+) -> Result<(), String> {
+    if state.core().status() != CoreStatus::Running {
+        return Err(tr_msg(
+            "内核未运行，无法开启系统代理",
+            "Core is not running; cannot enable system proxy",
+        )
+        .into());
+    }
+    if tun_enabled {
+        state.sysproxy.enable_during_tun(port)?;
+    } else {
+        state.sysproxy.enable(port)?;
+    }
+    // 原生授权期间内核可能已退出；完成后复查，避免代理指向失效端口。
+    if state.core().status() != CoreStatus::Running {
+        let recovery = if tun_enabled {
+            state.sysproxy.disable_during_tun()
+        } else {
+            state.sysproxy.disable()
+        };
+        return match recovery {
+            Ok(()) => Err(tr_msg(
+                "管理员授权期间内核已停止，系统代理已恢复",
+                "Core stopped during administrator authorization; system proxy restored",
+            )
+            .into()),
+            Err(error) => Err(trf!(
+                "管理员授权期间内核已停止；代理恢复失败：{error}",
+                "Core stopped during administrator authorization; failed to restore system proxy: {error}"
+            )),
+        };
+    }
+    Ok(())
+}
+
 /// 总开关：开启 = 确保内核运行 + 设置系统代理；关闭 = 还原系统代理（内核保持）。
 pub(crate) fn toggle_sysproxy_state(state: &AppState) -> Result<(), String> {
     state.exit.ensure_open()?;
@@ -538,38 +625,7 @@ pub(crate) fn toggle_sysproxy_state(state: &AppState) -> Result<(), String> {
             state.sysproxy.disable()
         }
     } else {
-        if state.core().status() != CoreStatus::Running {
-            return Err(tr_msg(
-                "内核未运行，无法开启系统代理",
-                "Core is not running; cannot enable system proxy",
-            )
-            .into());
-        }
-        if tun_enabled {
-            state.sysproxy.enable_during_tun(port)?;
-        } else {
-            state.sysproxy.enable(port)?;
-        }
-        // 原生授权期间内核可能已退出；完成后复查，避免代理指向失效端口。
-        if state.core().status() != CoreStatus::Running {
-            let recovery = if tun_enabled {
-                state.sysproxy.disable_during_tun()
-            } else {
-                state.sysproxy.disable()
-            };
-            return match recovery {
-                Ok(()) => Err(tr_msg(
-                    "管理员授权期间内核已停止，系统代理已恢复",
-                    "Core stopped during administrator authorization; system proxy restored",
-                )
-                .into()),
-                Err(error) => Err(trf!(
-                    "管理员授权期间内核已停止；代理恢复失败：{error}",
-                    "Core stopped during administrator authorization; failed to restore system proxy: {error}"
-                )),
-            };
-        }
-        Ok(())
+        enable_sysproxy_checked(state, port, tun_enabled)
     }
 }
 
@@ -933,7 +989,12 @@ pub fn run() {
                     }
                 }
             }
-            let startup_plan = resolve_startup_plan(&startup_args, &startup_ui, has_deeplink);
+            let startup_plan = resolve_startup_plan(
+                &startup_args,
+                &startup_ui,
+                has_deeplink,
+                platform::capabilities().system_proxy,
+            );
             if startup_plan.silent {
                 // 静默启动保持主窗口隐藏；macOS 同时收起 Dock 图标。托盘
                 // 「打开主界面」与 RunEvent::Reopen 会恢复 Regular。
@@ -1027,7 +1088,7 @@ pub fn run() {
             // #793：等 AppState、托盘、流量/日志回调全部就绪后再自动启内核，
             // 这样成功状态能沿既有 core_status_callback 刷新托盘速率、UI 与日志。
             if startup_plan.auto_start_core && !adopted {
-                start_core_on_launch(app.handle());
+                start_core_on_launch(app.handle(), startup_plan.auto_enable_sysproxy);
             }
 
             Ok(())
@@ -1186,6 +1247,7 @@ pub fn run() {
             set_lang,
             set_lightweight_close,
             set_auto_start_core,
+            set_auto_enable_sysproxy,
             set_silent_start,
             set_deep_link_import_confirm,
             get_activity_reporting,
@@ -1291,27 +1353,37 @@ pub fn run() {
 mod tests {
     use super::*;
 
-    fn startup_ui(silent_start: bool, auto_start_core: bool) -> UiSettings {
+    fn startup_ui(
+        silent_start: bool,
+        auto_start_core: bool,
+        auto_enable_sysproxy: bool,
+    ) -> UiSettings {
         UiSettings {
             silent_start,
             auto_start_core,
+            auto_enable_sysproxy,
             ..UiSettings::default()
         }
     }
 
-    fn plan(args: &[&str], ui: &UiSettings, has_deeplink: bool) -> StartupPlan {
+    fn plan(
+        args: &[&str],
+        ui: &UiSettings,
+        has_deeplink: bool,
+        system_proxy_supported: bool,
+    ) -> StartupPlan {
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
-        resolve_startup_plan(&args, ui, has_deeplink)
+        resolve_startup_plan(&args, ui, has_deeplink, system_proxy_supported)
     }
 
     #[test]
     fn startup_plan_covers_manual_autostart_silent_and_deeplink_matrix() {
         // 普通冷启动：窗口正常显示，是否启内核只看设置。
-        let manual = plan(&["crossbow"], &startup_ui(false, false), false);
+        let manual = plan(&["crossbow"], &startup_ui(false, false, false), false, true);
         assert!(!manual.silent);
         assert!(!manual.auto_start_core);
         assert!(
-            plan(&["crossbow"], &startup_ui(false, true), false).auto_start_core,
+            plan(&["crossbow"], &startup_ui(false, true, false), false, true).auto_start_core,
             "auto_start_core must follow the saved setting"
         );
 
@@ -1319,33 +1391,117 @@ mod tests {
         assert!(
             !plan(
                 &["crossbow", AUTOSTART_ARG],
-                &startup_ui(false, false),
-                false
+                &startup_ui(false, false, false),
+                false,
+                true
             )
             .silent
         );
         assert!(
             plan(
                 &["crossbow", AUTOSTART_ARG],
-                &startup_ui(true, false),
-                false
+                &startup_ui(true, false, false),
+                false,
+                true
             )
             .silent
         );
-        assert!(plan(&["crossbow", AUTOSTART_ARG], &startup_ui(true, true), false).auto_start_core);
+        assert!(
+            plan(
+                &["crossbow", AUTOSTART_ARG],
+                &startup_ui(true, true, false),
+                false,
+                true
+            )
+            .auto_start_core
+        );
 
         // 显式 --silent 不依赖已保存设置。
-        assert!(plan(&["crossbow", SILENT_ARG], &startup_ui(false, false), false).silent);
-        assert!(plan(&["crossbow", SILENT_ARG], &startup_ui(true, false), false).silent);
+        assert!(
+            plan(
+                &["crossbow", SILENT_ARG],
+                &startup_ui(false, false, false),
+                false,
+                true
+            )
+            .silent
+        );
+        assert!(
+            plan(
+                &["crossbow", SILENT_ARG],
+                &startup_ui(true, false, false),
+                false,
+                true
+            )
+            .silent
+        );
 
         // crossbow:// 深链必须把主窗口带到前台，覆盖两种静默来源。
-        assert!(!plan(&["crossbow", SILENT_ARG], &startup_ui(true, true), true).silent);
-        assert!(!plan(&["crossbow", AUTOSTART_ARG], &startup_ui(true, true), true).silent);
-        assert!(!plan(&["crossbow"], &startup_ui(true, false), true).silent);
+        assert!(
+            !plan(
+                &["crossbow", SILENT_ARG],
+                &startup_ui(true, true, false),
+                true,
+                true
+            )
+            .silent
+        );
+        assert!(
+            !plan(
+                &["crossbow", AUTOSTART_ARG],
+                &startup_ui(true, true, false),
+                true,
+                true
+            )
+            .silent
+        );
+        assert!(!plan(&["crossbow"], &startup_ui(true, false, false), true, true).silent);
 
         // argv[0] 是程序路径，不能当成启动参数。
-        assert!(!plan(&[SILENT_ARG], &startup_ui(true, false), false).silent);
-        assert!(!plan(&[AUTOSTART_ARG], &startup_ui(true, false), false).silent);
+        assert!(!plan(&[SILENT_ARG], &startup_ui(true, false, false), false, true).silent);
+        assert!(
+            !plan(
+                &[AUTOSTART_ARG],
+                &startup_ui(true, false, false),
+                false,
+                true
+            )
+            .silent
+        );
+    }
+
+    #[test]
+    fn startup_plan_gates_auto_sysproxy_and_implies_core_start() {
+        // 支持系统代理的平台：开启该开关隐含先启动内核。
+        let supported = plan(&["crossbow"], &startup_ui(false, false, true), false, true);
+        assert!(supported.auto_enable_sysproxy);
+        assert!(supported.auto_start_core);
+
+        // 不支持系统代理的平台（Linux）：忽略该字段，也不因它误启内核。
+        let unsupported = plan(&["crossbow"], &startup_ui(false, false, true), false, false);
+        assert!(!unsupported.auto_enable_sysproxy);
+        assert!(!unsupported.auto_start_core);
+
+        // 只开“自动启动内核”：只启内核，不接管系统代理。
+        let core_only = plan(&["crossbow"], &startup_ui(false, true, false), false, true);
+        assert!(core_only.auto_start_core);
+        assert!(!core_only.auto_enable_sysproxy);
+
+        // 两个开关同时开启：仍是两个独立意图。
+        let both = plan(&["crossbow"], &startup_ui(false, true, true), false, true);
+        assert!(both.auto_start_core);
+        assert!(both.auto_enable_sysproxy);
+
+        // 静默启动不影响这两个字段。
+        let silent = plan(
+            &["crossbow", AUTOSTART_ARG],
+            &startup_ui(true, false, true),
+            false,
+            true,
+        );
+        assert!(silent.silent);
+        assert!(silent.auto_enable_sysproxy);
+        assert!(silent.auto_start_core);
     }
 
     #[test]
