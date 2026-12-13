@@ -43,10 +43,41 @@ pub(crate) async fn autostart_set(app: AppHandle, enable: bool) -> Result<(), St
         .map_err(|e| e.to_string())?
 }
 
+const AUTOSTART_ARG_MIGRATED_MARKER: &str = "autostart-arg-migrated";
+
+pub(crate) fn autostart_arg_migrated(data_dir: &std::path::Path) -> bool {
+    data_dir.join(AUTOSTART_ARG_MIGRATED_MARKER).exists()
+}
+
+pub(crate) fn mark_autostart_arg_migrated(data_dir: &std::path::Path) {
+    if let Err(error) = crate::platform::fs_perms::write_private(
+        &data_dir.join(AUTOSTART_ARG_MIGRATED_MARKER),
+        b"1",
+    ) {
+        eprintln!("[crossbow] write autostart migration marker: {error}");
+    }
+}
+
+pub(crate) fn refresh_autostart_if_enabled(
+    is_enabled: impl FnOnce() -> Result<bool, String>,
+    enable: impl FnOnce() -> Result<(), String>,
+) -> Result<bool, String> {
+    let registered =
+        is_enabled().map_err(|error| format!("failed to query autostart registration: {error}"))?;
+    if registered {
+        enable().map_err(|error| format!("failed to refresh autostart registration: {error}"))?;
+    }
+    Ok(registered)
+}
+
 fn autostart_set_blocking(app: &AppHandle, enable: bool) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let _autostart = state.autostart_op.lock().unwrap_or_else(|e| e.into_inner());
     let mgr = app.autolaunch();
     if enable {
-        mgr.enable().map_err(|e| e.to_string())
+        mgr.enable().map_err(|e| e.to_string())?;
+        mark_autostart_arg_migrated(&state.data_dir);
+        Ok(())
     } else {
         mgr.disable().map_err(|e| e.to_string())
     }
@@ -60,6 +91,8 @@ pub(crate) async fn autostart_status(app: AppHandle) -> Result<bool, String> {
 }
 
 fn autostart_status_blocking(app: &AppHandle) -> Result<bool, String> {
+    let state = app.state::<AppState>();
+    let _autostart = state.autostart_op.lock().unwrap_or_else(|e| e.into_inner());
     app.autolaunch().is_enabled().map_err(|e| e.to_string())
 }
 
@@ -105,6 +138,120 @@ fn set_lightweight_close_blocking(state: &AppState, enabled: bool) -> Result<(),
         Ok(())
     })?;
     Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn set_auto_start_core(app: AppHandle, enabled: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_auto_start_core_blocking(&app.state::<AppState>(), enabled)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn set_auto_start_core_blocking(state: &AppState, enabled: bool) -> Result<(), String> {
+    let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+    persist_auto_start_core(&mut store, enabled)
+}
+
+fn persist_auto_start_core(store: &mut Store, enabled: bool) -> Result<(), String> {
+    if store.data().ui.auto_start_core == enabled {
+        return Ok(());
+    }
+    store.transaction(|data| {
+        data.ui.auto_start_core = enabled;
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn set_auto_enable_sysproxy(app: AppHandle, enabled: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_auto_enable_sysproxy_blocking(&app.state::<AppState>(), enabled)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn set_auto_enable_sysproxy_blocking(state: &AppState, enabled: bool) -> Result<(), String> {
+    let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+    persist_auto_enable_sysproxy_checked(&mut store, enabled, platform::capabilities().system_proxy)
+}
+
+/// 平台不支持系统代理时拒绝「开启」，但允许关闭，便于清理旧配置。
+fn persist_auto_enable_sysproxy_checked(
+    store: &mut Store,
+    enabled: bool,
+    system_proxy_supported: bool,
+) -> Result<(), String> {
+    if enabled && !system_proxy_supported {
+        return Err(tr_msg(
+            "当前平台仅支持显式 HTTP/SOCKS 代理，尚未支持系统代理接管",
+            "Only explicit HTTP/SOCKS proxy is supported on this platform; system proxy takeover is unavailable",
+        )
+        .into());
+    }
+    persist_auto_enable_sysproxy(store, enabled)
+}
+
+fn persist_auto_enable_sysproxy(store: &mut Store, enabled: bool) -> Result<(), String> {
+    if store.data().ui.auto_enable_sysproxy == enabled {
+        return Ok(());
+    }
+    store.transaction(|data| {
+        data.ui.auto_enable_sysproxy = enabled;
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn set_silent_start(app: AppHandle, enabled: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || set_silent_start_blocking(&app, enabled))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn set_silent_start_blocking(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let autolaunch = app.autolaunch();
+    set_silent_start_with(
+        &state.autostart_op,
+        &state.store,
+        &state.data_dir,
+        enabled,
+        || autolaunch.is_enabled().map_err(|e| e.to_string()),
+        || autolaunch.enable().map_err(|e| e.to_string()),
+    )
+}
+
+fn set_silent_start_with(
+    autostart_op: &std::sync::Mutex<()>,
+    store_mutex: &std::sync::Mutex<Store>,
+    data_dir: &std::path::Path,
+    enabled: bool,
+    is_enabled: impl FnOnce() -> Result<bool, String>,
+    enable: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    // 静默启动依赖系统自启注册项带 --autostart（#793）：旧版本注册的
+    // 启动项没有该参数。开启静默启动时先查询并幂等重注册，任一步失败
+    // 直接返回错误且不落盘，避免「设置显示已开启、开机却仍弹出主窗口」。
+    let _autostart = autostart_op.lock().unwrap_or_else(|e| e.into_inner());
+    if enabled {
+        refresh_autostart_if_enabled(is_enabled, enable)?;
+        mark_autostart_arg_migrated(data_dir);
+    }
+    let mut store = store_mutex.lock().unwrap_or_else(|e| e.into_inner());
+    persist_silent_start(&mut store, enabled)
+}
+
+fn persist_silent_start(store: &mut Store, enabled: bool) -> Result<(), String> {
+    if store.data().ui.silent_start == enabled {
+        return Ok(());
+    }
+    store.transaction(|data| {
+        data.ui.silent_start = enabled;
+        Ok(())
+    })
 }
 
 #[tauri::command]
@@ -293,6 +440,195 @@ mod tests {
                 .ui
                 .deep_link_import_confirm
         );
+    }
+
+    #[test]
+    fn failed_auto_start_core_save_preserves_previous_setting() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = Store::open(directory.path()).unwrap();
+        store.save().unwrap();
+        let _inject =
+            crossbow_core::secure_write::inject_path_at(&directory.path().join("store.json"), 2);
+
+        assert!(persist_auto_start_core(&mut store, true).is_err());
+        assert!(!store.data().ui.auto_start_core);
+        assert!(
+            !Store::open(directory.path())
+                .unwrap()
+                .data()
+                .ui
+                .auto_start_core
+        );
+    }
+
+    #[test]
+    fn auto_enable_sysproxy_rejected_on_unsupported_platform_and_disable_still_saves() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = Store::open(directory.path()).unwrap();
+        store.save().unwrap();
+
+        // 平台不支持系统代理：开启被拒且不落盘。
+        assert!(persist_auto_enable_sysproxy_checked(&mut store, true, false).is_err());
+        assert!(!store.data().ui.auto_enable_sysproxy);
+        assert!(
+            !Store::open(directory.path())
+                .unwrap()
+                .data()
+                .ui
+                .auto_enable_sysproxy
+        );
+
+        // 已保存的旧配置仍可关闭（关闭不需要平台能力）。
+        persist_auto_enable_sysproxy_checked(&mut store, true, true).unwrap();
+        assert!(store.data().ui.auto_enable_sysproxy);
+        persist_auto_enable_sysproxy_checked(&mut store, false, false).unwrap();
+        assert!(!store.data().ui.auto_enable_sysproxy);
+        assert!(
+            !Store::open(directory.path())
+                .unwrap()
+                .data()
+                .ui
+                .auto_enable_sysproxy
+        );
+    }
+
+    #[test]
+    fn failed_auto_enable_sysproxy_save_preserves_previous_setting() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = Store::open(directory.path()).unwrap();
+        store.save().unwrap();
+        let _inject =
+            crossbow_core::secure_write::inject_path_at(&directory.path().join("store.json"), 2);
+
+        assert!(persist_auto_enable_sysproxy(&mut store, true).is_err());
+        assert!(!store.data().ui.auto_enable_sysproxy);
+        assert!(
+            !Store::open(directory.path())
+                .unwrap()
+                .data()
+                .ui
+                .auto_enable_sysproxy
+        );
+    }
+
+    #[test]
+    fn failed_silent_start_save_preserves_previous_setting() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = Store::open(directory.path()).unwrap();
+        store.save().unwrap();
+        let _inject =
+            crossbow_core::secure_write::inject_path_at(&directory.path().join("store.json"), 2);
+
+        assert!(persist_silent_start(&mut store, true).is_err());
+        assert!(!store.data().ui.silent_start);
+        assert!(
+            !Store::open(directory.path())
+                .unwrap()
+                .data()
+                .ui
+                .silent_start
+        );
+    }
+
+    #[test]
+    fn silent_start_refresh_propagates_query_error_without_enabling_or_persisting() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = Store::open(directory.path()).unwrap();
+        store.save().unwrap();
+        let store_mutex = std::sync::Mutex::new(store);
+        let autostart_op = std::sync::Mutex::new(());
+        let mut enabled_called = false;
+
+        let err = set_silent_start_with(
+            &autostart_op,
+            &store_mutex,
+            directory.path(),
+            true,
+            || Err("registry unavailable".into()),
+            || {
+                enabled_called = true;
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("query autostart registration"));
+        assert!(!enabled_called);
+        assert!(!autostart_arg_migrated(directory.path()));
+        assert!(!store_mutex.lock().unwrap().data().ui.silent_start);
+        assert!(
+            !Store::open(directory.path())
+                .unwrap()
+                .data()
+                .ui
+                .silent_start
+        );
+    }
+
+    #[test]
+    fn silent_start_refresh_propagates_enable_error_when_autostart_enabled() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = Store::open(directory.path()).unwrap();
+        store.save().unwrap();
+        let store_mutex = std::sync::Mutex::new(store);
+        let autostart_op = std::sync::Mutex::new(());
+
+        let err = set_silent_start_with(
+            &autostart_op,
+            &store_mutex,
+            directory.path(),
+            true,
+            || Ok(true),
+            || Err("permission denied".into()),
+        )
+        .unwrap_err();
+        assert!(err.contains("refresh autostart registration"));
+        assert!(!autostart_arg_migrated(directory.path()));
+        assert!(!store_mutex.lock().unwrap().data().ui.silent_start);
+        assert!(
+            !Store::open(directory.path())
+                .unwrap()
+                .data()
+                .ui
+                .silent_start
+        );
+    }
+
+    #[test]
+    fn silent_start_refresh_skips_enable_when_autostart_disabled() {
+        let mut enabled_called = false;
+        let registered = refresh_autostart_if_enabled(
+            || Ok(false),
+            || {
+                enabled_called = true;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(!registered);
+        assert!(!enabled_called);
+    }
+
+    #[test]
+    fn silent_start_refresh_re_registers_when_autostart_enabled() {
+        let mut enabled_called = false;
+        let registered = refresh_autostart_if_enabled(
+            || Ok(true),
+            || {
+                enabled_called = true;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(registered);
+        assert!(enabled_called);
+    }
+
+    #[test]
+    fn autostart_arg_migration_marker_roundtrip() {
+        let directory = tempfile::tempdir().unwrap();
+        assert!(!autostart_arg_migrated(directory.path()));
+        mark_autostart_arg_migrated(directory.path());
+        assert!(autostart_arg_migrated(directory.path()));
     }
 
     #[test]

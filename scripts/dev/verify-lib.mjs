@@ -182,7 +182,7 @@ export function stubSource() {
     "set_proxy_bypass": ({ entries }) => entries,
     "core_binary_info_for": { path: "/stub/binaries/mihomo", source: "builtin", version: "mihomo v1.19.32 (stub)" },
     "engine_preflight": null,
-    "get_ui_settings": { theme: "system", lang: "zh", lightweight_close: false, deep_link_import_confirm: true },
+    "get_ui_settings": { theme: "system", lang: "zh", lightweight_close: false, deep_link_import_confirm: true, auto_start_core: false, auto_enable_sysproxy: false, silent_start: false },
     "notification_snapshot": { revision: 0, active: [], history: [], navigateTo: null },
     "coexist_detect": [],
     "traffic_history": [],

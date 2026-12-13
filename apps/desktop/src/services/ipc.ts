@@ -139,6 +139,12 @@ export interface UiSettings {
   lang: string;
   lightweight_close: boolean;
   deep_link_import_confirm: boolean;
+  /** #793：启动应用时自动运行内核（仅本地端口，不接管系统代理/TUN）。 */
+  auto_start_core: boolean;
+  /** #793：启动应用时在内核就绪后自动开启系统代理（不含 TUN）。 */
+  auto_enable_sysproxy: boolean;
+  /** #793：开机自启时隐藏主窗口、仅驻留托盘。 */
+  silent_start: boolean;
 }
 
 export interface EngineConfigView {
@@ -566,6 +572,10 @@ export const ipc = {
   getUiSettings: () => invoke<UiSettings>("get_ui_settings"),
   getEngineConfig: () => invoke<EngineConfigView>("get_engine_config"),
   setTheme: (theme: UiSettings["theme"]) => invoke<void>("set_theme", { theme }),
+  setAutoStartCore: (enabled: boolean) => invoke<void>("set_auto_start_core", { enabled }),
+  setAutoEnableSysproxy: (enabled: boolean) =>
+    invoke<void>("set_auto_enable_sysproxy", { enabled }),
+  setSilentStart: (enabled: boolean) => invoke<void>("set_silent_start", { enabled }),
   setLang: (lang: string) => invoke<void>("set_lang", { lang }),
   setDeepLinkImportConfirm: (enabled: boolean) =>
     invoke<void>("set_deep_link_import_confirm", { enabled }),

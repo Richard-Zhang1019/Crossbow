@@ -28,6 +28,9 @@ const SETTING_TITLE_KEYS = {
   retention: "settings.logsRetention",
   "auto-check": "settings.autoCheck",
   "auto-download": "settings.autoDownload",
+  autoStartCore: "settings.autoStartCore",
+  autoEnableSysproxy: "settings.autoEnableSysproxy",
+  silentStart: "settings.silentStart",
 } as const satisfies Record<string, TKey>;
 
 /** 设置页（M0-S4）：内核端口/局域网、外观主题、开机自启、内核版本。 */
@@ -51,6 +54,9 @@ export default function SettingsPage({
   const [theme, setTheme] = useState<UiSettings["theme"]>("system");
   const [activityReporting, setActivityReporting] = useState(false);
   const [autostart, setAutostart] = useState(false);
+  const [autoStartCore, setAutoStartCore] = useState(false);
+  const [autoEnableSysproxy, setAutoEnableSysproxy] = useState(false);
+  const [silentStart, setSilentStart] = useState(false);
   const [appVersion, setAppVersion] = useState<string>("…");
   const [version, setVersion] = useState<string>("…");
   const [lang, setLangState] = useState<Lang>("zh");
@@ -185,6 +191,9 @@ export default function SettingsPage({
         setLangState(asLang(ui.lang));
         setLightweight(ui.lightweight_close);
         setDeeplinkConfirm(ui.deep_link_import_confirm ?? true);
+        setAutoStartCore(ui.auto_start_core ?? false);
+        setAutoEnableSysproxy(ui.auto_enable_sysproxy ?? false);
+        setSilentStart(ui.silent_start ?? false);
         setTheme(ui.theme);
       }),
       read("activity", ipc.getActivityReporting, setActivityReporting),
@@ -811,6 +820,64 @@ export default function SettingsPage({
               </Row>
             </Group>
             <Group title={t("settings.systemSection")}>
+              <Row label={t("settings.autostart")} hint={t("settings.autostartHint")}>
+                <Switch
+                  checked={autostart}
+                  onChange={async (v) => {
+                    await saveSetting(
+                      "autostart",
+                      t("settings.autostart"),
+                      () => ipc.autostartSet(v),
+                      () => setAutostart(v),
+                      v ? t("settings.autostartOn") : t("settings.autostartOff"),
+                    );
+                  }}
+                />
+              </Row>
+              <Row label={t("settings.silentStart")} hint={t("settings.silentStartHint")}>
+                <Switch
+                  checked={silentStart}
+                  onChange={async (v) => {
+                    await saveSetting(
+                      "silentStart",
+                      t("settings.silentStart"),
+                      () => ipc.setSilentStart(v),
+                      () => setSilentStart(v),
+                    );
+                  }}
+                />
+              </Row>
+              <Row label={t("settings.autoStartCore")} hint={t("settings.autoStartCoreHint")}>
+                <Switch
+                  checked={autoStartCore}
+                  onChange={async (v) => {
+                    await saveSetting(
+                      "autoStartCore",
+                      t("settings.autoStartCore"),
+                      () => ipc.setAutoStartCore(v),
+                      () => setAutoStartCore(v),
+                    );
+                  }}
+                />
+              </Row>
+              {capabilities?.system_proxy && (
+                <Row
+                  label={t("settings.autoEnableSysproxy")}
+                  hint={t("settings.autoEnableSysproxyHint")}
+                >
+                  <Switch
+                    checked={autoEnableSysproxy}
+                    onChange={async (v) => {
+                      await saveSetting(
+                        "autoEnableSysproxy",
+                        t("settings.autoEnableSysproxy"),
+                        () => ipc.setAutoEnableSysproxy(v),
+                        () => setAutoEnableSysproxy(v),
+                      );
+                    }}
+                  />
+                </Row>
+              )}
               <Row label={t("settings.lightweight")} hint={t("settings.lightweightHint")}>
                 <Switch
                   checked={lightweight}
@@ -833,20 +900,6 @@ export default function SettingsPage({
                       t("settings.deepLinkConfirm"),
                       () => ipc.setDeepLinkImportConfirm(v),
                       () => setDeeplinkConfirm(v),
-                    );
-                  }}
-                />
-              </Row>
-              <Row label={t("settings.autostart")} hint={t("settings.autostartHint")}>
-                <Switch
-                  checked={autostart}
-                  onChange={async (v) => {
-                    await saveSetting(
-                      "autostart",
-                      t("settings.autostart"),
-                      () => ipc.autostartSet(v),
-                      () => setAutostart(v),
-                      v ? t("settings.autostartOn") : t("settings.autostartOff"),
                     );
                   }}
                 />

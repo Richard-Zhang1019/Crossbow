@@ -355,6 +355,16 @@ pub struct UiSettings {
     /// 任意程序触发，无确认等于把路由决策链暴露给外部输入。
     #[serde(default = "default_true")]
     pub deep_link_import_confirm: bool,
+    /// 启动应用时自动运行内核（#793）：只监听本地端口，不接管系统代理/TUN。
+    /// 旧版配置缺少该字段时默认关闭，避免升级后无提示地启动内核。
+    #[serde(default)]
+    pub auto_start_core: bool,
+    /// 启动应用时在内核就绪后自动开启系统代理（#793；不含 TUN）。
+    #[serde(default)]
+    pub auto_enable_sysproxy: bool,
+    /// 开机自启时静默启动（#793）：隐藏主窗口，仅驻留托盘。
+    #[serde(default)]
+    pub silent_start: bool,
 }
 
 fn default_theme() -> String {
@@ -373,6 +383,9 @@ impl Default for UiSettings {
             lang: default_lang(),
             lightweight_close: false,
             deep_link_import_confirm: true,
+            auto_start_core: false,
+            auto_enable_sysproxy: false,
+            silent_start: false,
         }
     }
 }
@@ -543,6 +556,33 @@ mod tests {
         assert_eq!(data.schema_version, 2);
         assert_eq!(data.ui, UiSettings::default());
         assert!(!data.engine.linux_wireguard_coexist);
+    }
+
+    #[test]
+    fn legacy_ui_settings_without_startup_fields_default_to_false() {
+        // #793：旧版 ui 配置没有 auto_start_core / silent_start，升级后必须
+        // 保持关闭，不能因为新增 serde 字段就拒绝整份配置。
+        let ui: UiSettings = serde_json::from_str(
+            r#"{"theme":"dark","lang":"zh","lightweight_close":true,"deep_link_import_confirm":false}"#,
+        )
+        .unwrap();
+        assert!(!ui.auto_start_core);
+        assert!(!ui.auto_enable_sysproxy);
+        assert!(!ui.silent_start);
+        assert!(ui.lightweight_close);
+    }
+
+    #[test]
+    fn legacy_store_without_startup_fields_deserializes_to_false() {
+        use crate::Store;
+        let legacy = Store::load_str(
+            r#"{"schema_version":2,"profiles":[],"overrides":[],"ui":{"theme":"light","lang":"en","lightweight_close":true,"deep_link_import_confirm":true}}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.schema_version, 2);
+        assert!(!legacy.ui.auto_start_core);
+        assert!(!legacy.ui.auto_enable_sysproxy);
+        assert!(!legacy.ui.silent_start);
     }
 
     #[test]
