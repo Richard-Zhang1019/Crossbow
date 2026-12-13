@@ -531,10 +531,9 @@ pub(crate) fn handle_menu(app: &AppHandle, id: &str) {
             Ok(())
         }
         "mode-direct" | "mode-rule" | "mode-global" => {
-            let mode = id
-                .strip_prefix("mode-")
-                .expect("上方 starts_with 已保证 mode- 前缀")
-                .to_string();
+            let Some(mode) = id.strip_prefix("mode-").map(str::to_string) else {
+                return;
+            };
             let handle = app.clone();
             std::thread::spawn(move || {
                 notifications::publish(

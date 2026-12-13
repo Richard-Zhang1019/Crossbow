@@ -29,11 +29,9 @@ LEGACY_LIMITS = {
     "apps/service/src/linux.rs": 2,
     "crates/crossbow-core/src/store.rs": 3,
 }
-# Pre-existing production .expect( (provably infallible strip_prefix after a
-# match arm). Not touched here to avoid overlapping the in-flight #751 work.
-LEGACY_EXPECT_LIMITS = {
-    "apps/desktop/src-tauri/src/lifecycle/exit_flow.rs": 1,
-}
+# Phase-in allowlist for pre-existing production .expect(; entries must only go
+# down. #755 cleared the last one.
+LEGACY_EXPECT_LIMITS = {}
 UNWRAP = re.compile(r"\.\s*unwrap\s*\(\s*\)")
 EXPECT = re.compile(r"\.\s*expect\s*\(")
 LOCK_UNWRAP = re.compile(

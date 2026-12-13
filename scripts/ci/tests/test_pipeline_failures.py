@@ -16,6 +16,10 @@ import check_unwraps
 import smoke_macos
 
 NOTARY_SCRIPT = Path(__file__).resolve().parents[1] / 'notarize_macos.sh'
+SIGN_SCRIPT = (
+    Path(__file__).resolve().parents[3]
+    / 'apps/desktop/src-tauri/windows/sign_windows.ps1'
+)
 
 
 class NotaryFailures(unittest.TestCase):
@@ -209,6 +213,21 @@ class UnwrapGuardTest(unittest.TestCase):
             }
         """
         self.assertEqual(check_unwraps.violations(source, 0), [])
+
+
+class WindowsSigningScriptTest(unittest.TestCase):
+    def test_signs_from_cert_store_without_cli_password_and_cleans_up(self):
+        script = SIGN_SCRIPT.read_text(encoding='utf-8')
+        self.assertNotRegex(script, r'(?:^|\s)/p(?:\s|$)')
+        self.assertIn('Import-PfxCertificate', script)
+        self.assertIn('ConvertTo-SecureString', script)
+        self.assertIn('/sha1 $thumbprint', script)
+        self.assertIn('$existingThumbprints', script)
+        self.assertIn('} finally {', script)
+        self.assertIn(
+            r'Remove-Item -Path "Cert:\CurrentUser\My\$($cert.Thumbprint)"', script)
+        self.assertIn('https://timestamp.digicert.com', script)
+        self.assertIn('http://timestamp.digicert.com', script)
 
 
 if __name__ == '__main__':
