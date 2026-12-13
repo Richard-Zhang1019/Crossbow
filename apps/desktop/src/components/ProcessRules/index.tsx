@@ -8,15 +8,11 @@ import { Input } from "@/components/Controls";
 import { notify } from "@/notifications/service";
 import { ipc, type ProcessRuleStatus } from "@/services/ipc";
 import { useT } from "@/i18n/i18n";
-import {subscriptionCleanup} from "@/lib/unlisten";
+import { subscriptionCleanup } from "@/lib/unlisten";
 import "./ProcessRules.css";
 
 type Draft = { id: string | null; process: string; target: string };
-export default function ProcessRules({
-  presetProcess,
-}: {
-  presetProcess?: string;
-}) {
+export default function ProcessRules({ presetProcess }: { presetProcess?: string }) {
   const t = useT();
   const [status, setStatus] = useState<ProcessRuleStatus | null>(null);
   const [readError, setReadError] = useState(false);
@@ -62,11 +58,7 @@ export default function ProcessRules({
     }
   }, [presetProcess]);
   const policy = (value: string) =>
-    value === "DIRECT"
-      ? t("pr.direct")
-      : value === "REJECT"
-        ? t("pr.reject")
-        : value;
+    value === "DIRECT" ? t("pr.direct") : value === "REJECT" ? t("pr.reject") : value;
   const save = async () => {
     if (!editing || pending.current) return;
     const draft = editing,
@@ -149,11 +141,7 @@ export default function ProcessRules({
           <p>{t("pr.empty")}</p>
         </div>
       ) : (
-        <div
-          className="cb-card cb-process-table"
-          role="table"
-          aria-label={t("pr.list")}
-        >
+        <div className="cb-card cb-process-table" role="table" aria-label={t("pr.list")}>
           <div className="cb-table-heading" role="rowgroup">
             <div className="cb-th cb-table-row cb-process-columns" role="row">
               <span role="columnheader">{t("pr.processLabel")}</span>
@@ -177,13 +165,13 @@ export default function ProcessRules({
                     {policy(rule.target)}
                   </span>
                   {unavailable && (
-                    <span className="cb-process-unavailable">
-                      {t("pr.unavailable")}
-                    </span>
+                    <span className="cb-process-unavailable">{t("pr.unavailable")}</span>
                   )}
                 </div>
                 <div className="cb-process-actions" role="cell">
-                  <IconAction icon="edit" label={t("pr.edit")}
+                  <IconAction
+                    icon="edit"
+                    label={t("pr.edit")}
                     size="small"
                     disabled={busy !== null}
                     onClick={() => {
@@ -194,7 +182,7 @@ export default function ProcessRules({
                         target: rule.target,
                       });
                     }}
-                   />
+                  />
                   <Button
                     size="small"
                     tone="danger"
@@ -212,12 +200,22 @@ export default function ProcessRules({
       )}
       <p className="cb-process-footnote">{t("pr.footnote")}</p>
       {editing && (
-        <Modal open footer={<div className="cb-process-form-actions">
-              <Button disabled={busy !== null} onClick={() => { setProcessInvalid(false); setEditing(null); }}>
+        <Modal
+          open
+          footer={
+            <div className="cb-process-form-actions">
+              <Button
+                disabled={busy !== null}
+                onClick={() => {
+                  setProcessInvalid(false);
+                  setEditing(null);
+                }}
+              >
                 {t("pr.cancel")}
               </Button>
               <Button
-                type="submit" form="cb-form-processrules"
+                type="submit"
+                form="cb-form-processrules"
                 variant="primary"
                 loading={busy === "save"}
                 disabled={
@@ -228,8 +226,10 @@ export default function ProcessRules({
               >
                 {t("pr.save")}
               </Button>
-            </div>}
-          closeDisabled={busy !== null} title={t(editing.id ? "pr.editTitle" : "pr.add")}
+            </div>
+          }
+          closeDisabled={busy !== null}
+          title={t(editing.id ? "pr.editTitle" : "pr.add")}
           onCancel={() => {
             if (!pending.current) {
               setProcessInvalid(false);
@@ -237,7 +237,8 @@ export default function ProcessRules({
             }
           }}
         >
-          <form id="cb-form-processrules"
+          <form
+            id="cb-form-processrules"
             className="cb-process-form"
             onSubmit={(e) => {
               e.preventDefault();
@@ -271,14 +272,14 @@ export default function ProcessRules({
                 label={t("pr.targetLabel")}
                 disabled={busy !== null}
                 value={editing.target}
-                options={(status?.targets ?? ["DIRECT", "REJECT"]).map(
-                  (value) => ({ value, label: policy(value) }),
-                )}
+                options={(status?.targets ?? ["DIRECT", "REJECT"]).map((value) => ({
+                  value,
+                  label: policy(value),
+                }))}
                 onChange={(target) => setEditing({ ...editing, target })}
               />
             </label>
             <p className="cb-control-note">{t("pr.editorHint")}</p>
-
           </form>
         </Modal>
       )}

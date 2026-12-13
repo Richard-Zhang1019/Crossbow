@@ -2,9 +2,20 @@
   "$schema": "https://biomejs.dev/schemas/latest/schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": {
-    "includes": ["apps/desktop/src/**", "apps/site/src/**", "!**/*.css", "!**/*.astro"]
+    "includes": ["apps/desktop/src/**", "apps/site/src/**", "!**/*.md", "!**/*.astro"]
   },
-  "formatter": { "enabled": false },
+  "css": {
+    "parser": { "tailwindDirectives": true }
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100
+  },
+  "javascript": {
+    "formatter": { "quoteStyle": "double", "semicolons": "always" }
+  },
   "assist": { "enabled": false },
   "linter": {
     "enabled": true,

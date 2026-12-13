@@ -26,7 +26,10 @@ export function UpdateEntry({ onOpen }: { onOpen: () => void }) {
       .catch(() => {});
     return () => {
       active = false;
-      void unlisten.then((off) => off(), () => {});
+      void unlisten.then(
+        (off) => off(),
+        () => {},
+      );
     };
   }, []);
 
@@ -34,13 +37,7 @@ export function UpdateEntry({ onOpen }: { onOpen: () => void }) {
   const download = update.downloaded ? null : update.progress;
   const percent =
     download && download[1] > 0
-      ? Math.min(
-          100,
-          Math.max(
-            0,
-            Math.floor((download[0] / download[1]) * 100),
-          ),
-        )
+      ? Math.min(100, Math.max(0, Math.floor((download[0] / download[1]) * 100)))
       : null;
   const title = update.downloaded
     ? t("home.updateReady")
@@ -58,7 +55,13 @@ export function UpdateEntry({ onOpen }: { onOpen: () => void }) {
   const label = [title, version, progress, action].filter(Boolean).join(" · ");
 
   return (
-    <Button context="toolbar" className="cb-update-entry" onClick={onOpen} aria-label={label} title={label}>
+    <Button
+      context="toolbar"
+      className="cb-update-entry"
+      onClick={onOpen}
+      aria-label={label}
+      title={label}
+    >
       <span className="cb-update-icon" aria-hidden="true">
         {download ? (
           <ProgressRing value={percent} label={title} size={16} />

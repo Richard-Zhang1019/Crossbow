@@ -2,18 +2,15 @@
 // document across navigations, so every initializer below is idempotent and
 // runs again on astro:page-load after the new page is swapped in.
 
-import {
-  detectDesktopOs,
-  fetchLatestRelease,
-  readReleaseCache,
-  versionNewer,
-} from "./release.mjs";
+import { detectDesktopOs, fetchLatestRelease, readReleaseCache, versionNewer } from "./release.mjs";
 
 const THEME_KEY = "crossbow.site.theme";
 const VALID_THEMES = new Set(["system", "light", "dark"]);
 const LANGUAGE_KEY = "crossbow.site.language";
-const SUN_ICON = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2" /><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5 5l1.9 1.9M17.1 17.1 19 19M19 5l-1.9 1.9M6.9 17.1 5 19" /></svg>';
-const MOON_ICON = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>';
+const SUN_ICON =
+  '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2" /><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5 5l1.9 1.9M17.1 17.1 19 19M19 5l-1.9 1.9M6.9 17.1 5 19" /></svg>';
+const MOON_ICON =
+  '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>';
 
 const readTheme = () => {
   try {
@@ -65,10 +62,14 @@ function initHeader() {
   const root = document.documentElement;
   const paint = () => {
     const stored = readTheme();
-    const dark = stored === "dark" || (stored !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+    const dark =
+      stored === "dark" ||
+      (stored !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
     root.dataset.theme = dark ? "dark" : "light";
     syncThemePictures();
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#1a1c21" : "#ffffff");
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute("content", dark ? "#1a1c21" : "#ffffff");
     const icon = document.querySelector("[data-theme-icon]");
     if (icon) icon.innerHTML = dark ? MOON_ICON : SUN_ICON;
     const radio = document.querySelector(`[data-theme-pop] input[value="${stored}"]`);
@@ -112,14 +113,18 @@ function initHeader() {
       const form = document.querySelector("[data-lang-pop]");
       const target = value === "zh" ? form?.dataset.zhHref : form?.dataset.enHref;
       if (target) {
-        location.href = new URL(target + location.search + (form?.dataset.resetHash ? "" : location.hash), location.origin).href;
+        location.href = new URL(
+          target + location.search + (form?.dataset.resetHash ? "" : location.hash),
+          location.origin,
+        ).href;
       }
     };
   }
 
   const menuButton = document.querySelector(".menu-button");
   if (menuButton) {
-    menuButton.onclick = () => setMenu(!document.getElementById("site-nav")?.classList.contains("nav-open"));
+    menuButton.onclick = () =>
+      setMenu(!document.getElementById("site-nav")?.classList.contains("nav-open"));
   }
   document.querySelectorAll("#site-nav a").forEach((a) => {
     a.onclick = () => setMenu(false);
@@ -128,39 +133,48 @@ function initHeader() {
   document.querySelectorAll("[data-copy]").forEach((button) => {
     button.onclick = () => {
       const share = new URL(button.dataset.copy ?? "", location.origin).href;
-      navigator.clipboard?.writeText(share).then(() => {
-        const previous = button.textContent;
-        button.textContent = "✓";
-        setTimeout(() => {
-          button.textContent = previous;
-        }, 1500);
-      }, () => {});
+      navigator.clipboard?.writeText(share).then(
+        () => {
+          const previous = button.textContent;
+          button.textContent = "✓";
+          setTimeout(() => {
+            button.textContent = previous;
+          }, 1500);
+        },
+        () => {},
+      );
     };
   });
   document.querySelectorAll("[data-copy-code]").forEach((button) => {
     button.onclick = () => {
       const pre = button.closest(".code-wrap")?.querySelector("pre");
       if (!pre) return;
-      navigator.clipboard?.writeText(pre.textContent ?? "").then(() => {
-        const previous = button.textContent;
-        button.textContent = "✓";
-        setTimeout(() => {
-          button.textContent = previous;
-        }, 1500);
-      }, () => {});
+      navigator.clipboard?.writeText(pre.textContent ?? "").then(
+        () => {
+          const previous = button.textContent;
+          button.textContent = "✓";
+          setTimeout(() => {
+            button.textContent = previous;
+          }, 1500);
+        },
+        () => {},
+      );
     };
   });
   document.querySelectorAll("[data-copy-text]").forEach((button) => {
     button.onclick = () => {
       const payload = button.dataset.copyText ?? "";
       if (!payload) return;
-      navigator.clipboard?.writeText(payload).then(() => {
-        const previous = button.textContent;
-        button.textContent = button.dataset.copiedLabel || "✓";
-        setTimeout(() => {
-          button.textContent = previous;
-        }, 1500);
-      }, () => {});
+      navigator.clipboard?.writeText(payload).then(
+        () => {
+          const previous = button.textContent;
+          button.textContent = button.dataset.copiedLabel || "✓";
+          setTimeout(() => {
+            button.textContent = previous;
+          }, 1500);
+        },
+        () => {},
+      );
     };
   });
 
@@ -263,8 +277,8 @@ function initHero() {
     button.setAttribute("aria-pressed", String(heroPaused));
     button.firstElementChild.textContent = heroPaused ? "▷" : "Ⅱ";
     button.lastChild.textContent = heroPaused
-      ? button.dataset.resumeText ?? " Resume motion"
-      : button.dataset.pauseText ?? " Pause motion";
+      ? (button.dataset.resumeText ?? " Resume motion")
+      : (button.dataset.pauseText ?? " Pause motion");
   };
   button.onclick = () => {
     heroPaused = !heroPaused;
@@ -297,7 +311,11 @@ function initHomePage() {
 
   // 0. Subtle Swiss scroll-entrance choreography (always readable; transform + gentle opacity only)
   const revealNodes = [...document.querySelectorAll("[data-reveal]")];
-  if (revealNodes.length && "IntersectionObserver" in window && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  if (
+    revealNodes.length &&
+    "IntersectionObserver" in window &&
+    !matchMedia("(prefers-reduced-motion: reduce)").matches
+  ) {
     revealNodes.forEach((node) => {
       if (node.getBoundingClientRect().top > window.innerHeight * 0.96) {
         node.classList.add("is-pending");
@@ -313,7 +331,7 @@ function initHomePage() {
           }
         });
       },
-      { threshold: 0.08, rootMargin: "0px 0px -32px 0px" }
+      { threshold: 0.08, rootMargin: "0px 0px -32px 0px" },
     );
     revealNodes.forEach((node) => {
       if (node.classList.contains("is-pending")) homeRevealObserver.observe(node);
@@ -333,8 +351,10 @@ function initHomePage() {
         tab.setAttribute("aria-selected", String(active));
         tab.tabIndex = active ? 0 : -1;
         if (active) {
-          if (statusText && tab.dataset.stageStatus) statusText.textContent = tab.dataset.stageStatus;
-          if (captionText && tab.dataset.stageCaption) captionText.textContent = tab.dataset.stageCaption;
+          if (statusText && tab.dataset.stageStatus)
+            statusText.textContent = tab.dataset.stageStatus;
+          if (captionText && tab.dataset.stageCaption)
+            captionText.textContent = tab.dataset.stageCaption;
           if (focusTab) tab.focus();
         }
       });
@@ -386,7 +406,9 @@ function initHomePage() {
     const activeLabel = engineDemo.dataset.activeLabel || "Active";
     const idleLabel = engineDemo.dataset.idleLabel || "Switch";
     const selectEngine = (id, focusTab = false) => {
-      engineDemo.querySelector("[data-engine-panel]")?.setAttribute("aria-labelledby", `engine-tab-${id}`);
+      engineDemo
+        .querySelector("[data-engine-panel]")
+        ?.setAttribute("aria-labelledby", `engine-tab-${id}`);
       engineTabs.forEach((tab) => {
         const active = tab.dataset.engineTab === id;
         tab.setAttribute("aria-selected", String(active));
@@ -422,10 +444,16 @@ function initHomePage() {
     const phrases = [...manifesto.querySelectorAll("[data-reveal-phrase]")];
     const paintPhrases = () => {
       const rect = manifesto.getBoundingClientRect();
-      const progress = Math.min(1, Math.max(0, (window.innerHeight * 0.82 - rect.top) / (window.innerHeight * 0.52)));
+      const progress = Math.min(
+        1,
+        Math.max(0, (window.innerHeight * 0.82 - rect.top) / (window.innerHeight * 0.52)),
+      );
       phrases.forEach((el, idx) => {
         const threshold = idx * 0.28;
-        el.classList.toggle("is-lit", progress >= threshold || rect.top <= window.innerHeight * 0.45);
+        el.classList.toggle(
+          "is-lit",
+          progress >= threshold || rect.top <= window.innerHeight * 0.45,
+        );
       });
     };
     paintPhrases();
@@ -465,7 +493,9 @@ function initHomePage() {
               ? heroBtn.dataset.linuxLabel
               : heroBtn.dataset.defaultLabel;
       if (textEl && label) textEl.textContent = label;
-      const href = osKey ? primary.url || heroBtn.dataset.fallbackUrl || "#download" : heroBtn.dataset.fallbackUrl || "#download";
+      const href = osKey
+        ? primary.url || heroBtn.dataset.fallbackUrl || "#download"
+        : heroBtn.dataset.fallbackUrl || "#download";
       heroBtn.setAttribute("href", href);
       if (/^https?:\/\//i.test(href)) {
         heroBtn.setAttribute("target", "_blank");

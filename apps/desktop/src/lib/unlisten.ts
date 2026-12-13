@@ -22,7 +22,7 @@ export function subscriptionCleanup(
   return () => unsubscribe(promise);
 }
 
-const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export interface SubscriptionGroup {
   /** 全部监听就绪（或重试耗尽）后 resolve，永不 reject。 */
@@ -39,7 +39,11 @@ export interface SubscriptionGroup {
  */
 export function subscribeAll(
   tasks: readonly (() => Promise<() => void>)[],
-  { retries = 3, delayMs = 1000, sleep: wait = sleep }: {
+  {
+    retries = 3,
+    delayMs = 1000,
+    sleep: wait = sleep,
+  }: {
     retries?: number;
     delayMs?: number;
     sleep?: (ms: number) => Promise<void>;
@@ -67,7 +71,9 @@ export function subscribeAll(
         resolve();
       };
       abortWaits.add(stop);
-      void wait(ms).catch(() => {}).finally(stop);
+      void wait(ms)
+        .catch(() => {})
+        .finally(stop);
     });
   };
   const register = async (task: () => Promise<() => void>, attempt: number): Promise<void> => {
@@ -83,7 +89,7 @@ export function subscribeAll(
     }
   };
   return {
-    ready: Promise.all(tasks.map(task => register(task, 0))).then(() => {}),
+    ready: Promise.all(tasks.map((task) => register(task, 0))).then(() => {}),
     cancel() {
       cancelled = true;
       for (const stop of [...abortWaits]) stop();

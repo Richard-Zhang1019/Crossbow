@@ -93,7 +93,7 @@
   --cb-radius-5: 5px;
   --cb-duration-160: 160ms;
   --cb-weight-semibold: 600;
-  --cb-opacity-0_55: .55;
+  --cb-opacity-0_55: 0.55;
   --cb-shadow-focus: 0 0 0 2px color-mix(in srgb, var(--cb-accent) 14%, transparent);
   --cb-space-8: 8px;
   --cb-radius-pill-99: 99px;
@@ -105,7 +105,7 @@
   --cb-space-2: 2px;
   --cb-space-24: 24px;
   --cb-radius-16: 16px;
-  --cb-shadow-modal: 0 18px 50px rgb(0 0 0 / .22);
+  --cb-shadow-modal: 0 18px 50px rgb(0 0 0 / 0.22);
   --cb-leading-1_4: 1.4;
   --cb-weight-emphasis: 550;
   --cb-space-18: 18px;
@@ -150,7 +150,7 @@
   --cb-leading-32-px: 32px;
   --cb-type-compat-23: 23px;
   --cb-leading-1_3: 1.3;
-  --cb-shadow-focus-compact: 0 0 0 2px color-mix(in srgb,var(--cb-accent) 14%,transparent);
+  --cb-shadow-focus-compact: 0 0 0 2px color-mix(in srgb, var(--cb-accent) 14%, transparent);
   --cb-space-28: 28px;
   --cb-weight-strong: 650;
   --cb-space-32: 32px;
@@ -159,7 +159,7 @@
   --cb-tracking-1: -1px;
   --cb-leading-1_2: 1.2;
   --cb-space-26: 26px;
-  --cb-opacity-0_65: .65;
+  --cb-opacity-0_65: 0.65;
   --cb-radius-3-3-0-0: 3px 3px 0 0;
   --cb-space-78: 78px;
   --cb-space-13: 13px;
@@ -193,7 +193,7 @@
   --cb-leading-30-px: 30px;
   --cb-leading-27-px: 27px;
   --cb-leading-24-px: 24px;
-  --cb-opacity-0_22: .22;
+  --cb-opacity-0_22: 0.22;
   --cb-duration-3400: 3400ms;
   --cb-status-bg-dark: #202329;
   --cb-leading-21-px: 21px;
@@ -265,13 +265,16 @@
   --cb-avatar-5-fg: #22d3ee;
 }
 
-:root { --cb-node-region-scale: .85em; --cb-sans: -apple-system, sans-serif; }
+:root {
+  --cb-node-region-scale: 0.85em;
+  --cb-sans: -apple-system, sans-serif;
+}
 
 :root {
   --cb-stroke-1: 1px;
   --cb-stroke-2: 2px;
   --cb-stroke-3: 3px;
-  --cb-space-relative-_4em: .4em;
+  --cb-space-relative-_4em: 0.4em;
 }
 
 /* #641 / PR #642: Modal headings are section titles, with compact header rhythm. */

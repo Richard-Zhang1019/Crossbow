@@ -10,11 +10,22 @@ export interface DnsHistoryEntry {
 }
 
 const PATH_STATES = [
-  "ok", "no_record", "nxdomain", "servfail", "refused", "timeout", "error", "unavailable",
+  "ok",
+  "no_record",
+  "nxdomain",
+  "servfail",
+  "refused",
+  "timeout",
+  "error",
+  "unavailable",
 ] as const;
 
 const VERDICTS = [
-  "both_ok", "system_only", "kernel_only", "both_fail", "kernel_unavailable",
+  "both_ok",
+  "system_only",
+  "kernel_only",
+  "both_fail",
+  "kernel_unavailable",
 ] as const;
 
 export type DnsPathState = (typeof PATH_STATES)[number];
@@ -32,10 +43,13 @@ export function verdictId(verdict: string): DnsVerdict {
 /** ok / warn / bad：只有两条路径都成功才算 ok，未观测不算通过。 */
 export function verdictTone(verdict: string): "ok" | "warn" | "bad" {
   switch (verdictId(verdict)) {
-    case "both_ok": return "ok";
+    case "both_ok":
+      return "ok";
     case "kernel_only":
-    case "kernel_unavailable": return "warn";
-    default: return "bad";
+    case "kernel_unavailable":
+      return "warn";
+    default:
+      return "bad";
   }
 }
 
@@ -54,7 +68,9 @@ function pathSummary(path: DnsPathResult) {
     path.rcode != null ? `rcode=${path.rcode}` : null,
     path.answers.length ? `answers=${path.answers.join(",")}` : null,
     path.ttl != null ? `ttl=${path.ttl}` : null,
-  ].filter(Boolean).join(" ");
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /**
@@ -66,7 +82,9 @@ export function probeSummary(probe: DnsProbeResult) {
     probe.engine,
     probe.core_version ? `v${probe.core_version.replace(/^v/, "")}` : null,
     probe.core_pid != null ? `pid=${probe.core_pid}` : null,
-  ].filter(Boolean).join(" ");
+  ]
+    .filter(Boolean)
+    .join(" ");
   return [
     "DNS resolution check",
     `Domain: ${probe.domain} ${probe.record_type}`,
@@ -79,5 +97,7 @@ export function probeSummary(probe: DnsProbeResult) {
     `Verdict: ${probe.verdict}`,
     probe.hosts_override ? "Hosts override: yes" : null,
     `Unknown fields: ${probe.unknown_fields.join(", ")}`,
-  ].filter(Boolean).join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
 }

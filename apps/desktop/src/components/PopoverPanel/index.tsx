@@ -52,18 +52,9 @@ export default function PopoverPanel({
     </Popover.Root>
   );
 }
-export function HelpPopover({
-  label,
-  children,
-}: {
-  label: string;
-  children: ReactNode;
-}) {
+export function HelpPopover({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <PopoverPanel
-      label={label}
-      trigger={<ButtonBase className="cb-help-button">?</ButtonBase>}
-    >
+    <PopoverPanel label={label} trigger={<ButtonBase className="cb-help-button">?</ButtonBase>}>
       {() => <div className="cb-help-copy">{children}</div>}
     </PopoverPanel>
   );

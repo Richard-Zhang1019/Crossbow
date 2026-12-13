@@ -4,12 +4,7 @@ import { currentLang, translate, type TKey } from "@/i18n/i18n";
 import { interpolate } from "@/lib/interpolate";
 import { isCoreRestartingError } from "./restart";
 
-export type NotificationKind =
-  | "success"
-  | "info"
-  | "warning"
-  | "error"
-  | "progress";
+export type NotificationKind = "success" | "info" | "warning" | "error" | "progress";
 export type NotificationAction =
   | "settings"
   | "diagnostics"
@@ -46,8 +41,7 @@ export interface NotificationSnapshot {
   history: Notification[];
   navigateTo: string | null;
 }
-export type NotificationInput = Partial<Notification> &
-  Pick<Notification, "kind">;
+export type NotificationInput = Partial<Notification> & Pick<Notification, "kind">;
 
 const copy = {
   all: ["全部", "All"],
@@ -76,10 +70,7 @@ const copy = {
   details: ["查看详情", "Details"],
   copy: ["复制详情", "Copy details"],
   copied: ["已复制", "Copied"],
-  copyFailed: [
-    "复制失败，可选中文本复制",
-    "Copy failed. Select the text to copy it.",
-  ],
+  copyFailed: ["复制失败，可选中文本复制", "Copy failed. Select the text to copy it."],
   close: ["关闭通知", "Dismiss notification"],
   history: ["最近通知", "Recent notifications"],
   profiles: ["打开配置", "Open profiles"],
@@ -126,7 +117,10 @@ const copy = {
   ],
   "coexist.sysproxyLost": ["系统代理设置丢失", "System proxy settings lost"],
   "coexist.resolved": ["代理冲突提示已解除", "Proxy conflict cleared"],
-  "ruleset.updateFailed": ["规则集更新失败，保留原缓存", "Rule set update failed; previous cache retained"],
+  "ruleset.updateFailed": [
+    "规则集更新失败，保留原缓存",
+    "Rule set update failed; previous cache retained",
+  ],
   "customGroups.degraded": [
     "订阅已更新，部分自定义组受节点变动影响",
     "Subscription updated; some custom groups affected by node changes",
@@ -135,18 +129,12 @@ const copy = {
     "已自动跳过失效节点或空组以完成更新。可在节点页「自定义组」查看并调整。",
     "Missing nodes or empty groups were skipped so the update could finish. Review them in Nodes → Custom groups.",
   ],
-  "profile.updateFailed": [
-    "订阅自动更新失败",
-    "Automatic subscription update failed",
-  ],
+  "profile.updateFailed": ["订阅自动更新失败", "Automatic subscription update failed"],
   "core.crashed": ["内核运行异常", "Core stopped unexpectedly"],
   "core.recovered": ["内核已恢复运行", "Core is running again"],
   "core.safeMode": ["已进入安全模式", "Safe mode enabled"],
   "tun.disabled": ["TUN 已自动关闭", "TUN turned off automatically"],
-  "app.exitBlocked": [
-    "退出未完成，应用继续运行",
-    "Exit canceled; the app is still running",
-  ],
+  "app.exitBlocked": ["退出未完成，应用继续运行", "Exit canceled; the app is still running"],
   "tun.externalProxy": [
     "检测到外部系统代理，请手动关闭",
     "External system proxy detected; turn it off manually",
@@ -156,10 +144,7 @@ const copy = {
     "请在概览页手动关闭或重新开启 TUN，并完成系统要求的授权。",
     "Turn TUN off or back on from Overview and complete any authorization requested by the system.",
   ],
-  "tun.reestablished": [
-    "TUN 接管已重新建立",
-    "TUN takeover re-established",
-  ],
+  "tun.reestablished": ["TUN 接管已重新建立", "TUN takeover re-established"],
   "tun.reestablished.hint": [
     "检测到 TUN 路由漂移，已自动重新建立接管。",
     "TUN route drift was detected and takeover was automatically re-established.",
@@ -184,14 +169,8 @@ const copy = {
     "TUN 已保持开启，未继续重启内核。请先切换节点或打开诊断确认线路状态。",
     "TUN remains on without further restarts. Switch nodes or open Diagnostics to check the route.",
   ],
-  "tun.wedgeRecovered": [
-    "TUN 已恢复，连通性检查通过",
-    "TUN recovered; connectivity check passed",
-  ],
-  "sysproxy.coreDead": [
-    "内核未运行，已关闭系统代理",
-    "Core is down; system proxy turned off",
-  ],
+  "tun.wedgeRecovered": ["TUN 已恢复，连通性检查通过", "TUN recovered; connectivity check passed"],
+  "sysproxy.coreDead": ["内核未运行，已关闭系统代理", "Core is down; system proxy turned off"],
   "tray.baselineUnreachable": [
     "节点测速全超时，两个网络探测目标均未响应",
     "All node tests timed out and neither connectivity probe responded",
@@ -216,10 +195,7 @@ const copy = {
     "已跳过直连探测。打开诊断查看当前连接。",
     "The direct connectivity check was skipped. Open Diagnostics to check the current connection.",
   ],
-  "sysproxy.restoreFailed": [
-    "系统代理恢复未完成",
-    "System proxy recovery is incomplete",
-  ],
+  "sysproxy.restoreFailed": ["系统代理恢复未完成", "System proxy recovery is incomplete"],
   "sysproxy.restoreFailed.hint": [
     "系统代理可能仍指向已停止的内核端口。点击“重试系统代理恢复”，并在系统提示时完成授权；取消授权后可稍后重试。",
     "The system proxy may still point to the stopped core. Retry system proxy recovery and complete any system authorization prompt. If you cancel, you can retry later.",
@@ -233,16 +209,10 @@ const copy = {
   "import.failed": ["订阅导入失败", "Import failed"],
   "update.available": ["发现新版本", "An update is available"],
   "update.download": ["下载更新", "Download update"],
-  "update.ready": [
-    "更新已下载，可重启安装",
-    "Update downloaded. Ready to install",
-  ],
+  "update.ready": ["更新已下载，可重启安装", "Update downloaded. Ready to install"],
   "update.connecting": ["正在连接下载…", "Connecting to download…"],
   "update.verifying": ["校验更新文件", "Verifying update"],
-  "update.verifying.hint": [
-    "下载完成，正在校验签名…",
-    "Download complete. Verifying signature…",
-  ],
+  "update.verifying.hint": ["下载完成，正在校验签名…", "Download complete. Verifying signature…"],
   "update.failed": ["更新下载失败", "Update download failed"],
   "safeMode.hint": [
     "覆写导致内核启动失败，已临时禁用全部覆写。请修复后重新应用。",
@@ -256,14 +226,8 @@ const copy = {
     "TUN 已关闭，但系统代理未能恢复到之前的状态",
     "TUN was turned off, but the system proxy could not be restored",
   ],
-  "store.recovered": [
-    "配置恢复结果",
-    "Configuration recovery result",
-  ],
-  "kernel.guard": [
-    "Crossbow 内核守护",
-    "Crossbow core guard",
-  ],
+  "store.recovered": ["配置恢复结果", "Configuration recovery result"],
+  "kernel.guard": ["Crossbow 内核守护", "Crossbow core guard"],
 } as const;
 /** 通知里可按当前语言解析的文案码：上面的 copy 表，或 i18n 字典里的键。 */
 export type NotificationCode = keyof typeof copy | TKey;
@@ -272,10 +236,7 @@ export type NotificationCode = keyof typeof copy | TKey;
  * 通知码 → 当前语言文案。copy 表优先；前端发布的结果通知也可以直接引用
  * i18n 字典的键，不必把同一句话再抄进 copy 表。未登记的码原样返回。
  */
-export function notificationText(
-  code: string,
-  params?: Record<string, string | number>,
-): string {
+export function notificationText(code: string, params?: Record<string, string | number>): string {
   const entry: unknown = copy[code as keyof typeof copy];
   const value =
     (Array.isArray(entry) ? (entry[currentLang() === "en" ? 1 : 0] as string) : translate(code)) ??
@@ -291,10 +252,7 @@ export function notificationHint(code: string): string {
 // Serialize publication per operation, so a fast result cannot arrive before
 // its progress card and overwrite it. Failed IPC must not create an error loop.
 const pending = new Map<string, Promise<unknown>>();
-function enqueue(
-  key: string,
-  action: () => Promise<unknown>,
-): Promise<unknown> {
+function enqueue(key: string, action: () => Promise<unknown>): Promise<unknown> {
   const previous = pending.get(key) ?? Promise.resolve();
   const next = previous
     .catch(() => {})
@@ -308,8 +266,7 @@ function enqueue(
 }
 function publish(input: NotificationInput): Promise<unknown> {
   // Serialize by source first so notify.resolve(source) shares the exact queue key.
-  const key =
-    input.source || input.dedupeKey || input.operationId || input.id || "notification";
+  const key = input.source || input.dedupeKey || input.operationId || input.id || "notification";
   return enqueue(key, () =>
     invoke("notification_publish", {
       notice: {
@@ -349,9 +306,7 @@ const restartHints = new Set<string>();
 export async function resolveRestartHints(): Promise<void> {
   const sources = [...restartHints];
   restartHints.clear();
-  await Promise.all(
-    sources.map((source) => notify.resolve(source, "core.restarting")),
-  );
+  await Promise.all(sources.map((source) => notify.resolve(source, "core.restarting")));
 }
 
 export const notify = {
@@ -362,9 +317,7 @@ export const notify = {
   },
   publish,
   dismiss(operationId: string) {
-    return enqueue(operationId, () =>
-      invoke("notification_dismiss", { id: operationId }),
-    );
+    return enqueue(operationId, () => invoke("notification_dismiss", { id: operationId }));
   },
   start(source: string, title: string, description = "") {
     return publish({

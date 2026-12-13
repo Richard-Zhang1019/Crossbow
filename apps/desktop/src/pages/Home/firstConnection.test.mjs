@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isPortUnavailable, nextSetupStep, readSetupProgress, writeSetupProgress } from "./firstConnection.ts";
+import {
+  isPortUnavailable,
+  nextSetupStep,
+  readSetupProgress,
+  writeSetupProgress,
+} from "./firstConnection.ts";
 
 const fresh = {
   progress: "pending",
@@ -35,19 +40,26 @@ test("established profiles and completed setup keep the regular overview", () =>
   assert.equal(step({ configured: true, progress: "complete" }), null);
 });
 
-
 test("only a typed bind failure for the current port shows the port guide", () => {
   const conflict = { kind: "portUnavailable", message: "any localized details", port: 7897 };
   assert.equal(isPortUnavailable(conflict, 7897), true);
   assert.equal(isPortUnavailable(conflict, 7898), false);
-  assert.equal(isPortUnavailable({ kind: "startFailed", message: "无法绑定", port: null }, 7897), false);
+  assert.equal(
+    isPortUnavailable({ kind: "startFailed", message: "无法绑定", port: null }, 7897),
+    false,
+  );
   assert.equal(isPortUnavailable("无法绑定", 7897), false);
   assert.equal(isPortUnavailable(null, 7897), false);
 });
 
 const memoryStorage = () => {
   const data = new Map();
-  return { getItem: key => data.get(key) ?? null, setItem: (key, value) => { data.set(key, value); } };
+  return {
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => {
+      data.set(key, value);
+    },
+  };
 };
 
 test("setup progress round-trips through storage and ignores unknown values", () => {
@@ -66,7 +78,14 @@ test("unavailable storage never breaks the first render of the overview", () => 
   assert.equal(readSetupProgress(null), null);
   assert.doesNotThrow(() => writeSetupProgress("pending", null));
   assert.equal(readSetupProgress(), null); // no window in this environment
-  const blocked = { getItem() { throw new Error("SecurityError"); }, setItem() { throw new Error("QuotaExceededError"); } };
+  const blocked = {
+    getItem() {
+      throw new Error("SecurityError");
+    },
+    setItem() {
+      throw new Error("QuotaExceededError");
+    },
+  };
   assert.equal(readSetupProgress(blocked), null);
   assert.doesNotThrow(() => writeSetupProgress("pending", blocked));
 });

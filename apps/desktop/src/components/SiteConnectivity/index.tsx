@@ -14,15 +14,16 @@ const SITES = [
   { id: "github", name: "GitHub", host: "github.com" },
 ];
 
-export default function SiteConnectivity({
-  contextKey,
-}: {
-  contextKey: string;
-}) {
+export default function SiteConnectivity({ contextKey }: { contextKey: string }) {
   const t = useT();
   const [running, setRunning] = useState(false);
   const [busy, setBusy] = useState<Set<string>>(new Set());
-  const [results, setResults] = useState<Record<string, SiteResult & {testedAt:number;outbound:string;stamp:number;pathChanged?:boolean}>>({});
+  const [results, setResults] = useState<
+    Record<
+      string,
+      SiteResult & { testedAt: number; outbound: string; stamp: number; pathChanged?: boolean }
+    >
+  >({});
   const inFlight = useRef(false);
   const mounted = useRef(false);
   const generation = useRef(0);
@@ -79,14 +80,12 @@ export default function SiteConnectivity({
     inFlight.current = true;
     setBusy(new Set(ids));
     setResults((current) =>
-      Object.fromEntries(
-        Object.entries(current).filter(([id]) => !ids.includes(id)),
-      ),
+      Object.fromEntries(Object.entries(current).filter(([id]) => !ids.includes(id))),
     );
     const currentGeneration = generation.current;
     const failures: unknown[] = [];
-    const outbound=await ipc.currentOutbound().catch(()=>null);
-    const outboundLabel=outbound?.chain.join(" → ")||outbound?.node||"—";
+    const outbound = await ipc.currentOutbound().catch(() => null);
+    const outboundLabel = outbound?.chain.join(" → ") || outbound?.node || "—";
     try {
       await Promise.all(
         ids.map(async (id) => {
@@ -104,7 +103,15 @@ export default function SiteConnectivity({
             };
           }
           if (mounted.current && generation.current === currentGeneration) {
-            setResults((current) => ({ ...current, [id]: {...result,testedAt:Date.now(),outbound:outboundLabel,stamp:currentGeneration} }));
+            setResults((current) => ({
+              ...current,
+              [id]: {
+                ...result,
+                testedAt: Date.now(),
+                outbound: outboundLabel,
+                stamp: currentGeneration,
+              },
+            }));
             setBusy((current) => {
               const next = new Set(current);
               next.delete(id);
@@ -115,9 +122,17 @@ export default function SiteConnectivity({
         }),
       );
       if (generation.current !== currentGeneration) return;
-      const after=await ipc.currentOutbound().catch(()=>null);
-      if(generation.current!==currentGeneration)return;
-      if(outbound&&after&&JSON.stringify(outbound.chain)!==JSON.stringify(after.chain))setResults(current=>Object.fromEntries(Object.entries(current).map(([id,row])=>[id,ids.includes(id)?{...row,pathChanged:true}:row])));
+      const after = await ipc.currentOutbound().catch(() => null);
+      if (generation.current !== currentGeneration) return;
+      if (outbound && after && JSON.stringify(outbound.chain) !== JSON.stringify(after.chain))
+        setResults((current) =>
+          Object.fromEntries(
+            Object.entries(current).map(([id, row]) => [
+              id,
+              ids.includes(id) ? { ...row, pathChanged: true } : row,
+            ]),
+          ),
+        );
       // 结果原位刷新即反馈（#140）；仅命令级失败按约定保留 error
       if (failures.length) {
         notify.error(failures.map(String).join("; "), "site-connectivity-test", "sites.done");
@@ -136,98 +151,124 @@ export default function SiteConnectivity({
     <section className="cb-site-section" aria-label={t("sites.title")}>
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
         <div>
-          <h2 className="text-[var(--cb-type-body)] font-[var(--cb-weight-semibold)]">{t("sites.title")}</h2>
-          <p
-            className="text-[var(--cb-type-caption)] mt-1"
-            style={{ color: "var(--cb-text-dim)" }}
-          >
+          <h2 className="text-[var(--cb-type-body)] font-[var(--cb-weight-semibold)]">
+            {t("sites.title")}
+          </h2>
+          <p className="text-[var(--cb-type-caption)] mt-1" style={{ color: "var(--cb-text-dim)" }}>
             {t("sites.hint")}
           </p>
         </div>
         <div className="cb-site-actions">
-        <Button loading={busy.size > 0}
-          disabled={!running || busy.size > 0}
-          onClick={() => void test(SITES.map((site) => site.id))}
-        >
-          {busy.size ? t("sites.testing") : t("sites.testAll")}
-        </Button></div>
+          <Button
+            loading={busy.size > 0}
+            disabled={!running || busy.size > 0}
+            onClick={() => void test(SITES.map((site) => site.id))}
+          >
+            {busy.size ? t("sites.testing") : t("sites.testAll")}
+          </Button>
+        </div>
       </div>
       <div id="cb-site-results">
-      {Object.values(results).some(r=>r.stamp!==generation.current||r.pathChanged)&&<p className="cb-control-note" role="status">{t("workflow.contextChanged")}</p>}
-      <div className="cb-site-grid">
-        {SITES.map((site) => {
-          const result = results[site.id];
-          const pending = busy.has(site.id);
-          const text = pending
-            ? t("sites.testing")
-            : !result
-              ? t("sites.untested")
-              : result.status === "ok"
-                ? t("sites.available")
-                : result.status === "restricted" ||
-                    result.status === "http_error"
-                  ? `HTTP ${result.http_status}`
-                  : translate(`sites.error.${result.error ?? "network"}`) ?? t("sites.error.network");
-          const color = pending
-            ? "var(--cb-accent)"
-            : result?.status === "ok"
-              ? "var(--cb-ok)"
-              : result?.status === "restricted" ||
-                  result?.status === "http_error"
-                ? "var(--cb-warn)"
-                : result
-                  ? "var(--cb-bad)"
-                  : "var(--cb-faint)";
-          return (
-            <ButtonBase
-              key={site.id}
-              className="cb-site-card"
-              disabled={!running || busy.size > 0}
-              aria-label={`${t("sites.test")} ${site.name}`}
-              onClick={() => void test([site.id])}
-              title={result?.status==="restricted"?t("workflow.httpRestricted"):result?.status==="http_error"?t("workflow.httpError"):undefined}
-            >
-              <span className="cb-legacy-text-xs font-[var(--cb-weight-medium)]">{site.name}</span>
-              <span
-                className="text-[var(--cb-type-compat-10)]"
-                style={{ color: "var(--cb-faint)" }}
+        {Object.values(results).some((r) => r.stamp !== generation.current || r.pathChanged) && (
+          <p className="cb-control-note" role="status">
+            {t("workflow.contextChanged")}
+          </p>
+        )}
+        <div className="cb-site-grid">
+          {SITES.map((site) => {
+            const result = results[site.id];
+            const pending = busy.has(site.id);
+            const text = pending
+              ? t("sites.testing")
+              : !result
+                ? t("sites.untested")
+                : result.status === "ok"
+                  ? t("sites.available")
+                  : result.status === "restricted" || result.status === "http_error"
+                    ? `HTTP ${result.http_status}`
+                    : (translate(`sites.error.${result.error ?? "network"}`) ??
+                      t("sites.error.network"));
+            const color = pending
+              ? "var(--cb-accent)"
+              : result?.status === "ok"
+                ? "var(--cb-ok)"
+                : result?.status === "restricted" || result?.status === "http_error"
+                  ? "var(--cb-warn)"
+                  : result
+                    ? "var(--cb-bad)"
+                    : "var(--cb-faint)";
+            return (
+              <ButtonBase
+                key={site.id}
+                className="cb-site-card"
+                disabled={!running || busy.size > 0}
+                aria-label={`${t("sites.test")} ${site.name}`}
+                onClick={() => void test([site.id])}
+                title={
+                  result?.status === "restricted"
+                    ? t("workflow.httpRestricted")
+                    : result?.status === "http_error"
+                      ? t("workflow.httpError")
+                      : undefined
+                }
               >
-                {site.host}
-              </span>
-              {!pending&&result&&<span className="cb-site-context"><span>{t("workflow.measuredAt",{time:new Date(result.testedAt).toLocaleTimeString()})}</span><span title={result.outbound}>{t("workflow.outbound")}: {result.outbound}</span></span>}
-              <span
-                className="flex items-center gap-1.5 text-[var(--cb-type-caption)] mt-2"
-                style={{ color }}
-              >
-                {pending ? (
-                  <ProgressRing
-                    value={null}
-                    label={t("sites.testing")}
-                    size={12}
-                  />
-                ) : (
-                  <span
-                    className="cb-site-dot"
-                    style={{ backgroundColor: color }}
-                  />
-                )}
-                <span title={result?.status==="restricted"?t("workflow.httpRestricted"):result?.status==="http_error"?t("workflow.httpError"):undefined}>{text}</span>
-                <span className="ml-auto tabular-nums">
-                  {!pending &&
-                  result?.latency_ms !== null &&
-                  result?.latency_ms !== undefined
-                    ? `${result.latency_ms} ms`
-                    : ""}
+                <span className="cb-legacy-text-xs font-[var(--cb-weight-medium)]">
+                  {site.name}
                 </span>
-              </span>
-            </ButtonBase>
-          );
-        })}
-      </div>
-      {Object.values(results).some(r=>r.status==="restricted")&&<p className="cb-control-note">{t("workflow.httpRestricted")}</p>}
-      <p className="text-[var(--cb-type-compat-10)] mt-3" style={{ color: "var(--cb-faint)" }}>
-        {running ? t("sites.scope") : t("sites.stopped")}
-      </p>
+                <span
+                  className="text-[var(--cb-type-compat-10)]"
+                  style={{ color: "var(--cb-faint)" }}
+                >
+                  {site.host}
+                </span>
+                {!pending && result && (
+                  <span className="cb-site-context">
+                    <span>
+                      {t("workflow.measuredAt", {
+                        time: new Date(result.testedAt).toLocaleTimeString(),
+                      })}
+                    </span>
+                    <span title={result.outbound}>
+                      {t("workflow.outbound")}: {result.outbound}
+                    </span>
+                  </span>
+                )}
+                <span
+                  className="flex items-center gap-1.5 text-[var(--cb-type-caption)] mt-2"
+                  style={{ color }}
+                >
+                  {pending ? (
+                    <ProgressRing value={null} label={t("sites.testing")} size={12} />
+                  ) : (
+                    <span className="cb-site-dot" style={{ backgroundColor: color }} />
+                  )}
+                  <span
+                    title={
+                      result?.status === "restricted"
+                        ? t("workflow.httpRestricted")
+                        : result?.status === "http_error"
+                          ? t("workflow.httpError")
+                          : undefined
+                    }
+                  >
+                    {text}
+                  </span>
+                  <span className="ml-auto tabular-nums">
+                    {!pending && result?.latency_ms !== null && result?.latency_ms !== undefined
+                      ? `${result.latency_ms} ms`
+                      : ""}
+                  </span>
+                </span>
+              </ButtonBase>
+            );
+          })}
+        </div>
+        {Object.values(results).some((r) => r.status === "restricted") && (
+          <p className="cb-control-note">{t("workflow.httpRestricted")}</p>
+        )}
+        <p className="text-[var(--cb-type-compat-10)] mt-3" style={{ color: "var(--cb-faint)" }}>
+          {running ? t("sites.scope") : t("sites.stopped")}
+        </p>
       </div>
     </section>
   );

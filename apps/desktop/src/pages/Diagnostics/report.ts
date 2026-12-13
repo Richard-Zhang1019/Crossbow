@@ -1,4 +1,9 @@
-import type { CheckResult, DiagnosticReport, FaultEvidence, FaultEvidenceProbe } from "@/services/ipc";
+import type {
+  CheckResult,
+  DiagnosticReport,
+  FaultEvidence,
+  FaultEvidenceProbe,
+} from "@/services/ipc";
 import type { TKey } from "@/i18n/i18n";
 
 const PROBE_CLASSES = ["ok", "timeout", "connect", "tls", "dns", "http_status", "unknown"] as const;
@@ -9,8 +14,12 @@ export function faultProbeText(probe: FaultEvidenceProbe, text: (key: TKey) => s
     ? (probe.class as (typeof PROBE_CLASSES)[number])
     : "unknown";
   const status = probe.httpStatus;
-  const showStatus = (kind === "ok" || kind === "http_status") && status != null
-    && Number.isInteger(status) && status >= 100 && status <= 599;
+  const showStatus =
+    (kind === "ok" || kind === "http_status") &&
+    status != null &&
+    Number.isInteger(status) &&
+    status >= 100 &&
+    status <= 599;
   return text(`fault.class.${kind}`) + (showStatus ? ` ${status}` : "");
 }
 
@@ -38,7 +47,7 @@ export function faultLayerStats(fault: FaultEvidence) {
     layerOk(fault.directGlobal),
     layerOk(fault.proxyHttps),
   ];
-  return { total: layerOkFlags.length, failed: layerOkFlags.filter(pass => !pass).length };
+  return { total: layerOkFlags.length, failed: layerOkFlags.filter((pass) => !pass).length };
 }
 
 /**
@@ -54,7 +63,7 @@ export function dedupeObservedTargets(observed: string[]) {
     if (!target) return null;
     parsed.push({ iface: entry.slice(0, sep), target });
   }
-  if (!parsed.length || new Set(parsed.map(item => item.target)).size !== 1) return null;
+  if (!parsed.length || new Set(parsed.map((item) => item.target)).size !== 1) return null;
   const groups = new Map<string, number>();
   for (const item of parsed) groups.set(item.iface, (groups.get(item.iface) ?? 0) + 1);
   return [...groups].map(([iface, count]) => ({ iface, target: parsed[0].target, count }));
@@ -84,13 +93,15 @@ export function faultEvidenceText(fault: FaultEvidence) {
     `Direct CN: ${layer(fault.directCn)}`,
     `Direct global: ${layer(fault.directGlobal)}`,
     `Proxy HTTPS: ${layer(fault.proxyHttps)}`,
-    ...(fault.recovery ? [
-      `Recovery: ${new Date(fault.recovery.atMs).toISOString()}`,
-      `Recovery probe: ${layer(fault.recovery.proxyHttps)}`,
-    ] : []),
-    ...(fault.legacy && fault.resolvedAtMs != null && !fault.recovery ? [
-      `Legacy recovery timestamp: ${new Date(fault.resolvedAtMs).toISOString()}`,
-    ] : []),
+    ...(fault.recovery
+      ? [
+          `Recovery: ${new Date(fault.recovery.atMs).toISOString()}`,
+          `Recovery probe: ${layer(fault.recovery.proxyHttps)}`,
+        ]
+      : []),
+    ...(fault.legacy && fault.resolvedAtMs != null && !fault.recovery
+      ? [`Legacy recovery timestamp: ${new Date(fault.resolvedAtMs).toISOString()}`]
+      : []),
     ...(fault.legacy ? ["Note: legacy fault-time proxy samples may have been overwritten"] : []),
   ].join("\n");
 }
@@ -126,8 +137,10 @@ export function guideUrl(id: string, lang: "en" | "zh", context: DiagnosticRepor
     controller: "engines",
     config_renders: "quick-start",
     listener: "ports",
-    sysproxy: context.os === "windows" && (context.tun === "inactive" || context.tun === "unknown")
-      ? "windows" : "proxy-vs-tun",
+    sysproxy:
+      context.os === "windows" && (context.tun === "inactive" || context.tun === "unknown")
+        ? "windows"
+        : "proxy-vs-tun",
     proxied_traffic: "proxy-vs-tun",
   } as Record<string, string>;
   const section = anchor[id] ?? "troubleshooting";
@@ -136,7 +149,7 @@ export function guideUrl(id: string, lang: "en" | "zh", context: DiagnosticRepor
 }
 
 export function failedChecks(rows: CheckResult[]) {
-  return rows.filter(row => !row.ok && !row.skipped);
+  return rows.filter((row) => !row.ok && !row.skipped);
 }
 
 export function shareText(report: DiagnosisSnapshot, appVersion: string, stale: boolean) {
@@ -151,6 +164,6 @@ export function shareText(report: DiagnosisSnapshot, appVersion: string, stale: 
     `Mixed port: ${context.mixed_port}`,
     `Checked at: ${new Date(report.completedAt).toISOString()}`,
     `Result: ${stale ? "historical — check again" : failed.length ? "issues found" : "passed"}`,
-    ...failed.map(row => `- ${failureDescriptions[row.id] ?? "Unknown check"}`),
+    ...failed.map((row) => `- ${failureDescriptions[row.id] ?? "Unknown check"}`),
   ].join("\n");
 }

@@ -4,13 +4,40 @@ import { Icon } from "@/components/Icon";
 import { Button, ButtonBase } from "@/components/Button";
 import { notify, notificationText } from "@/notifications/service";
 import { useOperationNotice } from "@/notifications/NotificationProvider";
-import { Fragment, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
-import { ipc, type CheckResult, type FaultEvidence, type FaultEvidenceLayer, type FaultEvidenceProbe, type FaultEvidenceHistory } from "@/services/ipc";
+import {
+  Fragment,
+  useEffect,
+  useRef,
+  useState,
+  type MutableRefObject,
+  type ReactNode,
+} from "react";
+import {
+  ipc,
+  type CheckResult,
+  type FaultEvidence,
+  type FaultEvidenceLayer,
+  type FaultEvidenceProbe,
+  type FaultEvidenceHistory,
+} from "@/services/ipc";
 import { currentLang, lookup, useT, type TKey } from "@/i18n/i18n";
 import { PageHead } from "@/pages/Home";
 import { ProgressRing } from "@/components/ProgressRing";
 import { DIAG_STEPS, navigateTo } from "@/lib/workflow";
-import { dedupeObservedTargets, failedChecks, faultEvidenceState, faultEvidenceText, faultLayerStats, faultProbeText, guideUrl, isStale, probeOk, remainingAge, shareText, type DiagnosisSnapshot } from "./report";
+import {
+  dedupeObservedTargets,
+  failedChecks,
+  faultEvidenceState,
+  faultEvidenceText,
+  faultLayerStats,
+  faultProbeText,
+  guideUrl,
+  isStale,
+  probeOk,
+  remainingAge,
+  shareText,
+  type DiagnosisSnapshot,
+} from "./report";
 import DnsCheck from "./DnsCheck";
 
 let previousReport: DiagnosisSnapshot | null = null;
@@ -22,15 +49,30 @@ function faultTime(atMs: number) {
 function FaultState({ fault }: { fault: FaultEvidence }) {
   const t = useT();
   const state = faultEvidenceState(fault);
-  return <span className={state === "ongoing" ? "cb-fault-state ongoing" : "cb-fault-state"} role="status">
-    {t(`fault.${state}`)}
-  </span>;
+  return (
+    <span
+      className={state === "ongoing" ? "cb-fault-state ongoing" : "cb-fault-state"}
+      role="status"
+    >
+      {t(`fault.${state}`)}
+    </span>
+  );
 }
 
-function ProbePill({ probe, fallback, text }: { probe: FaultEvidenceProbe | null; fallback?: string; text: (key: TKey) => string }) {
+function ProbePill({
+  probe,
+  fallback,
+  text,
+}: {
+  probe: FaultEvidenceProbe | null;
+  fallback?: string;
+  text: (key: TKey) => string;
+}) {
   if (!probe) return <span className="cb-fault-na">{fallback ?? "—"}</span>;
   const ok = probeOk(probe);
-  return <span className={`cb-fault-pill ${ok ? "ok" : "bad"}`}>{faultProbeText(probe, text)}</span>;
+  return (
+    <span className={`cb-fault-pill ${ok ? "ok" : "bad"}`}>{faultProbeText(probe, text)}</span>
+  );
 }
 
 function FaultSamples({ fault }: { fault: FaultEvidence }) {
@@ -40,12 +82,18 @@ function FaultSamples({ fault }: { fault: FaultEvidence }) {
     (layer.review ? ` · ${t("fault.review")} ${faultProbeText(layer.review, t)}` : "");
   const layers: {
     key: "mixedPort" | "controller" | "directCn" | "directGlobal" | "proxyHttps";
-    ok: boolean; primary: ReactNode; review: ReactNode;
+    ok: boolean;
+    primary: ReactNode;
+    review: ReactNode;
   }[] = [
     {
       key: "mixedPort",
       ok: fault.mixedPortOk,
-      primary: <span className={`cb-fault-pill ${fault.mixedPortOk ? "ok" : "bad"}`}>{fault.mixedPortOk ? t("fault.class.ok") : t("fault.class.connect")}</span>,
+      primary: (
+        <span className={`cb-fault-pill ${fault.mixedPortOk ? "ok" : "bad"}`}>
+          {fault.mixedPortOk ? t("fault.class.ok") : t("fault.class.connect")}
+        </span>
+      ),
       review: <span className="cb-fault-na">—</span>,
     },
     {
@@ -54,36 +102,53 @@ function FaultSamples({ fault }: { fault: FaultEvidence }) {
       primary: <ProbePill probe={fault.controller} text={t} />,
       review: <span className="cb-fault-na">—</span>,
     },
-    ...([["directCn", fault.directCn], ["directGlobal", fault.directGlobal], ["proxyHttps", fault.proxyHttps]] as const).map(([key, layer]) => ({
+    ...(
+      [
+        ["directCn", fault.directCn],
+        ["directGlobal", fault.directGlobal],
+        ["proxyHttps", fault.proxyHttps],
+      ] as const
+    ).map(([key, layer]) => ({
       key,
       ok: probeOk(layer.primary) && (!layer.review || probeOk(layer.review)),
       primary: <ProbePill probe={layer.primary} text={t} />,
       review: <ProbePill probe={layer.review ?? null} text={t} />,
     })),
   ];
-  return <>
-    <dl className="cb-fault-probe-grid">
-      <div className="cb-fault-grid-h">{t("fault.layerHeader")}</div>
-      <div className="cb-fault-grid-h">{t("fault.primary")}</div>
-      <div className="cb-fault-grid-h">{t("fault.review")}</div>
-      {layers.map(layer => (
-        <Fragment key={layer.key}>
-          <div className="cb-fault-grid-c cb-fault-layer-name">{t(`fault.${layer.key}`)}</div>
-          <div className="cb-fault-grid-c">{layer.primary}</div>
-          <div className="cb-fault-grid-c">{layer.review}</div>
-        </Fragment>
-      ))}
-    </dl>
-    {fault.recovery && <p className="cb-fault-time">
-      {t("fault.recoveryProbe")}：{layerText(fault.recovery.proxyHttps)} · {faultTime(fault.recovery.atMs)}
-    </p>}
-    {fault.legacy && <p className="cb-fault-time">
-      {fault.resolvedAtMs != null && !fault.recovery && <>{t("fault.resolvedAt")}：{faultTime(fault.resolvedAtMs)} · </>}
-      {t("fault.legacyNote")}
-    </p>}
-    <p className="cb-fault-time">{t("fault.pathUnverified")}</p>
-    <ObservedList observed={fault.sysproxyObserved} />
-  </>;
+  return (
+    <>
+      <dl className="cb-fault-probe-grid">
+        <div className="cb-fault-grid-h">{t("fault.layerHeader")}</div>
+        <div className="cb-fault-grid-h">{t("fault.primary")}</div>
+        <div className="cb-fault-grid-h">{t("fault.review")}</div>
+        {layers.map((layer) => (
+          <Fragment key={layer.key}>
+            <div className="cb-fault-grid-c cb-fault-layer-name">{t(`fault.${layer.key}`)}</div>
+            <div className="cb-fault-grid-c">{layer.primary}</div>
+            <div className="cb-fault-grid-c">{layer.review}</div>
+          </Fragment>
+        ))}
+      </dl>
+      {fault.recovery && (
+        <p className="cb-fault-time">
+          {t("fault.recoveryProbe")}：{layerText(fault.recovery.proxyHttps)} ·{" "}
+          {faultTime(fault.recovery.atMs)}
+        </p>
+      )}
+      {fault.legacy && (
+        <p className="cb-fault-time">
+          {fault.resolvedAtMs != null && !fault.recovery && (
+            <>
+              {t("fault.resolvedAt")}：{faultTime(fault.resolvedAtMs)} ·{" "}
+            </>
+          )}
+          {t("fault.legacyNote")}
+        </p>
+      )}
+      <p className="cb-fault-time">{t("fault.pathUnverified")}</p>
+      <ObservedList observed={fault.sysproxyObserved} />
+    </>
+  );
 }
 
 /** 观测接口按端点去重；多目标或解析失败时回退原始列表。 */
@@ -92,26 +157,36 @@ function ObservedList({ observed }: { observed: string[] }) {
   if (!observed.length) return null;
   const groups = dedupeObservedTargets(observed);
   if (!groups) {
-    return <p className="cb-fault-observed cb-selectable">
-      {t("fault.observed")}：{observed.join("；")}
-    </p>;
+    return (
+      <p className="cb-fault-observed cb-selectable">
+        {t("fault.observed")}：{observed.join("；")}
+      </p>
+    );
   }
-  return <div className="cb-fault-observed">
-    <p className="cb-fault-time">{t("fault.observed")}：{t("fault.observedAll", { n: observed.length })}</p>
-    <div className="cb-fault-ifchips">
-      {groups.map(group => (
-        <span className="cb-fault-ifchip" key={group.iface}>
-          <b>{group.count > 1 ? `${group.iface} ×${group.count}` : group.iface}</b>
-          <span className="cb-fault-arrow" aria-hidden="true">→</span>
-          <code>{group.target}</code>
-        </span>
-      ))}
+  return (
+    <div className="cb-fault-observed">
+      <p className="cb-fault-time">
+        {t("fault.observed")}：{t("fault.observedAll", { n: observed.length })}
+      </p>
+      <div className="cb-fault-ifchips">
+        {groups.map((group) => (
+          <span className="cb-fault-ifchip" key={group.iface}>
+            <b>{group.count > 1 ? `${group.iface} ×${group.count}` : group.iface}</b>
+            <span className="cb-fault-arrow" aria-hidden="true">
+              →
+            </span>
+            <code>{group.target}</code>
+          </span>
+        ))}
+      </div>
     </div>
-  </div>;
+  );
 }
 
 export default function DiagnosticsPage({
-  revision, listeners, appVersion,
+  revision,
+  listeners,
+  appVersion,
 }: {
   revision: MutableRefObject<number>;
   listeners: Promise<void> | null;
@@ -132,9 +207,12 @@ export default function DiagnosticsPage({
   const { copied, copy, clear } = useClipboardFeedback<string>("diagnostics-summary-copy");
   const restartRunning = useOperationNotice("core-restart")?.kind === "progress";
   const repairRunning = !!fixing || restartRunning;
-  const repairLabel = restartRunning || fixing?.fix === "restart_core"
-    ? notificationText("core.restarting")
-    : fixing?.fix === "start_core" ? t("diag.startingCore") : t("diag.switchingProxy");
+  const repairLabel =
+    restartRunning || fixing?.fix === "restart_core"
+      ? notificationText("core.restarting")
+      : fixing?.fix === "start_core"
+        ? t("diag.startingCore")
+        : t("diag.switchingProxy");
   const fixingRef = useRef(false);
   const active = useRef(true);
   const runId = useRef<string | null>(null);
@@ -155,14 +233,15 @@ export default function DiagnosticsPage({
     let offs: (() => void)[] = [];
     const load = () => {
       const id = ++request;
-      ipc.sysproxyFaultEvidence()
-        .then(evidence => {
+      ipc
+        .sysproxyFaultEvidence()
+        .then((evidence) => {
           if (!cancelled && id === request) {
             setFaultHistory(evidence);
             void notify.resolve("diagnostics-fault");
           }
         })
-        .catch(error => {
+        .catch((error) => {
           if (!cancelled && id === request) {
             setFaultHistory(null);
             notify.error(error, "diagnostics-fault");
@@ -170,15 +249,21 @@ export default function DiagnosticsPage({
         });
     };
     for (const register of [ipc.onFaultEvidenceUpdated, ipc.onSysproxyStatus, ipc.onCoreStatus]) {
-      register(load).then(off => { if (cancelled) off(); else offs.push(off); })
-        .catch(error => { if (!cancelled) notify.error(error, "diagnostics-fault"); });
+      register(load)
+        .then((off) => {
+          if (cancelled) off();
+          else offs.push(off);
+        })
+        .catch((error) => {
+          if (!cancelled) notify.error(error, "diagnostics-fault");
+        });
     }
     load();
     window.addEventListener("focus", load);
     return () => {
       cancelled = true;
       ++request;
-      offs.forEach(off => off());
+      offs.forEach((off) => off());
       window.removeEventListener("focus", load);
     };
   }, []);
@@ -186,7 +271,7 @@ export default function DiagnosticsPage({
   const stale = !!report && isStale(report, revision.current);
   useEffect(() => {
     if (!report || stale) return;
-    const refresh = () => refreshAge(age => age + 1);
+    const refresh = () => refreshAge((age) => age + 1);
     const timer = window.setTimeout(refresh, remainingAge(report));
     window.addEventListener("focus", refresh);
     return () => {
@@ -210,11 +295,11 @@ export default function DiagnosticsPage({
     try {
       await listeners;
       if (!isActiveRun()) return;
-      off = await ipc.onDiagnosisProgress(p => {
+      off = await ipc.onDiagnosisProgress((p) => {
         if (!isActiveRun() || p.run_id !== id || revision.current !== runRevision) return;
         if (p.result) {
           const row = p.result;
-          setProgress(old => [...old.filter(r => r.id !== p.id), row]);
+          setProgress((old) => [...old.filter((r) => r.id !== p.id), row]);
         } else {
           setChecking(p.id);
         }
@@ -250,8 +335,15 @@ export default function DiagnosticsPage({
   };
 
   const fix = async (row: CheckResult) => {
-    if (!row.fix || !report || isStale(report, revision.current)
-      || fixingRef.current || runId.current || restartRunning) return;
+    if (
+      !row.fix ||
+      !report ||
+      isStale(report, revision.current) ||
+      fixingRef.current ||
+      runId.current ||
+      restartRunning
+    )
+      return;
     fixingRef.current = true;
     setFixing(row);
     try {
@@ -285,37 +377,57 @@ export default function DiagnosticsPage({
   const results = running ? progress : report?.rows;
   const failed = failedChecks(results ?? []);
   const first = failed[0];
-  const applicable = results?.some(row => !row.skipped);
+  const applicable = results?.some((row) => !row.skipped);
   const canRepair = !running && !runFailed && !stale;
   const fault = faultHistory?.latest;
   const previousFault = faultHistory?.previous;
   const faultStats = fault ? faultLayerStats(fault) : null;
-  const summaryText = summaryOpen ? [
-    report ? shareText(report, appVersion, stale || runFailed) : null,
-    fault ? faultEvidenceText(fault) : null,
-    previousFault ? `${t("fault.previous")}\n${faultEvidenceText(previousFault)}` : null,
-  ].filter(Boolean).join("\n\n") : null;
+  const summaryText = summaryOpen
+    ? [
+        report ? shareText(report, appVersion, stale || runFailed) : null,
+        fault ? faultEvidenceText(fault) : null,
+        previousFault ? `${t("fault.previous")}\n${faultEvidenceText(previousFault)}` : null,
+      ]
+        .filter(Boolean)
+        .join("\n\n")
+    : null;
   const resultTitle = running
     ? t("diag.progress", { done: progress.length, total: DIAG_STEPS.length })
-    : runFailed ? t("diag.incomplete")
-    : stale ? t("diag.stale")
-    : first ? t("diag.resultIssues", { n: failed.length })
-    : applicable ? t("diag.applicableOk") : t("diag.title");
+    : runFailed
+      ? t("diag.incomplete")
+      : stale
+        ? t("diag.stale")
+        : first
+          ? t("diag.resultIssues", { n: failed.length })
+          : applicable
+            ? t("diag.applicableOk")
+            : t("diag.title");
   const goConfig = () => window.dispatchEvent(new CustomEvent("cb:goto", { detail: "profiles" }));
   const faultCard = fault && (
-    <section className={`cb-card cb-fault-evidence${faultOpen ? " open" : ""}`} aria-label={t("fault.title")}>
+    <section
+      className={`cb-card cb-fault-evidence${faultOpen ? " open" : ""}`}
+      aria-label={t("fault.title")}
+    >
       <ButtonBase
         className="cb-fault-evidence-toggle"
         aria-expanded={faultOpen}
         aria-controls="cb-fault-evidence-detail"
-        onClick={() => setFaultOpen(open => !open)}
+        onClick={() => setFaultOpen((open) => !open)}
       >
-        <span className="cb-fault-chev" aria-hidden="true"><Icon name="chevron" size={15} strokeWidth={2} /></span>
+        <span className="cb-fault-chev" aria-hidden="true">
+          <Icon name="chevron" size={15} strokeWidth={2} />
+        </span>
         <span className="cb-diag-disclosure-text">
           <span className="cb-diag-disclosure-title">{t("fault.title")}</span>
           <span className="cb-fault-evidence-sum">
             {t("fault.startedAt")} {faultTime(fault.startedAtMs)}
-            {faultStats && <> · {t("fault.probeLayers", { n: faultStats.total })} · {t("fault.probeFailed", { n: faultStats.failed })}</>}
+            {faultStats && (
+              <>
+                {" "}
+                · {t("fault.probeLayers", { n: faultStats.total })} ·{" "}
+                {t("fault.probeFailed", { n: faultStats.failed })}
+              </>
+            )}
           </span>
         </span>
         <FaultState fault={fault} />
@@ -324,7 +436,9 @@ export default function DiagnosticsPage({
         <FaultSamples fault={fault} />
         {previousFault && (
           <details className="cb-fault-prev">
-            <summary>{t("fault.previous")} · {faultTime(previousFault.startedAtMs)}</summary>
+            <summary>
+              {t("fault.previous")} · {faultTime(previousFault.startedAtMs)}
+            </summary>
             <FaultState fault={previousFault} />
             <FaultSamples fault={previousFault} />
           </details>
@@ -335,9 +449,17 @@ export default function DiagnosticsPage({
   const statusBand = (running || report || runFailed) && (
     <div className="cb-diag-summary" aria-live="polite">
       {running ? (
-        <ProgressRing value={progress.length / DIAG_STEPS.length * 100} label={resultTitle} size={28} />
+        <ProgressRing
+          value={(progress.length / DIAG_STEPS.length) * 100}
+          label={resultTitle}
+          size={28}
+        />
       ) : (
-        <span className="cb-diagnostic-result" data-result={canRepair && applicable && !first ? "passed" : "attention"} aria-hidden="true">
+        <span
+          className="cb-diagnostic-result"
+          data-result={canRepair && applicable && !first ? "passed" : "attention"}
+          aria-hidden="true"
+        >
           <Icon name={canRepair && applicable && !first ? "check" : "activity"} size={20} />
         </span>
       )}
@@ -351,7 +473,9 @@ export default function DiagnosticsPage({
         {!running && report && (
           <p>
             {t("diag.checkedAt", { time: new Date(report.completedAt).toLocaleString() })}
-            {canRepair && first && <> · {t("diag.firstBlockerMeta", { check: lookup(`check.${first.id}`) })}</>}
+            {canRepair && first && (
+              <> · {t("diag.firstBlockerMeta", { check: lookup(`check.${first.id}`) })}</>
+            )}
           </p>
         )}
       </div>
@@ -364,85 +488,133 @@ export default function DiagnosticsPage({
           {(report || fault) && !running && (
             <Button onClick={() => setSummaryOpen(true)}>{t("diag.summaryPreview")}</Button>
           )}
-          <Button className="cb-diag-run" variant="primary" disabled={!listeners} loading={running || repairRunning} onClick={() => void run()}>
-            <span role="status">{running ? t("diag.running") : repairRunning ? repairLabel : t(report || runFailed ? "diag.rerun" : "diag.run")}</span>
+          <Button
+            className="cb-diag-run"
+            variant="primary"
+            disabled={!listeners}
+            loading={running || repairRunning}
+            onClick={() => void run()}
+          >
+            <span role="status">
+              {running
+                ? t("diag.running")
+                : repairRunning
+                  ? repairLabel
+                  : t(report || runFailed ? "diag.rerun" : "diag.run")}
+            </span>
           </Button>
         </div>
       </PageHead>
       {/* The header owns actions; all variable-height content shares this scroll viewport. */}
-      <div ref={contentRef} className="cb-diag-scroll" role="region" aria-label={t("diag.content")} tabIndex={0}>
+      <div
+        ref={contentRef}
+        className="cb-diag-scroll"
+        role="region"
+        aria-label={t("diag.content")}
+        tabIndex={0}
+      >
         <section className="cb-diag-current" aria-label={t("diag.current")}>
           <h2 className="cb-diag-section-title">{t("diag.current")}</h2>
           {!results && !runFailed ? (
             <div className="cb-diag-idle">
-              <h3><Icon name="pulse" size={18} />{t("diag.emptyTitle")}</h3>
+              <h3>
+                <Icon name="pulse" size={18} />
+                {t("diag.emptyTitle")}
+              </h3>
               <p>{repairRunning ? repairLabel : t("diag.emptyHint")}</p>
             </div>
-          ) : <>
-          {statusBand}
-          <div className="cb-diag-results">
-            {DIAG_STEPS.map((id) => {
-              const row = results?.find((r) => r.id === id),
-                state = row
-                  ? row.skipped
-                    ? "diag.skipped"
-                    : row.ok
-                      ? "diag.passed"
-                      : "diag.failed"
-                  : checking === id
-                    ? "diag.checking"
-                    : runFailed ? "diag.incomplete" : "diag.pending";
-              const isFailedRow = !!row && !row.ok && !row.skipped;
-              const isFirstFailure = canRepair && isFailedRow && row.id === first?.id;
-              return (
-                <section
-                  key={id}
-                  id={`cb-check-${id}`}
-                  tabIndex={-1}
-                  className={`cb-card cb-diagnostic-step ${isFailedRow ? "has-issue" : ""}${isFirstFailure ? " first-failed" : ""}`}
-                  aria-busy={running && checking === id}
-                >
-                  <span className="cb-check-symbol" data-state={!row?"pending":row.skipped?"skipped":row.ok?"passed":"failed"} aria-hidden="true"><Icon name={!row||row.skipped?"minus":row.ok?"check":"close"} size={16} strokeWidth={2}/></span>
-                  <div>
-                    <h3>
-                      {t(`check.${id}`)}
-                      {isFirstFailure && <span className="cb-prio-tag">{t("diag.prio")}</span>}
-                    </h3>
-                    {row?.detail && <p className="cb-selectable">{row.detail}</p>}
-                    {!running && report && row && !row.ok && !row.skipped && (
-                      <a className="cb-diagnostic-guide" href={guideUrl(id, currentLang(), report.context)}
-                        onClick={event => {
-                          event.preventDefault();
-                          void ipc.openDiagnosisGuide(event.currentTarget.href)
-                            .then(() => void notify.resolve("diagnostics-guide"), error => notify.error(error, "diagnostics-guide"));
-                        }}>
-                        {t("diag.summaryGuide")}
-                      </a>
-                    )}
-                  </div>
-                  <span className={isFailedRow ? "cb-check-state-fail" : undefined}>{t(state)}</span>
-                  {canRepair && isFailedRow && row?.fix && (
-                    <Button
-                      size="small"
-                      loading={fixing?.id === id}
-                      disabled={repairRunning}
-                      onClick={() => void fix(row)}
+          ) : (
+            <>
+              {statusBand}
+              <div className="cb-diag-results">
+                {DIAG_STEPS.map((id) => {
+                  const row = results?.find((r) => r.id === id),
+                    state = row
+                      ? row.skipped
+                        ? "diag.skipped"
+                        : row.ok
+                          ? "diag.passed"
+                          : "diag.failed"
+                      : checking === id
+                        ? "diag.checking"
+                        : runFailed
+                          ? "diag.incomplete"
+                          : "diag.pending";
+                  const isFailedRow = !!row && !row.ok && !row.skipped;
+                  const isFirstFailure = canRepair && isFailedRow && row.id === first?.id;
+                  return (
+                    <section
+                      key={id}
+                      id={`cb-check-${id}`}
+                      tabIndex={-1}
+                      className={`cb-card cb-diagnostic-step ${isFailedRow ? "has-issue" : ""}${isFirstFailure ? " first-failed" : ""}`}
+                      aria-busy={running && checking === id}
                     >
-                      {lookup(`diag.fix.${row.fix}`)}
-                    </Button>
-                  )}
-                  {isFirstFailure && !row?.fix && id === "config_renders" && (
-                    <Button size="small" onClick={goConfig}>{t("diag.openConfig")}</Button>
-                  )}
-                </section>
-              );
-            })}
-          </div>
-          </>}
+                      <span
+                        className="cb-check-symbol"
+                        data-state={
+                          !row ? "pending" : row.skipped ? "skipped" : row.ok ? "passed" : "failed"
+                        }
+                        aria-hidden="true"
+                      >
+                        <Icon
+                          name={!row || row.skipped ? "minus" : row.ok ? "check" : "close"}
+                          size={16}
+                          strokeWidth={2}
+                        />
+                      </span>
+                      <div>
+                        <h3>
+                          {t(`check.${id}`)}
+                          {isFirstFailure && <span className="cb-prio-tag">{t("diag.prio")}</span>}
+                        </h3>
+                        {row?.detail && <p className="cb-selectable">{row.detail}</p>}
+                        {!running && report && row && !row.ok && !row.skipped && (
+                          <a
+                            className="cb-diagnostic-guide"
+                            href={guideUrl(id, currentLang(), report.context)}
+                            onClick={(event) => {
+                              event.preventDefault();
+                              void ipc.openDiagnosisGuide(event.currentTarget.href).then(
+                                () => void notify.resolve("diagnostics-guide"),
+                                (error) => notify.error(error, "diagnostics-guide"),
+                              );
+                            }}
+                          >
+                            {t("diag.summaryGuide")}
+                          </a>
+                        )}
+                      </div>
+                      <span className={isFailedRow ? "cb-check-state-fail" : undefined}>
+                        {t(state)}
+                      </span>
+                      {canRepair && isFailedRow && row?.fix && (
+                        <Button
+                          size="small"
+                          loading={fixing?.id === id}
+                          disabled={repairRunning}
+                          onClick={() => void fix(row)}
+                        >
+                          {lookup(`diag.fix.${row.fix}`)}
+                        </Button>
+                      )}
+                      {isFirstFailure && !row?.fix && id === "config_renders" && (
+                        <Button size="small" onClick={goConfig}>
+                          {t("diag.openConfig")}
+                        </Button>
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
+            </>
+          )}
         </section>
         <section className="cb-diag-tools" aria-labelledby="cb-diag-tools-title">
           <header className="cb-diag-tools-head">
-            <h2 className="cb-diag-section-title" id="cb-diag-tools-title">{t("diag.tools")}</h2>
+            <h2 className="cb-diag-section-title" id="cb-diag-tools-title">
+              {t("diag.tools")}
+            </h2>
             <p>{t("diag.toolsHint")}</p>
           </header>
           {faultCard}
@@ -450,13 +622,24 @@ export default function DiagnosticsPage({
         </section>
       </div>
       {summaryText !== null && (
-        <Modal open footer={<div className="actions">
-            <Button variant="primary" onClick={() => void copy(summaryText, () => summaryText)}>
-              <span role="status">{t(copied === summaryText ? "workflow.copied" : "diag.summaryCopy")}</span>
-            </Button>
-          </div>} title={t("diag.summaryPreview")} onCancel={() => { clear(); setSummaryOpen(false); }}>
+        <Modal
+          open
+          footer={
+            <div className="actions">
+              <Button variant="primary" onClick={() => void copy(summaryText, () => summaryText)}>
+                <span role="status">
+                  {t(copied === summaryText ? "workflow.copied" : "diag.summaryCopy")}
+                </span>
+              </Button>
+            </div>
+          }
+          title={t("diag.summaryPreview")}
+          onCancel={() => {
+            clear();
+            setSummaryOpen(false);
+          }}
+        >
           <pre className="cb-share-preview cb-selectable cb-mono">{summaryText}</pre>
-
         </Modal>
       )}
     </div>

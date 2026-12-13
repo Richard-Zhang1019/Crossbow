@@ -7,6 +7,8 @@
     "build": "pnpm --filter @crossbow/desktop build",
     "tauri": "pnpm --filter @crossbow/desktop tauri",
     "lint": "biome lint .",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
     "verify:desktop": "node scripts/dev/verify-scenarios.mjs"
   },
   "devDependencies": {

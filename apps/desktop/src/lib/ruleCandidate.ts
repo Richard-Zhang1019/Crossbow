@@ -36,10 +36,7 @@ export function endpointHost(raw: string): string {
   }
   const withoutZonePort = endpoint.replace(/%[^:]+(?::\d*)?$/, "");
   if (withoutZonePort !== endpoint) return withoutZonePort;
-  if (
-    endpoint.endsWith(":::") ||
-    (endpoint.endsWith(":") && !endpoint.endsWith("::"))
-  ) {
+  if (endpoint.endsWith(":::") || (endpoint.endsWith(":") && !endpoint.endsWith("::"))) {
     return endpoint.slice(0, -1);
   }
   if (endpoint.endsWith("::")) return endpoint;

@@ -26,10 +26,7 @@ export default function ProfileSwitcher({
     const current = ++revision.current;
     setLoading(true);
     try {
-      const [list, id] = await Promise.all([
-        ipc.listProfiles(),
-        ipc.activeProfileId(),
-      ]);
+      const [list, id] = await Promise.all([ipc.listProfiles(), ipc.activeProfileId()]);
       if (alive.current && current === revision.current) {
         setProfiles(list);
         setActive(id);
@@ -101,17 +98,12 @@ export default function ProfileSwitcher({
           <div
             className="cb-profile-switch-list"
             onKeyDown={(e) => {
-              if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(e.key))
-                return;
+              if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) return;
               const items = [
-                ...e.currentTarget.querySelectorAll<HTMLButtonElement>(
-                  "button:not(:disabled)",
-                ),
+                ...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"),
               ];
               if (!items.length) return;
-              const index = items.indexOf(
-                document.activeElement as HTMLButtonElement,
-              );
+              const index = items.indexOf(document.activeElement as HTMLButtonElement);
               const next =
                 e.key === "Home"
                   ? 0
@@ -127,9 +119,7 @@ export default function ProfileSwitcher({
             {loading && profiles.length === 0 ? (
               <p role="status">{t("workflow.loading")}</p>
             ) : failed ? (
-              <Button onClick={() => void load()}>
-                {t("home.retryState")}
-              </Button>
+              <Button onClick={() => void load()}>{t("home.retryState")}</Button>
             ) : profiles.length === 0 ? (
               <p>{t("profiles.empty")}</p>
             ) : (
@@ -139,26 +129,16 @@ export default function ProfileSwitcher({
                   className="cb-profile-switch-option"
                   aria-pressed={p.id === active}
                   disabled={!!busy || loading}
-                  aria-busy={p.id===busy||undefined}
+                  aria-busy={p.id === busy || undefined}
                   title={p.name}
                   onClick={() => void choose(p.id, close)}
                 >
                   <Icon name="document" size={16} />
                   <span>
                     <b>{p.name}</b>
-                    <small>
-                      {t(
-                        p.kind === "remote"
-                          ? "profiles.remote"
-                          : "profiles.local",
-                      )}
-                    </small>
+                    <small>{t(p.kind === "remote" ? "profiles.remote" : "profiles.local")}</small>
                   </span>
-                  {p.id === busy ? (
-                    "…"
-                  ) : p.id === active ? (
-                    <Icon name="check" />
-                  ) : null}
+                  {p.id === busy ? "…" : p.id === active ? <Icon name="check" /> : null}
                 </ButtonBase>
               ))
             )}

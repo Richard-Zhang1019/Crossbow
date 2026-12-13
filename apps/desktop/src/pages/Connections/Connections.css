@@ -1,14 +1,53 @@
 /* Connection toolbar and chain pill belong to the connections page. */
 @layer components {
-.cb-connection-search {
-  flex: 0 1 280px;
-  max-width: 280px;
-  width: 100%;
-}
-.cb-connection-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:var(--cb-space-8); flex:none; min-width:0; }
-.cb-connection-toolbar .cb-connection-search { min-width:140px; flex:1 1 200px; }
-.cb-connections-meta { margin-left:auto; font-size:var(--cb-type-caption); line-height:var(--cb-leading-16-px); color:var(--cb-text-dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
-.cb-connection-toolbar .cb-select { flex:0 1 144px; min-width:112px; }
-.cb-conn-chain-pill { display:inline-flex; align-items:center; gap:var(--cb-space-4); max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; padding:var(--cb-space-2) var(--cb-space-8); border-radius:var(--cb-radius-pill-999); border:var(--cb-stroke-1) solid var(--cb-accent-line); background:var(--cb-accent-soft); color:var(--cb-accent); font-size:var(--cb-type-caption); line-height:var(--cb-leading-16-px); }
-.cb-conn-chain-pill[data-direct] { border-color:color-mix(in srgb,var(--cb-ok) 35%,transparent); background:color-mix(in srgb,var(--cb-ok) 12%,var(--cb-bg)); color:var(--cb-ok); }
+  .cb-connection-search {
+    flex: 0 1 280px;
+    max-width: 280px;
+    width: 100%;
+  }
+  .cb-connection-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--cb-space-8);
+    flex: none;
+    min-width: 0;
+  }
+  .cb-connection-toolbar .cb-connection-search {
+    min-width: 140px;
+    flex: 1 1 200px;
+  }
+  .cb-connections-meta {
+    margin-left: auto;
+    font-size: var(--cb-type-caption);
+    line-height: var(--cb-leading-16-px);
+    color: var(--cb-text-dim);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .cb-connection-toolbar .cb-select {
+    flex: 0 1 144px;
+    min-width: 112px;
+  }
+  .cb-conn-chain-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cb-space-4);
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    padding: var(--cb-space-2) var(--cb-space-8);
+    border-radius: var(--cb-radius-pill-999);
+    border: var(--cb-stroke-1) solid var(--cb-accent-line);
+    background: var(--cb-accent-soft);
+    color: var(--cb-accent);
+    font-size: var(--cb-type-caption);
+    line-height: var(--cb-leading-16-px);
+  }
+  .cb-conn-chain-pill[data-direct] {
+    border-color: color-mix(in srgb, var(--cb-ok) 35%, transparent);
+    background: color-mix(in srgb, var(--cb-ok) 12%, var(--cb-bg));
+    color: var(--cb-ok);
+  }
 }

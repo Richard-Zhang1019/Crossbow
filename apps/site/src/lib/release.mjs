@@ -16,12 +16,17 @@ export function detectDesktopOs(ua = "", maxTouchPoints = 0) {
 }
 
 function parseSemver(raw) {
-  const clean = String(raw || "").trim().replace(/^v/i, "").split("+", 1)[0];
+  const clean = String(raw || "")
+    .trim()
+    .replace(/^v/i, "")
+    .split("+", 1)[0];
   if (!clean) return { core: [0], prerelease: null };
   const dash = clean.indexOf("-");
   const coreStr = dash >= 0 ? clean.slice(0, dash) : clean;
   const preStr = dash >= 0 ? clean.slice(dash + 1) : "";
-  const core = coreStr.split(".").map((part) => (/^\d+$/.test(part) ? Number.parseInt(part, 10) : 0));
+  const core = coreStr
+    .split(".")
+    .map((part) => (/^\d+$/.test(part) ? Number.parseInt(part, 10) : 0));
   const prerelease = preStr ? preStr.split(".").filter(Boolean) : null;
   return { core, prerelease };
 }
@@ -66,7 +71,10 @@ export function safeHttpsUrl(value) {
 export function parseRelease(d) {
   if (typeof d?.tag_name !== "string" || !d.tag_name.trim()) return null;
   const assets = Array.isArray(d.assets) ? d.assets : [];
-  const findAsset = (re) => safeHttpsUrl(assets.find((a) => a && typeof a.name === "string" && re.test(a.name))?.browser_download_url);
+  const findAsset = (re) =>
+    safeHttpsUrl(
+      assets.find((a) => a && typeof a.name === "string" && re.test(a.name))?.browser_download_url,
+    );
   return {
     version: d.tag_name.trim(),
     dmgUrl: findAsset(/aarch64\.dmg$/i),
@@ -88,7 +96,8 @@ export function readReleaseCache(now = Date.now(), storage) {
     const info = parsed?.info;
     if (!info || typeof info.version !== "string" || !info.version.trim()) return null;
     const savedAt = Date.parse(parsed.savedAt);
-    const fresh = Number.isFinite(savedAt) && now >= savedAt && now - savedAt < RELEASE_CACHE_TTL_MS;
+    const fresh =
+      Number.isFinite(savedAt) && now >= savedAt && now - savedAt < RELEASE_CACHE_TTL_MS;
     return {
       fresh,
       info: {
@@ -134,7 +143,9 @@ export function fetchLatestRelease(apiUrl, { timeoutMs = 8000, signal } = {}) {
   if (!pending) {
     const controller = new AbortController();
     const timer =
-      typeof window !== "undefined" ? window.setTimeout(() => controller.abort(), timeoutMs) : setTimeout(() => controller.abort(), timeoutMs);
+      typeof window !== "undefined"
+        ? window.setTimeout(() => controller.abort(), timeoutMs)
+        : setTimeout(() => controller.abort(), timeoutMs);
     pending = fetch(apiUrl, { signal: controller.signal, cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((json) => {
