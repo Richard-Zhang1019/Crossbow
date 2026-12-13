@@ -131,6 +131,28 @@ jobs:
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_SIGN_PFX_BASE64))
           "WINDOWS_SIGN_PFX_PATH=$pfx" >> $env:GITHUB_ENV
 
+      - name: Verify Authenticode signing on temporary copy
+        shell: pwsh
+        env:
+          WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+        run: |
+          if (-not $env:WINDOWS_SIGN_PFX_PATH) {
+            Write-Host "WINDOWS_SIGN_PFX_PATH not set; skipping signing preflight"
+            exit 0
+          }
+          $probe = Join-Path $env:RUNNER_TEMP "crossbow-sign-preflight.exe"
+          Copy-Item "apps/desktop/src-tauri/binaries/crossbow-service-x86_64-pc-windows-msvc.exe" $probe -Force
+          try {
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "apps/desktop/src-tauri/windows/sign_windows.ps1" $probe
+            if ($LASTEXITCODE -ne 0) { throw "Authenticode signing preflight exited $LASTEXITCODE" }
+            $sig = Get-AuthenticodeSignature $probe
+            if (-not $sig.SignerCertificate) { throw "Authenticode signing preflight produced no signer certificate" }
+            if ($null -eq $sig.TimeStamperCertificate) { throw "Authenticode signing preflight produced no timestamp certificate" }
+            Write-Host "Authenticode signing preflight passed"
+          } finally {
+            Remove-Item -Path $probe -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Install frontend deps
         run: pnpm install --frozen-lockfile
 
@@ -141,7 +163,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
           # 仅签名所在步骤可见，不经 GITHUB_ENV 跨步骤传播
           WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
-        run: pnpm tauri build
+        run: pnpm tauri build --verbose
 
       - name: Clean up Authenticode certificate
         if: always()
