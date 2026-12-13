@@ -540,11 +540,22 @@ mod tests {
     #[test]
     fn get_checked_enforces_cumulative_timeout_across_redirects() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
         let addr = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
+            let accept_deadline = Instant::now() + Duration::from_secs(2);
             for hop in 0..2 {
-                let Ok((mut stream, _)) = listener.accept() else {
-                    break;
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            if Instant::now() >= accept_deadline {
+                                return;
+                            }
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(_) => return,
+                    }
                 };
                 let mut buf = [0u8; 1024];
                 let _ = stream.read(&mut buf);
