@@ -73,6 +73,7 @@ try {
     if ($LASTEXITCODE -eq 0 -or $halfOutput -notmatch 'WINDOWS_SIGN_PFX_PASSWORD') {
         throw "half-configured credentials should fail loudly: exit=$LASTEXITCODE output=$halfOutput"
     }
+    $global:LASTEXITCODE = 0
     Write-Host 'Windows Authenticode signing smoke test passed'
 } finally {
     $env:WINDOWS_SIGN_PFX_PATH = $previousPfxPath
@@ -91,3 +92,4 @@ try {
         }
     Remove-Item -Recurse -Force $tempDir -ErrorAction SilentlyContinue
 }
+exit 0

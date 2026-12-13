@@ -240,6 +240,7 @@ class WindowsSigningScriptTest(unittest.TestCase):
         smoke = SMOKE_SIGN_SCRIPT.read_text(encoding='utf-8')
         self.assertIn('-DeleteKey', smoke)
         self.assertIn('$_.HasPrivateKey', smoke)
+        self.assertIn('$global:LASTEXITCODE = 0', smoke)
         self.assertNotRegex(smoke, r'\|\s*Remove-Item\s+-Force')
 
 
