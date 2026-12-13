@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isPortUnavailable, nextSetupStep } from "./firstConnection.ts";
+import { isPortUnavailable, nextSetupStep, readSetupProgress, writeSetupProgress } from "./firstConnection.ts";
 
 const fresh = {
   progress: "pending",
@@ -43,4 +43,30 @@ test("only a typed bind failure for the current port shows the port guide", () =
   assert.equal(isPortUnavailable({ kind: "startFailed", message: "无法绑定", port: null }, 7897), false);
   assert.equal(isPortUnavailable("无法绑定", 7897), false);
   assert.equal(isPortUnavailable(null, 7897), false);
+});
+
+const memoryStorage = () => {
+  const data = new Map();
+  return { getItem: key => data.get(key) ?? null, setItem: (key, value) => { data.set(key, value); } };
+};
+
+test("setup progress round-trips through storage and ignores unknown values", () => {
+  const storage = memoryStorage();
+  assert.equal(readSetupProgress(storage), null);
+  writeSetupProgress("pending", storage);
+  assert.equal(readSetupProgress(storage), "pending");
+  writeSetupProgress("complete", storage);
+  assert.equal(readSetupProgress(storage), "complete");
+  storage.setItem("crossbow:first-connection", "something-else");
+  assert.equal(readSetupProgress(storage), null);
+});
+
+test("unavailable storage never breaks the first render of the overview", () => {
+  // Before #753 the bare localStorage call threw inside the useState initializer.
+  assert.equal(readSetupProgress(null), null);
+  assert.doesNotThrow(() => writeSetupProgress("pending", null));
+  assert.equal(readSetupProgress(), null); // no window in this environment
+  const blocked = { getItem() { throw new Error("SecurityError"); }, setItem() { throw new Error("QuotaExceededError"); } };
+  assert.equal(readSetupProgress(blocked), null);
+  assert.doesNotThrow(() => writeSetupProgress("pending", blocked));
 });

@@ -2,6 +2,8 @@ import { IconAction } from "@/components/IconAction";
 import {useCallback,useEffect,useRef,useState} from "react";
 import {ipc,type UserRule,type UserRuleStatus} from "@/services/ipc";
 import {useT} from "@/i18n/i18n";
+import {ruleCandidate} from "@/lib/ruleCandidate";
+import {subscriptionCleanup} from "@/lib/unlisten";
 import {notify} from "@/notifications/service";
 import {Button} from "@/components/Button";
 import {Input} from "@/components/Controls";
@@ -9,26 +11,21 @@ import Modal from "@/components/Modal";
 import Select from "@/components/Select";
 import "../ProcessRules/ProcessRules.css";
 import "./UserRules.css";
-// ConnRow.host is an endpoint with a destination port, including bare IPv6.
-// Never create suffix rules or broad network ranges implicitly.
-function candidate(raw:string):Pick<UserRule,"kind"|"value"> {
-  const host=raw.startsWith("[")?raw.slice(1,raw.indexOf("]")):raw.replace(/:\d+$/,"");
-  if(host.includes(":")||/^\d+\.\d+\.\d+\.\d+$/.test(host))return {kind:"IP_CIDR",value:host+(host.includes(":")?"/128":"/32")};
-  return {kind:"DOMAIN",value:host};
-}
 export default function UserRules({preset}:{preset?:string}) {
  const t=useT(),alive=useRef(false),revision=useRef(0),pending=useRef(false),draftBase=useRef<UserRule[]|null>(null);
  const [status,setStatus]=useState<UserRuleStatus|null>(null),[failed,setFailed]=useState(false),[busy,setBusy]=useState(false),[draft,setDraft]=useState<UserRule|null>(null);
  // draftBase always mirrors the last loaded server list: the stale-edit guard must
  // compare against the newest state, not the list captured when the page mounted.
  const load=useCallback(async()=>{const seq=++revision.current;try{const next=await ipc.userRules();if(alive.current&&seq===revision.current){draftBase.current=next.rules;setStatus(next);setFailed(false);void notify.resolve("user-rules-read");}}catch(e){if(alive.current&&seq===revision.current){setFailed(true);notify.error(e,"user-rules-read");}}},[]);
- useEffect(()=>{alive.current=true;void load();const off=[ipc.onProfileSwitched(()=>void load()),ipc.onProfileUpdated(()=>void load()),ipc.onEngineChanged(()=>void load())];return()=>{alive.current=false;revision.current++;off.forEach(p=>void p.then(f=>f(),e=>notify.error(e,"user-rules-listener")));};},[load]);
- useEffect(()=>{if(preset)setDraft({id:crypto.randomUUID(),...candidate(preset),target:"DIRECT",enabled:true});},[preset]);
+ useEffect(()=>{alive.current=true;void load();// 注册失败在注册当下就处理：卸载时才挂 catch 的话，组件还挂着的那段时间里是未处理的 rejection。
+ const off=[ipc.onProfileSwitched(()=>void load()),ipc.onProfileUpdated(()=>void load()),ipc.onEngineChanged(()=>void load())].map(p=>subscriptionCleanup(p,e=>{if(alive.current)notify.error(e,"user-rules-listener");}));return()=>{alive.current=false;revision.current++;off.forEach(cleanup=>cleanup());};},[load]);
+ useEffect(()=>{if(preset)setDraft({id:crypto.randomUUID(),...ruleCandidate(preset),target:"DIRECT",enabled:true});},[preset]);
  const openDraft=(rule:UserRule)=>{draftBase.current=status?.rules??null;setDraft(rule);};
  const change=async(rules:UserRule[],expected=status?.rules)=>{
   if(!status||!expected||pending.current||failed)return;pending.current=true;setBusy(true);
   let saved=false;
-  try{const result=await notify.run("user-rules-save",t("ur.title"),()=>ipc.setUserRules(expected,rules));saved=alive.current&&result.ok;if(saved)setDraft(null);}
+  // 开关、上下移、增删改的结果都直接体现在列表里：成功不弹浮层，失败才报告。
+  try{const result=await notify.run("user-rules-save","",()=>ipc.setUserRules(expected,rules),undefined,{feedback:"error-only",titleKey:"ur.title"});saved=alive.current&&result.ok;if(saved)setDraft(null);}
   finally{pending.current=false;if(alive.current)setBusy(false);}
   // A rejected save is usually a stale list (another writer or a refresh landed
   // mid-edit). Reload so the preserved draft can be retried instead of failing forever.

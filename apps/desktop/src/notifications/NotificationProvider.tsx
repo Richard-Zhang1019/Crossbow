@@ -10,7 +10,7 @@ import {
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { currentLang, initLang, useT } from "@/i18n/i18n";
+import { currentLang, initLang, translate, useT } from "@/i18n/i18n";
 import { subscriptionCleanup } from "@/lib/unlisten";
 import { ProgressRing } from "@/components/ProgressRing";
 import { Icon } from "@/components/Icon";
@@ -22,6 +22,7 @@ import {
   type Notification,
   type NotificationSnapshot,
 } from "./service";
+import { noticeDescription, noticeTitle } from "./presentation";
 import "./notifications.css";
 
 export const isNotificationWindow = new URLSearchParams(location.search).has(
@@ -225,23 +226,9 @@ function NotificationCard({
     },
     [notice.id, history],
   );
-  const t = useT();
-  const title = notice.titleKey
-    ? t(notice.titleKey)
-    : notice.title || text(notice.code || notice.kind);
-  const description = notice.description
-    ? notice.code === "core.install"
-      ? text(`stage.${notice.description}`)
-      : notice.description
-    : notice.code === "sysproxy.restoreFailed"
-      ? text(`${notice.code}.hint`)
-      : notice.kind === "error"
-        ? text("failedHint")
-        : notice.code === "core.safeMode"
-          ? text("safeMode.hint")
-          : notice.code === "tun.externalProxy" || notice.code === "tun.manualRecovery"
-            ? text(`${notice.code}.hint`)
-            : notificationHint(notice.code);
+  // 标题与正文的推导统一在 presentation.ts，浮层卡片与历史行共用一套规则。
+  const title = noticeTitle(notice, text, translate);
+  const description = noticeDescription(notice, text, translate, notificationHint);
   const detailsId = `notice-details-${notice.id}`;
   const progressing = notice.kind === "progress";
   const percent =
@@ -399,31 +386,18 @@ function HistoryRow({
   notice: Notification;
   onAction: () => void;
 }) {
-  const t = useT();
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState("");
   const resolved = !!notice.resolvedAt;
   const kind = resolved ? "success" : notice.kind;
-  const title = notice.titleKey
-    ? t(notice.titleKey)
-    : notice.title || text(notice.code || notice.kind);
+  const title = noticeTitle(notice, text, translate);
   const recoveredTitle =
     resolved && !/recovered|resolved/.test(notice.code)
       ? `${title} · ${text("resolved")}`
       : title;
   const description = resolved
     ? text("resolvedHint")
-    : notice.description
-      ? notice.code === "core.install"
-        ? text(`stage.${notice.description}`)
-        : notice.description
-      : notice.code === "core.safeMode"
-        ? text("safeMode.hint")
-        : (notice.code === "tun.externalProxy" ||
-            notice.code === "tun.manualRecovery" ||
-            notice.code === "sysproxy.restoreFailed")
-          ? text(`${notice.code}.hint`)
-          : notificationHint(notice.code) || (kind === "error" ? text("failedHint") : "");
+    : noticeDescription(notice, text, translate, notificationHint);
   const read = () =>
     void invoke("notification_mark_read", { id: notice.id }).catch(
       console.error,

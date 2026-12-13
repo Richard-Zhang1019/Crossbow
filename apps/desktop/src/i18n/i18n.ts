@@ -1,10 +1,12 @@
 import { useEffect, useReducer } from "react";
 import { ipc } from "@/services/ipc";
+import { asLang, type Lang } from "@/lib/lang";
+import { interpolate } from "@/lib/interpolate";
 
-export type Lang = "zh" | "en";
+export type { Lang } from "@/lib/lang";
 
-const dict: Record<Lang, Record<string, string>> = {
-  zh: {
+/** 两种语言各成一张表，键集合在下方交叉校验；TKey 只收两者共有的键。 */
+const zh = {
     "proxies.delayHint": "统一延迟：剔除 TLS 与握手开销，跨协议可比。绿 ≤200 ms · 黄 ≤500 ms · 红 >500 ms（超时亦为红）",
     "rs.title": "规则集",
     "rs.hint": "独立管理分流规则，下载校验后本地缓存，按顺序匹配。",
@@ -31,6 +33,9 @@ const dict: Record<Lang, Record<string, string>> = {
     "ov.create": "新建覆写",
     "ov.createAction": "创建",
     "ov.cancel": "取消",
+    "ov.discardTitle": "放弃未保存的修改？",
+    "ov.discardBody": "这条覆写有尚未保存的修改，切换后会丢失。",
+    "ov.discard": "放弃修改",
     "ov.loadFailed": "覆写读取失败，请重试",
     "ov.retry": "重试",
     "ov.type": "覆写类型",
@@ -425,8 +430,10 @@ const dict: Record<Lang, Record<string, string>> = {
     "stats.pauseRecord": "暂停记录",
     "stats.resumeRecord": "继续记录",
     "stats.pausedNotice": "已暂停本地流量记录",
+    "stats.resumed": "已恢复本地流量记录",
     "stats.pausedActive": "记录已暂停：暂停期间不聚合新的流量数据，已有统计保留。",
     "stats.clearLocal": "清除本地统计",
+    "stats.clearConfirm": "清除后本地统计无法恢复。",
     "stats.cleared": "本地统计已清除",
     "stats.otherBucket": "其他（超出上限的长尾域名/节点）",
     "stats.sampleNote": "按连接快照估算；长尾归入“其他”，最多跟踪 8192 条连接，过长连接标识跳过；暂停或清除后首帧仅建基准，不作为账单。",
@@ -510,6 +517,7 @@ const dict: Record<Lang, Record<string, string>> = {
     "nav.connections": "连接",
     "nav.logs": "日志",
     "nav.settings": "设置",
+    "common.cancel": "取消",
     "common.on": "开启",
     "common.off": "关闭",
     "common.retry": "重试",
@@ -652,6 +660,7 @@ const dict: Record<Lang, Record<string, string>> = {
     "profiles.autoUpdateHint": "后台定时拉取最新节点与分流规则",
     "profiles.dangerZone": "危险操作",
     "profiles.removeHint": "删除本地保存的配置副本",
+    "profiles.removeConfirm": "删除后本地保存的配置副本会被移除，无法撤销。",
     "profiles.copyUrl": "复制",
     "conn.title": "连接",
     "conn.filter": "过滤：主机 / 规则 / 链路 / 进程",
@@ -776,10 +785,6 @@ const dict: Record<Lang, Record<string, string>> = {
     "settings.updateRestart": "重启完成安装",
     "settings.updateReady": "新版本已下载 · 重启后生效",
     "settings.updateProgress": "下载中",
-    "home.coexistTitle": "检测到其他代理软件正在运行",
-    "home.sysproxyLostTitle": "系统代理设置丢失",
-    "home.coexistHint":
-      "同时开启两家的 TUN / 系统代理会互相抢占流量与端口，建议只保留一个代理软件接管。",
     "home.updateAvailable": "发现新版本",
     "home.updateGoBtn": "查看更新",
     "home.updateDownloading": "正在下载更新",
@@ -845,8 +850,9 @@ const dict: Record<Lang, Record<string, string>> = {
       "TUN 连续多次健康检测失败，已自动关闭。请检查网络或代理节点。",
     "toast.tunAutoDisableFailed":
       "TUN 连续多次健康检测失败，但自动关闭失败。请检查网络设置。",
-  },
-  en: {
+} as const satisfies Record<string, string>;
+
+const en = {
     "proxies.delayHint": "Unified delay: TLS/handshake overhead stripped, comparable across protocols. Green ≤200 ms · Yellow ≤500 ms · Red >500 ms (timeouts in red)",
     "rs.title": "Rule sets",
     "rs.hint": "Manage routing rules independently. Validated downloads are cached locally and matched in order.",
@@ -873,6 +879,9 @@ const dict: Record<Lang, Record<string, string>> = {
     "ov.create": "New override",
     "ov.createAction": "Create",
     "ov.cancel": "Cancel",
+    "ov.discardTitle": "Discard unsaved changes?",
+    "ov.discardBody": "This override has unsaved changes that will be lost if you switch.",
+    "ov.discard": "Discard",
     "ov.loadFailed": "Failed to load overrides, please retry",
     "ov.retry": "Retry",
     "ov.type": "Override type",
@@ -1249,8 +1258,10 @@ const dict: Record<Lang, Record<string, string>> = {
     "stats.pauseRecord": "Pause recording",
     "stats.resumeRecord": "Resume recording",
     "stats.pausedNotice": "Paused local traffic recording",
+    "stats.resumed": "Local traffic recording resumed",
     "stats.pausedActive": "Recording is paused: new traffic is not aggregated; existing stats are kept.",
     "stats.clearLocal": "Clear local stats",
+    "stats.clearConfirm": "Cleared local stats cannot be restored.",
     "stats.cleared": "Local stats cleared",
     "stats.otherBucket": "Others (hosts/nodes beyond the per-day cap)",
     "stats.loading": "Loading statistics…",
@@ -1335,6 +1346,7 @@ const dict: Record<Lang, Record<string, string>> = {
     "nav.connections": "Connections",
     "nav.logs": "Logs",
     "nav.settings": "Settings",
+    "common.cancel": "Cancel",
     "common.on": "On",
     "common.off": "Off",
     "common.retry": "Retry",
@@ -1503,6 +1515,7 @@ const dict: Record<Lang, Record<string, string>> = {
     "profiles.autoUpdateHint": "Periodically fetch latest nodes and routing rules",
     "profiles.dangerZone": "Danger zone",
     "profiles.removeHint": "Delete the locally stored profile copy",
+    "profiles.removeConfirm": "The locally stored copy will be removed. This cannot be undone.",
     "profiles.copyUrl": "Copy",
     "conn.title": "Connections",
     "conn.filter": "Filter: host / rule / chain / process",
@@ -1633,10 +1646,6 @@ const dict: Record<Lang, Record<string, string>> = {
     "settings.updateRestart": "Relaunch to finish install",
     "settings.updateReady": "Downloaded · takes effect after relaunch",
     "settings.updateProgress": "Downloading",
-    "home.coexistTitle": "Another proxy is running",
-    "home.sysproxyLostTitle": "System proxy settings lost",
-    "home.coexistHint":
-      "Running both clients' TUN / system proxy at once makes them fight over traffic and ports — keep only one in charge.",
     "home.updateAvailable": "New version available",
     "home.updateGoBtn": "View update",
     "home.updateDownloading": "Downloading update",
@@ -1702,11 +1711,19 @@ const dict: Record<Lang, Record<string, string>> = {
       "TUN failed repeated health checks and was turned off. Check your network or proxy node.",
     "toast.tunAutoDisableFailed":
       "TUN failed repeated health checks but could not be turned off. Check your network settings.",
-  },
+} as const satisfies Record<string, string>;
+
+// 交叉校验：一种语言缺键时这里直接报编译错误（#753：stats.resumed 曾只缺在通知里）。
+// 标注为 Record<Lang, …> 让 dict[lang] 按 Tk 索引始终有值，取值处不再需要兜底。
+const dict: Record<Lang, Record<TKey, string>> = { zh, en } as const satisfies {
+  zh: Record<keyof typeof en, string>;
+  en: Record<keyof typeof zh, string>;
 };
 
 let lang: Lang = "zh";
 const listeners = new Set<() => void>();
+
+export { asLang, isLang } from "@/lib/lang";
 
 export function setLang(l: Lang) {
   if (l === lang) return;
@@ -1718,7 +1735,7 @@ export function currentLang(): Lang {
   return lang;
 }
 
-export type TKey = keyof typeof dict.zh;
+export type TKey = keyof typeof zh & keyof typeof en;
 
 export function useT() {
   const [, force] = useReducer((x: number) => x + 1, 0);
@@ -1728,15 +1745,25 @@ export function useT() {
       listeners.delete(force);
     };
   }, []);
-  return (key: TKey, params?: Record<string, string | number>): string => {
-    let s = dict[lang][key] ?? dict.zh[key] ?? key;
-    if (params) {
-      for (const [k, v] of Object.entries(params)) {
-        s = s.replace(`{${k}}`, String(v));
-      }
-    }
-    return s;
-  };
+  return (key: TKey, params?: Record<string, string | number>): string =>
+    interpolate(dict[lang][key], params);
+}
+
+/** 后端数据驱动的键（通知 titleKey 等）：字典里有才翻译，否则返回 null 交给调用方兜底。 */
+export function translate(
+  key: string,
+  params?: Record<string, string | number>,
+): string | null {
+  const table: Record<string, string> = dict[lang];
+  return Object.hasOwn(table, key) ? interpolate(table[key], params) : null;
+}
+
+/** 同上，但未知键原样显示（后端新增而前端尚无文案的检查项 id 等）。 */
+export function lookup(
+  key: string,
+  params?: Record<string, string | number>,
+): string {
+  return translate(key, params) ?? key;
 }
 
 /** 启动时调用：读取持久化语言并跟随设置页修改。 */
@@ -1746,11 +1773,11 @@ export function initLang() {
   initialized = true;
   ipc
     .getUiSettings()
-    .then((u) => setLang((u.lang as Lang) ?? "zh"))
+    .then((u) => setLang(asLang(u.lang)))
     .catch(() => {}); // 读取失败保持默认语言，设置页可再改
   // 应用生命周期监听：模块单例存活期间永不退订（有意为之）；
   // 注册失败则语言固定为默认，避免未处理 rejection（#562-7）
   ipc
-    .onLang((l) => setLang((l as Lang) ?? "zh"))
+    .onLang((l) => setLang(asLang(l)))
     .catch(() => {});
 }

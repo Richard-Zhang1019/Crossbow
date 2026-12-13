@@ -2640,7 +2640,6 @@ textarea:focus-visible,
 }
 .cb-dnsprobe-type { display: flex; flex-direction: column; gap: var(--cb-space-4); font-size: var(--cb-type-caption); color: var(--cb-text-dim); }
 .cb-dnsprobe-type .cb-segments { width: auto; }
-.cb-dnsprobe-error { margin-top: var(--cb-space-10); font-size: var(--cb-type-secondary); color: var(--cb-bad); overflow-wrap: anywhere; }
 .cb-dnsprobe-hint { margin-top: var(--cb-space-10); font-size: var(--cb-type-caption); color: var(--cb-faint); }
 .cb-dnsprobe-result { margin-top: var(--cb-space-12); }
 .cb-dnsprobe-verdict { font-size: var(--cb-type-body); font-weight: var(--cb-weight-semibold); }
