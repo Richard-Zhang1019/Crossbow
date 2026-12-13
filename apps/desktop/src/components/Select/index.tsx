@@ -17,10 +17,16 @@ interface SelectCommonProps {
   size?: "default" | "compact";
   disabled?: boolean;
 }
-export type SelectProps = SelectCommonProps & (
-  | { multiple?: false; value: string | number; onChange: (value: string) => void }
-  | { multiple: true; value: readonly (string | number)[]; onChange: (value: string[]) => void; selectionLabel: string }
-);
+export type SelectProps = SelectCommonProps &
+  (
+    | { multiple?: false; value: string | number; onChange: (value: string) => void }
+    | {
+        multiple: true;
+        value: readonly (string | number)[];
+        onChange: (value: string[]) => void;
+        selectionLabel: string;
+      }
+  );
 
 /** One menu system for single and multiple selection, including keyboard and portal behavior. */
 export default function Select(props: SelectProps) {

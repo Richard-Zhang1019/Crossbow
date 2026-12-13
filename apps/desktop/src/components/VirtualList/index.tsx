@@ -33,17 +33,10 @@ export default function VirtualList<T>({
     return () => observer.disconnect();
   }, []);
   // A shorter filtered result must not keep a blank, stale virtual window.
-  const maximum = Math.max(
-    0,
-    items.length * rowHeight - Math.max(0, size.height - size.header),
-  );
+  const maximum = Math.max(0, items.length * rowHeight - Math.max(0, size.height - size.header));
   const effectiveScroll = Math.min(scrollTop, maximum);
-  const start = Math.max(
-    0,
-    Math.floor(Math.max(0, effectiveScroll - size.header) / rowHeight) - 5,
-  );
-  const visible =
-    Math.ceil(Math.max(0, size.height - size.header) / rowHeight) + 10;
+  const start = Math.max(0, Math.floor(Math.max(0, effectiveScroll - size.header) / rowHeight) - 5);
+  const visible = Math.ceil(Math.max(0, size.height - size.header) / rowHeight) + 10;
   return (
     <div
       ref={viewport}
@@ -57,9 +50,7 @@ export default function VirtualList<T>({
           </div>
         )}
         {items.length ? (
-          <div
-            style={{ height: items.length * rowHeight, position: "relative" }}
-          >
+          <div style={{ height: items.length * rowHeight, position: "relative" }}>
             <div
               style={{
                 position: "absolute",

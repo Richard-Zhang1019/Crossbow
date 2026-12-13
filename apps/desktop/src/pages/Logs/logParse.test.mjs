@@ -139,9 +139,7 @@ test("parseLog parses mihomo dial error logs with and without match rule", () =>
 
 test("parseLog returns null for unstructured raw logs", () => {
   assert.equal(
-    parseLog(
-      "XTLS Vision server responded unknown UUID: 24040000-0000-0000-0500-040000000300",
-    ),
+    parseLog("XTLS Vision server responded unknown UUID: 24040000-0000-0000-0500-040000000300"),
     null,
   );
   assert.equal(parseLog("[TCP] dial DIRECT bad-line"), null);

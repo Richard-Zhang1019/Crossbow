@@ -127,9 +127,17 @@ test("all component, page and shared styles live in components layer with every 
       );
     }
     if (!nonComponentFiles.has(file)) {
-      assert.notEqual(source.indexOf("@layer components"), -1, `${relative}: missing @layer components`);
+      assert.notEqual(
+        source.indexOf("@layer components"),
+        -1,
+        `${relative}: missing @layer components`,
+      );
       const leftover = stripTopLevelLayersAndKeyframes(source).trim();
-      assert.equal(leftover, "", `${relative}: unexpected unlayered CSS outside @layer/@keyframes: ${leftover.slice(0, 120)}`);
+      assert.equal(
+        leftover,
+        "",
+        `${relative}: unexpected unlayered CSS outside @layer/@keyframes: ${leftover.slice(0, 120)}`,
+      );
     }
   }
 });
@@ -138,11 +146,19 @@ test("layout.css has no !important outside reduced-motion", () => {
   const source = read("styles/layout.css");
   const ranges = [];
   const marker = "@media (prefers-reduced-motion: reduce)";
-  for (let index = source.indexOf(marker); index !== -1; index = source.indexOf(marker, index + 1)) {
+  for (
+    let index = source.indexOf(marker);
+    index !== -1;
+    index = source.indexOf(marker, index + 1)
+  ) {
     const open = source.indexOf("{", index);
     ranges.push([open, open + blockAt(source, open).length]);
   }
-  for (let index = source.indexOf("!important"); index !== -1; index = source.indexOf("!important", index + 1)) {
+  for (
+    let index = source.indexOf("!important");
+    index !== -1;
+    index = source.indexOf("!important", index + 1)
+  ) {
     assert(
       ranges.some(([start, end]) => index >= start && index < end),
       "layout.css !important is only allowed inside prefers-reduced-motion",
@@ -185,9 +201,7 @@ test("all six avatar pairs meet WCAG 2.1 AA in both themes", () => {
   const luminance = ([r, g, b]) => {
     const channel = (value) => {
       const normalized = value / 255;
-      return normalized <= 0.04045
-        ? normalized / 12.92
-        : ((normalized + 0.055) / 1.055) ** 2.4;
+      return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
     };
     return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
   };
@@ -199,7 +213,10 @@ test("all six avatar pairs meet WCAG 2.1 AA in both themes", () => {
     light: [baseSurfaces.light.bg, baseSurfaces.light.surface],
     dark: [baseSurfaces.dark.bg, baseSurfaces.dark.surface],
   };
-  assert(surfaces.light.every(Boolean) && surfaces.dark.every(Boolean), "tokens.css must define --cb-bg and --cb-surface");
+  assert(
+    surfaces.light.every(Boolean) && surfaces.dark.every(Boolean),
+    "tokens.css must define --cb-bg and --cb-surface",
+  );
   for (const theme of ["light", "dark"]) {
     for (let index = 0; index < 6; index += 1) {
       const bg = parse(declarations[theme][index + "-bg"]);
@@ -209,7 +226,14 @@ test("all six avatar pairs meet WCAG 2.1 AA in both themes", () => {
         const ratio = contrast(fg, over(bg, base));
         assert(
           ratio >= 4.5,
-          theme + " avatar " + index + " on " + surface + ": contrast " + ratio.toFixed(2) + " < 4.5",
+          theme +
+            " avatar " +
+            index +
+            " on " +
+            surface +
+            ": contrast " +
+            ratio.toFixed(2) +
+            " < 4.5",
         );
       }
     }
@@ -232,7 +256,11 @@ test("boot skeleton uses chrome, a 52px nav, two rail cards and the CSP-safe del
   assert.match(html, /background:\s*var\(--bt-chrome\)/);
   assert.match(html, /grid-template-rows:\s*22px 52px minmax\(0,\s*1fr\)\s*26px/);
   assert.match(html, /html:not\(\.cb-boot-mac\) #cb-boot\s*\{[^}]*grid-template-rows:\s*0 52px/s);
-  assert.equal([...boot.matchAll(/<div class="cbt-card">/g)].length, 2, "rail keeps exactly two cards");
+  assert.equal(
+    [...boot.matchAll(/<div class="cbt-card">/g)].length,
+    2,
+    "rail keeps exactly two cards",
+  );
   assert.match(
     boot,
     /<span class="cbt-navitems">[\s\S]*?<span class="cbt-sk" style="--i: 1"><\/span>/,
@@ -255,7 +283,10 @@ test("proxy group card flex rows outrank layout .cb-context-scroll span rule", (
 test("forced-colors focus rules are not shadowed in base.css or stripped in layout.css", () => {
   const base = read("styles/base.css");
   const baseForced = base.slice(base.indexOf("@media (forced-colors: active)"));
-  assert(!baseForced.includes(":where("), "base.css forced-colors must not lose specificity via :where()");
+  assert(
+    !baseForced.includes(":where("),
+    "base.css forced-colors must not lose specificity via :where()",
+  );
   const layout = read("styles/layout.css");
   const idx = layout.indexOf(".cb-input:focus-visible");
   assert.notEqual(idx, -1);

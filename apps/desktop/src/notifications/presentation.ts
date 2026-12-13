@@ -1,15 +1,9 @@
 import type { Notification } from "./service";
 
-type NoticeText = Pick<
-  Notification,
-  "kind" | "code" | "title" | "titleKey" | "description"
->;
+type NoticeText = Pick<Notification, "kind" | "code" | "title" | "titleKey" | "description">;
 
 /** 通知码 → 当前语言文案（service.ts 的 notificationText）。 */
-export type NoticeTextFn = (
-  code: string,
-  params?: Record<string, string | number>,
-) => string;
+export type NoticeTextFn = (code: string, params?: Record<string, string | number>) => string;
 /** 字典键 → 当前语言文案；字典里没有这个键时返回 null。 */
 export type NoticeTranslateFn = (key: string) => string | null;
 
@@ -43,8 +37,7 @@ export function noticeDescription(
   translate: NoticeTranslateFn,
   hint: (code: string) => string,
 ): string {
-  const titled =
-    (notice.titleKey && translate(notice.titleKey)) || notice.title;
+  const titled = (notice.titleKey && translate(notice.titleKey)) || notice.title;
   if (notice.code === "core.restarting") {
     return titled ? text("core.restarting") : hint("core.restarting");
   }
@@ -56,14 +49,10 @@ export function noticeDescription(
   const own = notice.code && titled ? text(notice.code) : "";
   // 未知码时 text 原样返回码本身，不能把它当成正文。
   if (own && own !== notice.code) return own;
-  if (notice.code === "sysproxy.restoreFailed")
-    return text(`${notice.code}.hint`);
+  if (notice.code === "sysproxy.restoreFailed") return text(`${notice.code}.hint`);
   if (notice.kind === "error") return text("failedHint");
   if (notice.code === "core.safeMode") return text("safeMode.hint");
-  if (
-    notice.code === "tun.externalProxy" ||
-    notice.code === "tun.manualRecovery"
-  ) {
+  if (notice.code === "tun.externalProxy" || notice.code === "tun.manualRecovery") {
     return text(`${notice.code}.hint`);
   }
   return hint(notice.code);

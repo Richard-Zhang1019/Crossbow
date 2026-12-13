@@ -25,9 +25,7 @@ import {
 import { noticeDescription, noticeTitle } from "./presentation";
 import "./notifications.css";
 
-export const isNotificationWindow = new URLSearchParams(location.search).has(
-  "notifications",
-);
+export const isNotificationWindow = new URLSearchParams(location.search).has("notifications");
 const initial: NotificationSnapshot = {
   revision: -1,
   active: [],
@@ -48,15 +46,11 @@ export function NotificationProvider({ children }: { children?: ReactNode }) {
     let off: (() => void) | undefined;
     const receive = (next: NotificationSnapshot) => {
       if (disposed) return;
-      setSnapshot((previous) =>
-        next.revision > previous.revision ? next : previous,
-      );
+      setSnapshot((previous) => (next.revision > previous.revision ? next : previous));
     };
     // Listen before requesting the snapshot to avoid dropping a background
     // result while the main webview is being recreated.
-    void listen<NotificationSnapshot>("app://notifications", (event) =>
-      receive(event.payload),
-    )
+    void listen<NotificationSnapshot>("app://notifications", (event) => receive(event.payload))
       .then(async (unlisten) => {
         if (disposed) {
           unlisten();
@@ -95,18 +89,13 @@ function NotificationViewport() {
       // Only dismiss presentation; opening history never cancels a task or
       // resolves a problem. No backend "center open" flag can outlive the view.
       snapshot.active.forEach(
-        (notice) =>
-          void invoke("notification_dismiss", { id: notice.id }).catch(
-            console.error,
-          ),
+        (notice) => void invoke("notification_dismiss", { id: notice.id }).catch(console.error),
       );
       previous.current = [];
       setLeaving([]);
       return;
     }
-    const removed = previous.current.filter(
-      (n) => !snapshot.active.some((a) => a.id === n.id),
-    );
+    const removed = previous.current.filter((n) => !snapshot.active.some((a) => a.id === n.id));
     previous.current = snapshot.active;
     for (const notice of snapshot.active) {
       window.clearTimeout(leaveTimers.current.get(notice.id));
@@ -114,9 +103,7 @@ function NotificationViewport() {
     }
     setLeaving((prev) => [
       ...prev.filter(
-        (n) =>
-          !snapshot.active.some((a) => a.id === n.id) &&
-          !removed.some((r) => r.id === n.id),
+        (n) => !snapshot.active.some((a) => a.id === n.id) && !removed.some((r) => r.id === n.id),
       ),
       ...removed,
     ]);
@@ -147,8 +134,7 @@ function NotificationViewport() {
     observer.observe(stack.current);
     return () => observer.disconnect();
   }, [snapshot.active.length, leaving.length]);
-  if (snapshot.historyOpen || (!snapshot.active.length && !leaving.length))
-    return null;
+  if (snapshot.historyOpen || (!snapshot.active.length && !leaving.length)) return null;
   return (
     <div
       className={`cb-notification-viewport ${isNotificationWindow ? "standalone" : ""}`}
@@ -158,12 +144,7 @@ function NotificationViewport() {
       {[...snapshot.active, ...leaving].map((notice) => {
         const isLeaving = leaving.some((l) => l.id === notice.id);
         return (
-          <NotificationCard
-            key={notice.id}
-            notice={notice}
-            inert={isLeaving}
-            leaving={isLeaving}
-          />
+          <NotificationCard key={notice.id} notice={notice} inert={isLeaving} leaving={isLeaving} />
         );
       })}
     </div>
@@ -272,31 +253,19 @@ function NotificationCard({
       )}
       <div className="cb-notification-body">
         <div
-          role={
-            history || inert
-              ? undefined
-              : notice.kind === "error"
-                ? "alert"
-                : "status"
-          }
+          role={history || inert ? undefined : notice.kind === "error" ? "alert" : "status"}
           aria-atomic="true"
         >
           <div className="cb-notification-heading">
             <div className="cb-notification-title">
               {title}
-              {notice.count > 1 && (
-                <span className="cb-notification-count">×{notice.count}</span>
-              )}
+              {notice.count > 1 && <span className="cb-notification-count">×{notice.count}</span>}
             </div>
           </div>
-          {!progressing && description && (
-            <p className="cb-selectable">{description}</p>
-          )}
+          {!progressing && description && <p className="cb-selectable">{description}</p>}
         </div>
         {progressing && progressDescription && (
-          <p className="cb-selectable cb-notification-transfer">
-            {progressDescription}
-          </p>
+          <p className="cb-selectable cb-notification-transfer">{progressDescription}</p>
         )}
         <div className="cb-notification-actions">
           {notice.details && (
@@ -314,9 +283,7 @@ function NotificationCard({
               key={action}
               tabIndex={inert ? -1 : undefined}
               onClick={() =>
-                void invoke("notification_action", { action, id: notice.id }).catch(
-                  console.error,
-                )
+                void invoke("notification_action", { action, id: notice.id }).catch(console.error)
               }
             >
               {text(action)}
@@ -354,9 +321,7 @@ function NotificationCard({
           aria-label={text("close")}
           tabIndex={inert ? -1 : undefined}
           onClick={() =>
-            void invoke("notification_dismiss", { id: notice.id }).catch(
-              console.error,
-            )
+            void invoke("notification_dismiss", { id: notice.id }).catch(console.error)
           }
         >
           ×
@@ -375,33 +340,20 @@ function NotificationCard({
 }
 
 export function isPending(notice: Notification) {
-  return (
-    (notice.kind === "error" || notice.kind === "warning") && !notice.resolvedAt
-  );
+  return (notice.kind === "error" || notice.kind === "warning") && !notice.resolvedAt;
 }
-function HistoryRow({
-  notice,
-  onAction,
-}: {
-  notice: Notification;
-  onAction: () => void;
-}) {
+function HistoryRow({ notice, onAction }: { notice: Notification; onAction: () => void }) {
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState("");
   const resolved = !!notice.resolvedAt;
   const kind = resolved ? "success" : notice.kind;
   const title = noticeTitle(notice, text, translate);
   const recoveredTitle =
-    resolved && !/recovered|resolved/.test(notice.code)
-      ? `${title} · ${text("resolved")}`
-      : title;
+    resolved && !/recovered|resolved/.test(notice.code) ? `${title} · ${text("resolved")}` : title;
   const description = resolved
     ? text("resolvedHint")
     : noticeDescription(notice, text, translate, notificationHint);
-  const read = () =>
-    void invoke("notification_mark_read", { id: notice.id }).catch(
-      console.error,
-    );
+  const read = () => void invoke("notification_mark_read", { id: notice.id }).catch(console.error);
   const act = (action: string) => {
     read();
     onAction();
@@ -424,15 +376,9 @@ function HistoryRow({
         <div className="cb-history-heading">
           <h3>
             {recoveredTitle}
-            {notice.count > 1 && (
-              <span className="cb-history-count">×{notice.count}</span>
-            )}
+            {notice.count > 1 && <span className="cb-history-count">×{notice.count}</span>}
           </h3>
-          <time
-            dateTime={new Date(
-              notice.updatedAt || notice.createdAt,
-            ).toISOString()}
-          >
+          <time dateTime={new Date(notice.updatedAt || notice.createdAt).toISOString()}>
             {new Date(notice.updatedAt || notice.createdAt).toLocaleTimeString(
               currentLang() === "en" ? "en-GB" : "zh-CN",
               { hour: "2-digit", minute: "2-digit" },
@@ -498,11 +444,7 @@ function HistoryRow({
   );
 }
 export function NotificationHistory() {
-  const {
-    history,
-    historyOpen: open,
-    setHistoryOpen: setOpen,
-  } = useContext(Context);
+  const { history, historyOpen: open, setHistoryOpen: setOpen } = useContext(Context);
   const [filter, setFilter] = useState<"all" | "pending">("all");
   const [cleared, setCleared] = useState(0);
   const [clearing, setClearing] = useState(false);
@@ -560,12 +502,8 @@ export function NotificationHistory() {
   }, [open]);
   useEffect(() => () => window.clearTimeout(undoTimer.current), []);
   const pending = history.filter(isPending).length;
-  const unread = history.filter(
-    (n) => !n.readAt && n.kind !== "progress",
-  ).length;
-  const completed = history.filter(
-    (n) => !isPending(n) && n.kind !== "progress",
-  ).length;
+  const unread = history.filter((n) => !n.readAt && n.kind !== "progress").length;
+  const completed = history.filter((n) => !isPending(n) && n.kind !== "progress").length;
   const rows = [...history]
     .filter((n) => filter === "all" || isPending(n))
     .sort(
@@ -575,7 +513,9 @@ export function NotificationHistory() {
     );
   return (
     <div ref={ref} className="cb-notification-history">
-      <Button context="toolbar" iconOnly
+      <Button
+        context="toolbar"
+        iconOnly
         ref={trigger}
         className="cb-notification-trigger"
         aria-label={`${text("history")}${unread ? ` · ${unread} ${text("unread")}` : ""}`}
@@ -585,9 +525,7 @@ export function NotificationHistory() {
         onClick={() => setOpen(!open)}
       >
         <Icon name="bell" size={18} />
-        {unread > 0 && (
-          <span className="cb-notification-unread-dot" aria-hidden="true" />
-        )}
+        {unread > 0 && <span className="cb-notification-unread-dot" aria-hidden="true" />}
       </Button>
       {open && (
         <section
@@ -604,26 +542,16 @@ export function NotificationHistory() {
                 {unread > 0 && ` · ${unread} ${text("unread")}`}
               </p>
             </div>
-            <ButtonBase
-              className="cb-history-close"
-              aria-label={text("close")}
-              onClick={close}
-            >
+            <ButtonBase className="cb-history-close" aria-label={text("close")} onClick={close}>
               ×
             </ButtonBase>
           </header>
           <div className="cb-history-toolbar">
             <div className="cb-history-filters" aria-label={text("history")}>
-              <ButtonBase
-                aria-pressed={filter === "all"}
-                onClick={() => setFilter("all")}
-              >
+              <ButtonBase aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
                 {text("all")}
               </ButtonBase>
-              <ButtonBase
-                aria-pressed={filter === "pending"}
-                onClick={() => setFilter("pending")}
-              >
+              <ButtonBase aria-pressed={filter === "pending"} onClick={() => setFilter("pending")}>
                 {text("pending")}
                 {pending > 0 && <span>{pending}</span>}
               </ButtonBase>
@@ -631,9 +559,7 @@ export function NotificationHistory() {
             <ButtonBase
               disabled={!unread}
               onClick={() =>
-                void invoke("notification_mark_read", { id: null }).catch(
-                  console.error,
-                )
+                void invoke("notification_mark_read", { id: null }).catch(console.error)
               }
             >
               {text("markRead")}
@@ -648,11 +574,7 @@ export function NotificationHistory() {
               </div>
             ) : (
               rows.map((notice) => (
-                <HistoryRow
-                  key={notice.id}
-                  notice={notice}
-                  onAction={() => setOpen(false)}
-                />
+                <HistoryRow key={notice.id} notice={notice} onAction={() => setOpen(false)} />
               ))
             )}
           </div>
@@ -687,15 +609,10 @@ export function NotificationHistory() {
                   onClick={async () => {
                     setClearing(true);
                     try {
-                      const count = await invoke<number>(
-                        "notification_clear_completed",
-                      );
+                      const count = await invoke<number>("notification_clear_completed");
                       setCleared(count);
                       window.clearTimeout(undoTimer.current);
-                      undoTimer.current = window.setTimeout(
-                        () => setCleared(0),
-                        10000,
-                      );
+                      undoTimer.current = window.setTimeout(() => setCleared(0), 10000);
                     } catch (error) {
                       // 用户动作失败必须可见（#562-4）
                       notify.error(error, "notification-history");
@@ -722,8 +639,7 @@ export function NotificationWindow() {
       document.documentElement.classList.toggle(
         "dark",
         theme === "dark" ||
-          (theme === "system" &&
-            matchMedia("(prefers-color-scheme: dark)").matches),
+          (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches),
       );
     let alive = true;
     // 独立通知窗：主题读取失败保持系统默认即可，无需打扰（#562-5）
@@ -761,5 +677,5 @@ export function useNotificationNavigation(navigate: (page: string) => void) {
 
 // History includes running tasks whose cards are queued or dismissed.
 export function useOperationNotice(operationId: string) {
-  return useContext(Context).history.find(notice => notice.operationId === operationId);
+  return useContext(Context).history.find((notice) => notice.operationId === operationId);
 }

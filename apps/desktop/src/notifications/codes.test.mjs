@@ -74,7 +74,13 @@ function stripCfgTestItems(src) {
       let j = i + "#[cfg(test)]".length;
       while (j < src.length) {
         const ch = src[j];
-        if (ch === "/" || ch === '"' || ch === "'" || (ch === "r" && /^r#*"/.test(src.slice(j))) || (ch === "b" && /^br#*"/.test(src.slice(j)))) {
+        if (
+          ch === "/" ||
+          ch === '"' ||
+          ch === "'" ||
+          (ch === "r" && /^r#*"/.test(src.slice(j))) ||
+          (ch === "b" && /^br#*"/.test(src.slice(j)))
+        ) {
           j = skipRustStringOrComment(src, j);
           continue;
         }
@@ -83,7 +89,13 @@ function stripCfgTestItems(src) {
           j += 1;
           while (j < src.length && depth > 0) {
             const c = src[j];
-            if (c === "/" || c === '"' || c === "'" || (c === "r" && /^r#*"/.test(src.slice(j))) || (c === "b" && /^br#*"/.test(src.slice(j)))) {
+            if (
+              c === "/" ||
+              c === '"' ||
+              c === "'" ||
+              (c === "r" && /^r#*"/.test(src.slice(j))) ||
+              (c === "b" && /^br#*"/.test(src.slice(j)))
+            ) {
               j = skipRustStringOrComment(src, j);
               continue;
             }
@@ -118,7 +130,13 @@ function extractBalancedCalls(src, markerRegex) {
     let depth = 1;
     while (i < src.length && depth > 0) {
       const ch = src[i];
-      if (ch === "/" || ch === '"' || ch === "'" || (ch === "r" && /^r#*"/.test(src.slice(i))) || (ch === "b" && /^br#*"/.test(src.slice(i)))) {
+      if (
+        ch === "/" ||
+        ch === '"' ||
+        ch === "'" ||
+        (ch === "r" && /^r#*"/.test(src.slice(i))) ||
+        (ch === "b" && /^br#*"/.test(src.slice(i)))
+      ) {
         i = skipRustStringOrComment(src, i);
         continue;
       }
@@ -139,7 +157,13 @@ function splitTopLevelArgs(args) {
   let brace = 0;
   for (let i = 0; i < args.length; i += 1) {
     const ch = args[i];
-    if (ch === "/" || ch === '"' || ch === "'" || (ch === "r" && /^r#*"/.test(args.slice(i))) || (ch === "b" && /^br#*"/.test(args.slice(i)))) {
+    if (
+      ch === "/" ||
+      ch === '"' ||
+      ch === "'" ||
+      (ch === "r" && /^r#*"/.test(args.slice(i))) ||
+      (ch === "b" && /^br#*"/.test(args.slice(i)))
+    ) {
       i = skipRustStringOrComment(args, i) - 1;
       continue;
     }
@@ -163,7 +187,10 @@ function extractRustNotificationCodes() {
   const codes = new Set();
   for (const file of rustFiles(rustSrcRoot)) {
     const prod = stripCfgTestItems(fs.readFileSync(file, "utf8"));
-    for (const call of extractBalancedCalls(prod, /(?:crate::)?(?:notifications::)?Notice::new\s*\(/g)) {
+    for (const call of extractBalancedCalls(
+      prod,
+      /(?:crate::)?(?:notifications::)?Notice::new\s*\(/g,
+    )) {
       const args = splitTopLevelArgs(call.args);
       const codeArg = args[1];
       const lit = codeArg?.match(/^"([a-zA-Z0-9_.]+)"$/);
@@ -220,12 +247,9 @@ function loadServiceCopyMap() {
       assert(ts.isObjectLiteralExpression(obj), "copy in service.ts must be an object literal");
       for (const prop of obj.properties) {
         assert(ts.isPropertyAssignment(prop), "copy entries must be property assignments");
-        const key = ts.isStringLiteral(prop.name)
-          ? prop.name.text
-          : prop.name.getText(sourceFile);
+        const key = ts.isStringLiteral(prop.name) ? prop.name.text : prop.name.getText(sourceFile);
         assert(
-          ts.isArrayLiteralExpression(prop.initializer) &&
-            prop.initializer.elements.length === 2,
+          ts.isArrayLiteralExpression(prop.initializer) && prop.initializer.elements.length === 2,
           `copy[${key}] must have [zh, en] tuple`,
         );
         const [zhNode, enNode] = prop.initializer.elements;

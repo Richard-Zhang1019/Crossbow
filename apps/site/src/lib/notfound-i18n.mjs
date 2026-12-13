@@ -21,5 +21,9 @@ export function resolveNotFoundLang({
   if (typeof savedLang === "string" && savedLang) {
     return savedLang.toLowerCase().startsWith("zh") ? "zh" : "en";
   }
-  return String(browserLang || "").toLowerCase().startsWith("zh") ? "zh" : "en";
+  return String(browserLang || "")
+    .toLowerCase()
+    .startsWith("zh")
+    ? "zh"
+    : "en";
 }

@@ -2,7 +2,11 @@ import "./index.css";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
-import { isNotificationWindow, NotificationProvider, NotificationWindow } from "@/notifications/NotificationProvider";
+import {
+  isNotificationWindow,
+  NotificationProvider,
+  NotificationWindow,
+} from "@/notifications/NotificationProvider";
 if (isNotificationWindow) document.documentElement.classList.add("notification-window");
 
 // ---------- 黑匣子：白屏类问题定位 ----------
@@ -14,9 +18,7 @@ function report(kind: string, msg: string) {
     const t = (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ as
       | { invoke: (cmd: string, args: object) => Promise<unknown> }
       | undefined;
-    t?.invoke("diag_log", { line: `[${kind}] ${msg}`.slice(0, 2000) }).catch(
-      () => {},
-    );
+    t?.invoke("diag_log", { line: `[${kind}] ${msg}`.slice(0, 2000) }).catch(() => {});
   } catch {
     /* 忽略上报失败 */
   }
@@ -32,6 +34,12 @@ setInterval(() => report("heartbeat", "alive"), 2000);
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    {isNotificationWindow ? <NotificationWindow /> : <NotificationProvider><App /></NotificationProvider>}
+    {isNotificationWindow ? (
+      <NotificationWindow />
+    ) : (
+      <NotificationProvider>
+        <App />
+      </NotificationProvider>
+    )}
   </React.StrictMode>,
 );

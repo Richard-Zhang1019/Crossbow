@@ -36,7 +36,11 @@ export function validateBypassEntries(entries: string[]): BypassValidationIssue 
       };
     }
     if (entry.toLowerCase() === "<local>") continue;
-    if (entry.startsWith("-") || entry.toLowerCase() === "empty" || !VALID_BYPASS_ENTRY.test(entry)) {
+    if (
+      entry.startsWith("-") ||
+      entry.toLowerCase() === "empty" ||
+      !VALID_BYPASS_ENTRY.test(entry)
+    ) {
       return { key: "settings.bypass.errInvalid", params: { value: entry } };
     }
   }

@@ -105,8 +105,10 @@ jobs:
       - name: Typecheck and build frontend
         working-directory: apps/desktop
         run: pnpm build
-      - name: Biome lint (desktop + site sources)
-        run: pnpm exec biome lint .
+      - name: Biome lint and format (desktop + site sources)
+        run: |
+          pnpm exec biome lint .
+          pnpm exec biome format .
       - name: Frontend node tests
         run: node scripts/ci/run_node_tests.mjs
       - name: Reproducible desktop scenarios
@@ -195,8 +197,10 @@ jobs:
       - run: cargo test --locked -p crossbow-core
       - run: cargo test --locked -p crossbow-service
       - run: cargo test --locked --lib -p crossbow-desktop
-      - name: Biome lint (desktop + site sources)
-        run: pnpm exec biome lint .
+      - name: Biome lint and format (desktop + site sources)
+        run: |
+          pnpm exec biome lint .
+          pnpm exec biome format .
       - name: Astro check (site)
         run: pnpm --filter @crossbow/site exec astro check
       - run: node scripts/ci/run_node_tests.mjs

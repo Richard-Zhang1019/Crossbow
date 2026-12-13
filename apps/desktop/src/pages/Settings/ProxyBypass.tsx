@@ -50,10 +50,7 @@ export function ProxyBypass({
   // Sync fresh backend state when there are no unsaved user edits relative to the last synced list.
   const entriesKey = formatLines(entries);
   useEffect(() => {
-    const wasDirty = !equalBypassLists(
-      parseBypassDraft(draftRef.current),
-      lastSyncedRef.current,
-    );
+    const wasDirty = !equalBypassLists(parseBypassDraft(draftRef.current), lastSyncedRef.current);
     lastSyncedRef.current = entries;
     if (!wasDirty) {
       setDraft(entriesKey);
@@ -79,7 +76,10 @@ export function ProxyBypass({
         setDraft(formatLines(saved));
       }
       void notify.resolve("proxy-bypass");
-      notify.success(clearing ? "settings.bypass.cleared" : "settings.bypass.saved", "proxy-bypass");
+      notify.success(
+        clearing ? "settings.bypass.cleared" : "settings.bypass.saved",
+        "proxy-bypass",
+      );
       if (mounted.current) {
         await onSaved();
       }
@@ -133,11 +133,7 @@ export function ProxyBypass({
               </Button>
             )}
             {entries.length > 0 && (
-              <Button
-                size="small"
-                disabled={saving}
-                onClick={() => void commit([], true)}
-              >
+              <Button size="small" disabled={saving} onClick={() => void commit([], true)}>
                 {t("settings.bypass.clear")}
               </Button>
             )}

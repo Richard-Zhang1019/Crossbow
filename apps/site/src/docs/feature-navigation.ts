@@ -31,10 +31,21 @@ const GROUP_OF: Record<string, string> = {
 // Keep the directory order stable for existing readers and deep links.
 const ORDER = [
   "support-matrix",
-  "nodes", "subscription", "preferences",
-  "sysproxy-guard", "tun", "engines", "js-override",
-  "diagnostics", "observability", "notifications",
-  "lightweight", "snapshots", "config-package", "updates", "linux",
+  "nodes",
+  "subscription",
+  "preferences",
+  "sysproxy-guard",
+  "tun",
+  "engines",
+  "js-override",
+  "diagnostics",
+  "observability",
+  "notifications",
+  "lightweight",
+  "snapshots",
+  "config-package",
+  "updates",
+  "linux",
 ];
 
 export const featureGroups = [

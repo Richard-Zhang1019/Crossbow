@@ -1,12 +1,17 @@
 import { IconAction } from "@/components/IconAction";
 import { useClipboardFeedback } from "@/hooks/useClipboardFeedback";
 import SegmentedControl from "@/components/SegmentedControl";
-import {SearchField} from "@/components/Controls";
+import { SearchField } from "@/components/Controls";
 import Modal from "@/components/Modal";
 import Select from "@/components/Select";
 import { unsubscribe } from "@/lib/unlisten";
 import {
-  aggregateByProcess, connectionDetails, filterConnections, navigateTo, sortConnections, type ProcessAgg,
+  aggregateByProcess,
+  connectionDetails,
+  filterConnections,
+  navigateTo,
+  sortConnections,
+  type ProcessAgg,
 } from "@/lib/workflow";
 import type { TKey } from "@/i18n/i18n";
 import { ButtonBase, Button } from "@/components/Button";
@@ -24,18 +29,24 @@ import "./Connections.css";
 const ROW_H = 48;
 /** 连接详情的字段名：键集合与 connectionDetails 一一对应，缺项在编译期报错。 */
 const DETAIL_LABELS = {
-  Target: "col.target", Network: "workflow.network", Type: "workflow.type", Rule: "col.rule",
-  Chain: "col.chains", Process: "col.process", ID: "workflow.id",
+  Target: "col.target",
+  Network: "workflow.network",
+  Type: "workflow.type",
+  Rule: "col.rule",
+  Chain: "col.chains",
+  Process: "col.process",
+  ID: "workflow.id",
 } as const satisfies Record<keyof ReturnType<typeof connectionDetails>, TKey>;
 function detailFields(row: ConnRow) {
   const details = connectionDetails(row);
-  return (Object.keys(DETAIL_LABELS) as (keyof typeof DETAIL_LABELS)[]).map(key => [key, details[key]] as const);
+  return (Object.keys(DETAIL_LABELS) as (keyof typeof DETAIL_LABELS)[]).map(
+    (key) => [key, details[key]] as const,
+  );
 }
 // 末列「操作」：单轨放 ⋯ 触发下拉菜单（规则/断开收进菜单，行内不放两个
 // 直露按钮）。grid 每子元素占一轨，轨道数必须与行内子元素数一致，
 // 否则多出的子元素会落到隐式第二行掉出 48px 行高（#573/#588）。
-const CONNECTION_COLUMNS =
-  "minmax(190px,2fr) 100px minmax(160px,1.2fr) 120px 80px 80px 60px 44px";
+const CONNECTION_COLUMNS = "minmax(190px,2fr) 100px minmax(160px,1.2fr) 120px 80px 80px 60px 44px";
 const PROCESS_COLUMNS = "minmax(200px,1.6fr) 90px 100px 100px 90px";
 
 /** 连接页：列表 / 按进程聚合双视图（内核 connections WS → Rust 节流聚合）。 */
@@ -49,16 +60,18 @@ export default function ConnectionsPage() {
   });
   const [inspected, setInspected] = useState<ConnRow | null>(null);
   const [sort, setSort] = useState("default");
-  const { copied, copy, clear: clearCopyFeedback } = useClipboardFeedback<string>("connection-copy");
+  const {
+    copied,
+    copy,
+    clear: clearCopyFeedback,
+  } = useClipboardFeedback<string>("connection-copy");
   const [filter, setFilter] = useState("");
   // 「只看未知进程」：点击未知进程那一行进入。搜索框显示它的名字，编辑或清空即退出。
   const [unknownOnly, setUnknownOnly] = useState(false);
   const editFilter = (value: string) => {
     const unknownLabel = t("conn.unknownProcess");
     const clearedUnknown =
-      unknownOnly &&
-      value.length < unknownLabel.length &&
-      unknownLabel.startsWith(value);
+      unknownOnly && value.length < unknownLabel.length && unknownLabel.startsWith(value);
     setUnknownOnly(false);
     setFilter(clearedUnknown ? "" : value);
   };
@@ -83,19 +96,22 @@ export default function ConnectionsPage() {
       latest.current = s;
       if (!pausedRef.current) setSnapshot(s);
     });
-    const subscribed = un.then(() => {
-      if (active) return ipc.subscribeConnections(subscriber, true);
-    }).then(() => {
-      if (active) {
-        streamErrored = false;
-        void notify.resolve("connections-stream");
-      }
-    }).catch(error => {
-      if (active) {
-        streamErrored = true;
-        notify.error(error, "connections-stream");
-      }
-    });
+    const subscribed = un
+      .then(() => {
+        if (active) return ipc.subscribeConnections(subscriber, true);
+      })
+      .then(() => {
+        if (active) {
+          streamErrored = false;
+          void notify.resolve("connections-stream");
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          streamErrored = true;
+          notify.error(error, "connections-stream");
+        }
+      });
     return () => {
       active = false;
       unsubscribe(un);
@@ -131,23 +147,40 @@ export default function ConnectionsPage() {
   );
 
   const apps = useMemo(() => aggregateByProcess(rows, sort), [rows, sort]);
-  const selected = snapshot.rows.find(r => r.id === inspected?.id) ?? inspected;
+  const selected = snapshot.rows.find((r) => r.id === inspected?.id) ?? inspected;
   const copyDetails = (value: string, key = "all") => copy(key, () => value);
 
   return (
     <div className="cb-connections-page">
       <div className="cb-connection-toolbar">
-        <SegmentedControl label={t("conn.title")} value={view} onChange={setView} options={[{value:"list",label:t("conn.viewList")},{value:"apps",label:t("conn.viewApps")}]} />
-        <SearchField label={t("conn.filter")}
+        <SegmentedControl
+          label={t("conn.title")}
+          value={view}
+          onChange={setView}
+          options={[
+            { value: "list", label: t("conn.viewList") },
+            { value: "apps", label: t("conn.viewApps") },
+          ]}
+        />
+        <SearchField
+          label={t("conn.filter")}
           value={unknownOnly ? t("conn.unknownProcess") : filter}
           onChange={(e) => editFilter(e.target.value)}
           placeholder={t("conn.filter")}
           className="cb-connection-search"
         />
         <span className="cb-connections-meta">
-          {`${snapshot.truncated ? t("conn.rowCountTruncated", {n: snapshot.truncated, shown: rows.length}) : t("conn.rowCount", {n: rows.length})} · ↑${fmtBytes(snapshot.upload_total)} ↓${fmtBytes(snapshot.download_total)} · ${t("conn.mem")} ${fmtBytes(snapshot.memory)}`}
+          {`${snapshot.truncated ? t("conn.rowCountTruncated", { n: snapshot.truncated, shown: rows.length }) : t("conn.rowCount", { n: rows.length })} · ↑${fmtBytes(snapshot.upload_total)} ↓${fmtBytes(snapshot.download_total)} · ${t("conn.mem")} ${fmtBytes(snapshot.memory)}`}
         </span>
-        <Select label={t("conn.sort")} value={sort} onChange={setSort} options={(["default","down","up","age"] as const).map(value=>({value,label:t(`conn.sort.${value}`)}))} />
+        <Select
+          label={t("conn.sort")}
+          value={sort}
+          onChange={setSort}
+          options={(["default", "down", "up", "age"] as const).map((value) => ({
+            value,
+            label: t(`conn.sort.${value}`),
+          }))}
+        />
         <Button aria-pressed={paused} onClick={togglePause}>
           {paused ? t("conn.paused") : t("conn.pause")}
         </Button>
@@ -175,16 +208,21 @@ export default function ConnectionsPage() {
               </div>
             }
             empty={
-              <Empty
-                text={
-                  snapshot.rows.length === 0
-                    ? t("conn.empty")
-                    : t("conn.noMatch")
-                }
-              />
+              <Empty text={snapshot.rows.length === 0 ? t("conn.empty") : t("conn.noMatch")} />
             }
             render={(row: ConnRow) => (
-              <Row key={row.id} row={row} onInspect={() => {clearCopyFeedback(); setInspected(row);}} onClose={() => closeOne(row.id)} onRule={(process) => navigateTo({ page: "profiles", control: "cb-process-rule", source: process })} />
+              <Row
+                key={row.id}
+                row={row}
+                onInspect={() => {
+                  clearCopyFeedback();
+                  setInspected(row);
+                }}
+                onClose={() => closeOne(row.id)}
+                onRule={(process) =>
+                  navigateTo({ page: "profiles", control: "cb-process-rule", source: process })
+                }
+              />
             )}
           />
         ) : (
@@ -193,10 +231,7 @@ export default function ConnectionsPage() {
             rowHeight={44}
             minWidth={650}
             header={
-              <div
-                className="cb-th cb-table-row"
-                style={{ gridTemplateColumns: PROCESS_COLUMNS }}
-              >
+              <div className="cb-th cb-table-row" style={{ gridTemplateColumns: PROCESS_COLUMNS }}>
                 <span>{t("col.process")}</span>
                 <span className="text-right">{t("conn.connCount")}</span>
                 <span className="text-right">{t("col.up")}</span>
@@ -205,13 +240,7 @@ export default function ConnectionsPage() {
               </div>
             }
             empty={
-              <Empty
-                text={
-                  snapshot.rows.length === 0
-                    ? t("conn.empty")
-                    : t("conn.noMatch")
-                }
-              />
+              <Empty text={snapshot.rows.length === 0 ? t("conn.empty") : t("conn.noMatch")} />
             }
             render={(app: ProcessAgg) => (
               <AppRow
@@ -228,16 +257,91 @@ export default function ConnectionsPage() {
           />
         )}
       </div>
-      {selected && <Modal width={520} open footer={<div className="actions">
-        <Button onClick={()=>navigateTo({page:"profiles",control:"cb-user-rule",source:selected.host})}>{t("ur.fromConnection")}</Button>
-        {selected.process && <Button onClick={()=>navigateTo({page:"profiles",control:"cb-process-rule",source:selected.process})}>{t("pr.fromConnection")}</Button>}
-        <span role="status" style={{marginInlineStart:"auto"}}>{copied?t("workflow.copied"):""}</span><Button variant="primary" onClick={()=>void copyDetails(JSON.stringify({...connectionDetails(selected),upload:selected.up,download:selected.down,elapsed_ms:selected.elapsed_ms},null,2))}>{t("workflow.copyAll")}</Button></div>} title={t("conn.details")} onCancel={() => { clearCopyFeedback(); setInspected(null); }}>
-        {!snapshot.rows.some(r=>r.id===selected.id) && <p className="cb-control-note">{t("conn.closedDetail")}</p>}
-        <dl className="cb-connection-details">{selected && detailFields(selected).map(([key, value])=><div key={key} style={{gridTemplateColumns:"84px minmax(0,1fr)"}}><dt>{t(DETAIL_LABELS[key])}</dt><dd className="cb-selectable">{value||"—"}<IconAction style={{marginInlineStart:"var(--cb-space-4)"}} icon="copy" success={copied===key} disabled={!value} onClick={()=>void copyDetails(value,key)} label={copied===key ? t("workflow.copied") : `${t("workflow.copy")} ${t(DETAIL_LABELS[key])}`} /></dd></div>)}</dl>
-        <p className="cb-control-note">{t("ur.priority")}</p>
-
-      </Modal>}
-
+      {selected && (
+        <Modal
+          width={520}
+          open
+          footer={
+            <div className="actions">
+              <Button
+                onClick={() =>
+                  navigateTo({ page: "profiles", control: "cb-user-rule", source: selected.host })
+                }
+              >
+                {t("ur.fromConnection")}
+              </Button>
+              {selected.process && (
+                <Button
+                  onClick={() =>
+                    navigateTo({
+                      page: "profiles",
+                      control: "cb-process-rule",
+                      source: selected.process,
+                    })
+                  }
+                >
+                  {t("pr.fromConnection")}
+                </Button>
+              )}
+              <span role="status" style={{ marginInlineStart: "auto" }}>
+                {copied ? t("workflow.copied") : ""}
+              </span>
+              <Button
+                variant="primary"
+                onClick={() =>
+                  void copyDetails(
+                    JSON.stringify(
+                      {
+                        ...connectionDetails(selected),
+                        upload: selected.up,
+                        download: selected.down,
+                        elapsed_ms: selected.elapsed_ms,
+                      },
+                      null,
+                      2,
+                    ),
+                  )
+                }
+              >
+                {t("workflow.copyAll")}
+              </Button>
+            </div>
+          }
+          title={t("conn.details")}
+          onCancel={() => {
+            clearCopyFeedback();
+            setInspected(null);
+          }}
+        >
+          {!snapshot.rows.some((r) => r.id === selected.id) && (
+            <p className="cb-control-note">{t("conn.closedDetail")}</p>
+          )}
+          <dl className="cb-connection-details">
+            {selected &&
+              detailFields(selected).map(([key, value]) => (
+                <div key={key} style={{ gridTemplateColumns: "84px minmax(0,1fr)" }}>
+                  <dt>{t(DETAIL_LABELS[key])}</dt>
+                  <dd className="cb-selectable">
+                    {value || "—"}
+                    <IconAction
+                      style={{ marginInlineStart: "var(--cb-space-4)" }}
+                      icon="copy"
+                      success={copied === key}
+                      disabled={!value}
+                      onClick={() => void copyDetails(value, key)}
+                      label={
+                        copied === key
+                          ? t("workflow.copied")
+                          : `${t("workflow.copy")} ${t(DETAIL_LABELS[key])}`
+                      }
+                    />
+                  </dd>
+                </div>
+              ))}
+          </dl>
+          <p className="cb-control-note">{t("ur.priority")}</p>
+        </Modal>
+      )}
     </div>
   );
 }
@@ -253,14 +357,34 @@ function Empty({ text }: { text: string }) {
   );
 }
 
-function Row({ row, onClose, onInspect, onRule }: { row: ConnRow; onClose: () => void; onInspect:()=>void; onRule: (process: string) => void }) {
+function Row({
+  row,
+  onClose,
+  onInspect,
+  onRule,
+}: {
+  row: ConnRow;
+  onClose: () => void;
+  onInspect: () => void;
+  onRule: (process: string) => void;
+}) {
   const t = useT();
   return (
     <div
       className="cb-table-row cb-selectable cb-mono cb-connection-row"
-      role="button" tabIndex={0} aria-label={`${t("conn.details")} ${row.host}`}
-      onClick={e=>{if(!(e.target as Element).closest("button")&&!window.getSelection()?.toString())onInspect();}}
-      onKeyDown={e=>{if(e.target===e.currentTarget&&(e.key==="Enter"||e.key===" ")){e.preventDefault();onInspect();}}}
+      role="button"
+      tabIndex={0}
+      aria-label={`${t("conn.details")} ${row.host}`}
+      onClick={(e) => {
+        if (!(e.target as Element).closest("button") && !window.getSelection()?.toString())
+          onInspect();
+      }}
+      onKeyDown={(e) => {
+        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+          e.preventDefault();
+          onInspect();
+        }
+      }}
       style={{
         height: ROW_H,
         gridTemplateColumns: CONNECTION_COLUMNS,
@@ -269,11 +393,7 @@ function Row({ row, onClose, onInspect, onRule }: { row: ConnRow; onClose: () =>
         color: "var(--cb-text-dim)",
       }}
     >
-      <span
-        className="truncate"
-        title={row.host}
-        style={{ color: "var(--cb-text)" }}
-      >
+      <span className="truncate" title={row.host} style={{ color: "var(--cb-text)" }}>
         {row.network && (
           <span style={{ color: "var(--cb-faint)", marginRight: "var(--cb-space-6)" }}>
             {row.network.toUpperCase()}
@@ -308,15 +428,17 @@ function Row({ row, onClose, onInspect, onRule }: { row: ConnRow; onClose: () =>
         {(close) => (
           <div className="cb-row-menu">
             {/* 没有进程名的连接建不了进程规则，不提供这个入口。 */}
-            {row.process && <ButtonBase
-              className="cb-row-menu-item"
-              onClick={() => {
-                close();
-                onRule(row.process);
-              }}
-            >
-              {t("conn.rule")}
-            </ButtonBase>}
+            {row.process && (
+              <ButtonBase
+                className="cb-row-menu-item"
+                onClick={() => {
+                  close();
+                  onRule(row.process);
+                }}
+              >
+                {t("conn.rule")}
+              </ButtonBase>
+            )}
             <ButtonBase
               className="cb-row-menu-item cb-row-menu-item-danger"
               onClick={() => {
@@ -335,13 +457,7 @@ function Row({ row, onClose, onInspect, onRule }: { row: ConnRow; onClose: () =>
 
 // ---------- 按进程聚合（aggregateByProcess 在 lib/workflow.ts）----------
 
-function AppRow({
-  agg,
-  onInspect,
-}: {
-  agg: ProcessAgg;
-  onInspect: () => void;
-}) {
+function AppRow({ agg, onInspect }: { agg: ProcessAgg; onInspect: () => void }) {
   const t = useT();
   return (
     <ButtonBase
@@ -396,13 +512,7 @@ const AVATAR_COLORS: [string, string][] = [
   ["var(--cb-avatar-5-bg)", "var(--cb-avatar-5-fg)"],
 ];
 
-export function ProcessAvatar({
-  name,
-  size = 14,
-}: {
-  name: string;
-  size?: number;
-}) {
+export function ProcessAvatar({ name, size = 14 }: { name: string; size?: number }) {
   const trimmed = name.trim();
   const letter = (trimmed[0] ?? "?").toUpperCase();
   let hash = 0;

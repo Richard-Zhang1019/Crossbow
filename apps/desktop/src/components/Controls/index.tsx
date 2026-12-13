@@ -11,9 +11,7 @@ import {
 import { ButtonBase } from "@/components/Button";
 import { Icon } from "@/components/Icon";
 import "./Controls.css";
-const ControlLabel = createContext<{ label: string; hint?: string } | null>(
-  null,
-);
+const ControlLabel = createContext<{ label: string; hint?: string } | null>(null);
 export function ControlRow({
   id,
   label,
@@ -28,15 +26,8 @@ export function ControlRow({
   const labelId = useId(),
     hintId = useId();
   return (
-    <ControlLabel.Provider
-      value={{ label: labelId, hint: hint ? hintId : undefined }}
-    >
-      <div
-        id={id}
-        className="cb-setting-row cb-control-row"
-        role="group"
-        aria-label={label}
-      >
+    <ControlLabel.Provider value={{ label: labelId, hint: hint ? hintId : undefined }}>
+      <div id={id} className="cb-setting-row cb-control-row" role="group" aria-label={label}>
         <div>
           <div id={labelId}>{label}</div>
           {hint && (
@@ -50,21 +41,22 @@ export function ControlRow({
     </ControlLabel.Provider>
   );
 }
-export const Input = forwardRef<
-  HTMLInputElement,
-  InputHTMLAttributes<HTMLInputElement>
->(function Input({ className = "", ...props }, ref) {
-  const field = useContext(ControlLabel);
-  return (
-    <input
-      aria-labelledby={props["aria-labelledby"] ?? (props["aria-label"] ? undefined : field?.label)}
-      aria-describedby={field?.hint}
-      {...props}
-      ref={ref}
-      className={`cb-input cb-text-input cb-selectable ${className}`}
-    />
-  );
-});
+export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(
+  function Input({ className = "", ...props }, ref) {
+    const field = useContext(ControlLabel);
+    return (
+      <input
+        aria-labelledby={
+          props["aria-labelledby"] ?? (props["aria-label"] ? undefined : field?.label)
+        }
+        aria-describedby={field?.hint}
+        {...props}
+        ref={ref}
+        className={`cb-input cb-text-input cb-selectable ${className}`}
+      />
+    );
+  },
+);
 export const SearchField = forwardRef<
   HTMLInputElement,
   InputHTMLAttributes<HTMLInputElement> & { label: string }
@@ -72,12 +64,7 @@ export const SearchField = forwardRef<
   return (
     <label className={`cb-input-shell ${className}`}>
       <Icon name="search" size={15} />
-      <input
-        {...props}
-        ref={ref}
-        aria-label={label}
-        className="cb-input-inner cb-selectable"
-      />
+      <input {...props} ref={ref} aria-label={label} className="cb-input-inner cb-selectable" />
     </label>
   );
 });
@@ -114,7 +101,10 @@ export function Switch({
         setInstant(false);
         props.onPointerDown?.(e);
       }}
-      onClick={event => { props.onClick?.(event); if(!event.defaultPrevented) onChange(!checked); }}
+      onClick={(event) => {
+        props.onClick?.(event);
+        if (!event.defaultPrevented) onChange(!checked);
+      }}
     />
   );
 }

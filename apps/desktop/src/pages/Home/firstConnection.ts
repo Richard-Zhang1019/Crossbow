@@ -32,7 +32,12 @@ export function writeSetupProgress(
 }
 
 export function nextSetupStep({
-  progress, configured, installed, coreState, takeoverAvailable, takeoverEnabled,
+  progress,
+  configured,
+  installed,
+  coreState,
+  takeoverAvailable,
+  takeoverEnabled,
 }: {
   progress: SetupProgress;
   configured: boolean;
@@ -51,6 +56,12 @@ export function nextSetupStep({
 
 /** 端口变更后的旧失败不能再引导修改当前端口；不以文案猜测故障原因。 */
 export function isPortUnavailable(error: unknown, port: number | undefined): boolean {
-  return !!error && typeof error === "object" && "kind" in error &&
-    error.kind === "portUnavailable" && "port" in error && error.port === port;
+  return (
+    !!error &&
+    typeof error === "object" &&
+    "kind" in error &&
+    error.kind === "portUnavailable" &&
+    "port" in error &&
+    error.port === port
+  );
 }
