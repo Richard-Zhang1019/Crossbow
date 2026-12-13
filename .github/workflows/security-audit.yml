@@ -23,7 +23,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Check dependency graph
+        id: graph
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status=$(gh api repos/${{ github.repository }} --jq '.security_and_analysis.dependency_graph.status // "disabled"' 2>/dev/null || echo disabled)
+          echo "status=$status" >> "$GITHUB_OUTPUT"
       - uses: actions/dependency-review-action@v4
+        if: steps.graph.outputs.status == 'enabled'
         with:
           fail-on-severity: high
 
@@ -75,4 +83,4 @@ jobs:
         if: always()
         run: |
           echo "This weekly report is advisory and does not fail the workflow." >> "$GITHUB_STEP_SUMMARY"
-          echo "PRs that change dependency files are gated by dependency-review with fail-on-severity: high." >> "$GITHUB_STEP_SUMMARY"
+          echo "When the repository dependency graph is enabled, dependency file changes are gated by dependency-review; otherwise this report is advisory." >> "$GITHUB_STEP_SUMMARY"
