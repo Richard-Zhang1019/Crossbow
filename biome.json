@@ -2,7 +2,10 @@
   "$schema": "https://biomejs.dev/schemas/latest/schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": {
-    "includes": ["apps/desktop/src/**", "apps/site/src/**", "!**/*.css", "!**/*.md", "!**/*.astro"]
+    "includes": ["apps/desktop/src/**", "apps/site/src/**", "!**/*.md", "!**/*.astro"]
+  },
+  "css": {
+    "parser": { "tailwindDirectives": true }
   },
   "formatter": {
     "enabled": true,

@@ -10,7 +10,9 @@
   --v4-mat-dock: var(--surface-2);
   --v4-mat-active: var(--bg);
   --v4-win-ring: rgba(15, 23, 42, 0.1);
-  --v4-win-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 14px 34px -10px rgba(15, 23, 42, 0.11), 0 28px 60px -24px rgba(15, 23, 42, 0.08);
+  --v4-win-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04), 0 14px 34px -10px rgba(15, 23, 42, 0.11),
+    0 28px 60px -24px rgba(15, 23, 42, 0.08);
   --v4-card-win-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 26px -10px rgba(15, 23, 42, 0.09);
 
   --t-sm: 14px;
@@ -68,7 +70,9 @@ body.home-page .site-footer {
 
 /* Tactile scroll entrance */
 [data-reveal] {
-  transition: transform 520ms var(--ease), opacity 480ms ease;
+  transition:
+    transform 520ms var(--ease),
+    opacity 480ms ease;
 }
 
 [data-reveal].is-pending {
@@ -132,7 +136,9 @@ body.home-page .site-footer {
   font-size: var(--t-body);
   font-weight: 600;
   white-space: nowrap;
-  transition: background 160ms var(--ease), transform 100ms ease-out;
+  transition:
+    background 160ms var(--ease),
+    transform 100ms ease-out;
 }
 
 .v4-btn-primary:active {
@@ -151,7 +157,9 @@ body.home-page .site-footer {
   font-size: var(--t-body);
   font-weight: 500;
   white-space: nowrap;
-  transition: background 160ms var(--ease), transform 100ms ease-out;
+  transition:
+    background 160ms var(--ease),
+    transform 100ms ease-out;
 }
 
 .v4-btn-secondary:active {
@@ -177,7 +185,9 @@ body.home-page .site-footer {
   background: var(--bg);
   aspect-ratio: 2332 / 1440;
   outline: 1px solid var(--v4-win-ring);
-  box-shadow: var(--v4-win-shadow); /* taste-skill-ignore: real desktop window elevation (data-ui) */
+  box-shadow: var(
+    --v4-win-shadow
+  ); /* taste-skill-ignore: real desktop window elevation (data-ui) */
 }
 
 .v4-window-panel {
@@ -186,7 +196,9 @@ body.home-page .site-footer {
   opacity: 0;
   transform: scale(0.992);
   pointer-events: none;
-  transition: opacity 240ms var(--ease), transform 240ms var(--ease);
+  transition:
+    opacity 240ms var(--ease),
+    transform 240ms var(--ease);
 }
 
 .v4-window-panel.is-active {
@@ -230,7 +242,10 @@ body.home-page .site-footer {
   color: var(--dim);
   font-size: var(--t-sm);
   font-weight: 500;
-  transition: background 180ms var(--ease), color 160ms ease, transform 100ms ease-out;
+  transition:
+    background 180ms var(--ease),
+    color 160ms ease,
+    transform 100ms ease-out;
 }
 
 .v4-pill-tab:active {
@@ -314,8 +329,12 @@ body.home-page .site-footer {
 }
 
 @keyframes v4-flow {
-  0% { transform: translateX(-110%); }
-  100% { transform: translateX(460%); }
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(460%);
+  }
 }
 
 .v4-hops {
@@ -423,7 +442,9 @@ body.home-page .site-footer {
   color: var(--text);
   font-size: var(--t-sm);
   font-weight: 500;
-  transition: background 150ms ease, color 150ms ease;
+  transition:
+    background 150ms ease,
+    color 150ms ease;
 }
 
 .v4-sim-btn[aria-pressed="true"] {
@@ -452,7 +473,9 @@ body.home-page .site-footer {
   text-align: center;
   white-space: nowrap;
   color: var(--dim);
-  transition: background 180ms ease, color 180ms ease;
+  transition:
+    background 180ms ease,
+    color 180ms ease;
 }
 
 .v4-sim-idx {
@@ -560,7 +583,10 @@ body.home-page .site-footer {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  transition: background 150ms ease, outline-color 150ms ease, transform 100ms ease-out;
+  transition:
+    background 150ms ease,
+    outline-color 150ms ease,
+    transform 100ms ease-out;
 }
 
 .v4-engine-chip:active {
@@ -871,7 +897,9 @@ body.home-page .site-footer {
   font-size: var(--t-sm);
   font-weight: 600;
   white-space: nowrap;
-  transition: background 150ms ease, color 150ms ease;
+  transition:
+    background 150ms ease,
+    color 150ms ease;
 }
 
 .v4-dl-other-note {
@@ -975,13 +1003,31 @@ body.home-page .site-footer {
 
 /* Hover states strictly for fine pointers */
 @media (hover: hover) and (pointer: fine) {
-  .v4-btn-primary:hover { background: var(--button-hover); color: var(--on-button); }
-  .v4-btn-secondary:hover { background: var(--surface-2); color: var(--text); }
-  .v4-link:hover { color: var(--text); }
-  .v4-pill-tab:hover:not([aria-selected="true"]) { color: var(--text); }
-  .v4-sim-btn:hover:not([aria-pressed="true"]) { background: var(--surface-2); color: var(--text); }
-  .v4-engine-chip:hover:not([aria-selected="true"]) { background: var(--surface-2); }
-  .v4-dl-other-btn:hover { background: var(--button); color: var(--on-button); }
+  .v4-btn-primary:hover {
+    background: var(--button-hover);
+    color: var(--on-button);
+  }
+  .v4-btn-secondary:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .v4-link:hover {
+    color: var(--text);
+  }
+  .v4-pill-tab:hover:not([aria-selected="true"]) {
+    color: var(--text);
+  }
+  .v4-sim-btn:hover:not([aria-pressed="true"]) {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .v4-engine-chip:hover:not([aria-selected="true"]) {
+    background: var(--surface-2);
+  }
+  .v4-dl-other-btn:hover {
+    background: var(--button);
+    color: var(--on-button);
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -992,7 +1038,9 @@ body.home-page .site-footer {
     --t-display: 44px;
     --t-heading: 30px;
   }
-  .v4-hero { padding-block: 56px 72px; }
+  .v4-hero {
+    padding-block: 56px 72px;
+  }
   .v4-bento-wide,
   .v4-bento-pair,
   .v4-details,
@@ -1005,8 +1053,12 @@ body.home-page .site-footer {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 28px 20px;
   }
-  .v4-track-rail { display: none; }
-  .v4-faq-aside { position: static; }
+  .v4-track-rail {
+    display: none;
+  }
+  .v4-faq-aside {
+    position: static;
+  }
   .v4-band,
   .v4-path-band,
   .v4-get {
@@ -1015,11 +1067,21 @@ body.home-page .site-footer {
 }
 
 @media (max-width: 768px) {
-  .v4-hero { padding-block: 44px 60px; }
-  .v4-bento-wide { padding: 28px 24px; }
-  .v4-bento-card { padding: 28px 24px 22px; }
-  .v4-sim-pipeline { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .v4-dl-primary { padding: 28px 24px; }
+  .v4-hero {
+    padding-block: 44px 60px;
+  }
+  .v4-bento-wide {
+    padding: 28px 24px;
+  }
+  .v4-bento-card {
+    padding: 28px 24px 22px;
+  }
+  .v4-sim-pipeline {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .v4-dl-primary {
+    padding: 28px 24px;
+  }
 }
 
 @media (max-width: 560px) {
@@ -1027,26 +1089,65 @@ body.home-page .site-footer {
     --t-display: 36px;
     --t-heading: 24px;
   }
-  .v4-hero { padding-block: 36px 52px; }
-  .v4-stage { margin-top: 36px; }
-  .v4-window { border-radius: 10px; }
+  .v4-hero {
+    padding-block: 36px 52px;
+  }
+  .v4-stage {
+    margin-top: 36px;
+  }
+  .v4-window {
+    border-radius: 10px;
+  }
   .v4-engine-grid,
-  .v4-guard-grid { grid-template-columns: minmax(0, 1fr); }
-  .v4-probe-node { display: none; }
-  .v4-sim-output { min-height: 100px; }
-  .v4-pill-tab { padding: 6px 14px; }
-  .v4-hops { grid-template-columns: minmax(0, 1fr); gap: 20px; }
-  .v4-hop { align-items: flex-start; text-align: left; }
-  .v4-sim-pipeline { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .v4-guard-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .v4-probe-node {
+    display: none;
+  }
+  .v4-sim-output {
+    min-height: 100px;
+  }
+  .v4-pill-tab {
+    padding: 6px 14px;
+  }
+  .v4-hops {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+  .v4-hop {
+    align-items: flex-start;
+    text-align: left;
+  }
+  .v4-sim-pipeline {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .v4-band,
   .v4-path-band,
-  .v4-get { padding-block: 60px; }
-  .v4-faq-list details { padding-inline: 18px; }
-  .v4-faq-list summary { font-size: var(--t-body); min-height: 58px; }
+  .v4-get {
+    padding-block: 60px;
+  }
+  .v4-faq-list details {
+    padding-inline: 18px;
+  }
+  .v4-faq-list summary {
+    font-size: var(--t-body);
+    min-height: 58px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .v4-track-pulse { animation: none; }
-  .v4-window-panel { transition: none; transform: none; }
-  [data-reveal], [data-reveal].is-pending { opacity: 1; transform: none; transition: none; }
+  .v4-track-pulse {
+    animation: none;
+  }
+  .v4-window-panel {
+    transition: none;
+    transform: none;
+  }
+  [data-reveal],
+  [data-reveal].is-pending {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
 }

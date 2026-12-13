@@ -1,33 +1,63 @@
 /* The settings sheet owns its scrollbar; the inner column stays centred at 720px. */
 @layer components {
-.cb-page-content.cb-view-settings {
-  padding: var(--cb-page-pad-y) calc(var(--cb-page-pad-x) - var(--cb-space-9)) var(--cb-page-pad-y) var(--cb-page-pad-x);
-  max-width: none;
-  overflow-y: auto;
-  scrollbar-gutter: stable;
-}
-.cb-page-content.cb-view-settings > .cb-settings-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--cb-space-18);
-  width: 100%;
-  max-width: 720px;
-  height: auto;
-  min-height: 0;
-  margin-inline: auto;
-}
-.cb-settings-group + .cb-settings-group {
-  margin-top: var(--cb-space-20);
-}
-.cb-port-editor { flex:0 1 auto; }
-/* Readout and editing actions both end at the row's right edge. */
-#cb-port-setting { align-items:center; }
-#cb-port-setting .cb-port-editor { flex:none; width:auto; max-width:50%; }
-.cb-port-readout,.cb-port-editor-actions { display:flex; justify-content:flex-end; align-items:center; gap:var(--cb-space-8); }
-.cb-port-value { font-size:var(--cb-type-body); font-weight:var(--cb-weight-medium); font-variant-numeric:tabular-nums; color:var(--cb-text); }
-#cb-port-setting .cb-port-editor input { width:76px; flex:none; font-variant-numeric:tabular-nums; }
-#cb-port-setting .cb-port-editor > p { font-size:var(--cb-type-caption); line-height:var(--cb-leading-16-px); margin:var(--cb-space-6) 0 0; text-align:right; overflow-wrap:anywhere; }
-.cb-dns-actions .cb-setting-hint {
-  color: var(--cb-text-dim);
-}
+  .cb-page-content.cb-view-settings {
+    padding: var(--cb-page-pad-y) calc(var(--cb-page-pad-x) - var(--cb-space-9))
+      var(--cb-page-pad-y) var(--cb-page-pad-x);
+    max-width: none;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+  }
+  .cb-page-content.cb-view-settings > .cb-settings-page {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cb-space-18);
+    width: 100%;
+    max-width: 720px;
+    height: auto;
+    min-height: 0;
+    margin-inline: auto;
+  }
+  .cb-settings-group + .cb-settings-group {
+    margin-top: var(--cb-space-20);
+  }
+  .cb-port-editor {
+    flex: 0 1 auto;
+  }
+  /* Readout and editing actions both end at the row's right edge. */
+  #cb-port-setting {
+    align-items: center;
+  }
+  #cb-port-setting .cb-port-editor {
+    flex: none;
+    width: auto;
+    max-width: 50%;
+  }
+  .cb-port-readout,
+  .cb-port-editor-actions {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: var(--cb-space-8);
+  }
+  .cb-port-value {
+    font-size: var(--cb-type-body);
+    font-weight: var(--cb-weight-medium);
+    font-variant-numeric: tabular-nums;
+    color: var(--cb-text);
+  }
+  #cb-port-setting .cb-port-editor input {
+    width: 76px;
+    flex: none;
+    font-variant-numeric: tabular-nums;
+  }
+  #cb-port-setting .cb-port-editor > p {
+    font-size: var(--cb-type-caption);
+    line-height: var(--cb-leading-16-px);
+    margin: var(--cb-space-6) 0 0;
+    text-align: right;
+    overflow-wrap: anywhere;
+  }
+  .cb-dns-actions .cb-setting-hint {
+    color: var(--cb-text-dim);
+  }
 }
