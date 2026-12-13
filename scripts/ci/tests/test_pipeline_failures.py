@@ -16,6 +16,15 @@ import check_unwraps
 import smoke_macos
 
 NOTARY_SCRIPT = Path(__file__).resolve().parents[1] / 'notarize_macos.sh'
+SIGN_SCRIPT = (
+    Path(__file__).resolve().parents[3]
+    / 'apps/desktop/src-tauri/windows/sign_windows.ps1'
+)
+SMOKE_SIGN_SCRIPT = Path(__file__).resolve().parents[1] / 'smoke_windows_sign.ps1'
+SECURITY_AUDIT_WORKFLOW = (
+    Path(__file__).resolve().parents[3]
+    / '.github/workflows/security-audit.yml'
+)
 
 
 class NotaryFailures(unittest.TestCase):
@@ -209,6 +218,113 @@ class UnwrapGuardTest(unittest.TestCase):
             }
         """
         self.assertEqual(check_unwraps.violations(source, 0), [])
+
+
+class WindowsSigningScriptTest(unittest.TestCase):
+    def test_signs_from_cert_store_without_cli_password_and_cleans_up(self):
+        script = SIGN_SCRIPT.read_text(encoding='utf-8')
+        self.assertNotRegex(script, r'(?:^|\s)/p(?:\s|$)')
+        self.assertIn('Import-PfxCertificate', script)
+        self.assertIn('ConvertTo-SecureString', script)
+        self.assertIn('/sha1 $thumbprint', script)
+        self.assertIn('$existingThumbprints', script)
+        self.assertIn('} finally {', script)
+        self.assertIn('$cert.HasPrivateKey', script)
+        self.assertIn('Remove-Item -Path $certPath -DeleteKey -Force', script)
+        self.assertIn('Remove-Item -Path $certPath -Force', script)
+        self.assertNotIn('https://timestamp.digicert.com', script)
+        self.assertIn('http://timestamp.digicert.com', script)
+        self.assertIn('http://timestamp.sectigo.com', script)
+        self.assertIn('WINDOWS_SIGN_PFX_PASSWORD not set while WINDOWS_SIGN_PFX_PATH is configured', script)
+
+        smoke = SMOKE_SIGN_SCRIPT.read_text(encoding='utf-8')
+        self.assertIn('-DeleteKey', smoke)
+        self.assertIn('$_.HasPrivateKey', smoke)
+        self.assertIn('$global:LASTEXITCODE = 0', smoke)
+        self.assertNotRegex(smoke, r'\|\s*Remove-Item\s+-Force')
+
+
+class SecurityAuditWorkflowTest(unittest.TestCase):
+    @staticmethod
+    def _extract_graph_probe_script() -> str:
+        lines = SECURITY_AUDIT_WORKFLOW.read_text(encoding='utf-8').splitlines()
+        in_step = False
+        in_run = False
+        run_indent = None
+        collected = []
+        for line in lines:
+            if '- name: Check dependency graph' in line:
+                in_step = True
+                continue
+            if not in_step:
+                continue
+            if not in_run:
+                stripped = line.lstrip()
+                if stripped.startswith('run: |'):
+                    in_run = True
+                    run_indent = len(line) - len(stripped)
+                continue
+            if not line.strip():
+                collected.append('')
+                continue
+            indent = len(line) - len(line.lstrip())
+            if indent <= run_indent:
+                break
+            collected.append(line[run_indent + 2:])
+        return '\n'.join(collected) + '\n'
+
+    def test_security_audit_probe_fails_closed_on_unexpected_errors(self):
+        probe_script = self._extract_graph_probe_script()
+        self.assertTrue(probe_script.strip())
+        self.assertIn('${GITHUB_REPOSITORY}', probe_script)
+        self.assertNotIn('>/dev/null 2>&1', probe_script)
+
+        cases = [
+            (0, '', 0, 'status=enabled', False),
+            (1, 'gh: Dependency graph is not enabled on this repository (HTTP 403)', 0, 'status=disabled', True),
+            (1, 'gh: API rate limit exceeded (HTTP 403)', 1, '', False),
+            (1, 'gh: Bad Gateway (HTTP 502)', 1, '', False),
+        ]
+        for gh_exit, gh_stderr, expected_exit, expected_output, expect_warning in cases:
+            with self.subTest(gh_exit=gh_exit, gh_stderr=gh_stderr):
+                with tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    gh_bin = root / 'gh'
+                    gh_bin.write_text(
+                        f'#!/usr/bin/env bash\n'
+                        f'printf "%s\\n" {json.dumps(gh_stderr)} >&2\n'
+                        f'exit {gh_exit}\n',
+                        encoding='utf-8',
+                    )
+                    gh_bin.chmod(0o755)
+                    gh_out = root / 'github_output.txt'
+                    gh_sum = root / 'github_summary.txt'
+                    gh_out.write_text('', encoding='utf-8')
+                    gh_sum.write_text('', encoding='utf-8')
+                    env = {
+                        **os.environ,
+                        'PATH': f'{root}:{os.environ["PATH"]}',
+                        'GITHUB_REPOSITORY': 'owner/repo',
+                        'BASE_SHA': '11111111',
+                        'HEAD_SHA': '22222222',
+                        'GITHUB_OUTPUT': str(gh_out),
+                        'GITHUB_STEP_SUMMARY': str(gh_sum),
+                    }
+                    res = subprocess.run(
+                        ['bash', '-euo', 'pipefail', '-c', probe_script],
+                        env=env,
+                        text=True,
+                        capture_output=True,
+                    )
+                    self.assertEqual(res.returncode, expected_exit, msg=res.stdout + res.stderr)
+                    if expected_output:
+                        self.assertIn(expected_output, gh_out.read_text(encoding='utf-8'))
+                    if expect_warning:
+                        self.assertIn('::warning::', res.stdout)
+                        self.assertIn('Dependency review skipped', gh_sum.read_text(encoding='utf-8'))
+                    if expected_exit != 0:
+                        self.assertIn('::error::', res.stdout)
+                        self.assertEqual(gh_out.read_text(encoding='utf-8'), '')
 
 
 if __name__ == '__main__':

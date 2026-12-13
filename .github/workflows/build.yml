@@ -66,6 +66,7 @@ jobs:
               - 'apps/desktop/tsconfig.json'
               - 'scripts/dev/**'
               - 'package.json'
+              - 'biome.json'
               - '.github/workflows/build.yml'
               - 'pnpm-lock.yaml'
       - id: final
@@ -282,13 +283,13 @@ jobs:
       - run: python -m unittest discover -s scripts/tests -v
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.24"
+          go-version-file: apps/ios/TunnelCore/go.mod
           cache: false
       - name: Check workflows
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
-          # 启用 ShellCheck；SC2016/SC2086 为 release.yml 既有 info 级提示，暂豁免，后续清理。
-          "$(go env GOPATH)/bin/actionlint" -ignore 'SC2016' -ignore 'SC2086'
+          # runner 自带 ShellCheck；工作流 run 脚本不得残留 SC2016/SC2086。
+          "$(go env GOPATH)/bin/actionlint"
 
   core-test:
     name: core test (${{ matrix.os }})
@@ -375,6 +376,11 @@ jobs:
       - id: build
         name: Build (unsigned)
         run: python scripts/ci/build_desktop.py
+
+      - name: Smoke-test Windows Authenticode signing script
+        if: matrix.os == 'windows-2022'
+        shell: pwsh
+        run: ./scripts/ci/smoke_windows_sign.ps1
 
       - name: Smoke-test Windows service installation and upgrade
         if: matrix.os == 'windows-2022'

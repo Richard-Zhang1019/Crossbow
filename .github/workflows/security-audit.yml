@@ -27,9 +27,22 @@ jobs:
         id: graph
         env:
           GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          status=$(gh api repos/${{ github.repository }} --jq '.security_and_analysis.dependency_graph.status // "disabled"' 2>/dev/null || echo disabled)
-          echo "status=$status" >> "$GITHUB_OUTPUT"
+          if err=$(gh api "repos/${GITHUB_REPOSITORY}/dependency-graph/compare/${BASE_SHA}...${HEAD_SHA}" 2>&1 >/dev/null); then
+            echo "status=enabled" >> "$GITHUB_OUTPUT"
+          else
+            err_line=$(printf '%s' "$err" | tr '\r\n' ' ')
+            if grep -Eiq 'dependency graph|dependency review|not enabled|not supported|advanced security' <<< "$err" && ! grep -Eiq 'rate limit' <<< "$err"; then
+              echo "status=disabled" >> "$GITHUB_OUTPUT"
+              echo "::warning::Dependency Graph compare API is unavailable (${err_line}); skipping dependency-review."
+              echo "Dependency review skipped: repository Dependency Graph compare API is unavailable." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error::Dependency Graph compare API check failed unexpectedly: ${err_line}"
+              exit 1
+            fi
+          fi
       - uses: actions/dependency-review-action@v4
         if: steps.graph.outputs.status == 'enabled'
         with:
