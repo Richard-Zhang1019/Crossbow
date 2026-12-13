@@ -1,0 +1,86 @@
+name: security-audit
+
+on:
+  pull_request:
+    paths:
+      - Cargo.lock
+      - pnpm-lock.yaml
+      - apps/ios/TunnelCore/go.mod
+      - apps/ios/TunnelCore/go.sum
+      - .github/workflows/security-audit.yml
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  dependency-review:
+    name: Dependency review (new changes)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check dependency graph
+        id: graph
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status=$(gh api repos/${{ github.repository }} --jq '.security_and_analysis.dependency_graph.status // "disabled"' 2>/dev/null || echo disabled)
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+      - uses: actions/dependency-review-action@v4
+        if: steps.graph.outputs.status == 'enabled'
+        with:
+          fail-on-severity: high
+
+  audits:
+    name: Advisory audit report
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust advisory audit
+        continue-on-error: true
+        run: |
+          cargo install cargo-audit --locked
+          if ! cargo audit; then
+            echo "cargo audit found advisories (see job log); review before the next release." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 9
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: pnpm production audit
+        continue-on-error: true
+        run: |
+          if ! pnpm audit --prod --audit-level=high; then
+            echo "pnpm audit found high/critical advisories (see job log)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/ios/TunnelCore/go.mod
+          cache-dependency-path: apps/ios/TunnelCore/go.sum
+      - name: Go vulnerability check (TunnelCore)
+        continue-on-error: true
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          cd apps/ios/TunnelCore
+          if ! govulncheck ./...; then
+            echo "govulncheck found vulnerabilities in TunnelCore (see job log)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Explain report semantics
+        if: always()
+        run: |
+          echo "This weekly report is advisory and does not fail the workflow." >> "$GITHUB_STEP_SUMMARY"
+          echo "When the repository dependency graph is enabled, dependency file changes are gated by dependency-review; otherwise this report is advisory." >> "$GITHUB_STEP_SUMMARY"
