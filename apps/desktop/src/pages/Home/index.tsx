@@ -98,6 +98,7 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
     let hadSysproxyLost = false;
     let checkedSysproxyLost = false;
     let readReported = false;
+    let checkedRead = false;
     const check = async () => {
       try {
         const findings = await ipc.coexistDetect();
@@ -150,11 +151,11 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
           void notify.resolve("coexist-sysproxy-lost");
         }
         checkedSysproxyLost = true;
-        // 只在报告过读取失败后才发恢复，不为每分钟一次的例行检查多发 IPC。
-        if (readReported) {
+        if (readReported || !checkedRead) {
           readReported = false;
           void notify.resolve("coexist-read");
         }
+        checkedRead = true;
       } catch (error) {
         if (active) {
           readReported = true;
@@ -197,7 +198,10 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
       read("profiles", ipc.listProfiles, setProfiles),
       read("active", ipc.activeProfileId, setActiveId),
       read("proxy", ipc.sysproxyStatus, setProxy),
-      read("tun", ipc.tunStatus, setTun),
+      read("tun", ipc.tunStatus, (value) => {
+        setTun(value);
+        void notify.resolve("tun-state-read");
+      }),
       read("mode", ipc.coreMode, setMode),
       read("engine", ipc.getEngineConfig, setEngine),
       status?.state === "Running" ? read("outbound", ipc.currentOutbound, setOutbound) : Promise.resolve(),
@@ -223,15 +227,16 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
         setLastTrafficAt(0);
         // A controller is intentionally unavailable during stop/port handover.
         eventReceived("outbound");
+        const version = readGate.current.begin("tun");
+        void ipc.tunStatus().then(value => {
+          if (active && readGate.current.current("tun", version)) { setTun(value); confirm("tun"); void notify.resolve("tun-state-read"); }
+        }).catch(e => {
+          if (active && readGate.current.current("tun", version)) notify.error(e, "tun-state-read");
+        });
       } else {
+        // Running already refreshes tunStatus inside refresh(); skip duplicate begin("tun") race.
         void refresh();
       }
-      const version = readGate.current.begin("tun");
-      void ipc.tunStatus().then(value => {
-        if (active && readGate.current.current("tun", version)) { setTun(value); confirm("tun"); void notify.resolve("tun-state-read"); }
-      }).catch(e => {
-        if (active && readGate.current.current("tun", version)) notify.error(e, "tun-state-read");
-      });
     });
     const un2 = ipc.onSysproxyStatus(value => { if (active) { eventReceived("proxy"); setProxy(value); } });
     const untun = ipc.onTunStatus((enabled) => {

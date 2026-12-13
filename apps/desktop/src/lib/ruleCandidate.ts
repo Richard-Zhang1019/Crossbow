@@ -21,16 +21,39 @@ export function ruleCandidate(raw: string): Pick<UserRule, "kind" | "value"> {
   return { kind: "DOMAIN", value: host };
 }
 
+function stripZone(address: string): string {
+  const pct = address.indexOf("%");
+  return pct >= 0 ? address.slice(0, pct) : address;
+}
+
 /** 从端点写法里取出主机部分；不是「地址:端口」形式时原样返回。 */
 export function endpointHost(raw: string): string {
   const endpoint = raw.trim();
-  const bracketed = endpoint.match(/^\[(.*)\](?::\d+)?$/);
-  if (bracketed) return bracketed[1];
-  if (!isBareIpv6Endpoint(endpoint)) return endpoint.replace(/:\d+$/, "");
-  // 裸 IPv6：最后一段数字是端口。以 `::` 结尾的地址加上端口后写作 `2001:db8::443`，
-  // 裁掉端口只剩 `2001:db8:`，要补回一个冒号才是原地址。
-  const address = endpoint.replace(/:\d+$/, "");
-  return address.endsWith(":") ? `${address}:` : address;
+  const bracketed = endpoint.match(/^\[(.*)\](?::\d*)?$/);
+  if (bracketed) return stripZone(bracketed[1]);
+  if (!isBareIpv6Endpoint(endpoint)) {
+    return endpoint.replace(/:\d*$/, "");
+  }
+  const withoutZonePort = endpoint.replace(/%[^:]+(?::\d*)?$/, "");
+  if (withoutZonePort !== endpoint) return withoutZonePort;
+  if (
+    endpoint.endsWith(":::") ||
+    (endpoint.endsWith(":") && !endpoint.endsWith("::"))
+  ) {
+    return endpoint.slice(0, -1);
+  }
+  if (endpoint.endsWith("::")) return endpoint;
+  const portMatch = endpoint.match(/^(.*):(\d+)$/);
+  if (!portMatch) return endpoint;
+  const candidate = portMatch[1];
+  // Do not turn the compressed half of e.g. `2001:db8::1` into a bogus trailing-colon prefix.
+  if (/(?:^|[^:]):$/.test(candidate)) return endpoint;
+  // An uncompressed bare IPv6 without `::` or IPv4-mapped dots only has a port when >7 colons.
+  if (!endpoint.includes("::") && !endpoint.includes(".")) {
+    const colons = endpoint.split(":").length - 1;
+    if (colons <= 7) return endpoint;
+  }
+  return candidate;
 }
 
 /** 两个及以上的冒号只可能出现在裸 IPv6 里（域名与 IPv4 最多一个冒号）。 */

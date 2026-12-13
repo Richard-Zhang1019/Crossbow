@@ -43,13 +43,16 @@ export function noticeDescription(
   translate: NoticeTranslateFn,
   hint: (code: string) => string,
 ): string {
+  const titled =
+    (notice.titleKey && translate(notice.titleKey)) || notice.title;
+  if (notice.code === "core.restarting") {
+    return titled ? text("core.restarting") : hint("core.restarting");
+  }
   if (notice.description) {
     return notice.code === "core.install"
       ? text(`stage.${notice.description}`)
       : notice.description;
   }
-  const titled =
-    (notice.titleKey && translate(notice.titleKey)) || notice.title;
   const own = notice.code && titled ? text(notice.code) : "";
   // 未知码时 text 原样返回码本身，不能把它当成正文。
   if (own && own !== notice.code) return own;

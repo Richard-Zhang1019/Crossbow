@@ -53,8 +53,13 @@ export default function ConnectionsPage() {
   // 「只看未知进程」：点击未知进程那一行进入。搜索框显示它的名字，编辑或清空即退出。
   const [unknownOnly, setUnknownOnly] = useState(false);
   const editFilter = (value: string) => {
+    const unknownLabel = t("conn.unknownProcess");
+    const clearedUnknown =
+      unknownOnly &&
+      value.length < unknownLabel.length &&
+      unknownLabel.startsWith(value);
     setUnknownOnly(false);
-    setFilter(value);
+    setFilter(clearedUnknown ? "" : value);
   };
   const [paused, setPaused] = useState(false);
   const [view, setView] = useState<"list" | "apps">("list");
@@ -65,19 +70,30 @@ export default function ConnectionsPage() {
 
   useEffect(() => {
     let active = true;
+    let streamErrored = false;
     const subscriber = `connections:${crypto.randomUUID()}`;
     // 先注册事件再启动流；迟到的 subscribe 完成后也必须释放本实例身份。
     const un = ipc.onConnections((s) => {
       if (!active) return;
+      if (streamErrored) {
+        streamErrored = false;
+        void notify.resolve("connections-stream");
+      }
       latest.current = s;
       if (!pausedRef.current) setSnapshot(s);
     });
     const subscribed = un.then(() => {
       if (active) return ipc.subscribeConnections(subscriber, true);
     }).then(() => {
-      if (active) void notify.resolve("connections-stream");
+      if (active) {
+        streamErrored = false;
+        void notify.resolve("connections-stream");
+      }
     }).catch(error => {
-      if (active) notify.error(error, "connections-stream");
+      if (active) {
+        streamErrored = true;
+        notify.error(error, "connections-stream");
+      }
     });
     return () => {
       active = false;

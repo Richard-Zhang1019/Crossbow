@@ -14,7 +14,7 @@ import OverridePanel from "@/pages/OverridePanel";
 import RuleSets from "@/components/RuleSets";
 import UserRules from "@/components/UserRules";
 import ProcessRules from "@/components/ProcessRules";
-import { lookup, useT } from "@/i18n/i18n";
+import { translate, type TKey, useT } from "@/i18n/i18n";
 import Modal from "@/components/Modal";
 import { Icon } from "@/components/Icon";
 import PopoverPanel from "@/components/PopoverPanel";
@@ -107,6 +107,7 @@ export default function ProfilesPage({
     if(active.status==='fulfilled')setActiveId(active.value);
     if(statuses.status==='fulfilled')setStatuses(statuses.value);
     if(results.some(r=>r.status==='rejected'))notify.error(results.filter(r=>r.status==='rejected').map(r=>(r as PromiseRejectedResult).reason).join("; "),"profiles-read");
+    else void notify.resolve("profiles-read");
   }, []);
 
   useEffect(() => {
@@ -171,9 +172,12 @@ export default function ProfilesPage({
         if (disposed) u();
         else un = u;
       })
-      .catch((error) => notify.error(error, "profile-file-import"));
+      .catch((error) => {
+        if (!disposed) notify.error(error, "profile-file-import");
+      });
     return () => {
       disposed = true;
+      setDragOver(false);
       un?.();
     };
   }, [importProfiles, tab]);
@@ -210,8 +214,11 @@ export default function ProfilesPage({
     try {
       await run();
     } catch (error) {
-      const code = String(error);
-      notify.error(code.startsWith("pkg.error") ? lookup(code) : t("pkg.errorCommit"), `pkg-${operation}`);
+      const code = error instanceof Error ? error.message : String(error);
+      const titleKey = (
+        code.startsWith("pkg.error") && translate(code) ? code : "pkg.errorCommit"
+      ) as TKey;
+      notify.error(error, `pkg-${operation}`, titleKey);
     } finally {
       packageOperation.current = false;
       if (mounted.current) setPkgBusy(null);
@@ -221,9 +228,11 @@ export default function ProfilesPage({
     const saved = await ipc.exportConfigPackage();
     if (mounted.current) setExportingPackage(false);
     if (saved) notify.success("pkg.exported", "pkg-export");
+    else void notify.resolve("pkg-export");
   });
   const importPackage = () => runPackageOperation("preview", async () => {
     const preview = await ipc.previewConfigPackage();
+    void notify.resolve("pkg-preview");
     if (!preview) return;
     if (!mounted.current) {
       await ipc.cancelConfigPackage(preview.id);
@@ -408,7 +417,7 @@ export default function ProfilesPage({
           e.target.value = "";
         }}
       />
-      {dragOver && (
+      {tab === "sources" && dragOver && (
         <div className="cb-drop-indicator">{t("profiles.dropHint")}</div>
       )}
       {tab === "overrides" ? (
@@ -523,8 +532,11 @@ export default function ProfilesPage({
           onCancel={() => setConfirmRemove(null)}
           onOk={async () => {
             const target = confirmRemove;
-            setConfirmRemove(null);
-            await run(`remove-${target.id}`, () => ipc.removeProfile(target.id));
+            try {
+              await run(`remove-${target.id}`, () => ipc.removeProfile(target.id));
+            } finally {
+              if (mounted.current) setConfirmRemove(null);
+            }
           }}
           closeDisabled={busy !== null}
         >

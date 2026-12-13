@@ -307,8 +307,9 @@ function enqueue(
   return next;
 }
 function publish(input: NotificationInput): Promise<unknown> {
+  // Serialize by source first so notify.resolve(source) shares the exact queue key.
   const key =
-    input.dedupeKey || input.operationId || input.source || input.id || "notification";
+    input.source || input.dedupeKey || input.operationId || input.id || "notification";
   return enqueue(key, () =>
     invoke("notification_publish", {
       notice: {

@@ -13,6 +13,7 @@ export function mergeRateHistory(
   live: RateSample[],
   points = RATE_POINTS,
 ): RateSample[] {
+  if (points <= 0) return [];
   const room = Math.max(0, points - live.length);
   // slice(-0) 会取整个数组，room 为 0 时必须单独处理。
   const earlier = room === 0 ? [] : history.slice(-room);

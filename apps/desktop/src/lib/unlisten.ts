@@ -46,7 +46,30 @@ export function subscribeAll(
   } = {},
 ): SubscriptionGroup {
   const registered: (() => void)[] = [];
+  const abortWaits = new Set<() => void>();
   let cancelled = false;
+  const cancellableWait = (ms: number): Promise<void> => {
+    if (cancelled) return Promise.resolve();
+    if (wait === sleep) {
+      return new Promise<void>((resolve) => {
+        const stop = () => {
+          clearTimeout(timer);
+          abortWaits.delete(stop);
+          resolve();
+        };
+        const timer = setTimeout(stop, ms);
+        abortWaits.add(stop);
+      });
+    }
+    return new Promise<void>((resolve) => {
+      const stop = () => {
+        abortWaits.delete(stop);
+        resolve();
+      };
+      abortWaits.add(stop);
+      void wait(ms).catch(() => {}).finally(stop);
+    });
+  };
   const register = async (task: () => Promise<() => void>, attempt: number): Promise<void> => {
     if (cancelled) return;
     try {
@@ -55,7 +78,7 @@ export function subscribeAll(
       else registered.push(unlisten);
     } catch {
       if (cancelled || attempt >= retries) return;
-      await wait(delayMs);
+      await cancellableWait(delayMs);
       await register(task, attempt + 1);
     }
   };
@@ -63,6 +86,7 @@ export function subscribeAll(
     ready: Promise.all(tasks.map(task => register(task, 0))).then(() => {}),
     cancel() {
       cancelled = true;
+      for (const stop of [...abortWaits]) stop();
       for (const unlisten of registered.splice(0)) {
         try {
           unlisten();

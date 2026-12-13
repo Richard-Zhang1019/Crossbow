@@ -90,7 +90,9 @@ export default function SettingsPage({
   const [lightweight, setLightweight] = useState(false);
   const [deeplinkConfirm, setDeeplinkConfirm] = useState(true);
   const [bypassDrawerOpen, setBypassDrawerOpen] = useState(false);
+  const [bypassBusy, setBypassBusy] = useState(false);
   const [dnsDrawerOpen, setDnsDrawerOpen] = useState(false);
+  const [dnsBusy, setDnsBusy] = useState(false);
   const [dnsSummary, setDnsSummary] = useState<{ mode: "inherit" | "custom"; count: number }>({ mode: "inherit", count: 0 });
   const [installing, setInstalling] = useState<"downloading" | "activating" | null>(null);
   const installInFlight = useRef(false);
@@ -204,7 +206,10 @@ export default function SettingsPage({
         mode: dns.mode,
         count: dns.proxy_nameservers.length + dns.direct_nameservers.length + dns.bootstrap_nameservers.length,
       });
-    }).catch(() => {});
+      void notify.resolve("dns-settings-read");
+    }).catch((e) => {
+      if (settingsGate.current.current("load", revision)) notify.error(e, "dns-settings-read");
+    });
   };
 
   const actualEngine = engine?.engine ?? "mihomo";
@@ -245,6 +250,7 @@ export default function SettingsPage({
     return () => {
       alive = false;
       settingsGate.current.invalidate("load");
+      engineBinReq.current++;
     };
   }, []);
 
@@ -344,6 +350,7 @@ export default function SettingsPage({
     setPortDraft(engine ? String(engine.mixed_port) : "");
     setPortInvalid(false);
     setEditingPort(false);
+    void notify.resolve("setting-port");
     requestAnimationFrame(() => portEditButton.current?.focus());
   };
 
@@ -889,19 +896,22 @@ export default function SettingsPage({
         open={bypassDrawerOpen}
         title={t("settings.bypass.title")}
         footer={null}
-        onCancel={() => setBypassDrawerOpen(false)}
+        closeDisabled={bypassBusy}
+        onCancel={() => { if (!bypassBusy) setBypassDrawerOpen(false); }}
       >
-        <ProxyBypass entries={engine?.proxy_bypass ?? []} onSaved={load} />
+        <ProxyBypass entries={engine?.proxy_bypass ?? []} onSaved={load} onBusyChange={setBypassBusy} />
       </Modal>
       <Modal
         width={560}
         open={dnsDrawerOpen}
         title={t("dns.mode")}
         footer={null}
-        onCancel={() => setDnsDrawerOpen(false)}
+        closeDisabled={dnsBusy}
+        onCancel={() => { if (!dnsBusy) setDnsDrawerOpen(false); }}
       >
         <DnsSettingsCard
           engine={engine?.engine}
+          onBusyChange={setDnsBusy}
           onSaved={() => {
             setPreflightNonce((n) => n + 1);
             void load();

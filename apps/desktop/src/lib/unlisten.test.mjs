@@ -95,4 +95,24 @@ describe("subscribeAll", () => {
     assert.equal(late, 1); // registered after cancel → removed immediately
     assert.equal(attempts, 1); // no retry after cancel
   });
+
+  test("cancel settles ready immediately while a retry timer is waiting", async () => {
+    const start = Date.now();
+    const realTimerGroup = subscribeAll([failing(99)], {
+      retries: 3,
+      delayMs: 30_000,
+    });
+    await tick();
+    realTimerGroup.cancel();
+    await realTimerGroup.ready;
+    const customSleepGroup = subscribeAll([failing(99)], {
+      retries: 3,
+      delayMs: 30_000,
+      sleep: () => Promise.reject(new Error("timer aborted")),
+    });
+    await tick();
+    customSleepGroup.cancel();
+    await customSleepGroup.ready;
+    assert.ok(Date.now() - start < 500, "ready must settle immediately on cancel");
+  });
 });

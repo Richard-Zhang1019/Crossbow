@@ -17,9 +17,11 @@ const equal = (a: DnsSettings, b: DnsSettings) => signature(a) === signature(b);
 export function DnsSettingsCard({
   engine,
   onSaved,
+  onBusyChange,
 }: {
   engine: "mihomo" | "singbox" | undefined;
   onSaved?: () => void;
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const t = useT();
   const [mode, setMode] = useState<DnsMode>("inherit");
@@ -54,8 +56,14 @@ export function DnsSettingsCard({
   }, []);
   useEffect(() => {
     mounted.current = true;
+    return () => {
+      mounted.current = false;
+      generation.current++;
+      onBusyChange?.(false);
+    };
+  }, [onBusyChange]);
+  useEffect(() => {
     void load();
-    return () => { mounted.current = false; generation.current++; };
   }, [load]);
   useEffect(() => {
     setValidation(null);
@@ -79,6 +87,7 @@ export function DnsSettingsCard({
     setValidation(null);
     busy.current = true;
     setSaving(true);
+    onBusyChange?.(true);
     try {
       // One backend transaction owns validation, runtime apply, persistence and rollback.
       await ipc.setDnsSettings(draft);
@@ -93,6 +102,7 @@ export function DnsSettingsCard({
       notify.error(error, "dns-settings");
     } finally {
       busy.current = false;
+      onBusyChange?.(false);
       if (mounted.current) setSaving(false);
     }
   };

@@ -22,7 +22,7 @@ export function sortConnections(rows: ConnRow[], sort: string) {
  */
 export function filterConnections(rows: ConnRow[], query: string, unknownProcessOnly: boolean): ConnRow[] {
   const q = query.trim().toLowerCase();
-  const scoped = unknownProcessOnly && !q ? rows.filter((r) => !r.process) : rows;
+  const scoped = unknownProcessOnly && !q ? rows.filter((r) => !r.process.trim()) : rows;
   if (!q) return scoped;
   return scoped.filter((r) =>
     [r.host, r.rule, r.chains, r.process].some((f) => f.toLowerCase().includes(q)),
@@ -45,7 +45,7 @@ export interface ProcessAgg {
 export function aggregateByProcess(rows: ConnRow[], sort = "default"): ProcessAgg[] {
   const map = new Map<string, ProcessAgg>();
   for (const r of rows) {
-    const key = r.process;
+    const key = r.process.trim();
     const cur = map.get(key) ?? { process: key, count: 0, up: 0, down: 0, maxElapsed: null };
     cur.count += 1;
     cur.up += r.up;

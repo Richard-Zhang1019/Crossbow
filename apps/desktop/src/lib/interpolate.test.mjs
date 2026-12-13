@@ -13,4 +13,5 @@ test('interpolation replaces every occurrence and leaves missing params in place
 test('parameter values containing replacement patterns are inserted literally', () => {
   assert.equal(interpolate('{v}', {v: '$& $1 $` $x'}), '$& $1 $` $x');
   assert.equal(interpolate('{v}', {v: "it's"}), "it's");
+  assert.equal(interpolate('{a} {b}', {a: '{b}', b: 'B'}), '{b} B');
 });

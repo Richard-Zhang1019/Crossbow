@@ -91,10 +91,11 @@ test("the per-process view follows the same sort field as the list", () => {
 test("connections without a process name are grouped under an empty key, not a blank placeholder", () => {
   // The old " " placeholder was trimmed away when the row was clicked, so nothing was filtered.
   assert.equal(aggregateByProcess([conn("u1", "")])[0].process, "");
+  assert.equal(aggregateByProcess([conn("u2", "  ")])[0].process, "");
 });
 
 test("inspecting the unknown-process group shows exactly the rows without a process", () => {
-  const rows = [conn("a1", "Alpha"), conn("u1", ""), conn("u2", "")];
+  const rows = [conn("a1", "Alpha"), conn("u1", ""), conn("u2", "  ")];
   assert.deepEqual(filterConnections(rows, "", true).map(r => r.id), ["u1", "u2"]);
   assert.deepEqual(filterConnections(rows, "", false).map(r => r.id), ["a1", "u1", "u2"]);
 });

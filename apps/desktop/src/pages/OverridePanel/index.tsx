@@ -258,7 +258,7 @@ export default function OverridePanel({
                   }
                   disabled={busyAction !== null}
                   onClick={() => {
-                    if (mutationInFlight.current) return;
+                    if (mutationInFlight.current || override.id === selected?.id) return;
                     setRenamingId(null);
                     // 当前条目有未保存的改动时先确认，避免静默丢弃。
                     if (draft !== null && draft !== selected?.content && override.id !== selectedId) {
@@ -312,6 +312,7 @@ export default function OverridePanel({
                   <IconAction icon="edit" label={t("profiles.rename")} size="small"
                     disabled={busyAction !== null}
                     onClick={() => {
+                      cancelRename.current = false;
                       setNameDraft(selected.name);
                       setRenamingId(selected.id);
                     }}

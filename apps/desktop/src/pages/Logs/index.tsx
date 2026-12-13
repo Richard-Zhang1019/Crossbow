@@ -6,6 +6,7 @@ import {SearchField} from "@/components/Controls";
 import { ButtonBase, Button } from "@/components/Button";
 import NodeName from "@/components/NodeName";
 import { notify } from "@/notifications/service";
+import { unsubscribe } from "@/lib/unlisten";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ipc, type LogEntry } from "@/services/ipc";
 import { useT } from "@/i18n/i18n";
@@ -283,7 +284,7 @@ export default function LogsPage() {
       pageActive.current = false;
       setConnected(false);
       for (const pending of [unlisten, unstatus, uncore])
-        void pending.then((remove) => remove());
+        unsubscribe(pending);
       // Delay unsubscription until any in-flight subscribe has settled. A
       // StrictMode remount advances the generation synchronously and keeps the
       // replacement subscription alive.

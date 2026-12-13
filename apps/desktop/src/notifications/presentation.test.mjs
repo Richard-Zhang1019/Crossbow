@@ -9,6 +9,7 @@ const COPY = {
   'sysproxy.restoreFailed': '系统代理恢复未完成', 'sysproxy.restoreFailed.hint': '系统代理可能仍指向已停止的内核端口。',
   'core.safeMode': '已进入安全模式', 'safeMode.hint': '覆写导致内核启动失败，已临时禁用全部覆写。',
   'core.install': '下载安装内核', 'stage.downloading': '正在下载内核…',
+  'core.restarting': '正在重启内核，稍后请重试。', 'core.restarting.hint': '',
   'customGroups.degraded': '订阅已更新，部分自定义组受影响', 'customGroups.degraded.hint': '已自动跳过失效节点或空组。',
   error: '操作失败', success: '操作成功', info: '提示', warning: '需要注意', progress: '正在处理',
   failedHint: '操作未完成，请查看详情后重试。',
@@ -67,4 +68,10 @@ test('title and body never throw on the shape the backend returns', () => {
   const empty = { kind: 'error' };
   assert.equal(noticeTitle(empty, text, translate), '操作失败');
   assert.equal(body(empty), '操作未完成，请查看详情后重试。');
+});
+
+test('core.restarting resolves from current copy instead of frozen pre-translated description', () => {
+  const stale = { kind: 'info', code: 'core.restarting', titleKey: 'profiles.title', description: 'Core is restarting; try again shortly.' };
+  assert.equal(body(stale), '正在重启内核，稍后请重试。');
+  assert.equal(body({ kind: 'info', code: 'core.restarting', description: 'Core is restarting; try again shortly.' }), '');
 });

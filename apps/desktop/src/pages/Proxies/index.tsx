@@ -157,6 +157,7 @@ export default function ProxiesPage() {
   }, [stopTest]);
 
   const load = useCallback(async (silent = false) => {
+    window.clearTimeout(retryTimer.current);
     const revision = ++snapshotRevision.current;
     // 主动读取（进入页面、刷新按钮、事件触发）重新计算空快照的重读额度。
     if (!silent) nullRetries.current = 0;
@@ -179,6 +180,10 @@ export default function ProxiesPage() {
         const missing = profile && core.state !== "Starting" && engine !== null && !engine.core_installed;
         updateSnapshot(null, []);
         to(!profile ? "noConfig" : missing ? "missingCore" : "stopped");
+        if (loadReported.current) {
+          loadReported.current = false;
+          void notify.resolve("proxies-load");
+        }
         return;
       }
       const snapshot = await ipc.proxiesTestSnapshot();
@@ -197,7 +202,9 @@ export default function ProxiesPage() {
         if (shouldRetryNullSnapshot(nullRetries.current)) {
           nullRetries.current += 1;
           window.clearTimeout(retryTimer.current);
-          retryTimer.current = window.setTimeout(() => { void load(true); }, NULL_RETRY_MS);
+          retryTimer.current = window.setTimeout(() => {
+            if (!selectionInFlight.current) void load(true);
+          }, NULL_RETRY_MS);
         } else to("error");
       }
     } catch (e) {
@@ -332,6 +339,7 @@ export default function ProxiesPage() {
 
   const select = async (group: string, node: string) => {
     if (selectionInFlight.current) return;
+    window.clearTimeout(retryTimer.current);
     selectionInFlight.current = true;
     ++snapshotRevision.current;
     setSelecting(`${group}:${node}`);
@@ -348,6 +356,7 @@ export default function ProxiesPage() {
 
   const restoreAutomatic = async (group: string) => {
     if (selectionInFlight.current) return;
+    window.clearTimeout(retryTimer.current);
     selectionInFlight.current = true;
     ++snapshotRevision.current;
     setSelecting(`${group}:restore`);
@@ -385,7 +394,7 @@ export default function ProxiesPage() {
           {phase === "missingCore" && <Button onClick={() => navigateTo({ page: "home", control: "cb-first-connection" })}>{t("setup.downloadAction")}</Button>}
           {phase === "stopped" && <Button loading={starting} disabled={starting} onClick={async () => {
             setStarting(true);
-            try { await notify.run("nodes-start-core", t("home.core"), () => ipc.coreStart(), undefined, { feedback: "error-only" }); }
+            try { await notify.run("nodes-start-core", t("home.core"), () => ipc.coreStart(), undefined, { feedback: "error-only", titleKey: "home.core" }); }
             finally { setStarting(false); await load(); }
           }}>{t("proxies.startCore")}</Button>}
           {phase === "error" && <Button onClick={() => void load()}>{t("home.retryState")}</Button>}

@@ -197,17 +197,17 @@ export default function App() {
     ipc
       .getEngineConfig()
       .then((e) => {
-        void notify.resolve("app-settings-read");
         setMixedPort(e.mixed_port ?? null);
         return ipc
           .coreBinaryInfoFor(e.engine)
-          .then((info) =>
+          .then((info) => {
+            void notify.resolve("app-engine-read");
             setCoreLabel(
               `${e.engine === "singbox" ? "sing-box" : "mihomo"} ${shortVersion(info?.version)}`,
-            ),
-          );
+            );
+          });
       })
-      .catch((error) => notify.error(error, "app-settings-read"));
+      .catch((error) => notify.error(error, "app-engine-read"));
   };
 
   useEffect(() => {
@@ -238,10 +238,10 @@ export default function App() {
     ipc
       .getUiSettings()
       .then((u) => {
-        void notify.resolve("app-settings-read");
+        void notify.resolve("app-ui-settings-read");
         updateTheme(u.theme);
       })
-      .catch((error) => notify.error(error, "app-settings-read"));
+      .catch((error) => notify.error(error, "app-ui-settings-read"));
     const cleanup = subscriptionCleanup(ipc.onTheme(updateTheme));
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const onSystem = () => {

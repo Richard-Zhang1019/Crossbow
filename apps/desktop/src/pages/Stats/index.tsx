@@ -38,6 +38,7 @@ export default function StatsPage() {
   const [controlPending, setControlPending] = useState(false);
   const controlBusy = useRef(false);
   const controlRequest = useRef(0);
+  const mounted = useRef(true);
   const [clearing, setClearing] = useState(false);
   // 清除本地统计不可恢复：单点确认，其余开关类操作保持即时。
   const [confirmClear, setConfirmClear] = useState(false);
@@ -77,8 +78,12 @@ export default function StatsPage() {
     }
   }, []);
   useEffect(() => {
+    mounted.current = true;
     void loadControl();
-    return () => { controlRequest.current++; };
+    return () => {
+      mounted.current = false;
+      controlRequest.current++;
+    };
   }, [loadControl]);
   const changeControl = async (clear: boolean) => {
     if (controlBusy.current || (!clear && paused === null)) return;
@@ -90,23 +95,28 @@ export default function StatsPage() {
     try {
       if (clear) {
         await ipc.clearTrafficStats();
+        if (!mounted.current) return;
         setSelected(null);
         setResult(null);
         await loadControl();
         notify.info('stats.cleared', 'stats-clear');
       } else {
         await ipc.setTrafficStatsPaused(!paused);
+        if (!mounted.current) return;
         setPaused(!paused);
         notify.info(paused ? 'stats.resumed' : 'stats.pausedNotice', 'stats-control');
       }
     } catch (error) {
+      if (!mounted.current) return;
       notify.error(error, clear ? 'stats-clear' : 'stats-control');
       await loadControl();
     } finally {
       controlBusy.current = false;
-      setControlPending(false);
-      setClearing(false);
-      void load(true);
+      if (mounted.current) {
+        setControlPending(false);
+        setClearing(false);
+        void load(true);
+      }
     }
   };
   useEffect(() => {
@@ -139,7 +149,13 @@ export default function StatsPage() {
         </div>
       </div>
     </header>
-    {confirmClear && <Modal open title={t('stats.clearLocal')} okText={t('stats.clearLocal')} cancelText={t('common.cancel')} okButtonProps={{tone:"danger"}} closeDisabled={controlPending} onCancel={() => setConfirmClear(false)} onOk={async () => { setConfirmClear(false); await changeControl(true); }}>
+    {confirmClear && <Modal open title={t('stats.clearLocal')} okText={t('stats.clearLocal')} cancelText={t('common.cancel')} okButtonProps={{tone:"danger"}} closeDisabled={controlPending} onCancel={() => setConfirmClear(false)} onOk={async () => {
+      try {
+        await changeControl(true);
+      } finally {
+        if (mounted.current) setConfirmClear(false);
+      }
+    }}>
       <p className="cb-control-note">{t('stats.clearConfirm')}</p>
     </Modal>}
     {paused && <p className="cb-stats-paused-note" role="status">{t('stats.pausedActive')}</p>}

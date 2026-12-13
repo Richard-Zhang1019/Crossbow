@@ -20,10 +20,25 @@ test('a bare IPv6 endpoint keeps the whole address instead of losing its last gr
   assert.deepEqual(ruleCandidate('::ffff:192.0.2.1:443'), {kind: 'IP_CIDR', value: '::ffff:192.0.2.1/128'});
 });
 
-test('an address that itself ends in a numeric group survives having its port removed', () => {
-  // The backend always appends the port, so the final numeric group is the port.
-  assert.equal(endpointHost('2001:db8::443:443'), '2001:db8::443');
-  assert.equal(endpointHost('2001:db8::443'), '2001:db8::');
+test('addresses ending in :: or numeric groups, empty ports, zones, and bare IPv6 stay valid', () => {
+  assert.equal(endpointHost('2001:db8::443'), '2001:db8::443');
+  assert.equal(endpointHost('2001:db8::1'), '2001:db8::1');
+  assert.equal(endpointHost('::1'), '::1');
+  assert.equal(endpointHost('2001:db8::'), '2001:db8::');
+  assert.equal(endpointHost('2001:db8:85a3:0:0:8a2e:370:7334'), '2001:db8:85a3:0:0:8a2e:370:7334');
+  assert.equal(endpointHost('::ffff:192.0.2.1'), '::ffff:192.0.2.1');
+  assert.equal(endpointHost('2001:db8:::443'), '2001:db8::');
+  assert.equal(endpointHost(':::443'), '::');
+  assert.equal(endpointHost('[2001:db8::]:443'), '2001:db8::');
+  assert.equal(endpointHost('[2001:db8::443]:443'), '2001:db8::443');
+  assert.equal(endpointHost('fe80::1%en0:443'), 'fe80::1');
+  assert.equal(endpointHost('[fe80::1%en0]:443'), 'fe80::1');
+  assert.equal(endpointHost('2001:db8::1:'), '2001:db8::1');
+  assert.equal(endpointHost('192.0.2.1:'), '192.0.2.1');
+  assert.equal(endpointHost('example.com:'), 'example.com');
+  assert.deepEqual(ruleCandidate('2001:db8:::443'), {kind: 'IP_CIDR', value: '2001:db8::/128'});
+  assert.deepEqual(ruleCandidate('fe80::1%en0:443'), {kind: 'IP_CIDR', value: 'fe80::1/128'});
+  assert.deepEqual(ruleCandidate('2001:db8::1:'), {kind: 'IP_CIDR', value: '2001:db8::1/128'});
 });
 
 test('every generated IP rule is a host prefix with a full-length mask', () => {

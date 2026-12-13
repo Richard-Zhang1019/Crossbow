@@ -17,9 +17,11 @@ const formatLines = (items: string[]) => items.join("\n");
 export function ProxyBypass({
   entries,
   onSaved,
+  onBusyChange,
 }: {
   entries: string[];
   onSaved: () => Promise<void> | void;
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const t = useT();
   const inputId = useId();
@@ -41,8 +43,9 @@ export function ProxyBypass({
     mounted.current = true;
     return () => {
       mounted.current = false;
+      onBusyChange?.(false);
     };
-  }, []);
+  }, [onBusyChange]);
 
   // Sync fresh backend state when there are no unsaved user edits relative to the last synced list.
   const entriesKey = formatLines(entries);
@@ -68,6 +71,7 @@ export function ProxyBypass({
     setValidation(null);
     busy.current = true;
     setSaving(true);
+    onBusyChange?.(true);
     try {
       const saved = await ipc.setProxyBypass(nextEntries);
       if (mounted.current) {
@@ -83,6 +87,7 @@ export function ProxyBypass({
       notify.error(error, "proxy-bypass", "settings.bypass.title");
     } finally {
       busy.current = false;
+      onBusyChange?.(false);
       if (mounted.current) setSaving(false);
     }
   };

@@ -677,10 +677,17 @@ fn compact_connections(
             let host = {
                 let h = str_at("host");
                 let port = str_at("destinationPort");
-                if h.is_empty() {
-                    format!("{}:{port}", str_at("destinationIP"))
+                let target = if h.is_empty() {
+                    str_at("destinationIP")
                 } else {
-                    format!("{h}:{port}")
+                    h
+                };
+                if port.is_empty() {
+                    target.to_owned()
+                } else if target.contains(':') && !target.starts_with('[') {
+                    format!("[{target}]:{port}")
+                } else {
+                    format!("{target}:{port}")
                 }
             };
             let id = c["id"].as_str().unwrap_or("");
@@ -1107,6 +1114,21 @@ pub(crate) mod tests {
         let v = compact_connections(raw, None).unwrap();
         assert_eq!(v["rows"][0]["process"], "Firefox");
         assert_eq!(v["rows"][0]["process_path"], "");
+    }
+
+    #[test]
+    fn compact_connections_brackets_ipv6_and_omits_empty_port() {
+        let raw = r#"{"connections":[
+          {"id":"v6","metadata":{"host":"","destinationIP":"2001:db8::1","destinationPort":"443"}},
+          {"id":"v6z","metadata":{"host":"","destinationIP":"2001:db8::","destinationPort":"443"}},
+          {"id":"v6np","metadata":{"host":"","destinationIP":"2001:db8::1","destinationPort":""}},
+          {"id":"v4","metadata":{"host":"","destinationIP":"192.0.2.1","destinationPort":"443"}}
+        ]}"#;
+        let v = compact_connections(raw, None).unwrap();
+        assert_eq!(v["rows"][0]["host"], "[2001:db8::1]:443");
+        assert_eq!(v["rows"][1]["host"], "[2001:db8::]:443");
+        assert_eq!(v["rows"][2]["host"], "2001:db8::1");
+        assert_eq!(v["rows"][3]["host"], "192.0.2.1:443");
     }
 
     #[test]

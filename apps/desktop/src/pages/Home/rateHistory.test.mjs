@@ -22,6 +22,7 @@ test('without live frames the history prefill behaves as before', () => {
   const history = series(1, 200);
   assert.deepEqual(mergeRateHistory(history, []), history.slice(-RATE_POINTS));
   assert.deepEqual(mergeRateHistory([], []), []);
+  assert.deepEqual(mergeRateHistory(history, series(1, 3), 0), []);
 });
 
 test('the merged series fills the point budget and always ends with the newest live frames', () => {

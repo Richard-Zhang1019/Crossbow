@@ -49,6 +49,7 @@ export default function SiteConnectivity({
     void ipc
       .coreStatus()
       .then((status) => {
+        if (!alive) return;
         if (!receivedEvent) receive(status);
         void notify.resolve("sites-core-state");
       })
@@ -61,7 +62,7 @@ export default function SiteConnectivity({
         receive(status);
       }),
       (error) => {
-        if (alive) notify.error(error, "sites-core-state");
+        if (alive) notify.error(error, "sites-core-listener");
       },
     );
     return () => {
