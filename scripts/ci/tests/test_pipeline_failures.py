@@ -25,6 +25,10 @@ SECURITY_AUDIT_WORKFLOW = (
     Path(__file__).resolve().parents[3]
     / '.github/workflows/security-audit.yml'
 )
+RELEASE_WORKFLOW = (
+    Path(__file__).resolve().parents[3]
+    / '.github/workflows/release.yml'
+)
 
 
 class NotaryFailures(unittest.TestCase):
@@ -240,6 +244,24 @@ class WindowsSigningScriptTest(unittest.TestCase):
         secure = script.index('/sha1 $thumbprint')
         fallback = script.index('/p $pfxPass $target')
         self.assertLess(secure, fallback)
+
+        first_try = script.index('try {')
+        first_catch = script.index('} catch {', first_try)
+        enum_idx = script.index('Get-ChildItem Cert:\\CurrentUser\\My')
+        self.assertLess(first_try, enum_idx)
+        self.assertLess(enum_idx, first_catch)
+
+        finally_section = script[script.index('} finally {'):]
+        self.assertIn('try {', finally_section)
+        self.assertIn('Remove-Item -Path $certPath -DeleteKey -Force', finally_section)
+        self.assertIn('} catch {', finally_section)
+        self.assertIn('Remove-Item -Path $certPath -Force', finally_section)
+        self.assertTrue(script.rstrip().endswith('exit 0'))
+
+        release_workflow = RELEASE_WORKFLOW.read_text(encoding='utf-8')
+        self.assertIn('Verify Authenticode signing on temporary copy', release_workflow)
+        self.assertIn('Get-AuthenticodeSignature', release_workflow)
+        self.assertIn('pnpm tauri build --verbose', release_workflow)
 
         smoke = SMOKE_SIGN_SCRIPT.read_text(encoding='utf-8')
         self.assertIn('-DeleteKey', smoke)

@@ -47,29 +47,30 @@ $timestampUrls = @(
 
 # 只清理本次导入、且此前不在 CurrentUser\My 的证书，避免误删 runner 上的
 # 其他证书（例如同一步骤里测试框架自己创建的证书）。
-$existingThumbprints = @(Get-ChildItem Cert:\CurrentUser\My | ForEach-Object { $_.Thumbprint })
+$existingThumbprints = @()
 $imported = @()
 try {
     try {
-    $securePass = ConvertTo-SecureString -String $pfxPass -AsPlainText -Force
-    $imported = @(Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation Cert:\CurrentUser\My -Password $securePass)
-    $cert = @($imported) | Where-Object { $_.HasPrivateKey } | Select-Object -First 1
-    if (-not $cert) {
-        throw "imported PFX has no certificate with a private key: $pfxPath"
-    }
-    $thumbprint = $cert.Thumbprint
-
-    $signed = $false
-    foreach ($timestampUrl in $timestampUrls) {
-        & $toolPath sign /fd SHA256 /td SHA256 /tr $timestampUrl /s My /sha1 $thumbprint $target
-        if ($LASTEXITCODE -eq 0) {
-            $signed = $true
-            break
+        $existingThumbprints = @(Get-ChildItem Cert:\CurrentUser\My | ForEach-Object { $_.Thumbprint })
+        $securePass = ConvertTo-SecureString -String $pfxPass -AsPlainText -Force
+        $imported = @(Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation Cert:\CurrentUser\My -Password $securePass)
+        $cert = @($imported) | Where-Object { $_.HasPrivateKey } | Select-Object -First 1
+        if (-not $cert) {
+            throw "imported PFX has no certificate with a private key: $pfxPath"
         }
-        Write-Host "sign_windows: timestamp server $timestampUrl failed; retrying"
-    }
-    if (-not $signed) { throw "signtool failed for $target" }
-    Write-Host "sign_windows: signed $target"
+        $thumbprint = $cert.Thumbprint
+
+        $signed = $false
+        foreach ($timestampUrl in $timestampUrls) {
+            & $toolPath sign /fd SHA256 /td SHA256 /tr $timestampUrl /s My /sha1 $thumbprint $target
+            if ($LASTEXITCODE -eq 0) {
+                $signed = $true
+                break
+            }
+            Write-Host "sign_windows: timestamp server $timestampUrl failed (exit $LASTEXITCODE); retrying"
+        }
+        if (-not $signed) { throw "signtool failed for $target" }
+        Write-Host "sign_windows: signed $target"
     } catch {
         Write-Host "sign_windows: certificate-store signing failed: $($_.Exception.Message)"
         $signed = $false
@@ -79,7 +80,7 @@ try {
                 $signed = $true
                 break
             }
-            Write-Host "sign_windows: fallback timestamp server $timestampUrl failed; retrying"
+            Write-Host "sign_windows: fallback timestamp server $timestampUrl failed (exit $LASTEXITCODE); retrying"
         }
         if (-not $signed) { throw "signtool failed for $target" }
         Write-Host "sign_windows: signed $target (PFX fallback)"
@@ -88,11 +89,21 @@ try {
     foreach ($cert in @($imported)) {
         if ($cert -and $cert.Thumbprint -and $existingThumbprints -notcontains $cert.Thumbprint) {
             $certPath = "Cert:\CurrentUser\My\$($cert.Thumbprint)"
-            if ($cert.HasPrivateKey) {
-                Remove-Item -Path $certPath -DeleteKey -Force -ErrorAction SilentlyContinue
-            } else {
-                Remove-Item -Path $certPath -Force -ErrorAction SilentlyContinue
+            try {
+                if ($cert.HasPrivateKey) {
+                    Remove-Item -Path $certPath -DeleteKey -Force -ErrorAction Stop
+                } else {
+                    Remove-Item -Path $certPath -Force -ErrorAction Stop
+                }
+            } catch {
+                Write-Host "sign_windows: certificate cleanup warning ($certPath): $($_.Exception.Message)"
+                try {
+                    Remove-Item -Path $certPath -Force -ErrorAction SilentlyContinue
+                } catch {
+                    Write-Host "sign_windows: certificate fallback cleanup warning ($certPath): $($_.Exception.Message)"
+                }
             }
         }
     }
 }
+exit 0
