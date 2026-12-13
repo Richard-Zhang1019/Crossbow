@@ -26,11 +26,49 @@ function blockAt(source, openIndex, open = "{", close = "}") {
   throw new Error("unbalanced CSS block");
 }
 
-function layerBody(source) {
-  const start = source.indexOf("@layer components");
-  assert.notEqual(start, -1, "missing @layer components");
-  const open = source.indexOf("{", start);
-  return { start, open, body: blockAt(source, open) };
+function collectLayerRanges(source) {
+  const ranges = [];
+  for (const match of source.matchAll(/@layer\b/g)) {
+    const start = match.index;
+    const semi = source.indexOf(";", start);
+    const open = source.indexOf("{", start);
+    if (open !== -1 && (semi === -1 || open < semi)) {
+      const end = open + blockAt(source, open).length;
+      ranges.push({ start, open, end });
+    }
+  }
+  return ranges;
+}
+
+function stripTopLevelLayersAndKeyframes(source) {
+  const ranges = [];
+  let cursor = 0;
+  while (cursor < source.length) {
+    if (source.startsWith("@layer", cursor) || source.startsWith("@keyframes", cursor)) {
+      const semi = source.indexOf(";", cursor);
+      const open = source.indexOf("{", cursor);
+      if (open !== -1 && (semi === -1 || open < semi)) {
+        const end = open + blockAt(source, open).length;
+        ranges.push([cursor, end]);
+        cursor = end;
+        continue;
+      }
+      if (semi !== -1 && source.startsWith("@layer", cursor)) {
+        ranges.push([cursor, semi + 1]);
+        cursor = semi + 1;
+        continue;
+      }
+    }
+    cursor += 1;
+  }
+  let out = "";
+  let pos = 0;
+  for (const [start, end] of ranges) {
+    if (start > pos) out += source.slice(pos, start);
+    pos = Math.max(pos, end);
+  }
+  if (pos < source.length) out += source.slice(pos);
+  return out;
 }
 
 test("entry stylesheet loads before App and the patch sheet is retired", () => {
@@ -46,33 +84,52 @@ test("entry stylesheet loads before App and the patch sheet is retired", () => {
   assert(!fs.existsSync(path.join(root, "layouts/Layout.css")), "layouts/Layout.css is deleted");
 });
 
-test("index.css assigns base and component cascade layers", () => {
+test("index.css assigns base and component cascade layers cleanly", () => {
   const css = read("index.css");
   assert.match(css, /@import\s+["']\.\/styles\/base\.css["']\s+layer\(base\);/);
-  assert.match(css, /@import\s+["']\.\/styles\/components\.css["']\s+layer\(components\);/);
-  assert.match(css, /@import\s+["']\.\/styles\/layout\.css["']\s+layer\(components\);/);
+  assert.match(css, /@import\s+["']\.\/styles\/components\.css["'];/);
+  assert.match(css, /@import\s+["']\.\/styles\/layout\.css["'];/);
+  assert.match(read("styles/components.css"), /@layer\s+components\s*\{/);
+  assert.match(read("styles/layout.css"), /@layer\s+components\s*\{/);
 });
 
-test("component and page styles live in the components layer with keyframes outside", () => {
+test("all component, page and shared styles live in components layer with every @keyframes outside", () => {
   const stylesDir = path.sep + "styles" + path.sep;
-  const files = walk(root).filter((file) => {
-    if (file.endsWith(stylesDir + "tokens.css")) return false;
-    if (file.endsWith(stylesDir + "base.css")) return false;
-    if (file.endsWith(stylesDir + "components.css")) return false;
-    if (file.endsWith(stylesDir + "layout.css")) return false;
-    return !file.endsWith(path.sep + "index.css");
-  });
-  assert(files.length >= 20, "expected all component/page stylesheets");
-  for (const file of files) {
+  const allFiles = walk(root);
+  const nonComponentFiles = new Set([
+    path.join(root, "index.css"),
+    path.join(root, "styles", "tokens.css"),
+    path.join(root, "styles", "base.css"),
+  ]);
+  const componentFiles = allFiles.filter((file) => !nonComponentFiles.has(file));
+  assert(
+    componentFiles.length >= 22,
+    `expected component/page/shared stylesheets, got ${componentFiles.length}`,
+  );
+  assert(
+    componentFiles.some((f) => f.endsWith(stylesDir + "components.css")),
+    "styles/components.css must be checked",
+  );
+  assert(
+    componentFiles.some((f) => f.endsWith(stylesDir + "layout.css")),
+    "styles/layout.css must be checked",
+  );
+
+  for (const file of allFiles) {
     const relative = path.relative(root, file);
     const source = stripComments(fs.readFileSync(file, "utf8"));
-    const { open, body } = layerBody(source);
-    const keyframes = source.indexOf("@keyframes");
-    if (keyframes !== -1) {
+    const layerRanges = collectLayerRanges(source);
+    for (const kfMatch of source.matchAll(/@keyframes\b/g)) {
+      const idx = kfMatch.index;
       assert(
-        keyframes < open || keyframes > open + body.length,
-        relative + ": @keyframes must stay outside @layer components",
+        !layerRanges.some((r) => idx >= r.open && idx < r.end),
+        `${relative}: every @keyframes must stay outside @layer blocks`,
       );
+    }
+    if (!nonComponentFiles.has(file)) {
+      assert.notEqual(source.indexOf("@layer components"), -1, `${relative}: missing @layer components`);
+      const leftover = stripTopLevelLayersAndKeyframes(source).trim();
+      assert.equal(leftover, "", `${relative}: unexpected unlayered CSS outside @layer/@keyframes: ${leftover.slice(0, 120)}`);
     }
   }
 });
@@ -96,6 +153,7 @@ test("layout.css has no !important outside reduced-motion", () => {
 test("all six avatar pairs meet WCAG 2.1 AA in both themes", () => {
   const source = read("styles/tokens.css");
   const declarations = { light: {}, dark: {} };
+  const baseSurfaces = { light: {}, dark: {} };
   const rootPattern = /:root(\.dark)?\s*\{/g;
   for (let match = rootPattern.exec(source); match; match = rootPattern.exec(source)) {
     const open = source.indexOf("{", match.index);
@@ -103,6 +161,9 @@ test("all six avatar pairs meet WCAG 2.1 AA in both themes", () => {
     const theme = match[1] ? "dark" : "light";
     for (const declaration of body.matchAll(/--cb-avatar-(\d)-(bg|fg):\s*([^;]+);/g)) {
       declarations[theme][declaration[1] + "-" + declaration[2]] = declaration[3].trim();
+    }
+    for (const surfaceDecl of body.matchAll(/--cb-(bg|surface):\s*([^;]+);/g)) {
+      baseSurfaces[theme][surfaceDecl[1]] = surfaceDecl[2].trim();
     }
   }
   const parse = (value) => {
@@ -135,9 +196,10 @@ test("all six avatar pairs meet WCAG 2.1 AA in both themes", () => {
     return (light + 0.05) / (dark + 0.05);
   };
   const surfaces = {
-    light: ["#ffffff", "#f7f8fb"],
-    dark: ["#1a1c21", "#23262d"],
+    light: [baseSurfaces.light.bg, baseSurfaces.light.surface],
+    dark: [baseSurfaces.dark.bg, baseSurfaces.dark.surface],
   };
+  assert(surfaces.light.every(Boolean) && surfaces.dark.every(Boolean), "tokens.css must define --cb-bg and --cb-surface");
   for (const theme of ["light", "dark"]) {
     for (let index = 0; index < 6; index += 1) {
       const bg = parse(declarations[theme][index + "-bg"]);
@@ -176,4 +238,45 @@ test("boot skeleton uses chrome, a 52px nav, two rail cards and the CSP-safe del
     /<span class="cbt-navitems">[\s\S]*?<span class="cbt-sk" style="--i: 1"><\/span>/,
     "CSP regression probe keeps inline --i",
   );
+});
+
+test("proxy group card flex rows outrank layout .cb-context-scroll span rule", () => {
+  const proxies = read("pages/Proxies/Proxies.css");
+  assert.match(
+    proxies,
+    /\.cb-node-toolbar-page\s+\.cb-context-nav\s+\.cb-group-item\s*>\s*\.cb-group-item-head\s*\{[^}]*display:\s*flex;/s,
+  );
+  assert.match(
+    proxies,
+    /\.cb-node-toolbar-page\s+\.cb-context-nav\s+\.cb-group-item\s*>\s*\.cb-group-item-now\s*\{[^}]*display:\s*flex;/s,
+  );
+});
+
+test("forced-colors focus rules are not shadowed in base.css or stripped in layout.css", () => {
+  const base = read("styles/base.css");
+  const baseForced = base.slice(base.indexOf("@media (forced-colors: active)"));
+  assert(!baseForced.includes(":where("), "base.css forced-colors must not lose specificity via :where()");
+  const layout = read("styles/layout.css");
+  const idx = layout.indexOf(".cb-input:focus-visible");
+  assert.notEqual(idx, -1);
+  const after = layout.slice(idx);
+  const fcIdx = after.indexOf("@media (forced-colors: active)");
+  assert.notEqual(fcIdx, -1, "layout.css must restore focus outline under forced-colors");
+  const fcBlock = blockAt(after, after.indexOf("{", fcIdx));
+  assert.match(fcBlock, /textarea:focus-visible/);
+  assert.match(fcBlock, /\.cb-input:focus-visible/);
+  assert.match(fcBlock, /outline:\s*var\(--cb-stroke-2\)\s+solid\s+Highlight/);
+});
+
+test("Button.css pressed state preserves semantic variables in forced-colors", () => {
+  const button = read("components/Button/Button.css");
+  const fcIdx = button.indexOf("@media (forced-colors: active)");
+  assert.notEqual(fcIdx, -1);
+  const fcBlock = blockAt(button, button.indexOf("{", fcIdx));
+  const pressedIdx = fcBlock.indexOf('.cb-button[aria-pressed="true"]');
+  assert.notEqual(pressedIdx, -1);
+  const pressedBlock = blockAt(fcBlock, fcBlock.indexOf("{", pressedIdx));
+  assert.match(pressedBlock, /--button-bg:\s*Highlight;/);
+  assert.match(pressedBlock, /--button-ink:\s*HighlightText;/);
+  assert.match(pressedBlock, /--button-hover:\s*Highlight;/);
 });

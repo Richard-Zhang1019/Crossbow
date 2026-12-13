@@ -22,6 +22,7 @@
 .cb-notification {
   --notice-color: var(--cb-accent);
   display: flex;
+  flex: none;
   align-items: flex-start;
   gap: var(--cb-space-10);
   padding: var(--cb-space-14);

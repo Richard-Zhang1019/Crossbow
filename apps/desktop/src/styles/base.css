@@ -71,7 +71,9 @@ button:not(:disabled):hover {
 
 /* Base fallback for native fields; component shells own their stronger ring. */
 @media (forced-colors: active) {
-  :where(input, textarea, select):focus-visible {
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
     outline: var(--cb-stroke-2) solid Highlight;
     outline-offset: var(--cb-stroke-1);
   }

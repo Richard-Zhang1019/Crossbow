@@ -165,6 +165,12 @@
     outline-color: Highlight;
   }
   .cb-button[aria-pressed="true"] {
+    --button-bg: Highlight;
+    --button-ink: HighlightText;
+    --button-line: Highlight;
+    --button-hover: Highlight;
+    --button-hover-line: Highlight;
+    --button-pressed: Highlight;
     background: Highlight;
     color: HighlightText;
     border-color: Highlight;

@@ -118,7 +118,7 @@
   border-color: var(--cb-accent-line);
   color: var(--cb-text);
 }
-.cb-group-item-head {
+.cb-node-toolbar-page .cb-context-nav .cb-group-item > .cb-group-item-head {
   display: flex;
   /* #724：组名与类型标签放不下同一行时，标签换到组名下一行。
      标签不再挤占组名；组名至少独占一整行，超长才省略。 */
@@ -127,6 +127,7 @@
   justify-content: space-between;
   column-gap: var(--cb-space-8);
   min-width: 0;
+  overflow: visible;
 }
 .cb-group-item-name {
   min-width: 0;
@@ -146,11 +147,12 @@
 .cb-node-toolbar-page .cb-context-nav .cb-group-item.active .cb-group-item-kind {
   color: var(--cb-accent);
 }
-.cb-group-item-now {
+.cb-node-toolbar-page .cb-context-nav .cb-group-item > .cb-group-item-now {
   display: flex;
   align-items: center;
   gap: var(--cb-space-6);
   min-width: 0;
+  overflow: visible;
   font-size: var(--cb-type-caption);
   line-height: var(--cb-leading-16-px);
   color: var(--cb-text-dim);
@@ -372,8 +374,8 @@
 }
 .cb-node-selected {
   position: absolute;
-  top: 10px;
-  right: 12px;
+  top: var(--cb-space-10);
+  right: var(--cb-space-12);
   color: var(--cb-accent);
 }
 .cb-node-toolbar-page .cb-node-title {

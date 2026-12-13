@@ -1,6 +1,7 @@
 /* #428 通用组件类（原序提取，@import 顺序保持层叠序不变）。 */
 /* ---------- 通用组件类 ---------- */
 
+@layer components {
 .cb-card {
   background: var(--cb-surface);
   border: var(--cb-stroke-1) solid var(--cb-line);
@@ -67,11 +68,6 @@
 }
 .cb-progress-ring.is-indeterminate svg {
   animation: cb-progress-ring-spin 1.2s linear infinite;
-}
-@keyframes cb-progress-ring-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   .cb-progress-ring.is-indeterminate svg {
@@ -299,3 +295,10 @@ input[type="checkbox"] {
 /* Compatibility typography utilities retain the old Tailwind metrics during extraction.
    New screens use semantic roles in DESIGN-SYSTEM.md. */
 .cb-legacy-text-xs { font-size:var(--cb-type-secondary); line-height:var(--cb-leading-16-px); }
+}
+
+@keyframes cb-progress-ring-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

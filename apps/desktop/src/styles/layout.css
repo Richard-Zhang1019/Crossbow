@@ -1,4 +1,5 @@
 /* #428 B 布局框架 + 各页面规则（原序提取，层叠序不变）。 */
+@layer components {
 /* ============================================================
    B layout: window frame → global navigation → one inset sheet.
    Main page 1440: 8px outer gutters + 32px sheet padding; contextual rail 184px + 28px gap.
@@ -576,41 +577,6 @@
 .cb-route-flow[data-paused="true"] .cb-ecg-pulse,
 .cb-route-flow[data-paused="true"] .cb-ecg-glow {
   animation-play-state: paused;
-}
-@keyframes cb-ecg-sweep-a {
-  0% {
-    stroke-dashoffset: 24;
-    opacity: 0;
-  }
-  2% {
-    opacity: 1;
-  }
-  23% {
-    opacity: 1;
-  }
-  25%,
-  100% {
-    stroke-dashoffset: -104;
-    opacity: 0;
-  }
-}
-@keyframes cb-ecg-sweep-b {
-  0%,
-  27% {
-    stroke-dashoffset: 24;
-    opacity: 0;
-  }
-  29% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 1;
-  }
-  52%,
-  100% {
-    stroke-dashoffset: -104;
-    opacity: 0;
-  }
 }
 .cb-home-actions {
   display: flex;
@@ -1436,12 +1402,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.cb-node-selected {
-  position: absolute;
-  top: 10px;
-  right: 12px;
-  color: var(--cb-accent);
-}
 .cb-override-create {
   display: flex;
   justify-content: flex-end;
@@ -2054,6 +2014,14 @@ textarea:focus-visible,
   border-color: var(--cb-accent);
   box-shadow: var(--cb-shadow-focus-subtle);
 }
+@media (forced-colors: active) {
+  input:not([type="checkbox"]):not([type="radio"]):not(.cb-input-inner):focus-visible,
+  textarea:focus-visible,
+  .cb-input:focus-visible {
+    outline: var(--cb-stroke-2) solid Highlight;
+    outline-offset: var(--cb-stroke-1);
+  }
+}
 
 .cb-source-pick .cb-button-label > span:last-child {
   font-size: var(--cb-type-section);
@@ -2661,4 +2629,41 @@ textarea:focus-visible,
   padding: var(--cb-space-14) 0 0;
   margin-top: var(--cb-space-12);
   border-top: var(--cb-stroke-1) solid var(--cb-line);
+}
+}
+
+@keyframes cb-ecg-sweep-a {
+  0% {
+    stroke-dashoffset: 24;
+    opacity: 0;
+  }
+  2% {
+    opacity: 1;
+  }
+  23% {
+    opacity: 1;
+  }
+  25%,
+  100% {
+    stroke-dashoffset: -104;
+    opacity: 0;
+  }
+}
+@keyframes cb-ecg-sweep-b {
+  0%,
+  27% {
+    stroke-dashoffset: 24;
+    opacity: 0;
+  }
+  29% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 1;
+  }
+  52%,
+  100% {
+    stroke-dashoffset: -104;
+    opacity: 0;
+  }
 }
