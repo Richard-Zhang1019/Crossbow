@@ -1,4 +1,4 @@
-.cb-popover-positioner {
+@layer components {.cb-popover-positioner {
   z-index: var(--z-popover);
   outline: 0;
 }
@@ -51,4 +51,5 @@
   .cb-popover-panel {
     transition: none;
   }
+}
 }

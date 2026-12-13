@@ -1,4 +1,4 @@
-.cb-input.cb-text-input {
+@layer components {.cb-input.cb-text-input {
   height: 32px;
   min-height: 32px;
   padding: 0 var(--cb-space-10);
@@ -115,3 +115,14 @@
 .cb-control-row .cb-setting-hint { display:block; -webkit-line-clamp:unset; overflow:visible; }
 
 .cb-switch.cb-toggle.on:not(:disabled):hover { border-color:var(--cb-primary); }
+@media (forced-colors: active) {
+  .cb-input.cb-text-input:focus-visible,
+  .cb-input-shell:focus-within {
+    outline: var(--cb-stroke-2) solid Highlight;
+    outline-offset: var(--cb-stroke-1);
+  }
+  .cb-switch.cb-toggle:focus-visible {
+    outline-color: Highlight;
+  }
+}
+}

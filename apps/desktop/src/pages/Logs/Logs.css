@@ -1,4 +1,4 @@
-/* A single non-wrapping data toolbar; secondary actions become labelled icons in compact windows. */
+@layer components {/* A single non-wrapping data toolbar; secondary actions become labelled icons in compact windows. */
 .cb-log-toolbar { flex:none; }
 .cb-logs-page .cb-log-toolbar.cb-log-single-toolbar { display:flex; flex:none; align-items:center; gap:var(--cb-space-10); min-width:0; padding:0 0 var(--cb-space-4); flex-wrap:nowrap; }
 .cb-log-title { margin:0; flex:none; font-size:var(--cb-type-compat-22); font-weight:var(--cb-weight-semibold); line-height:var(--cb-leading-32-px); }
@@ -287,4 +287,5 @@
   .cb-log-copy:active {
     transform: none;
   }
+}
 }

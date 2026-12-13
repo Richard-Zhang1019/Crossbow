@@ -1,4 +1,4 @@
-.cb-rulesets {
+@layer components {.cb-rulesets {
   display: flex;
   flex-direction: column;
   gap: var(--cb-space-16);
@@ -135,4 +135,5 @@
 .cb-modal .cb-rulesets-form label {
   margin: 0;
   display: flex;
+}
 }

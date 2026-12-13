@@ -5,12 +5,27 @@ body,
 #root {
   height: 100%;
   margin: 0;
-  background: var(--cb-bg);
+  background: var(--cb-chrome);
   color: var(--cb-text);
-  font-family:
-    var(--cb-font-ui);
+  font-family: var(--cb-font-ui);
+  font-size: var(--cb-type-body);
   -webkit-font-smoothing: antialiased;
   user-select: none;
+  overflow: hidden;
+}
+
+button,
+a,
+input,
+select,
+textarea {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button {
+  transition:
+    background-color var(--cb-duration-120) var(--cb-ease-out),
+    border-color var(--cb-duration-120) var(--cb-ease-out);
 }
 
 /* Interactive affordances apply to bare buttons as well as styled controls. */
@@ -29,11 +44,14 @@ input:disabled,
   cursor: not-allowed;
 }
 button:focus-visible,
-a[href]:focus-visible,
+a:focus-visible,
+input:focus-visible,
 select:focus-visible,
-input[type="checkbox"]:focus-visible {
+textarea:focus-visible,
+[role="button"]:focus-visible,
+summary:focus-visible {
   outline: var(--cb-stroke-2) solid var(--cb-accent);
-  outline-offset: var(--cb-stroke-2);
+  outline-offset: var(--cb-stroke-3);
 }
 button:not(:disabled):hover {
   filter: none;
@@ -49,4 +67,12 @@ button:not(:disabled):hover {
 /* 等宽区域（日志/连接/数据）恢复可选中 */
 .cb-selectable {
   user-select: text;
+}
+
+/* Base fallback for native fields; component shells own their stronger ring. */
+@media (forced-colors: active) {
+  :where(input, textarea, select):focus-visible {
+    outline: var(--cb-stroke-2) solid Highlight;
+    outline-offset: var(--cb-stroke-1);
+  }
 }

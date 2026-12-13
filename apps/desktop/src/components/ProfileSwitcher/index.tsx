@@ -5,6 +5,7 @@ import { Icon } from "@/components/Icon";
 import { ipc, type Profile } from "@/services/ipc";
 import { useT } from "@/i18n/i18n";
 import { notify } from "@/notifications/service";
+import "./ProfileSwitcher.css";
 export default function ProfileSwitcher({
   currentName,
   onManage,

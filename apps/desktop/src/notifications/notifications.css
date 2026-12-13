@@ -1,4 +1,4 @@
-.cb-notification-viewport {
+@layer components {.cb-notification-viewport {
   position: fixed;
   z-index: var(--z-notification);
   top: 100px;
@@ -10,7 +10,7 @@
   flex-direction: column;
   gap: var(--cb-space-10);
   pointer-events: none;
-  max-height: calc(100vh - 56px);
+  max-height: calc(100vh - 108px);
   overflow-y: auto;
   padding: var(--cb-space-8) var(--cb-space-12) var(--cb-space-24);
 }
@@ -432,6 +432,16 @@ html.notification-window #root {
   background: transparent;
   overflow: hidden;
 }
+
+
+@media (prefers-reduced-motion: reduce) {
+  .cb-notification,
+  .cb-notification-leaving {
+    animation: none;
+  }
+}
+}
+
 @keyframes cb-notification-in {
   from {
     opacity: 0;
@@ -442,15 +452,10 @@ html.notification-window #root {
     transform: translateY(0);
   }
 }
+
 @keyframes cb-notification-out {
   to {
     opacity: 0;
     transform: translateY(-4px);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cb-notification,
-  .cb-notification-leaving {
-    animation: none;
   }
 }

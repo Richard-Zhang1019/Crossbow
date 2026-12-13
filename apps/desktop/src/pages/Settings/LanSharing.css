@@ -1,4 +1,4 @@
-.cb-lan-sharing {
+@layer components {.cb-lan-sharing {
   border-bottom: var(--cb-stroke-1) solid var(--cb-line);
 }
 
@@ -6,6 +6,7 @@
   border-bottom: 0;
 }
 
+.cb-lan-sharing .cb-control-row .cb-setting-hint,
 .cb-lan-sharing .cb-setting-hint {
   color: var(--cb-warn);
 }
@@ -67,3 +68,4 @@
 }
 
 .cb-lan-address-heading { display:flex; align-items:center; gap:var(--cb-space-4); color:var(--cb-text); font-weight:var(--cb-weight-medium); }
+}

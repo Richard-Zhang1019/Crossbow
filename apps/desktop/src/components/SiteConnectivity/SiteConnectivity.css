@@ -1,2 +1,8 @@
-/* Keep text away from both edges of every hover target, including the first. */
+@layer components {/* Keep text away from both edges of every hover target, including the first. */
 .cb-site-section .cb-site-grid > .cb-site-card { padding-inline: var(--cb-space-14); }
+.cb-site-actions {
+  display: flex;
+  gap: var(--cb-space-6);
+  align-items: center;
+}
+}

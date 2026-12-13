@@ -1,5 +1,7 @@
 /* The default positioning must stay below layout utilities such as absolute/sticky. */
 @layer base { .cb-button { position:relative; } }
+
+@layer components {
 .cb-button-base {
   transition:
     background-color var(--cb-duration-140) var(--cb-ease-out),
@@ -69,6 +71,15 @@
   --button-hover-line: var(--cb-primary);
   --button-pressed: color-mix(in srgb, var(--cb-primary) 80%, var(--cb-bg));
 }
+/* Toggle buttons stay in their selected paint while hovered (aria-pressed). */
+.cb-button[aria-pressed="true"] {
+  --button-bg: var(--cb-primary);
+  --button-ink: var(--cb-on-primary);
+  --button-line: var(--cb-primary);
+  --button-hover: color-mix(in srgb, var(--cb-primary) 88%, var(--cb-bg));
+  --button-hover-line: var(--cb-primary);
+  --button-pressed: color-mix(in srgb, var(--cb-primary) 80%, var(--cb-bg));
+}
 .cb-button[data-tone="danger"] {
   --button-ink: var(--cb-bad);
   --button-line: color-mix(in srgb, var(--cb-bad) 38%, var(--cb-line));
@@ -102,11 +113,6 @@
   top: calc(50% - 7.5px);
   left: calc(50% - 7.5px);
   animation: cb-button-spin var(--cb-duration-750) linear infinite;
-}
-@keyframes cb-button-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 @media (hover: hover) and (pointer: fine) {
   .cb-button:hover:not(:disabled):not([aria-disabled="true"]) {
@@ -157,5 +163,17 @@
   }
   .cb-button:focus-visible {
     outline-color: Highlight;
+  }
+  .cb-button[aria-pressed="true"] {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+}
+}
+
+@keyframes cb-button-spin {
+  to {
+    transform: rotate(360deg);
   }
 }

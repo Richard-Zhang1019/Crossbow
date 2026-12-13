@@ -16,6 +16,7 @@ import VirtualList from "@/components/VirtualList";
 import { fmtBytes, fmtDuration } from "@/lib/format";
 import { ipc, type ConnRow, type ConnSnapshot } from "@/services/ipc";
 import { useT } from "@/i18n/i18n";
+import "./Connections.css";
 
 const ROW_H = 48;
 // 末列「操作」：单轨放 ⋯ 触发下拉菜单（规则/断开收进菜单，行内不放两个
