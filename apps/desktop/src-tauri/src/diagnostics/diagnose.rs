@@ -546,6 +546,26 @@ pub(crate) fn inspect_tun(state: &AppState, enabled: bool) -> &'static str {
     }
 }
 
+fn map_dns_recv<T>(
+    result: Result<std::io::Result<T>, std::sync::mpsc::RecvTimeoutError>,
+) -> Result<T, String> {
+    match result {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(error)) => Err(crate::trf!(
+            "系统 DNS 解析失败：{error}",
+            "System DNS lookup failed: {error}"
+        )),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            Err(crate::tr_msg("系统 DNS 解析超时", "System DNS lookup timed out").to_string())
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(crate::tr_msg(
+            "系统 DNS 解析线程异常中断",
+            "System DNS lookup worker terminated unexpectedly",
+        )
+        .to_string()),
+    }
+}
+
 /// 在独立线程执行可能永久阻塞的解析，调用方按预算放弃等待。
 fn lookup_with_timeout<T, F>(budget: Duration, lookup: F) -> Result<T, String>
 where
@@ -557,16 +577,7 @@ where
     std::thread::spawn(move || {
         let _ = sender.send(lookup());
     });
-    match receiver.recv_timeout(budget) {
-        Ok(Ok(value)) => Ok(value),
-        Ok(Err(error)) => Err(crate::trf!(
-            "系统 DNS 解析失败：{error}",
-            "System DNS lookup failed: {error}"
-        )),
-        Err(_) => {
-            Err(crate::tr_msg("系统 DNS 解析超时", "System DNS lookup timed out").to_string())
-        }
-    }
+    map_dns_recv(receiver.recv_timeout(budget))
 }
 
 fn resolve_direct_dns(name: &'static str, port: u16, budget: Duration) -> Result<String, String> {
@@ -624,6 +635,25 @@ mod progress_tests {
         let value =
             super::lookup_with_timeout(std::time::Duration::from_secs(1), || Ok(42u8)).unwrap();
         assert_eq!(value, 42);
+    }
+
+    #[test]
+    fn dns_lookup_reports_disconnected_worker_distinct_from_timeout() {
+        let disconnected: Result<std::io::Result<u8>, std::sync::mpsc::RecvTimeoutError> =
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected);
+        let timeout: Result<std::io::Result<u8>, std::sync::mpsc::RecvTimeoutError> =
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout);
+        let err_disc = super::map_dns_recv(disconnected).unwrap_err();
+        let err_time = super::map_dns_recv(timeout).unwrap_err();
+        assert_ne!(err_disc, err_time);
+        assert!(
+            err_disc.contains("异常中断") || err_disc.contains("terminated"),
+            "{err_disc}"
+        );
+        assert!(
+            err_time.contains("超时") || err_time.contains("timed out"),
+            "{err_time}"
+        );
     }
 
     #[test]

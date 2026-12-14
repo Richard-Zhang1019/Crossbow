@@ -310,6 +310,16 @@ pub fn install_core(
             .call()
             .map_err(|e| e.to_string())
             .and_then(|resp| {
+                if let Some(len) = resp
+                    .header("content-length")
+                    .and_then(|value| value.trim().parse::<u64>().ok())
+                    .filter(|&len| len > MAX_ARCHIVE_BYTES)
+                {
+                    return Err(crate::trf!(
+                        "下载归档体积超出上限（{len} > {MAX_ARCHIVE_BYTES} 字节）",
+                        "Download archive size exceeds limit ({len} > {MAX_ARCHIVE_BYTES} bytes)"
+                    ));
+                }
                 install_archive(&mut resp.into_reader(), &dest, kind, expected, || {
                     emit(InstallProgress {
                         stage: "verifying".into(),
@@ -353,7 +363,10 @@ fn copy_with_limit(
     if copied > limit {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            format!("stream exceeds {limit} bytes"),
+            crate::trf!(
+                "数据流超过上限（{limit} 字节）",
+                "stream exceeds {limit} bytes"
+            ),
         ));
     }
     Ok(copied)
@@ -377,6 +390,38 @@ fn cleanup_stale_backups(dest: &Path) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn is_staged_backup_name(actual_name: &str, expected_name: &str) -> bool {
+    let prefix = format!(".{expected_name}.old.").to_ascii_lowercase();
+    let lower = actual_name.to_ascii_lowercase();
+    lower.len() > prefix.len() && lower.starts_with(&prefix)
+}
+
+/// Windows 上运行中的旧缓存被 `replace_binary_staged` 同目录改名为
+/// `.{expected_name}.old.<pid>.<nonce>` 后，Win32 路径查询返回新名。
+/// 严格限定同一规范化父目录与 `.{name}.old.` 前缀，绝不放宽到外部路径。
+#[cfg(any(windows, test))]
+pub(crate) fn is_staged_backup_of(actual: &Path, expected: &Path) -> bool {
+    let (Some(actual_parent), Some(expected_parent)) = (actual.parent(), expected.parent()) else {
+        return false;
+    };
+    let (Some(actual_name), Some(expected_name)) = (actual.file_name(), expected.file_name())
+    else {
+        return false;
+    };
+    let norm = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let same_dir = norm(actual_parent)
+        .as_os_str()
+        .eq_ignore_ascii_case(norm(expected_parent).as_os_str());
+    if !same_dir {
+        return false;
+    }
+    is_staged_backup_name(
+        &actual_name.to_string_lossy(),
+        &expected_name.to_string_lossy(),
+    )
 }
 
 #[cfg(any(windows, test))]
@@ -768,7 +813,10 @@ mod tests {
         let mut oversized = std::io::repeat(0xaa).take(MAX_ARCHIVE_BYTES + 1);
         let error =
             install_archive(&mut oversized, &dest, CoreKind::Mihomo, "unused", || {}).unwrap_err();
-        assert!(error.contains("exceeds"), "{error}");
+        assert!(
+            error.contains("exceeds") || error.contains("上限"),
+            "{error}"
+        );
         assert_eq!(std::fs::read(&dest).unwrap(), b"ORIGINAL-CORE-BYTES");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
@@ -849,5 +897,33 @@ mod tests {
         assert!(expected_sha256("mihomo-darwin-arm64-v1.19.32.gz").is_ok());
         assert!(expected_sha256("sing-box-1.14.2-windows-amd64.zip").is_ok());
         assert!(expected_sha256("unknown-asset.bin").is_err());
+    }
+
+    #[test]
+    fn staged_backup_matcher_accepts_same_dir_backup_and_rejects_foreign_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin_dir = dir.path().join("binaries");
+        let other_dir = dir.path().join("other");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        std::fs::create_dir_all(&other_dir).unwrap();
+
+        let expected = bin_dir.join("mihomo.exe");
+        let staged = bin_dir.join(".mihomo.exe.old.42.deadbeef");
+        let staged_case = bin_dir.join(".MIHOMO.EXE.OLD.42.deadbeef");
+        assert!(is_staged_backup_of(&staged, &expected));
+        assert!(is_staged_backup_of(&staged_case, &expected));
+
+        // 缺少 nonce/pid 后缀、无关文件或外部目录均不得匹配。
+        assert!(!is_staged_backup_of(
+            &bin_dir.join(".mihomo.exe.old."),
+            &expected
+        ));
+        assert!(!is_staged_backup_of(&bin_dir.join("mihomo.exe"), &expected));
+        assert!(!is_staged_backup_of(
+            &other_dir.join(".mihomo.exe.old.42.deadbeef"),
+            &expected
+        ));
+        // UTF-8 多字节文件名前缀不 panic。
+        assert!(!is_staged_backup_name("中文.exe", "mihomo.exe"));
     }
 }
