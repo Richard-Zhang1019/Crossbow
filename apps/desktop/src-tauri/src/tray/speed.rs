@@ -21,7 +21,7 @@ use objc2_app_kit::{
     NSAppearance, NSAppearanceNameDarkAqua, NSApplication, NSBaselineOffsetAttributeName,
     NSCellImagePosition, NSColor, NSControlSize, NSEvent, NSEventModifierFlags, NSFont,
     NSFontAttributeName, NSFontWeightMedium, NSFontWeightRegular, NSForegroundColorAttributeName,
-    NSImage, NSImageView, NSLineBreakMode, NSMenu, NSMenuDelegate, NSMenuItem,
+    NSImage, NSImageView, NSLineBreakMode, NSMenu, NSMenuDelegate, NSMenuItem, NSMenuItemBadge,
     NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSProgressIndicator,
     NSProgressIndicatorStyle, NSStatusBar, NSStatusItem, NSTextAlignment, NSTextField, NSView,
 };
@@ -859,7 +859,7 @@ impl StatusMenu {
             return;
         }
         self.ivars().pending_menu.take();
-        let root = build_native_menu("", &entries, self);
+        let root = build_native_menu("", &entries, self, true);
         update_node_rows(&root, &data.title, &data.rows, data.testing);
         // Leave the menu attached even while closed. AppKit can track it from
         // another Space without an overlay view or a synthetic button click.
@@ -880,12 +880,35 @@ fn is_node_menu(menu: &NSMenu) -> bool {
         .is_some_and(|item| item_id(&item).as_deref() == Some("tray-delay-test"))
 }
 
-fn build_native_menu(title: &str, entries: &[Entry], target: &StatusMenu) -> Retained<NSMenu> {
+/// 一级菜单用右侧原生徽标表示勾选，避免 AppKit 的左侧状态列在开关开启后
+/// 为整组菜单项预留勾选宽度、把标题整体右移；子菜单继续使用自定义勾选行。
+fn root_uses_badge_checks(is_root: bool, badge_supported: bool) -> bool {
+    is_root && badge_supported
+}
+
+/// macOS 14 起 `NSMenuItem` 才响应 `setBadge:`；旧系统回退到状态列 + `setState`。
+fn menu_item_badge_supported() -> bool {
+    let cls = <NSMenuItem as objc2::ClassType>::class();
+    unsafe { msg_send![cls, instancesRespondToSelector: objc2::sel!(setBadge:)] }
+}
+
+fn build_native_menu(
+    title: &str,
+    entries: &[Entry],
+    target: &StatusMenu,
+    is_root: bool,
+) -> Retained<NSMenu> {
     let mtm = MainThreadMarker::from(target);
     let menu = NSMenu::new(mtm);
     menu.setTitle(&NSString::from_str(title));
     menu.setAutoenablesItems(false);
     menu.setDelegate(Some(ProtocolObject::from_ref(target)));
+    let use_badge_checks = root_uses_badge_checks(is_root, menu_item_badge_supported());
+    if use_badge_checks {
+        // 勾选语义仍由 setState 提供给辅助功能；隐藏原生状态列后，
+        // 一级菜单不再为勾选预留左侧整列空白。
+        menu.setShowsStateColumn(false);
+    }
     let check_width = entries
         .iter()
         .filter_map(|entry| match entry {
@@ -907,7 +930,7 @@ fn build_native_menu(title: &str, entries: &[Entry], target: &StatusMenu) -> Ret
             Entry::Submenu(title, children) => {
                 let item = NSMenuItem::new(mtm);
                 item.setTitle(&NSString::from_str(title));
-                item.setSubmenu(Some(&build_native_menu(title, children, target)));
+                item.setSubmenu(Some(&build_native_menu(title, children, target, false)));
                 item.setEnabled(true);
                 item
             }
@@ -930,11 +953,21 @@ fn build_native_menu(title: &str, entries: &[Entry], target: &StatusMenu) -> Ret
                 };
                 item.setEnabled(*enabled);
                 if let Some(checked) = checked {
+                    // 保留原生勾选状态（VoiceOver 等辅助功能仍能读到）。
                     item.setState(isize::from(*checked));
                     if let Some(width) = check_width {
                         let view = make_check_row_view(mtm, width);
                         update_check_row_view(&view, title, *checked, width);
                         item.setView(Some(&view));
+                    } else if use_badge_checks {
+                        // 一级菜单把勾选放到右侧徽标，关闭项显式清空。
+                        let badge = checked.then(|| {
+                            NSMenuItemBadge::initWithString(
+                                NSMenuItemBadge::alloc(),
+                                &NSString::from_str("✓"),
+                            )
+                        });
+                        item.setBadge(badge.as_deref());
                     }
                 }
                 item
@@ -1208,4 +1241,17 @@ fn update_node_rows(root: &NSMenu, title: &str, rows: &[TrayNodeRow], testing: b
         item.setState(isize::from(row.selected));
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::root_uses_badge_checks;
+
+    #[test]
+    fn badge_checks_apply_only_to_root_items_on_supported_systems() {
+        assert!(root_uses_badge_checks(true, true));
+        // 子菜单继续用自定义勾选行，旧系统沿用原生状态列。
+        assert!(!root_uses_badge_checks(false, true));
+        assert!(!root_uses_badge_checks(true, false));
+    }
 }

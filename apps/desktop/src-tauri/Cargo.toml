@@ -70,6 +70,7 @@ objc2-app-kit = { version = "0.3", features = [
     "NSTrackingArea",
     "NSMenu",
     "NSMenuItem",
+    "NSMenuItemBadge",
     "NSAttributedString",
     "NSAppearance",
     "NSWindow",

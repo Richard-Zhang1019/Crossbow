@@ -1906,23 +1906,15 @@ pub(crate) fn build_menu_entries(
             tr(lang, "复制终端代理命令", "Copy Terminal Proxy Command"),
             true,
         ),
-        Entry::action("open", tr(lang, "打开 Crossbow", "Open Crossbow"), true),
+        Entry::action("open", tr(lang, "打开主界面", "Open Main Window"), true),
         Entry::Separator,
     ]);
 
     // 退出：默认一行；「保留代理运行」是它的变体（macOS 按住 ⌥ 才出现）
-    entries.push(Entry::action(
-        "quit",
-        tr(lang, "退出 Crossbow", "Quit Crossbow"),
-        true,
-    ));
+    entries.push(Entry::action("quit", tr(lang, "退出", "Quit"), true));
     entries.push(Entry::alternate(
         "quit-light",
-        tr(
-            lang,
-            "退出 Crossbow（保留代理运行）",
-            "Quit Crossbow (Keep Proxy Running)",
-        ),
+        tr(lang, "退出（保留代理运行）", "Quit (Keep Proxy Running)"),
     ));
     entries
 }
@@ -2349,10 +2341,10 @@ mod tests {
                 Some((true, None, "配置：示例订阅 A".into())),
                 None,
                 Some((true, None, "复制终端代理命令".into())),
-                Some((true, None, "打开 Crossbow".into())),
+                Some((true, None, "打开主界面".into())),
                 None,
-                Some((true, None, "退出 Crossbow".into())),
-                Some((true, None, "退出 Crossbow（保留代理运行）".into())),
+                Some((true, None, "退出".into())),
+                Some((true, None, "退出（保留代理运行）".into())),
             ]
         );
         // 不再用禁用的菜单项充当标签。
@@ -2384,10 +2376,10 @@ mod tests {
                 Some((true, None, "模式：规则".into())),
                 None,
                 Some((true, None, "复制终端代理命令".into())),
-                Some((true, None, "打开 Crossbow".into())),
+                Some((true, None, "打开主界面".into())),
                 None,
-                Some((true, None, "退出 Crossbow".into())),
-                Some((true, None, "退出 Crossbow（保留代理运行）".into())),
+                Some((true, None, "退出".into())),
+                Some((true, None, "退出（保留代理运行）".into())),
             ]
         );
     }
@@ -2443,7 +2435,7 @@ mod tests {
             &[
                 Some((true, None, "发现新版本 v0.15.8".into())),
                 Some((true, None, "复制终端代理命令".into())),
-                Some((true, None, "打开 Crossbow".into())),
+                Some((true, None, "打开主界面".into())),
             ]
         );
         let Entry::Submenu(_, rows) = &entries[4] else {
@@ -2480,9 +2472,9 @@ mod tests {
                 "Mode: Global",
                 "Profile: 示例订阅 A",
                 "Copy Terminal Proxy Command",
-                "Open Crossbow",
-                "Quit Crossbow",
-                "Quit Crossbow (Keep Proxy Running)",
+                "Open Main Window",
+                "Quit",
+                "Quit (Keep Proxy Running)",
             ]
         );
     }

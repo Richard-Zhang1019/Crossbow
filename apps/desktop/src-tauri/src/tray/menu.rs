@@ -199,8 +199,8 @@ mod tests {
                 "模式：规则".into(),
                 vec![Entry::action("mode-rule", "规则".into(), true)],
             ),
-            Entry::action("quit", "退出 Crossbow".into(), true),
-            Entry::alternate("quit-light", "退出 Crossbow（保留代理运行）".into()),
+            Entry::action("quit", "退出".into(), true),
+            Entry::alternate("quit-light", "退出（保留代理运行）".into()),
         ];
         let json = serde_json::to_string(&entries).expect("entries serialize");
         assert_eq!(
