@@ -872,35 +872,37 @@ impl CoreManager {
                     "Cleaned up leftover core holding the port with admin privileges; ",
                 ));
             }
-            // Windows：卸载流程不杀内核子进程，旧安装的内核（可能装在别的目录）
-            // 常驻占端口——路径匹配会漏。netstat 定位端口监听者，镜像名精确
-            // 匹配本应用内核（mihomo.exe/sing-box.exe）后 taskkill 清理。
+            // Windows：卸载流程不杀内核子进程，旧安装的内核可能常驻占端口。
+            // netstat 定位监听者后，只清理能通过 #560 持句柄验证、确认属于
+            // 本应用候选路径的内核；第三方 mihomo.exe/sing-box.exe 或无法
+            // 校验的进程绝不终止（用户拍板：不误杀外部核心）。
             #[cfg(target_os = "windows")]
             if wait_for_mixed_port(&try_bind, Duration::from_secs(5)).is_err() {
                 for (pid, image) in windows_port_listeners(engine_rt.mixed_port) {
-                    let image_l = image.to_lowercase();
-                    if image_l == "mihomo.exe" || image_l == "sing-box.exe" {
-                        let killed = std::process::Command::new("taskkill")
-                            .args(["/F", "/PID", &pid.to_string()])
-                            .output()
-                            .map(|o| o.status.success())
-                            .unwrap_or(false);
-                        if killed {
-                            note.push_str(&crate::trf!(
-                                "已清理本应用残留内核 {image}（pid={pid}）；",
-                                "Cleaned up leftover core {image} (pid={pid}); "
-                            ));
-                        } else {
-                            note.push_str(&crate::trf!(
-                                "残留内核 {image}（pid={pid}）清理失败（可能需要管理员权限）；",
-                                "Failed to clean up leftover core {image} (pid={pid}) (admin privileges may be required); "
-                            ));
-                        }
+                    let display = if image.is_empty() {
+                        "unknown"
                     } else {
-                        note.push_str(&crate::trf!(
-                            "占用者 {image}（pid={pid}）；",
-                            "Occupied by {image} (pid={pid}); "
-                        ));
+                        image.as_str()
+                    };
+                    match terminate_matching_candidates(
+                        pid,
+                        &image,
+                        &candidates,
+                        &terminate_verified_process,
+                    ) {
+                        CandidateTermination::Terminated => note.push_str(&crate::trf!(
+                            "已清理本应用残留内核 {display}（pid={pid}）；",
+                            "Cleaned up leftover core {display} (pid={pid}); "
+                        )),
+                        CandidateTermination::AlreadyGone => {}
+                        CandidateTermination::Unverified => note.push_str(&crate::trf!(
+                            "端口占用进程 {display}（pid={pid}）未能验证为本应用内核，已跳过清理；",
+                            "Port holder {display} (pid={pid}) could not be verified as a Crossbow core; skipped; "
+                        )),
+                        CandidateTermination::External => note.push_str(&crate::trf!(
+                            "端口被外部进程 {display}（pid={pid}）占用，非本应用内核已跳过清理；",
+                            "Port held by external process {display} (pid={pid}); not a Crossbow core, skipped; "
+                        )),
                     }
                 }
             }
@@ -1029,6 +1031,11 @@ impl CoreManager {
         let Some(d) = Shared::read_descriptor(&self.shared.work_dir) else {
             return false;
         };
+        // A malformed descriptor must never turn into libc::kill(0) or an
+        // overflowing negative pid; PID 0 is a process group, not a core.
+        if d.pid == 0 || (cfg!(unix) && d.pid > i32::MAX as u32) {
+            return false;
+        }
         // A Linux TUN lease ends with its owning GUI connection. Never adopt
         // that capability-bearing process as an ordinary detached core.
         #[cfg(target_os = "linux")]
@@ -1519,8 +1526,13 @@ fn terminate_unix(
 
 #[cfg(unix)]
 pub(crate) fn pid_is_alive(pid: u32) -> bool {
+    // Never pass 0 (the caller's process group) or a wrapped negative value to
+    // kill(2): PID 0 would probe every process in our group.
+    let Some(pid) = i32::try_from(pid).ok().filter(|&pid| pid > 0) else {
+        return false;
+    };
     unsafe {
-        let rc = libc::kill(pid as i32, 0);
+        let rc = libc::kill(pid, 0);
         rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
     }
 }
@@ -1533,6 +1545,9 @@ pub(crate) fn pid_is_alive(pid: u32) -> bool {
     use windows_sys::Win32::System::Threading::{
         GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
+    if pid == 0 {
+        return false;
+    }
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if process.is_null() {
@@ -1548,6 +1563,117 @@ pub(crate) fn pid_is_alive(pid: u32) -> bool {
 #[cfg(not(any(unix, windows)))]
 pub(crate) fn pid_is_alive(_pid: u32) -> bool {
     true // 无身份信息时宁可保留描述，也不把 PID 当作安全目标
+}
+
+/// 目标 PID 的可执行文件路径。查询失败（进程已退出、权限不足、平台
+/// 不支持）返回 None；调用方必须按「身份未知」失败关闭，不能回退成
+/// 「PID 存活 = 本应用」。
+#[cfg(target_os = "macos")]
+fn process_executable(pid: u32) -> Option<PathBuf> {
+    use std::ffi::CStr;
+    use std::os::raw::{c_int, c_void};
+
+    #[link(name = "proc")]
+    unsafe extern "C" {
+        fn proc_pidpath(pid: c_int, buffer: *mut c_void, buffersize: u32) -> c_int;
+    }
+
+    let pid = i32::try_from(pid).ok().filter(|&pid| pid > 0)?;
+    let mut buffer = [0_i8; 4096];
+    let len = unsafe { proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
+    if len <= 0 {
+        return None;
+    }
+    let value = unsafe { CStr::from_ptr(buffer.as_ptr()) }.to_str().ok()?;
+    Some(PathBuf::from(value))
+}
+
+#[cfg(target_os = "linux")]
+fn process_executable(pid: u32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok()
+}
+
+#[cfg(target_os = "windows")]
+fn process_executable(pid: u32) -> Option<PathBuf> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let mut buf = [0_u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len);
+        CloseHandle(handle);
+        if ok == 0 || len == 0 {
+            return None;
+        }
+        Some(PathBuf::from(String::from_utf16_lossy(
+            &buf[..len as usize],
+        )))
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+fn process_executable(_pid: u32) -> Option<PathBuf> {
+    None
+}
+
+fn strip_deleted_suffix(name: &str) -> &str {
+    name.strip_suffix(" (deleted)").unwrap_or(name)
+}
+
+/// 可执行路径是否属于当前 GUI。规范化后完全一致即匹配；否则退化为
+/// 文件名 ASCII 大小写无关比较——macOS updater 会把旧 .app 移到临时
+/// 目录再启动新副本，路径变化但可执行文件名不变；Linux 上已替换的
+/// 可执行文件会在 `/proc/{pid}/exe` 末尾附带 `" (deleted)"`。
+pub(crate) fn is_crossbow_gui_path(actual: &Path, current_exe: &Path) -> bool {
+    let normalize =
+        |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let actual = normalize(actual);
+    let current_exe = normalize(current_exe);
+    if actual == current_exe {
+        return true;
+    }
+    #[cfg(windows)]
+    if actual
+        .as_os_str()
+        .eq_ignore_ascii_case(current_exe.as_os_str())
+    {
+        return true;
+    }
+    match (actual.file_name(), current_exe.file_name()) {
+        (Some(actual), Some(expected)) => strip_deleted_suffix(&actual.to_string_lossy())
+            .eq_ignore_ascii_case(&expected.to_string_lossy()),
+        _ => false,
+    }
+}
+
+/// 目标 PID 是否为当前用户的 Crossbow GUI。app.pid 仅凭 PID 存活会让
+/// 崩溃/重启后的 PID 复用永久阻断启动，或让内核守护误判 GUI 仍在。
+/// 权限不足（系统/他用户进程）与已退出都按「不是 GUI」处理；仅没有路径
+/// 查询能力的平台回退到 pid_is_alive。
+pub(crate) fn pid_is_crossbow_gui(pid: u32) -> bool {
+    if pid == 0 || pid == std::process::id() {
+        return false;
+    }
+    if !pid_is_alive(pid) {
+        return false;
+    }
+    let path_identity = std::env::current_exe()
+        .ok()
+        .zip(process_executable(pid))
+        .is_some_and(|(current_exe, actual)| is_crossbow_gui_path(&actual, &current_exe));
+    if path_identity {
+        return true;
+    }
+    // Only platforms without any process-path query may fall back to liveness.
+    cfg!(not(any(unix, windows))) && pid_is_alive(pid)
 }
 
 /// Escape a string for inclusion inside an AppleScript double-quoted string literal.
@@ -1858,6 +1984,14 @@ fn core_binary_candidates(binary_path: &Path, work_dir: &Path) -> Vec<PathBuf> {
             }
         }
         for name in ["mihomo", "sing-box"] {
+            // Must match the cache path used by engine::download::install_core
+            // (data_dir/binaries/<name>); without it a running cache core is
+            // invisible to port/geo-file cleanup.
+            candidates.push(
+                data_dir
+                    .join("binaries")
+                    .join(crate::engine::download::core_bin_file(name)),
+            );
             candidates.push(data_dir.join(crate::engine::download::core_bin_file(name)));
         }
     }
@@ -1878,6 +2012,20 @@ fn kill_geo_file_holders(binary_path: &Path, work_dir: &Path, exclude: Option<u3
         .filter(|(pid, _)| Some(*pid) != exclude)
         .filter(|(pid, path)| kill_external_checked(*pid, Some(path), Some(work_dir)))
         .count()
+}
+
+/// 规范化后匹配候选路径，解析 /var -> /private/var 与符号链接别名。
+/// canonicalize 失败（并发删除/权限）时回退原路径，绝不因规范化失败
+/// 就把本应用残留内核当成第三方进程漏清理。
+#[cfg(any(target_os = "macos", test))]
+fn match_candidate_path(actual: &Path, candidates: &[PathBuf]) -> Option<PathBuf> {
+    let normalize =
+        |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let actual = normalize(actual);
+    candidates
+        .iter()
+        .find(|candidate| normalize(candidate) == actual)
+        .cloned()
 }
 
 /// 枚举可执行路径与任一候选完全一致的进程（识别本应用残留内核，
@@ -1917,9 +2065,8 @@ fn find_leftover_core_pids(candidates: &[PathBuf]) -> Vec<(u32, PathBuf)> {
             let Ok(path) = CStr::from_ptr(buf.as_ptr()).to_str() else {
                 continue;
             };
-            let path = PathBuf::from(path);
-            if candidates.contains(&path) {
-                out.push((*pid as u32, path));
+            if let Some(candidate) = match_candidate_path(Path::new(path), candidates) {
+                out.push((*pid as u32, candidate));
             }
         }
     }
@@ -1959,7 +2106,12 @@ fn find_leftover_core_pids(candidates: &[PathBuf]) -> Vec<(u32, PathBuf)> {
                 let image = String::from_utf16_lossy(
                     &entry.szExeFile[..entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(0)],
                 );
-                if names.contains(&image.to_lowercase()) {
+                let image_lower = image.to_lowercase();
+                let image_matches = names.contains(&image_lower)
+                    || names
+                        .iter()
+                        .any(|name| crate::engine::download::is_staged_backup_name(&image, name));
+                if image_matches {
                     // Pick the actual full-path match, not the first same-named candidate.
                     // kill_external rechecks identity immediately before signalling.
                     if let Some(matched) = candidates.iter().find(|candidate| {
@@ -1983,48 +2135,144 @@ fn find_leftover_core_pids(_candidates: &[PathBuf]) -> Vec<(u32, PathBuf)> {
     Vec::new()
 }
 
+/// 解析 netstat -ano 输出：本地地址列（第 2 列）最后一个冒号后的端口
+/// 必须精确等于 port，状态列必须精确为 LISTENING。不能做子串匹配——
+/// 否则 :789 会命中 :7890，远端地址列也会误伤。
+#[cfg(any(target_os = "windows", test))]
+fn parse_netstat_listening_pids(text: &str, port: u16) -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for line in text.lines() {
+        let columns: Vec<&str> = line.split_whitespace().collect();
+        if columns.len() != 5 || !columns[0].eq_ignore_ascii_case("TCP") {
+            continue;
+        }
+        if !columns[3].eq_ignore_ascii_case("LISTENING") {
+            continue;
+        }
+        let Some((_, local_port)) = columns[1].rsplit_once(':') else {
+            continue;
+        };
+        if local_port.parse::<u16>() != Ok(port) {
+            continue;
+        }
+        let Ok(pid) = columns[4].parse::<u32>() else {
+            continue;
+        };
+        if pid == 0 || !seen.insert(pid) {
+            continue;
+        }
+        out.push(pid);
+    }
+    out
+}
+
+/// Windows 端口监听者的清理结论。
+#[cfg(any(target_os = "windows", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CandidateTermination {
+    Terminated,
+    AlreadyGone,
+    Unverified,
+    External,
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn image_matches_candidate(image: &str, candidate: &Path) -> bool {
+    candidate.file_name().is_some_and(|name| {
+        let expected = name.to_string_lossy();
+        image.eq_ignore_ascii_case(&expected)
+            || crate::engine::download::is_staged_backup_name(image, &expected)
+    })
+}
+
+/// 同一镜像名可能对应多个候选路径（exe_dir、binaries、tun-binaries、data_dir）。
+/// 必须逐个用持句柄的终止器核验，不能只试第一个——否则第一个路径不匹配
+/// 时返回 None，会漏掉真正运行中的后续候选。`image` 不可信（如 `tasklist`
+/// 失败或非 CSV 本地化输出）时直接逐一校验全部候选，未能验证返回
+/// `Unverified`，绝不跳过校验或误标为 `External`。
+#[cfg(any(target_os = "windows", test))]
+fn terminate_matching_candidates(
+    pid: u32,
+    image: &str,
+    candidates: &[PathBuf],
+    terminator: &dyn Fn(u32, &Path) -> Option<bool>,
+) -> CandidateTermination {
+    if image.is_empty() {
+        for candidate in candidates {
+            match terminator(pid, candidate) {
+                Some(true) => return CandidateTermination::Terminated,
+                Some(false) => return CandidateTermination::AlreadyGone,
+                None => {}
+            }
+        }
+        return CandidateTermination::Unverified;
+    }
+    let matched: Vec<&Path> = candidates
+        .iter()
+        .filter(|candidate| image_matches_candidate(image, candidate))
+        .map(PathBuf::as_path)
+        .collect();
+    if matched.is_empty() {
+        return CandidateTermination::External;
+    }
+    for candidate in matched {
+        match terminator(pid, candidate) {
+            Some(true) => return CandidateTermination::Terminated,
+            Some(false) => return CandidateTermination::AlreadyGone,
+            None => {}
+        }
+    }
+    CandidateTermination::Unverified
+}
+
+/// 严格解析 `tasklist /FI ... /FO CSV /NH` 的首列镜像名：非英文 Windows 下
+/// 失败或无匹配会输出本地化 OEM 编码提示，若直接按逗号切分会把 `\u{fffd}`
+/// 乱码展示给用户并导致后续跳过校验。
+#[cfg(any(target_os = "windows", test))]
+fn parse_tasklist_csv_image(status_ok: bool, stdout: &[u8]) -> String {
+    if !status_ok {
+        return String::new();
+    }
+    let text = String::from_utf8_lossy(stdout);
+    let Some(line) = text.lines().map(str::trim).find(|line| !line.is_empty()) else {
+        return String::new();
+    };
+    let Some(rest) = line.strip_prefix('"') else {
+        return String::new();
+    };
+    let Some((image, _)) = rest.split_once("\",") else {
+        return String::new();
+    };
+    if image.is_empty() || image.contains('\u{fffd}') {
+        return String::new();
+    }
+    image.to_string()
+}
+
 /// Windows：解析 netstat -ano 找出端口 LISTENING 的 pid，配 tasklist 取
 /// 进程镜像名。内核以管理员/SYSTEM 运行时同样可见（netstat 读内核表）。
+/// 两条命令都走 crate::process::command，避免 GUI 下弹出控制台黑窗。
 #[cfg(target_os = "windows")]
 fn windows_port_listeners(port: u16) -> Vec<(u32, String)> {
-    let Ok(out) = std::process::Command::new("netstat")
+    let Ok(out) = crate::process::command("netstat")
         .args(["-ano", "-p", "tcp"])
         .output()
     else {
         return Vec::new();
     };
     let text = String::from_utf8_lossy(&out.stdout);
-    let needle = format!(":{port} ");
-    let mut out = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for line in text.lines() {
-        if !line.to_uppercase().contains("LISTENING") || !line.contains(&needle) {
-            continue;
-        }
-        let Some(last) = line.split_whitespace().last() else {
-            continue;
-        };
-        let Ok(pid) = last.parse::<u32>() else {
-            continue;
-        };
-        if pid == 0 || !seen.insert(pid) {
-            continue;
-        }
-        let image = std::process::Command::new("tasklist")
-            .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .unwrap_or_default();
-        // CSV 形如 "mihomo.exe","1234","Console",... 取第一列去引号
-        let image = image
-            .split(',')
-            .next()
-            .unwrap_or("")
-            .trim_matches('"')
-            .to_string();
-        out.push((pid, image));
-    }
-    out
+    parse_netstat_listening_pids(&text, port)
+        .into_iter()
+        .map(|pid| {
+            let image = crate::process::command("tasklist")
+                .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+                .output()
+                .map(|o| parse_tasklist_csv_image(o.status.success(), &o.stdout))
+                .unwrap_or_default();
+            (pid, image)
+        })
+        .collect()
 }
 
 /// The privileged port lookup may see listeners hidden from the GUI user.
@@ -2155,6 +2403,22 @@ fn process_matches_binary(pid: u32, expected: &Path) -> Option<bool> {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
+fn windows_path_matches_expected(actual: &Path, expected: &Path) -> bool {
+    let exact = match (
+        std::fs::canonicalize(actual),
+        std::fs::canonicalize(expected),
+    ) {
+        (Ok(actual), Ok(expected)) => actual
+            .as_os_str()
+            .eq_ignore_ascii_case(expected.as_os_str()),
+        _ => actual
+            .as_os_str()
+            .eq_ignore_ascii_case(expected.as_os_str()),
+    };
+    exact || crate::engine::download::is_staged_backup_of(actual, expected)
+}
+
 #[cfg(target_os = "windows")]
 fn process_matches_binary(pid: u32, expected: &Path) -> Option<bool> {
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_INVALID_PARAMETER};
@@ -2180,18 +2444,7 @@ fn process_matches_binary(pid: u32, expected: &Path) -> Option<bool> {
             return None;
         }
         let actual = String::from_utf16_lossy(&buf[..len as usize]);
-        // Windows 路径大小写不敏感；canonicalize 失败时退化为不区分大小写的直比
-        match (
-            std::fs::canonicalize(&actual),
-            std::fs::canonicalize(expected),
-        ) {
-            (Ok(actual), Ok(expected)) => Some(
-                actual
-                    .as_os_str()
-                    .eq_ignore_ascii_case(expected.as_os_str()),
-            ),
-            _ => Some(actual.eq_ignore_ascii_case(&expected.to_string_lossy())),
-        }
+        Some(windows_path_matches_expected(Path::new(&actual), expected))
     }
 }
 
@@ -2230,15 +2483,7 @@ fn terminate_verified_process(pid: u32, expected: &Path) -> Option<bool> {
             return None;
         }
         let actual = String::from_utf16_lossy(&buf[..len as usize]);
-        let verified = match (
-            std::fs::canonicalize(&actual),
-            std::fs::canonicalize(expected),
-        ) {
-            (Ok(actual), Ok(expected)) => actual
-                .as_os_str()
-                .eq_ignore_ascii_case(expected.as_os_str()),
-            _ => actual.eq_ignore_ascii_case(&expected.to_string_lossy()),
-        };
+        let verified = windows_path_matches_expected(Path::new(&actual), expected);
         if !verified {
             CloseHandle(handle);
             return None;
@@ -3214,6 +3459,291 @@ pub(crate) mod tests {
     /// 收养死亡回调的测试桩：不做任何重建。
     fn noop_death() -> impl Fn() + Send + 'static {
         || {}
+    }
+
+    /// PID 0 是进程组，溢出成负数会命中无关进程；两者都必须拒绝，
+    /// 而当前进程自身必须存活。
+    #[test]
+    fn pid_liveness_rejects_invalid_pids_and_accepts_self() {
+        assert!(!pid_is_alive(0));
+        assert!(!pid_is_alive(u32::MAX));
+        assert!(!pid_is_alive(i32::MAX as u32 + 1));
+        assert!(pid_is_alive(std::process::id()));
+    }
+
+    /// app.pid 只能相信「同一 GUI 可执行文件」这一身份，不能只信 PID。
+    #[test]
+    fn gui_identity_rejects_self_and_matches_moved_app_path() {
+        assert!(!pid_is_crossbow_gui(0));
+        assert!(!pid_is_crossbow_gui(std::process::id()));
+
+        let exe = std::env::current_exe().unwrap();
+        assert!(is_crossbow_gui_path(&exe, &exe));
+        let moved =
+            PathBuf::from("/moved/Crossbow.app/Contents/MacOS").join(exe.file_name().unwrap());
+        assert!(
+            is_crossbow_gui_path(&moved, &exe),
+            "moved app with the same executable name must be recognized"
+        );
+        assert!(!is_crossbow_gui_path(
+            Path::new("/usr/bin/some-unrelated-program"),
+            &exe
+        ));
+    }
+
+    /// netstat 解析必须按列与精确端口匹配：:789 不能命中 :7890，
+    /// 远端地址列与 ESTABLISHED 状态同样不能算监听者。
+    #[test]
+    fn netstat_parser_matches_exact_port_and_listening_state() {
+        let text = r#"
+  Proto  Local Address          Foreign Address        State           PID
+  TCP    127.0.0.1:7890         127.0.0.1:0            LISTENING       111
+  TCP    0.0.0.0:7890           0.0.0.0:0              LISTENING       222
+  TCP    [::]:7890              [::]:0                 LISTENING       333
+  TCP    127.0.0.1:78901        127.0.0.1:0            LISTENING       444
+  TCP    127.0.0.1:17890        127.0.0.1:7890         ESTABLISHED     555
+  TCP    127.0.0.1:789          127.0.0.1:0            LISTENING       666
+  UDP    0.0.0.0:7890           *:*                                    777
+"#;
+        assert_eq!(
+            parse_netstat_listening_pids(text, 7890),
+            vec![111, 222, 333]
+        );
+    }
+
+    /// 第一个同文件名候选返回 None 时不能提前放弃：必须继续核验后续
+    /// binaries/tun-binaries 等同名候选，直到持句柄验证成功。
+    #[test]
+    fn cleanup_tries_every_same_name_candidate_until_verified() {
+        use std::cell::RefCell;
+
+        let candidates = vec![
+            PathBuf::from("/app/Contents/MacOS/mihomo.exe"),
+            PathBuf::from("/data/binaries/mihomo.exe"),
+            PathBuf::from("/data/tun-binaries/v1/mihomo.exe"),
+        ];
+        let attempted = RefCell::new(Vec::new());
+        let terminator = |pid: u32, candidate: &Path| {
+            assert_eq!(pid, 42);
+            attempted.borrow_mut().push(candidate.to_path_buf());
+            if candidate == Path::new("/data/binaries/mihomo.exe") {
+                Some(true)
+            } else {
+                None
+            }
+        };
+
+        assert_eq!(
+            terminate_matching_candidates(42, "mihomo.exe", &candidates, &terminator),
+            CandidateTermination::Terminated
+        );
+        assert_eq!(
+            attempted.into_inner(),
+            vec![
+                PathBuf::from("/app/Contents/MacOS/mihomo.exe"),
+                PathBuf::from("/data/binaries/mihomo.exe"),
+            ]
+        );
+    }
+
+    /// 所有同文件名候选都未通过路径验证时才是 Unverified；不能误报为
+    /// 外部进程，也不能只核验第一个就下结论。
+    #[test]
+    fn cleanup_reports_unverified_after_all_same_name_candidates_fail() {
+        use std::cell::Cell;
+
+        let candidates = vec![
+            PathBuf::from("/app/Contents/MacOS/mihomo.exe"),
+            PathBuf::from("/data/binaries/mihomo.exe"),
+            PathBuf::from("/data/tun-binaries/v1/mihomo.exe"),
+        ];
+        let calls = Cell::new(0);
+        let terminator = |_pid: u32, _candidate: &Path| {
+            calls.set(calls.get() + 1);
+            None
+        };
+
+        assert_eq!(
+            terminate_matching_candidates(42, "mihomo.exe", &candidates, &terminator),
+            CandidateTermination::Unverified
+        );
+        assert_eq!(calls.get(), 3);
+    }
+
+    /// 文件名完全不在候选集中才是外部进程，且不得调用终止器。
+    #[test]
+    fn cleanup_reports_external_without_touching_terminator() {
+        use std::cell::Cell;
+
+        let candidates = vec![
+            PathBuf::from("/app/Contents/MacOS/sing-box.exe"),
+            PathBuf::from("/data/binaries/sing-box.exe"),
+        ];
+        let calls = Cell::new(0);
+        let terminator = |_pid: u32, _candidate: &Path| {
+            calls.set(calls.get() + 1);
+            Some(true)
+        };
+
+        assert_eq!(
+            terminate_matching_candidates(42, "mihomo.exe", &candidates, &terminator),
+            CandidateTermination::External
+        );
+        assert_eq!(calls.get(), 0);
+    }
+
+    #[test]
+    fn windows_path_matcher_accepts_exact_and_staged_backup_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin_dir = dir.path().join("binaries");
+        let other_dir = dir.path().join("other");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        std::fs::create_dir_all(&other_dir).unwrap();
+
+        let expected = bin_dir.join("mihomo.exe");
+        assert!(windows_path_matches_expected(&expected, &expected));
+        assert!(windows_path_matches_expected(
+            &bin_dir.join(".mihomo.exe.old.9.abcd"),
+            &expected
+        ));
+        assert!(!windows_path_matches_expected(
+            &other_dir.join(".mihomo.exe.old.9.abcd"),
+            &expected
+        ));
+        assert!(!windows_path_matches_expected(
+            &other_dir.join("mihomo.exe"),
+            &expected
+        ));
+    }
+
+    #[test]
+    fn tasklist_csv_parser_extracts_image_and_rejects_localized_errors() {
+        assert_eq!(
+            parse_tasklist_csv_image(true, br#""mihomo.exe","1234","Console","1","10,240 K""#),
+            "mihomo.exe"
+        );
+        assert_eq!(
+            parse_tasklist_csv_image(
+                true,
+                br#"".mihomo.exe.old.4.dead","9","Services","0","8 K""#
+            ),
+            ".mihomo.exe.old.4.dead"
+        );
+        // 退出码非 0、中文系统本地化报错（非 UTF-8 OEM 字节）、无引号行或空镜像均返回空串。
+        assert_eq!(parse_tasklist_csv_image(false, br#""mihomo.exe","1""#), "");
+        assert_eq!(
+            parse_tasklist_csv_image(true, b"\xd0\xc5\xcf\xa2: no tasks running\r\n"),
+            ""
+        );
+        assert_eq!(
+            parse_tasklist_csv_image(true, b"\"bad\xff.exe\",\"12\"\r\n"),
+            ""
+        );
+        assert_eq!(parse_tasklist_csv_image(true, b"\"\",\"12\"\r\n"), "");
+    }
+
+    #[test]
+    fn cleanup_verifies_all_candidates_and_returns_unverified_when_image_is_empty() {
+        use std::cell::{Cell, RefCell};
+
+        let candidates = vec![
+            PathBuf::from("/app/Contents/MacOS/mihomo.exe"),
+            PathBuf::from("/data/binaries/mihomo.exe"),
+        ];
+        let calls = RefCell::new(Vec::new());
+        let terminator = |pid: u32, candidate: &Path| {
+            assert_eq!(pid, 77);
+            calls.borrow_mut().push(candidate.to_path_buf());
+            None
+        };
+        assert_eq!(
+            terminate_matching_candidates(77, "", &candidates, &terminator),
+            CandidateTermination::Unverified
+        );
+        assert_eq!(calls.into_inner(), candidates);
+
+        let hit = Cell::new(0);
+        let terminator_hit = |_pid: u32, candidate: &Path| {
+            hit.set(hit.get() + 1);
+            (candidate == Path::new("/data/binaries/mihomo.exe")).then_some(true)
+        };
+        assert_eq!(
+            terminate_matching_candidates(77, "", &candidates, &terminator_hit),
+            CandidateTermination::Terminated
+        );
+        assert_eq!(hit.get(), 2);
+    }
+
+    #[test]
+    fn cleanup_matches_staged_backup_image_name_against_candidate() {
+        let candidates = vec![PathBuf::from("/data/binaries/mihomo.exe")];
+        let terminator = |_pid: u32, candidate: &Path| {
+            assert_eq!(candidate, Path::new("/data/binaries/mihomo.exe"));
+            Some(true)
+        };
+        assert_eq!(
+            terminate_matching_candidates(
+                42,
+                ".mihomo.exe.old.9.deadbeef",
+                &candidates,
+                &terminator
+            ),
+            CandidateTermination::Terminated
+        );
+    }
+
+    #[test]
+    fn gui_identity_recognizes_linux_deleted_binary_suffix() {
+        let exe = std::env::current_exe().unwrap();
+        let file_name = exe.file_name().unwrap().to_string_lossy();
+        let deleted = exe.with_file_name(format!("{file_name} (deleted)"));
+        assert!(is_crossbow_gui_path(&deleted, &exe));
+    }
+
+    /// 下载缓存目录（data_dir/binaries/<core>）必须参与残留内核识别，
+    /// 否则端口占用清理看不到实际运行中的缓存内核。
+    #[test]
+    fn core_binary_candidates_include_download_cache() {
+        let root = tempfile::tempdir().unwrap();
+        let data_dir = root.path().join("data");
+        let work_dir = data_dir.join("runtime");
+        let candidates =
+            core_binary_candidates(&root.path().join("bundle").join("mihomo"), &work_dir);
+        assert!(candidates.contains(
+            &data_dir
+                .join("binaries")
+                .join(crate::engine::download::core_bin_file("mihomo"))
+        ));
+        assert!(candidates.contains(
+            &data_dir
+                .join("binaries")
+                .join(crate::engine::download::core_bin_file("sing-box"))
+        ));
+    }
+
+    /// /var -> /private/var 与符号链接别名必须命中同一候选。
+    #[cfg(unix)]
+    #[test]
+    fn candidate_path_matching_resolves_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real-core");
+        std::fs::write(&real, b"core").unwrap();
+        let link = dir.path().join("link-core");
+        symlink(&real, &link).unwrap();
+
+        assert_eq!(
+            match_candidate_path(&real, std::slice::from_ref(&link)),
+            Some(link.clone())
+        );
+        assert_eq!(
+            match_candidate_path(&link, std::slice::from_ref(&real)),
+            Some(real.clone())
+        );
+        let unrelated = dir.path().join("unrelated");
+        std::fs::write(&unrelated, b"other").unwrap();
+        assert_eq!(match_candidate_path(&unrelated, &[real]), None);
     }
 
     #[cfg(windows)]

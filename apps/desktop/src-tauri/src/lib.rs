@@ -420,8 +420,10 @@ fn lock_app_instance(data_dir: &std::path::Path) -> std::io::Result<std::fs::Fil
             let pid = std::str::from_utf8(&content)
                 .ok()
                 .and_then(|value| value.trim().parse::<u32>().ok())
-                .filter(|&pid| pid > 0 && (!cfg!(unix) || pid <= i32::MAX as u32))
-                .filter(|&pid| crate::engine::manager::pid_is_alive(pid));
+                // PID alone is not identity: a crashed instance's pid may be
+                // reused by an unrelated process. Only a live Crossbow GUI
+                // blocks startup.
+                .filter(|&pid| crate::engine::manager::pid_is_crossbow_gui(pid));
             if let Some(pid) = pid {
                 return Err(Error::new(
                     ErrorKind::WouldBlock,
@@ -1734,6 +1736,15 @@ mod tests {
     }
 
     #[test]
+    fn instance_lock_holder() {
+        // A live process with the same executable lets the parent exercise the
+        // legacy app.pid identity check without pid == self being ignored.
+        if std::env::var_os("CROSSBOW_TEST_INSTANCE_HOLD").is_some() {
+            std::thread::sleep(Duration::from_secs(60));
+        }
+    }
+
+    #[test]
     fn only_one_startup_recovers_a_crashed_instances_pidfile() {
         let directory = tempfile::tempdir().unwrap();
         let pidfile = directory.path().join("app.pid");
@@ -1779,12 +1790,19 @@ mod tests {
     fn app_instance_lock_honors_legacy_pid_and_recovers_partial_writes() {
         let directory = tempfile::tempdir().unwrap();
         let pidfile = directory.path().join("app.pid");
-        std::fs::write(&pidfile, std::process::id().to_string()).unwrap();
+        let mut holder = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::instance_lock_holder"])
+            .env("CROSSBOW_TEST_INSTANCE_HOLD", "1")
+            .spawn()
+            .unwrap();
+        std::fs::write(&pidfile, holder.id().to_string()).unwrap();
         let error = acquire_app_instance(directory.path()).unwrap_err();
+        let _ = holder.kill();
+        let _ = holder.wait();
         assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
         assert!(error
             .to_string()
-            .contains(&format!("(pid {})", std::process::id())));
+            .contains(&format!("(pid {})", holder.id())));
         for content in [b"".as_slice(), b"not a pid", b"0", b"4294967296"] {
             // A parallel fork can briefly inherit a dropped flock until exec on macOS.
             let directory = tempfile::tempdir().unwrap();

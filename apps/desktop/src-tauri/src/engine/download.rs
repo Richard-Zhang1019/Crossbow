@@ -310,6 +310,16 @@ pub fn install_core(
             .call()
             .map_err(|e| e.to_string())
             .and_then(|resp| {
+                if let Some(len) = resp
+                    .header("content-length")
+                    .and_then(|value| value.trim().parse::<u64>().ok())
+                    .filter(|&len| len > MAX_ARCHIVE_BYTES)
+                {
+                    return Err(crate::trf!(
+                        "下载归档体积超出上限（{len} > {MAX_ARCHIVE_BYTES} 字节）",
+                        "Download archive size exceeds limit ({len} > {MAX_ARCHIVE_BYTES} bytes)"
+                    ));
+                }
                 install_archive(&mut resp.into_reader(), &dest, kind, expected, || {
                     emit(InstallProgress {
                         stage: "verifying".into(),
@@ -334,6 +344,180 @@ pub fn install_core(
         "所有源均失败：{last_err}",
         "All download mirrors failed: {last_err}"
     ))
+}
+
+/// 归档下载上限（128 MiB）：超过即中止，临时目录随 Drop 清理。
+const MAX_ARCHIVE_BYTES: u64 = 128 * 1024 * 1024;
+/// 解包后二进制上限（256 MiB）：防压缩炸弹把磁盘写满。
+const MAX_BINARY_BYTES: u64 = 256 * 1024 * 1024;
+
+/// 限流拷贝：最多接受 limit 字节。多读 1 字节即可判定超限，不会把
+/// 攻击者声明的超大内容完整落盘。
+fn copy_with_limit(
+    reader: &mut dyn std::io::Read,
+    writer: &mut dyn std::io::Write,
+    limit: u64,
+) -> std::io::Result<u64> {
+    let mut limited = std::io::Read::take(reader, limit.saturating_add(1));
+    let copied = std::io::copy(&mut limited, writer)?;
+    if copied > limit {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            crate::trf!(
+                "数据流超过上限（{limit} 字节）",
+                "stream exceeds {limit} bytes"
+            ),
+        ));
+    }
+    Ok(copied)
+}
+
+/// 替换前清理历史备份。旧内核仍在运行时 Windows 会拒绝删除；保留到
+/// 下次安装，不影响本次替换。
+fn cleanup_stale_backups(dest: &Path) {
+    let Some(parent) = dest.parent() else {
+        return;
+    };
+    let Some(name) = dest.file_name() else {
+        return;
+    };
+    let prefix = format!(".{}.old.", name.to_string_lossy());
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn is_staged_backup_name(actual_name: &str, expected_name: &str) -> bool {
+    let prefix = format!(".{expected_name}.old.").to_ascii_lowercase();
+    let lower = actual_name.to_ascii_lowercase();
+    lower.len() > prefix.len() && lower.starts_with(&prefix)
+}
+
+/// Windows 上运行中的旧缓存被 `replace_binary_staged` 同目录改名为
+/// `.{expected_name}.old.<pid>.<nonce>` 后，Win32 路径查询返回新名。
+/// 严格限定同一规范化父目录与 `.{name}.old.` 前缀，绝不放宽到外部路径。
+#[cfg(any(windows, test))]
+pub(crate) fn is_staged_backup_of(actual: &Path, expected: &Path) -> bool {
+    let (Some(actual_parent), Some(expected_parent)) = (actual.parent(), expected.parent()) else {
+        return false;
+    };
+    let (Some(actual_name), Some(expected_name)) = (actual.file_name(), expected.file_name())
+    else {
+        return false;
+    };
+    let norm = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let same_dir = norm(actual_parent)
+        .as_os_str()
+        .eq_ignore_ascii_case(norm(expected_parent).as_os_str());
+    if !same_dir {
+        return false;
+    }
+    is_staged_backup_name(
+        &actual_name.to_string_lossy(),
+        &expected_name.to_string_lossy(),
+    )
+}
+
+#[cfg(any(windows, test))]
+fn backup_path(dest: &Path) -> Result<PathBuf, String> {
+    let parent = dest.parent().ok_or_else(|| {
+        crate::tr_msg(
+            "内核缓存路径缺少父目录",
+            "Core cache path is missing a parent directory",
+        )
+        .to_string()
+    })?;
+    let name = dest
+        .file_name()
+        .ok_or_else(|| {
+            crate::tr_msg(
+                "内核缓存路径缺少文件名",
+                "Core cache path is missing a file name",
+            )
+            .to_string()
+        })?
+        .to_string_lossy();
+    let pid = std::process::id();
+    for _ in 0..16 {
+        let candidate = parent.join(format!(
+            ".{name}.old.{pid}.{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        if !candidate.exists() {
+            return Ok(candidate);
+        }
+    }
+    Err(crate::tr_msg(
+        "无法分配内核备份文件名",
+        "Could not allocate a core backup file name",
+    )
+    .to_string())
+}
+
+/// 先把旧 dest 改名为同目录备份，再放入新文件；第二步失败时回滚。
+/// Windows 上运行中的旧内核会锁住删除，但允许同目录改名，因此旧进程
+/// 继续使用备份文件直到退出，成功后再 best-effort 删除备份。
+#[cfg(any(windows, test))]
+fn replace_binary_staged(
+    new_binary: &Path,
+    dest: &Path,
+    move_file: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let backup = backup_path(dest)?;
+    if let Err(error) = move_file(dest, &backup) {
+        return Err(crate::trf!(
+            "暂存旧内核失败：{error}",
+            "Failed to stage the old core binary: {error}"
+        ));
+    }
+    if let Err(error) = move_file(new_binary, dest) {
+        let rollback = move_file(&backup, dest);
+        return Err(match rollback {
+            Ok(()) => crate::trf!(
+                "替换内核缓存失败：{error}；已回滚旧内核",
+                "Failed to replace cached core binary: {error}; rolled back to the previous core"
+            ),
+            Err(rollback) => crate::trf!(
+                "替换内核缓存失败：{error}；回滚旧内核也失败（备份保留于 {}）：{rollback}",
+                "Failed to replace cached core binary: {error}; rollback also failed (backup kept at {}): {rollback}",
+                backup.display()
+            ),
+        });
+    }
+    let _ = std::fs::remove_file(&backup);
+    Ok(())
+}
+
+/// 用新二进制替换缓存路径。Unix 保持原子 rename；Windows 在旧文件
+/// 存在/rename 失败时走备份-替换-回滚（保留 #466 的可回滚切换语义）。
+fn replace_binary(new_binary: &Path, dest: &Path) -> Result<(), String> {
+    cleanup_stale_backups(dest);
+    #[cfg(not(windows))]
+    {
+        std::fs::rename(new_binary, dest)
+            .map_err(|e| crate::trf!("替换内核缓存：{e}", "Replace cached core binary: {e}"))
+    }
+    #[cfg(windows)]
+    {
+        let move_file = |from: &Path, to: &Path| std::fs::rename(from, to);
+        if dest.exists() {
+            return replace_binary_staged(new_binary, dest, &move_file);
+        }
+        match std::fs::rename(new_binary, dest) {
+            Ok(()) => Ok(()),
+            Err(_) if dest.exists() => replace_binary_staged(new_binary, dest, &move_file),
+            Err(error) => Err(crate::trf!(
+                "替换内核缓存：{error}",
+                "Replace cached core binary: {error}"
+            )),
+        }
+    }
 }
 
 fn install_archive(
@@ -367,7 +551,7 @@ fn install_archive(
     {
         let mut file = std::fs::File::create(&archive)
             .map_err(|e| crate::trf!("创建下载文件：{e}", "Create download file: {e}"))?;
-        std::io::copy(reader, &mut file)
+        copy_with_limit(reader, &mut file, MAX_ARCHIVE_BYTES)
             .map_err(|e| crate::trf!("写入下载文件：{e}", "Write download file: {e}"))?;
     }
     verifying();
@@ -399,8 +583,7 @@ fn install_archive(
             )
         })?;
     }
-    std::fs::rename(&binary, dest)
-        .map_err(|e| crate::trf!("替换内核缓存：{e}", "Replace cached core binary: {e}"))
+    replace_binary(&binary, dest)
 }
 
 /// 从下载包解出内核二进制到 dest。
@@ -428,7 +611,8 @@ fn unpack_zip(download_path: &Path, dest: &Path, kind: CoreKind) -> Result<(), S
             && (name.starts_with(&format!("{stem}-")) || name.starts_with(&stem));
         if hit {
             let mut out = std::fs::File::create(dest).map_err(|e| e.to_string())?;
-            std::io::copy(&mut entry, &mut out).map_err(|e| format!("extract: {e}"))?;
+            copy_with_limit(&mut entry, &mut out, MAX_BINARY_BYTES)
+                .map_err(|e| format!("extract: {e}"))?;
             return Ok(());
         }
     }
@@ -452,7 +636,8 @@ fn unpack_unix(download_path: &Path, dest: &Path, kind: CoreKind) -> Result<(), 
                 .open(dest)
                 .map_err(|e| e.to_string())?;
             let mut decoder = gz;
-            std::io::copy(&mut decoder, &mut out).map_err(|e| format!("gunzip: {e}"))?;
+            copy_with_limit(&mut decoder, &mut out, MAX_BINARY_BYTES)
+                .map_err(|e| format!("gunzip: {e}"))?;
             Ok(())
         }
         CoreKind::SingBox => {
@@ -468,7 +653,8 @@ fn unpack_unix(download_path: &Path, dest: &Path, kind: CoreKind) -> Result<(), 
                         .truncate(true)
                         .open(dest)
                         .map_err(|e| e.to_string())?;
-                    std::io::copy(&mut entry, &mut out).map_err(|e| format!("extract: {e}"))?;
+                    copy_with_limit(&mut entry, &mut out, MAX_BINARY_BYTES)
+                        .map_err(|e| format!("extract: {e}"))?;
                     return Ok(());
                 }
             }
@@ -615,11 +801,129 @@ mod tests {
         }
     }
 
+    /// 归档超过 128 MiB 立即拒绝，不触碰已有缓存、不留半截临时文件。
+    #[test]
+    fn oversized_archive_is_rejected_without_touching_destination() {
+        use std::io::Read;
+
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join(CoreKind::Mihomo.binary_name());
+        std::fs::write(&dest, b"ORIGINAL-CORE-BYTES").unwrap();
+
+        let mut oversized = std::io::repeat(0xaa).take(MAX_ARCHIVE_BYTES + 1);
+        let error =
+            install_archive(&mut oversized, &dest, CoreKind::Mihomo, "unused", || {}).unwrap_err();
+        assert!(
+            error.contains("exceeds") || error.contains("上限"),
+            "{error}"
+        );
+        assert_eq!(std::fs::read(&dest).unwrap(), b"ORIGINAL-CORE-BYTES");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// 目标不存在时直接安装。
+    #[test]
+    fn replace_binary_installs_new_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let new_binary = dir.path().join("new-core");
+        let dest = dir.path().join("cached-core");
+        std::fs::write(&new_binary, b"NEW-CORE").unwrap();
+
+        replace_binary(&new_binary, &dest).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"NEW-CORE");
+        assert!(!new_binary.exists());
+    }
+
+    /// 已有旧缓存时替换完整，并清理历史 .old 备份。
+    #[test]
+    fn replace_binary_overwrites_existing_cache_and_cleans_backups() {
+        let dir = tempfile::tempdir().unwrap();
+        let new_binary = dir.path().join("new-core");
+        let dest = dir.path().join("cached-core");
+        std::fs::write(&new_binary, b"NEW-CORE").unwrap();
+        std::fs::write(&dest, b"OLD-CORE").unwrap();
+        let stale = dir.path().join(".cached-core.old.1.dead");
+        std::fs::write(&stale, b"stale").unwrap();
+
+        replace_binary(&new_binary, &dest).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"NEW-CORE");
+        assert!(!new_binary.exists());
+        assert!(!stale.exists());
+        let backups = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".old."))
+            .count();
+        assert_eq!(backups, 0);
+    }
+
+    /// 第二步 rename 失败时把备份改回 dest，旧缓存内容保持完整。
+    #[test]
+    fn staged_replace_rolls_back_when_second_move_fails() {
+        use std::cell::Cell;
+
+        let dir = tempfile::tempdir().unwrap();
+        let new_binary = dir.path().join("new-core");
+        let dest = dir.path().join("cached-core");
+        std::fs::write(&new_binary, b"NEW-CORE").unwrap();
+        std::fs::write(&dest, b"OLD-CORE").unwrap();
+
+        let calls = Cell::new(0_u32);
+        let mover = |from: &Path, to: &Path| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 2 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "simulated second move failure",
+                ));
+            }
+            std::fs::rename(from, to)
+        };
+        let error = replace_binary_staged(&new_binary, &dest, &mover).unwrap_err();
+        assert!(error.contains("simulated second move failure"), "{error}");
+        assert_eq!(std::fs::read(&dest).unwrap(), b"OLD-CORE");
+        assert_eq!(std::fs::read(&new_binary).unwrap(), b"NEW-CORE");
+        let backups = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".old."))
+            .count();
+        assert_eq!(backups, 0);
+    }
+
     /// #465：expected_sha256 对未列出资产 fail closed。
     #[test]
     fn sha256_table_fails_closed() {
         assert!(expected_sha256("mihomo-darwin-arm64-v1.19.32.gz").is_ok());
         assert!(expected_sha256("sing-box-1.14.2-windows-amd64.zip").is_ok());
         assert!(expected_sha256("unknown-asset.bin").is_err());
+    }
+
+    #[test]
+    fn staged_backup_matcher_accepts_same_dir_backup_and_rejects_foreign_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin_dir = dir.path().join("binaries");
+        let other_dir = dir.path().join("other");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        std::fs::create_dir_all(&other_dir).unwrap();
+
+        let expected = bin_dir.join("mihomo.exe");
+        let staged = bin_dir.join(".mihomo.exe.old.42.deadbeef");
+        let staged_case = bin_dir.join(".MIHOMO.EXE.OLD.42.deadbeef");
+        assert!(is_staged_backup_of(&staged, &expected));
+        assert!(is_staged_backup_of(&staged_case, &expected));
+
+        // 缺少 nonce/pid 后缀、无关文件或外部目录均不得匹配。
+        assert!(!is_staged_backup_of(
+            &bin_dir.join(".mihomo.exe.old."),
+            &expected
+        ));
+        assert!(!is_staged_backup_of(&bin_dir.join("mihomo.exe"), &expected));
+        assert!(!is_staged_backup_of(
+            &other_dir.join(".mihomo.exe.old.42.deadbeef"),
+            &expected
+        ));
+        // UTF-8 多字节文件名前缀不 panic。
+        assert!(!is_staged_backup_name("中文.exe", "mihomo.exe"));
     }
 }
