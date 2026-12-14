@@ -1,8 +1,8 @@
 //! A single-user TUN session. The system manager grants only CAP_NET_ADMIN;
 //! the GUI owns a live socket, while this process owns the core and its routes.
 use crossbow_service::linux_network::{
-    self as network, WireguardPlan, DEVICE, MARK, PRIORITY, PROTOCOL, TABLE, WIREGUARD_PRIORITY,
-    WIREGUARD_TABLE,
+    self as network, NetworkSnapshot, WireguardPlan, DEVICE, MARK, PRIORITY, PROTOCOL, TABLE,
+    WIREGUARD_PRIORITY, WIREGUARD_TABLE,
 };
 use serde_json::{json, Value};
 use std::fs::{self, File, OpenOptions};
@@ -25,6 +25,7 @@ const SOCKET: &str = "/run/crossbow-tun/control.sock";
 const JOURNAL: &str = "/run/crossbow-tun/network.json";
 const SESSION: &str = "/run/crossbow-tun/session";
 const FRAME_LIMIT: usize = 4096;
+const VERIFY_INTERVAL: Duration = Duration::from_secs(3);
 static STOP: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn stop_signal(_: libc::c_int) {
@@ -1116,6 +1117,24 @@ fn cleanup() -> Result<(), String> {
     Ok(())
 }
 
+enum VerifyFailure {
+    Network(String),
+    Session(String),
+}
+
+impl VerifyFailure {
+    fn into_stage(self) -> (&'static str, String) {
+        match self {
+            Self::Network(error) => ("TUN network verification failed", error),
+            Self::Session(error) => ("TUN session verification failed", error),
+        }
+    }
+}
+
+fn verify_due(last_verify: Instant, now: Instant, interval: Duration) -> bool {
+    now.saturating_duration_since(last_verify) >= interval
+}
+
 struct Session {
     child: Option<Child>,
     proxy: Option<crate::controller_proxy::ControllerProxy>,
@@ -1270,46 +1289,61 @@ impl Session {
         self.resources.clear();
         Ok(())
     }
-    fn verify_network(&self) -> Result<(), String> {
+    fn network_context(&self) -> Result<(u32, [u32; 2]), String> {
         let child = self.child.as_ref().ok_or("TUN 会话缺少内核进程句柄")?;
         let ifindex = self.ifindex.ok_or("TUN 尚未就绪")?;
-        let pids = [std::process::id(), child.id()];
+        Ok((ifindex, [std::process::id(), child.id()]))
+    }
+    fn verify_network(&self) -> Result<(), String> {
+        self.network_context()?;
+        self.verify_network_with_snapshot(&network::capture_snapshot()?)
+    }
+    fn verify_network_with_snapshot(&self, snapshot: &NetworkSnapshot) -> Result<(), String> {
+        let (ifindex, pids) = self.network_context()?;
         if let Some(expected) = &self.wireguard {
-            if network::wireguard_plan(Some(ifindex), &pids)? != *expected {
+            if network::wireguard_plan_with_snapshot(snapshot, Some(ifindex), &pids)? != *expected {
                 return Err("WireGuard 接口、路由或固定端点发生变化，正在退出本次接管".into());
             }
             Ok(())
         } else {
-            network::ensure_available(Some(ifindex), &pids)
+            network::ensure_available_with_snapshot(snapshot, Some(ifindex), &pids, false)
         }
     }
     fn status(&self) -> Value {
         json!({"ok":true,"wireguard_coexist_supported":true,"active":self.child.is_some(),"pid":self.child.as_ref().map(Child::id),"ifindex":self.ifindex,"stopped":self.child.is_none() && self.ifindex.is_none()})
     }
     fn verify_session(&self) -> Result<(), String> {
-        if !cache_ready(Path::new(SESSION))? {
-            return Err("内核节点缓存未保持打开，正在退出本次接管".into());
+        self.require_session_cache()?;
+        self.verify_session_with_snapshot(&network::capture_snapshot()?)
+    }
+    fn require_session_cache(&self) -> Result<(), String> {
+        if cache_ready(Path::new(SESSION))? {
+            Ok(())
+        } else {
+            Err("内核节点缓存未保持打开，正在退出本次接管".into())
         }
+    }
+    fn verify_session_with_snapshot(&self, snapshot: &NetworkSnapshot) -> Result<(), String> {
         let expected = self.ifindex.ok_or("TUN 尚未就绪")?;
-        if network::device_index()? != Some(expected) {
+        if snapshot.device_index() != Some(expected) {
             return Err("TUN 接口已消失或身份发生变化".into());
         }
         for family in [4, 6] {
-            let routes = network::routing_rows(family, false)?;
-            let rules = network::routing_rows(family, true)?;
+            let routes = snapshot.routes(family);
+            let rules = snapshot.rules(family);
             let resources: Vec<_> = self
                 .resources
                 .iter()
                 .filter(|r| r.family() == family)
                 .collect();
             for resource in &resources {
-                let rows = if resource.is_rule() { &rules } else { &routes };
+                let rows = if resource.is_rule() { rules } else { routes };
                 if !resource.exists_in(rows)? {
                     return Err("TUN 路由已变化，正在退出本次接管".into());
                 }
             }
             if self.wireguard.is_some() {
-                for (rows, is_rule) in [(&routes, false), (&rules, true)] {
+                for (rows, is_rule) in [(routes, false), (rules, true)] {
                     if rows.iter().any(|row| {
                         (in_table(row, TABLE) || in_table(row, WIREGUARD_TABLE))
                             && !resources.iter().any(|resource| {
@@ -1324,6 +1358,15 @@ impl Session {
             }
         }
         Ok(())
+    }
+    fn verify_active(&self) -> Result<(), VerifyFailure> {
+        let snapshot = network::capture_snapshot().map_err(VerifyFailure::Network)?;
+        self.verify_network_with_snapshot(&snapshot)
+            .map_err(VerifyFailure::Network)?;
+        self.require_session_cache()
+            .map_err(VerifyFailure::Session)?;
+        self.verify_session_with_snapshot(&snapshot)
+            .map_err(VerifyFailure::Session)
     }
 }
 impl Drop for Session {
@@ -1407,6 +1450,9 @@ fn connection(mut stream: UnixStream) -> Result<bool, String> {
     } else {
         reply(&mut stream, session.status())?;
     }
+    // session.start() has just completed its prechecks; defer the first
+    // periodic verification by one full interval.
+    let mut last_verify = Instant::now();
     loop {
         if STOP.load(Ordering::Relaxed) {
             eprintln!("TUN session stopping on service shutdown");
@@ -1423,25 +1469,19 @@ fn connection(mut stream: UnixStream) -> Result<bool, String> {
                 );
                 return Ok(false);
             }
-            if let Err(error) = session.verify_network() {
-                eprintln!("TUN network verification failed: {error}");
-                let recovery = session.stop();
-                let _ = reply(
-                    &mut stream,
-                    json!({"ok":false,"error":error,"stopped":recovery.is_ok()}),
-                );
-                recovery?;
-                return Ok(false);
-            }
-            if let Err(error) = session.verify_session() {
-                eprintln!("TUN session verification failed: {error}");
-                let recovery = session.stop();
-                let _ = reply(
-                    &mut stream,
-                    json!({"ok":false,"error":error,"stopped":recovery.is_ok()}),
-                );
-                recovery?;
-                return Ok(false);
+            if verify_due(last_verify, Instant::now(), VERIFY_INTERVAL) {
+                last_verify = Instant::now();
+                if let Err(failure) = session.verify_active() {
+                    let (stage, error) = failure.into_stage();
+                    eprintln!("{stage}: {error}");
+                    let recovery = session.stop();
+                    let _ = reply(
+                        &mut stream,
+                        json!({"ok":false,"error":error,"stopped":recovery.is_ok()}),
+                    );
+                    recovery?;
+                    return Ok(false);
+                }
             }
         }
         match read_frame(&mut stream, &mut buffer) {
@@ -1662,6 +1702,97 @@ mod tests {
         assert_eq!(
             session.verify_network().unwrap_err(),
             "TUN 会话缺少内核进程句柄"
+        );
+    }
+
+    #[test]
+    fn verification_cadence_waits_for_the_full_interval() {
+        let start = Instant::now();
+        assert!(!verify_due(start, start, VERIFY_INTERVAL));
+        assert!(!verify_due(
+            start,
+            start + Duration::from_millis(2999),
+            VERIFY_INTERVAL
+        ));
+        assert!(verify_due(start, start + VERIFY_INTERVAL, VERIFY_INTERVAL));
+        assert!(verify_due(
+            start,
+            start + Duration::from_secs(30),
+            VERIFY_INTERVAL
+        ));
+        assert!(!verify_due(
+            start + Duration::from_secs(2),
+            start,
+            VERIFY_INTERVAL
+        ));
+        assert!(verify_due(
+            start,
+            start + Duration::from_millis(100),
+            Duration::from_millis(100)
+        ));
+    }
+
+    fn snapshot_with_device() -> NetworkSnapshot {
+        NetworkSnapshot {
+            links: vec![json!({"ifname":DEVICE,"ifindex":7})],
+            ..NetworkSnapshot::default()
+        }
+    }
+
+    fn offline_session(ifindex: Option<u32>) -> std::mem::ManuallyDrop<Session> {
+        let mut session = std::mem::ManuallyDrop::new(Session::new());
+        session.ifindex = ifindex;
+        session
+    }
+
+    #[test]
+    fn session_snapshot_requires_every_recorded_route_rule_and_device() {
+        let mut session = offline_session(Some(7));
+        session.resources = vec![Resource::Route(4, 0), Resource::Rule(4)];
+        let mut snapshot = snapshot_with_device();
+        assert_eq!(
+            session.verify_session_with_snapshot(&snapshot).unwrap_err(),
+            "TUN 路由已变化，正在退出本次接管"
+        );
+        snapshot.routes_v4 = vec![json!({"dst":"default","dev":DEVICE,"table":TABLE,
+            "protocol":PROTOCOL,"flags":[]})];
+        assert_eq!(
+            session.verify_session_with_snapshot(&snapshot).unwrap_err(),
+            "TUN 路由已变化，正在退出本次接管"
+        );
+        snapshot.rules_v4 = vec![json!({"priority":PRIORITY,"src":"all","table":TABLE,
+            "not":null,"fwmark":format!("0x{MARK:x}"),"protocol":PROTOCOL})];
+        assert!(session.verify_session_with_snapshot(&snapshot).is_ok());
+        snapshot.links = vec![json!({"ifname":DEVICE,"ifindex":8})];
+        assert_eq!(
+            session.verify_session_with_snapshot(&snapshot).unwrap_err(),
+            "TUN 接口已消失或身份发生变化"
+        );
+    }
+
+    #[test]
+    fn session_snapshot_rejects_unregistered_resources_in_crossbow_tables() {
+        let mut session = offline_session(Some(7));
+        session.wireguard = Some(WireguardPlan {
+            device: "wg-test".into(),
+            ifindex: 12,
+            prefixes: Vec::new(),
+            endpoints: Vec::new(),
+        });
+        let mut snapshot = snapshot_with_device();
+        assert!(session.verify_session_with_snapshot(&snapshot).is_ok());
+        snapshot.rules_v4 = vec![json!({"priority":PRIORITY,"src":"all","table":TABLE,
+            "not":null,"fwmark":format!("0x{MARK:x}"),"protocol":PROTOCOL})];
+        assert_eq!(
+            session.verify_session_with_snapshot(&snapshot).unwrap_err(),
+            "Crossbow 路由表出现未登记的资源，正在退出本次接管"
+        );
+        snapshot.rules_v4.clear();
+        snapshot.routes_v6 = vec![json!({"dst":"::/1","dev":"wg-test","table":WIREGUARD_TABLE,
+            "protocol":PROTOCOL})];
+        assert_eq!(
+            session.verify_session_with_snapshot(&snapshot).unwrap_err(),
+            "Crossbow 路由表出现未登记的资源，正在退出本次接管"
         );
     }
 
