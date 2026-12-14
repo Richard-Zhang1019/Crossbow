@@ -115,10 +115,7 @@ pub fn enrich_name(name: &str) -> Option<String> {
 fn rewrite_rule_target(rule: &str, renames: &[(String, String)]) -> Option<String> {
     let mut head = rule;
     let mut suffix = "";
-    loop {
-        let Some((left, right)) = head.rsplit_once(',') else {
-            break;
-        };
+    while let Some((left, right)) = head.rsplit_once(',') {
         let opt = right.trim();
         if opt.eq_ignore_ascii_case("no-resolve") || opt.eq_ignore_ascii_case("src") {
             let split_at = left.len();
