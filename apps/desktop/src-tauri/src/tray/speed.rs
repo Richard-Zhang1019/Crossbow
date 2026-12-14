@@ -1177,13 +1177,15 @@ pub(crate) fn verify_root_inline_check_menu_layout() -> Result<String, String> {
     }
 
     // 实测宽度：任一项 state=1 时 AppKit 会重新分配左侧状态列。
+    // macOS 15 实测增宽约 9pt（163pt -> 172pt），macOS 27.2 约 14pt（167pt -> 181pt）；
+    // 阈值取 6pt，只校验状态列确实被重新分配，不绑定具体系统版本的像素值。
     let fixed_width = fixed_size.width;
     proxy_item.setState(1);
     let buggy_width = root.size().width;
     let delta = buggy_width - fixed_width;
-    if delta < 10.0 {
+    if delta < 6.0 {
         return Err(format!(
-            "state column width delta is {delta}pt (fixed={fixed_width}pt buggy={buggy_width}pt), expected >= 10pt"
+            "state column width delta is {delta}pt (fixed={fixed_width}pt buggy={buggy_width}pt), expected >= 6pt"
         ));
     }
     Ok(format!(
