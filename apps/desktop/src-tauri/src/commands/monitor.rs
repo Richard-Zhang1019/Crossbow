@@ -90,7 +90,25 @@ fn open_logs_dir_blocking(state: &AppState) -> Result<(), String> {
             .spawn()
             .map_err(|e| e.to_string())?;
     }
-    Ok(())
+    #[cfg(target_os = "linux")]
+    {
+        crate::process::command("xdg-open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    {
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+    {
+        Err(crate::tr_msg(
+            "当前平台不支持打开日志目录",
+            "Opening the logs directory is not supported on this platform",
+        )
+        .to_string())
+    }
 }
 
 #[tauri::command]
