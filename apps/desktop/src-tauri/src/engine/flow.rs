@@ -1140,32 +1140,36 @@ mod restart_window_tests {
     }
     #[test]
     fn profile_switch_skips_blocking_outbound_rollback_but_triggers_warning_check() {
-        let mut before = crossbow_core::StoreSchema::default();
-        before.active_profile = Some("p1".into());
-        before.profiles.push(crossbow_core::Profile {
-            id: "p1".into(),
-            name: "P1".into(),
-            kind: crossbow_core::ProfileKind::Local,
-            url: None,
-            content: "proxies: []".into(),
-            update_interval_min: 0,
-            override_ids: vec![],
-            last_updated: None,
-            traffic: None,
-            last_update: None,
-        });
-        before.profiles.push(crossbow_core::Profile {
-            id: "p2".into(),
-            name: "P2".into(),
-            kind: crossbow_core::ProfileKind::Local,
-            url: None,
-            content: "proxies: []".into(),
-            update_interval_min: 0,
-            override_ids: vec![],
-            last_updated: None,
-            traffic: None,
-            last_update: None,
-        });
+        let before = crossbow_core::StoreSchema {
+            active_profile: Some("p1".into()),
+            profiles: vec![
+                crossbow_core::Profile {
+                    id: "p1".into(),
+                    name: "P1".into(),
+                    kind: crossbow_core::ProfileKind::Local,
+                    url: None,
+                    content: "proxies: []".into(),
+                    update_interval_min: 0,
+                    override_ids: vec![],
+                    last_updated: None,
+                    traffic: None,
+                    last_update: None,
+                },
+                crossbow_core::Profile {
+                    id: "p2".into(),
+                    name: "P2".into(),
+                    kind: crossbow_core::ProfileKind::Local,
+                    url: None,
+                    content: "proxies: []".into(),
+                    update_interval_min: 0,
+                    override_ids: vec![],
+                    last_updated: None,
+                    traffic: None,
+                    last_update: None,
+                },
+            ],
+            ..crossbow_core::StoreSchema::default()
+        };
 
         let mut switched = before.clone();
         switched.active_profile = Some("p2".into());
