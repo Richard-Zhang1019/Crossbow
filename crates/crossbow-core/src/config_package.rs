@@ -1017,8 +1017,14 @@ mod portable_policy_tests {
     fn near_2mib_rule_set_roundtrips_without_json_reencode_overflow() {
         let mut data = source();
         data.rule_sets[0].payload = (0..49_000)
-            .map(|i| format!("h{i:05}.sub.example-domain-name.test"))
+            .map(|i| format!("h{i:05}.sub.example-domain-name-0123.test"))
             .collect();
+        assert!(
+            serde_json::json!({"payload": &data.rule_sets[0].payload})
+                .to_string()
+                .len()
+                > crate::rule_sets::MAX_BYTES
+        );
         let text = export_package(&data).unwrap();
         let payload = ConfigPayload::parse(text.as_bytes()).unwrap();
         assert_eq!(payload.rule_sets[0].payload.len(), 49_000);

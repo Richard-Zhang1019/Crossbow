@@ -868,7 +868,7 @@ mod tests {
     #[test]
     fn validate_payload_entries_accepts_near_2mib_without_json_inflation() {
         let entries: Vec<String> = (0..49_000)
-            .map(|i| format!("h{i:05}.sub.example-domain-name.test"))
+            .map(|i| format!("h{i:05}.sub.example-domain-name-0123.test"))
             .collect();
         let plain_bytes: usize = entries.iter().map(|s| s.len() + 1).sum();
         let json_bytes = json!({"payload": entries}).to_string().len();
