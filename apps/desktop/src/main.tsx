@@ -30,7 +30,9 @@ window.addEventListener("unhandledrejection", (e) => {
   const r = e.reason;
   report("rejection", r && r.stack ? String(r.stack) : String(r));
 });
-setInterval(() => report("heartbeat", "alive"), 2000);
+// 心跳只需证明主 webview 还活着：通知窗是独立 webview，重复心跳只会
+// 把 webview.log 写得更快。10s 一次足够诊断，也把常态写盘量降到 1/5。
+if (!isNotificationWindow) setInterval(() => report("heartbeat", "alive"), 10_000);
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

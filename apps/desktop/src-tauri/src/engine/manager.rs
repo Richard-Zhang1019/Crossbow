@@ -3139,17 +3139,24 @@ fn write_download(
     Ok(copied)
 }
 
+/// 串行化 core-decision.log 的「查大小 → 裁剪 → 追加」：启动链可能同时
+/// 从多个线程记录决策，不能让旧句柄在裁剪后把旧内容写回。
+static DECISION_LOG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// 启动链决策日志：独立追加文件，spawn 的日志截断碰不到它。
 /// 每行带 epoch 毫秒，用于离线还原「谁在什么时候用哪个二进制/配置启动」。
 pub fn append_decision(work_dir: &std::path::Path, line: &str) {
-    use std::io::Write;
     let ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    if let Ok(mut f) = fs_perms::open_private_append(&work_dir.join("core-decision.log")) {
-        let _ = writeln!(f, "{ms} {line}");
-    }
+    let entry = format!("{ms} {line}\n");
+    let _serial = DECISION_LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = fs_perms::append_private_log_capped(
+        &work_dir.join("core-decision.log"),
+        entry.as_bytes(),
+        512 * 1024,
+    );
 }
 
 fn append_core_log(work_dir: &std::path::Path, line: &str) {
@@ -3423,7 +3430,8 @@ fn sanitize_log_line(line: &str, max_chars: usize) -> String {
 /// 单行、截断。找不到错误行时返回 None（调用方给通用文案）——
 /// 绝不把 info 级连接日志原文塞进 UI（#250）。
 fn core_error_summary(work_dir: &std::path::Path, max_chars: usize) -> Option<String> {
-    let raw = std::fs::read_to_string(work_dir.join("core-stdio.log")).ok()?;
+    // 内核日志可能很大：只读末尾 256 KiB，避免崩溃路径上整文件读入内存。
+    let raw = fs_perms::read_tail_utf8(&work_dir.join("core-stdio.log"), 256 * 1024).ok()?;
     let line = raw
         .lines()
         .rev()
