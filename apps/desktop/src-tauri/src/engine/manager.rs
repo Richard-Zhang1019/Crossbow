@@ -884,27 +884,24 @@ impl CoreManager {
                     } else {
                         image.as_str()
                     };
-                    let candidate = candidates.iter().find(|candidate| {
-                        candidate.file_name().is_some_and(|name| {
-                            name.eq_ignore_ascii_case(std::ffi::OsStr::new(&image))
-                        })
-                    });
-                    let Some(candidate) = candidate else {
-                        note.push_str(&crate::trf!(
-                            "端口被外部进程 {display}（pid={pid}）占用，非本应用内核已跳过清理；",
-                            "Port held by external process {display} (pid={pid}); not a Crossbow core, skipped; "
-                        ));
-                        continue;
-                    };
-                    match terminate_verified_process(pid, candidate) {
-                        Some(true) => note.push_str(&crate::trf!(
+                    match terminate_matching_candidates(
+                        pid,
+                        &image,
+                        &candidates,
+                        &terminate_verified_process,
+                    ) {
+                        CandidateTermination::Terminated => note.push_str(&crate::trf!(
                             "已清理本应用残留内核 {display}（pid={pid}）；",
                             "Cleaned up leftover core {display} (pid={pid}); "
                         )),
-                        Some(false) => {}
-                        None => note.push_str(&crate::trf!(
+                        CandidateTermination::AlreadyGone => {}
+                        CandidateTermination::Unverified => note.push_str(&crate::trf!(
                             "端口占用进程 {display}（pid={pid}）未能验证为本应用内核，已跳过清理；",
                             "Port holder {display} (pid={pid}) could not be verified as a Crossbow core; skipped; "
+                        )),
+                        CandidateTermination::External => note.push_str(&crate::trf!(
+                            "端口被外部进程 {display}（pid={pid}）占用，非本应用内核已跳过清理；",
+                            "Port held by external process {display} (pid={pid}); not a Crossbow core, skipped; "
                         )),
                     }
                 }
@@ -2159,6 +2156,48 @@ fn parse_netstat_listening_pids(text: &str, port: u16) -> Vec<u32> {
         out.push(pid);
     }
     out
+}
+
+/// Windows 端口监听者的清理结论。
+#[cfg(any(target_os = "windows", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CandidateTermination {
+    Terminated,
+    AlreadyGone,
+    Unverified,
+    External,
+}
+
+/// 同一镜像名可能对应多个候选路径（exe_dir、binaries、tun-binaries、data_dir）。
+/// 必须逐个用持句柄的终止器核验，不能只试第一个——否则第一个路径不匹配
+/// 时返回 None，会漏掉真正运行中的后续候选。
+#[cfg(any(target_os = "windows", test))]
+fn terminate_matching_candidates(
+    pid: u32,
+    image: &str,
+    candidates: &[PathBuf],
+    terminator: &dyn Fn(u32, &Path) -> Option<bool>,
+) -> CandidateTermination {
+    let matched: Vec<&Path> = candidates
+        .iter()
+        .filter(|candidate| {
+            candidate
+                .file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case(std::ffi::OsStr::new(image)))
+        })
+        .map(PathBuf::as_path)
+        .collect();
+    if matched.is_empty() {
+        return CandidateTermination::External;
+    }
+    for candidate in matched {
+        match terminator(pid, candidate) {
+            Some(true) => return CandidateTermination::Terminated,
+            Some(false) => return CandidateTermination::AlreadyGone,
+            None => {}
+        }
+    }
+    CandidateTermination::Unverified
 }
 
 /// Windows：解析 netstat -ano 找出端口 LISTENING 的 pid，配 tasklist 取
@@ -3430,6 +3469,87 @@ pub(crate) mod tests {
             parse_netstat_listening_pids(text, 7890),
             vec![111, 222, 333]
         );
+    }
+
+    /// 第一个同文件名候选返回 None 时不能提前放弃：必须继续核验后续
+    /// binaries/tun-binaries 等同名候选，直到持句柄验证成功。
+    #[test]
+    fn cleanup_tries_every_same_name_candidate_until_verified() {
+        use std::cell::RefCell;
+
+        let candidates = vec![
+            PathBuf::from("/app/Contents/MacOS/mihomo.exe"),
+            PathBuf::from("/data/binaries/mihomo.exe"),
+            PathBuf::from("/data/tun-binaries/v1/mihomo.exe"),
+        ];
+        let attempted = RefCell::new(Vec::new());
+        let terminator = |pid: u32, candidate: &Path| {
+            assert_eq!(pid, 42);
+            attempted.borrow_mut().push(candidate.to_path_buf());
+            if candidate == Path::new("/data/binaries/mihomo.exe") {
+                Some(true)
+            } else {
+                None
+            }
+        };
+
+        assert_eq!(
+            terminate_matching_candidates(42, "mihomo.exe", &candidates, &terminator),
+            CandidateTermination::Terminated
+        );
+        assert_eq!(
+            attempted.into_inner(),
+            vec![
+                PathBuf::from("/app/Contents/MacOS/mihomo.exe"),
+                PathBuf::from("/data/binaries/mihomo.exe"),
+            ]
+        );
+    }
+
+    /// 所有同文件名候选都未通过路径验证时才是 Unverified；不能误报为
+    /// 外部进程，也不能只核验第一个就下结论。
+    #[test]
+    fn cleanup_reports_unverified_after_all_same_name_candidates_fail() {
+        use std::cell::Cell;
+
+        let candidates = vec![
+            PathBuf::from("/app/Contents/MacOS/mihomo.exe"),
+            PathBuf::from("/data/binaries/mihomo.exe"),
+            PathBuf::from("/data/tun-binaries/v1/mihomo.exe"),
+        ];
+        let calls = Cell::new(0);
+        let terminator = |_pid: u32, _candidate: &Path| {
+            calls.set(calls.get() + 1);
+            None
+        };
+
+        assert_eq!(
+            terminate_matching_candidates(42, "mihomo.exe", &candidates, &terminator),
+            CandidateTermination::Unverified
+        );
+        assert_eq!(calls.get(), 3);
+    }
+
+    /// 文件名完全不在候选集中才是外部进程，且不得调用终止器。
+    #[test]
+    fn cleanup_reports_external_without_touching_terminator() {
+        use std::cell::Cell;
+
+        let candidates = vec![
+            PathBuf::from("/app/Contents/MacOS/sing-box.exe"),
+            PathBuf::from("/data/binaries/sing-box.exe"),
+        ];
+        let calls = Cell::new(0);
+        let terminator = |_pid: u32, _candidate: &Path| {
+            calls.set(calls.get() + 1);
+            Some(true)
+        };
+
+        assert_eq!(
+            terminate_matching_candidates(42, "mihomo.exe", &candidates, &terminator),
+            CandidateTermination::External
+        );
+        assert_eq!(calls.get(), 0);
     }
 
     /// 下载缓存目录（data_dir/binaries/<core>）必须参与残留内核识别，
