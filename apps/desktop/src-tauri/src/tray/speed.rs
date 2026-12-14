@@ -897,8 +897,10 @@ fn inline_checked_title_text(title: &str) -> String {
     format!("{title} ✓")
 }
 
-/// 一级菜单开启项的行内勾选标题：文案沿用菜单字体，末尾 `✓` 用 14pt 粗体，
-/// 与系统/子菜单勾选字重一致。不设置前景色，交给 AppKit 按浅色/深色、
+/// 一级菜单开启项的行内勾选标题：文案沿用菜单字体，末尾 `✓` 用与系统菜单字体
+/// 同字号的粗体（`menuFontOfSize(0.0)` 的 `pointSize`），既与系统/子菜单勾选字重
+/// 一致，又让 `ascender`/`descender`/行高与菜单文案相同——避免 macOS 15 把菜单行
+/// 撑高 1pt，同时跟随系统菜单字号设置。不设置前景色，交给 AppKit 按浅色/深色、
 /// 高亮和禁用态原生自适应。
 fn build_inline_checked_title(title: &str) -> Retained<NSAttributedString> {
     let text = inline_checked_title_text(title);
@@ -915,7 +917,7 @@ fn build_inline_checked_title(title: &str) -> Retained<NSAttributedString> {
             &menu_font,
             NSRange::new(0, title_len + 1),
         );
-        let check_font = NSFont::boldSystemFontOfSize(14.0);
+        let check_font = NSFont::boldSystemFontOfSize(menu_font.pointSize());
         attributed.addAttribute_value_range(
             NSFontAttributeName,
             &check_font,
@@ -1097,6 +1099,31 @@ pub(crate) fn verify_root_inline_check_menu_layout() -> Result<String, String> {
     if proxy_plain_title != "系统代理 ✓" {
         return Err(format!(
             "checked root item title is {proxy_plain_title:?}, expected \"系统代理 ✓\""
+        ));
+    }
+    // 行内 ✓ 必须与菜单文案同行高：勾选字体一旦比菜单字体高，macOS 15 会把
+    // 整行撑高 1pt，菜单尺寸就会随勾选状态抖动。直接在富文本层测行高，
+    // 这样在行距宽松、菜单整体尺寸不变的 macOS 27.2 上也能捕获漂移。
+    let plain_attr: Retained<NSAttributedString> = {
+        let text = "系统代理";
+        let plain = NSMutableAttributedString::initWithString(
+            NSMutableAttributedString::alloc(),
+            &NSString::from_str(text),
+        );
+        unsafe {
+            plain.addAttribute_value_range(
+                NSFontAttributeName,
+                &NSFont::menuFontOfSize(0.0),
+                NSRange::new(0, text.encode_utf16().count()),
+            );
+        }
+        plain.into_super()
+    };
+    let plain_height = plain_attr.size().height;
+    let proxy_height = proxy_title.size().height;
+    if proxy_height != plain_height {
+        return Err(format!(
+            "inline checkmark changed the menu line height: plain={plain_height}pt checked={proxy_height}pt"
         ));
     }
     let tun_item = items.objectAtIndex(1);
