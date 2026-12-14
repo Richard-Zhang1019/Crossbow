@@ -1735,6 +1735,32 @@ pub(crate) fn tray_menu_data(state: &AppState) -> crate::tray::state::TrayMenuDa
     tray.snapshot(&node_label, &current_label)
 }
 
+/// 托盘各平台真正提供的入口（#789）：更新行 macOS/Windows，TUN 行仅
+/// macOS。独立成纯函数，便于在任意宿主上验证跨平台组合。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TrayPlatformFeatures {
+    update_row: bool,
+    tun_row: bool,
+}
+
+fn tray_platform_features(os: &str) -> TrayPlatformFeatures {
+    TrayPlatformFeatures {
+        update_row: matches!(os, "macos" | "windows"),
+        tun_row: os == "macos",
+    }
+}
+
+/// 更新行只在支持应用更新的托盘平台取标题，避免把未编译的函数带进来。
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn update_row_label(app: &AppHandle) -> Option<String> {
+    update_check::tray_label(app)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn update_row_label(_app: &AppHandle) -> Option<String> {
+    None
+}
+
 /// 托盘一级菜单所需的状态快照。与 `AppState` 解耦，行结构可以不依赖应用直接测试。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TrayMenuSpec {
@@ -1950,21 +1976,21 @@ fn tray_menu_spec(app: &AppHandle) -> TrayMenuSpec {
             data.active_profile.clone(),
         )
     };
-    let tun = if cfg!(target_os = "macos") {
-        Some(if !tun_enable {
+    let features = tray_platform_features(std::env::consts::OS);
+    let tun = features.tun_row.then(|| {
+        if !tun_enable {
             TunMenuState::Off
         } else if state.core().status() == CoreStatus::Running {
             TunMenuState::On
         } else {
             TunMenuState::OnCoreStopped
-        })
+        }
+    });
+    let update_label = if features.update_row {
+        update_row_label(app)
     } else {
         None
     };
-    #[cfg(target_os = "macos")]
-    let update_label = update_check::tray_label(app);
-    #[cfg(not(target_os = "macos"))]
-    let update_label = None;
     let mode = state.mode.lock().unwrap_or_else(|e| e.into_inner()).clone();
     TrayMenuSpec {
         lang,
@@ -2381,6 +2407,38 @@ mod tests {
                 Some((true, None, "退出".into())),
                 Some((true, None, "退出（保留代理运行）".into())),
             ]
+        );
+    }
+
+    #[test]
+    fn update_row_is_available_on_macos_and_windows_while_tun_stays_macos_only() {
+        let macos = tray_platform_features("macos");
+        assert!(macos.update_row);
+        assert!(macos.tun_row);
+        let windows = tray_platform_features("windows");
+        assert!(windows.update_row, "Windows tray must expose tray-update");
+        assert!(!windows.tun_row, "Windows tray has no TUN row");
+        for os in ["linux", "freebsd"] {
+            let features = tray_platform_features(os);
+            assert!(!features.update_row, "{os}");
+            assert!(!features.tun_row, "{os}");
+        }
+
+        // Windows 形态：没有 TUN 行，但更新行仍在操作组首位。
+        let mut spec = menu_spec();
+        spec.tun = None;
+        spec.update_label = Some("发现新版本 v0.15.8".into());
+        let rows = outline(&build_menu_entries(&spec, None));
+        assert!(!rows
+            .iter()
+            .flatten()
+            .any(|row| row.2.starts_with("TUN 模式")));
+        assert_eq!(
+            rows.iter()
+                .flatten()
+                .filter(|row| row.2.starts_with("发现新版本"))
+                .count(),
+            1
         );
     }
 

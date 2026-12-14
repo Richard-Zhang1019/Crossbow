@@ -2,6 +2,17 @@
 use crate::*;
 use tauri::{AppHandle, Manager};
 
+/// 会话结束（关机/注销）兜底：给主窗口挂 WM_ENDSESSION 子类。轻量待机
+/// 会销毁主窗，重建后必须重新挂接，否则关机时系统代理不会还原。
+#[cfg(target_os = "windows")]
+pub(crate) fn install_windows_session_end(app: &AppHandle, win: &tauri::WebviewWindow) {
+    if let Ok(hwnd) = win.hwnd() {
+        // tauri 的 hwnd() 返回 windows crate 的 HWND 结构体；windows-sys
+        // 侧接口需要裸指针。
+        crate::lifecycle::windows_session_end::install(app, hwnd.0);
+    }
+}
+
 pub(crate) fn show_main_window(app: &AppHandle) {
     show_main_window_with_page(app, None);
 }
@@ -65,6 +76,8 @@ fn present_main_window(app: &AppHandle, initial_page: Option<&'static str>) -> R
                 })
                 .unwrap_or_else(|| "system".to_string());
             apply_window_appearance(&win, &theme);
+            #[cfg(target_os = "windows")]
+            install_windows_session_end(app, &win);
             (win, true)
         }
     };
@@ -279,20 +292,48 @@ fn prepare_lightweight_exit(app: &AppHandle) -> Result<bool, String> {
         .store(true, std::sync::atomic::Ordering::SeqCst);
     let result = cleanup_before_process_exit(app, true);
     if let Err(error) = result {
+        // 交接没有成立：撤销 handoff 并收回内核归属，避免下次启动/关窗
+        // 误判为已交接而跳过恢复与守护。
         state.exit.cancel();
+        state
+            .handoff
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        state.core().resume_ownership();
         return Err(error);
     }
     Ok(handed_off)
 }
 
 /// #572 轻量退出入口：进程完全退出，内核与代理保持运行，下次启动
-/// adopt_external 收养（PID 不变、连接不断）。内核未运行时回退普通退出。
+/// adopt_external 收养（PID 不变、连接不断）。内核未运行时回退普通退出；
+/// 交接准备遇到瞬时错误时中止退出并保留运行中的内核与代理。
 pub(crate) fn lightweight_process_exit(app: &AppHandle) {
-    let Ok(true) = prepare_lightweight_exit(app) else {
-        // 交接失败/无可交接内核：普通退出（失败已 cancel，可重试）
-        request_process_exit(app, None);
-        return;
-    };
+    match prepare_lightweight_exit(app) {
+        Ok(true) => {}
+        Ok(false) => {
+            // 没有可交接的内核：回退普通退出（失败已 cancel，可重试）。
+            request_process_exit(app, None);
+            return;
+        }
+        Err(error) => {
+            // 瞬时错误（如系统调用失败）：不退出、不销毁内核/代理，复用
+            // 既有退出阻塞通知与诊断入口，避免引入私有 toast 或新文案 key。
+            if let Some(state) = app.try_state::<AppState>() {
+                let _ = app.emit("sysproxy://status", state.sysproxy.status());
+            }
+            refresh_tray(app);
+            show_main_window(app);
+            let mut notice = notifications::Notice::new(
+                notifications::Kind::Error,
+                "app.exitBlocked",
+                "app-exit",
+            );
+            notice.details = error;
+            notice.actions = vec![notifications::Action::Diagnostics];
+            notifications::publish(app, notice);
+            return;
+        }
+    }
     // #601：注册内核守护（macOS LaunchAgent，轻量期探活——内核死亡时
     // 仅恢复系统代理；失败只留日志不阻塞退出）
     #[cfg(target_os = "macos")]
@@ -454,43 +495,6 @@ pub(crate) fn handle_menu(app: &AppHandle, id: &str) {
             Ok(())
         }
         "toggle-tun" => {
-            #[cfg(target_os = "windows")]
-            {
-                let handle = app.clone();
-                std::thread::spawn(move || {
-                    notifications::publish(
-                        &handle,
-                        notifications::Notice::new(
-                            notifications::Kind::Progress,
-                            "tray.tun",
-                            "tray-tun",
-                        ),
-                    );
-                    let state = handle.state::<AppState>();
-                    let enabled = state
-                        .store
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .data()
-                        .engine
-                        .tun_enable;
-                    let result = crate::network::tun_windows::toggle_tun(&state, !enabled);
-                    let actual = state
-                        .store
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .data()
-                        .engine
-                        .tun_enable;
-                    let _ = handle.emit("tun://status", actual);
-                    let _ = handle.emit("sysproxy://status", state.sysproxy.status());
-                    refresh_tray(&handle);
-                    if let Err(error) = &result {
-                        eprintln!("tray TUN toggle failed: {error}");
-                    }
-                    notifications::tun_result(&handle, &state, "tray-tun", "tray.tun", result);
-                });
-            }
             #[cfg(target_os = "macos")]
             {
                 let handle = app.clone();

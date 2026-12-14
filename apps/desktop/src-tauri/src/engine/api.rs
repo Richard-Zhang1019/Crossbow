@@ -197,6 +197,17 @@ impl Controller {
             .map(str::to_owned))
     }
 
+    /// 查询内核实时运行模式（GET /configs），统一转 ASCII 小写。
+    /// 未知取值（旧内核/异常响应）不作为有效模式返回，调用方回退 rule。
+    pub fn live_mode(&self) -> Result<Option<String>, String> {
+        let configs = self.get_json("/configs")?;
+        Ok(configs
+            .get("mode")
+            .and_then(|mode| mode.as_str())
+            .map(str::to_ascii_lowercase)
+            .filter(|mode| MODES.contains(&mode.as_str())))
+    }
+
     /// 切换运行模式（direct / rule / global）。运行时生效，不落盘。
     /// 热切换 TUN（PATCH /configs）：内核不重启，mihomo 运行时重建
     /// tun 栈。关 TUN 由此绕开「杀 root 内核 → 端口交接 → 重启探测」
@@ -468,7 +479,20 @@ impl Controller {
             .get("mode")
             .and_then(|m| m.as_str())
             .unwrap_or("rule")
-            .to_string();
+            .to_ascii_lowercase();
+        // Direct 模式没有规则/节点决策：出口恒为 DIRECT。提前返回也避免
+        // 在直连模式下白等 /proxies 或 /rules。
+        if mode == "direct" {
+            return Ok((
+                OutboundInfo {
+                    mode,
+                    node: "DIRECT".into(),
+                    delay_ms: None,
+                    chain: vec!["DIRECT".into()],
+                },
+                Some("Direct".into()),
+            ));
+        }
         let proxies_v = self.get_json("/proxies")?;
         let all = proxies_v
             .get("proxies")
@@ -1231,6 +1255,89 @@ pub(crate) mod tests {
             .unwrap()
             .fixed
             .is_none());
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn live_mode_normalizes_case_and_rejects_unknown_values() {
+        for (raw, expected) in [
+            ("Direct", Some("direct")),
+            ("GLOBAL", Some("global")),
+            ("rule", Some("rule")),
+            ("tun", None),
+        ] {
+            let (c, server) = scripted_controller(vec![(
+                "GET",
+                "/configs".into(),
+                200,
+                format!(r#"{{"mode":"{raw}"}}"#),
+            )]);
+            assert_eq!(c.live_mode().unwrap().as_deref(), expected);
+            server.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn direct_mode_returns_without_querying_proxies_or_rules() {
+        for raw in ["direct", "Direct", "DIRECT"] {
+            let (c, server) = scripted_controller(vec![(
+                "GET",
+                "/configs".into(),
+                200,
+                format!(r#"{{"mode":"{raw}"}}"#),
+            )]);
+            let (info, kind) = c.outbound_snapshot(None).unwrap();
+            assert_eq!(info.mode, "direct");
+            assert_eq!(info.node, "DIRECT");
+            assert_eq!(info.chain, vec!["DIRECT".to_string()]);
+            assert!(info.delay_ms.is_none());
+            assert_eq!(kind.as_deref(), Some("Direct"));
+            server.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn global_mode_is_normalized_and_resolves_the_global_selector() {
+        let (c, server) = scripted_controller(vec![
+            (
+                "GET",
+                "/configs".into(),
+                200,
+                r#"{"mode":"GLOBAL"}"#.into(),
+            ),
+            (
+                "GET",
+                "/proxies".into(),
+                200,
+                r#"{"proxies":{"GLOBAL":{"type":"Selector","all":["JP"],"now":"JP"},"JP":{"type":"Shadowsocks"}}}"#.into(),
+            ),
+        ]);
+        let info = c.current_outbound(None).unwrap();
+        assert_eq!(info.mode, "global");
+        assert_eq!(info.node, "JP");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn rule_mode_is_normalized_and_uses_the_match_target() {
+        let (c, server) = scripted_controller(vec![
+            ("GET", "/configs".into(), 200, r#"{"mode":"RULE"}"#.into()),
+            (
+                "GET",
+                "/proxies".into(),
+                200,
+                r#"{"proxies":{"AUTO":{"type":"URLTest","all":["JP"],"now":"JP"},"JP":{"type":"Shadowsocks"}}}"#.into(),
+            ),
+            (
+                "GET",
+                "/rules".into(),
+                200,
+                r#"{"rules":[{"type":"Match","proxy":"AUTO"}]}"#.into(),
+            ),
+        ]);
+        let info = c.current_outbound(None).unwrap();
+        assert_eq!(info.mode, "rule");
+        assert_eq!(info.node, "JP");
         server.join().unwrap();
     }
 

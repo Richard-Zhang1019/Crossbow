@@ -2,8 +2,8 @@
 //!
 //! 检查（启动 30s 后 + 每 6h + 手动）→ 发现新版：发 `update://state` 事件、
 //! 托盘菜单出现「发现新版本」入口；「自动下载」开启时后台下载，完成后
-//! 提示重启安装。模块级状态（CURRENT/PENDING/DOWNLOADED）避免侵入
-//! AppState，逻辑平台无关——插件双平台同构。
+//! 提示重启安装。模块级 UpdateState（当前信息/待下载包/已下载字节/
+//! generation）避免侵入 AppState，逻辑平台无关——插件双平台同构。
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -33,17 +33,84 @@ pub struct UpdateInfo {
     pub progress: Option<(u64, u64)>,
 }
 
-static CURRENT: Mutex<Option<UpdateInfo>> = Mutex::new(None);
-static PENDING: Mutex<Option<Update>> = Mutex::new(None);
-static DOWNLOADED: Mutex<Option<Vec<u8>>> = Mutex::new(None);
-
-pub fn current(_app: &AppHandle) -> Option<UpdateInfo> {
-    CURRENT.lock().ok().and_then(|c| c.clone())
+/// 更新检查、待下载包与已下载字节必须由同一把锁保护，并用 generation
+/// 标记每次检查。否则「检查到 v2」与「v1 下载完成」交错时，会把 v1 的
+/// 字节安装成 v2。
+struct UpdateState<P> {
+    current: Option<UpdateInfo>,
+    pending: Option<P>,
+    downloaded: Option<Vec<u8>>,
+    generation: u64,
 }
 
-fn set_current(app: &AppHandle, info: Option<UpdateInfo>) {
-    if let Ok(mut c) = CURRENT.lock() {
-        *c = info.clone();
+impl<P> UpdateState<P> {
+    const fn new() -> Self {
+        Self {
+            current: None,
+            pending: None,
+            downloaded: None,
+            generation: 0,
+        }
+    }
+}
+
+impl<P: Clone> UpdateState<P> {
+    /// 一次检查整体替换状态：任何新结果都让旧下载失效；没有更新时同时
+    /// 清空 pending 与 downloaded，避免安装上一版本留下的字节。
+    fn apply_check(&mut self, pending: Option<P>, current: Option<UpdateInfo>) {
+        self.generation = self.generation.wrapping_add(1);
+        self.pending = pending;
+        self.current = current;
+        self.downloaded = None;
+    }
+
+    /// 下载开始时记录版本代次；完成时用它判断期间是否来了新检查。
+    fn begin_download(&self) -> Option<(u64, P)> {
+        self.pending.clone().map(|update| (self.generation, update))
+    }
+
+    fn finish_download(&mut self, start_generation: u64, bytes: Vec<u8>) -> Result<(), String> {
+        if self.generation != start_generation {
+            return Err(crate::tr_msg(
+                "检查更新已刷新，本次下载已过期，请重试",
+                "Update check changed while downloading; this download is stale, retry",
+            )
+            .into());
+        }
+        if self.pending.is_none() {
+            return Err(
+                crate::tr_msg("没有待下载的更新", "No pending update to download").to_string(),
+            );
+        }
+        self.downloaded = Some(bytes);
+        if let Some(info) = self.current.as_mut() {
+            info.downloaded = true;
+            info.progress = None;
+        }
+        Ok(())
+    }
+
+    /// install 在同一把锁内读取配对的版本与字节，避免两者来自不同代次。
+    fn install_payload(&mut self) -> Result<(P, Vec<u8>), String> {
+        let update = self.pending.clone().ok_or_else(|| {
+            crate::tr_msg("没有待安装的更新", "No pending update to install").to_string()
+        })?;
+        let bytes = self.downloaded.clone().ok_or_else(|| {
+            crate::tr_msg("更新尚未下载", "Update has not been downloaded yet").to_string()
+        })?;
+        Ok((update, bytes))
+    }
+}
+
+static UPDATE: Mutex<UpdateState<Update>> = Mutex::new(UpdateState::new());
+
+pub fn current(_app: &AppHandle) -> Option<UpdateInfo> {
+    UPDATE.lock().ok().and_then(|state| state.current.clone())
+}
+
+fn replace_check(app: &AppHandle, pending: Option<Update>, info: Option<UpdateInfo>) {
+    if let Ok(mut state) = UPDATE.lock() {
+        state.apply_check(pending, info.clone());
     }
     let _ = app.emit("update://state", info);
     // 托盘菜单的「发现新版本」入口随状态出现/消失
@@ -130,11 +197,9 @@ pub fn check_once(
         Some(u) => {
             let version = u.version.clone();
             let notes = u.body.clone();
-            if let Ok(mut p) = PENDING.lock() {
-                *p = Some(u);
-            }
-            set_current(
+            replace_check(
                 app,
+                Some(u),
                 Some(UpdateInfo {
                     version: version.clone(),
                     notes,
@@ -162,7 +227,7 @@ pub fn check_once(
             Ok(Some(version))
         }
         None => {
-            set_current(app, None);
+            replace_check(app, None, None);
             Ok(None)
         }
     }
@@ -187,6 +252,7 @@ pub fn download_and_prepare(app: &AppHandle) -> Result<(), String> {
         app,
         Notice::new(Kind::Progress, "update.download", "update-download"),
     );
+    let start_generation = UPDATE.lock().ok().map(|state| state.generation);
     let result = download_inner(app);
     match &result {
         Ok(()) => {
@@ -195,10 +261,8 @@ pub fn download_and_prepare(app: &AppHandle) -> Result<(), String> {
             notifications::publish(app, notice);
         }
         Err(error) => {
-            if let Some(mut info) = current(app) {
-                info.progress = None;
-                set_current(app, Some(info));
-            }
+            // 只清理同一代次的进度：期间发现的新版本不应被旧下载失败影响。
+            clear_progress_if_same_generation(app, start_generation);
             let mut notice = Notice::new(Kind::Error, "update.failed", "update-download");
             notice.details = error.clone();
             notice.actions = vec![Action::RetryDownload, Action::Settings];
@@ -207,10 +271,32 @@ pub fn download_and_prepare(app: &AppHandle) -> Result<(), String> {
     }
     result
 }
+
+fn clear_progress_if_same_generation(app: &AppHandle, generation: Option<u64>) {
+    let info = {
+        let Ok(mut state) = UPDATE.lock() else {
+            return;
+        };
+        if generation != Some(state.generation) {
+            return;
+        }
+        let Some(info) = state.current.as_mut() else {
+            return;
+        };
+        info.progress = None;
+        info.clone()
+    };
+    let _ = app.emit("update://state", info);
+}
+
 fn download_inner(app: &AppHandle) -> Result<(), String> {
-    let update = PENDING.lock().ok().and_then(|p| p.clone()).ok_or_else(|| {
-        crate::tr_msg("没有待下载的更新", "No pending update to download").to_string()
-    })?;
+    let (start_generation, update) = UPDATE
+        .lock()
+        .ok()
+        .and_then(|state| state.begin_download())
+        .ok_or_else(|| {
+            crate::tr_msg("没有待下载的更新", "No pending update to download").to_string()
+        })?;
 
     let h = app.clone();
     let finished = app.clone();
@@ -219,37 +305,41 @@ fn download_inner(app: &AppHandle) -> Result<(), String> {
     let bytes = tauri::async_runtime::block_on(update.download(
         move |chunk, total| {
             downloaded += chunk as u64;
-            if let Some(info) = current(&h) {
-                let info = UpdateInfo {
-                    progress: Some((downloaded, total.unwrap_or(0))),
-                    ..info
+            // 检查已刷新时，旧下载的进度不再写入/广播。
+            let info = {
+                let Ok(mut state) = UPDATE.lock() else {
+                    return;
                 };
-                if let Ok(mut current) = CURRENT.lock() {
-                    *current = Some(info.clone());
+                if state.generation != start_generation {
+                    return;
                 }
-                let _ = h.emit("update://state", &info);
-                if last_notice.elapsed() >= Duration::from_millis(250) {
-                    last_notice = std::time::Instant::now();
-                    let mut notice =
-                        Notice::new(Kind::Progress, "update.download", "update-download");
-                    let format_size = |bytes: u64| {
-                        if bytes >= 1_000_000 {
-                            format!("{:.1} MB", bytes as f64 / 1_000_000.0)
-                        } else {
-                            format!("{:.0} KB", bytes as f64 / 1_000.0)
-                        }
-                    };
-                    notice.description = match total.filter(|size| *size > 0) {
-                        Some(size) => {
-                            format!("{} / {}", format_size(downloaded), format_size(size))
-                        }
-                        None => format_size(downloaded),
-                    };
-                    notice.progress = total
-                        .filter(|size| *size > 0)
-                        .map(|size| downloaded as f64 / size as f64 * 100.0);
-                    notifications::publish(&h, notice);
-                }
+                let Some(info) = state.current.as_mut() else {
+                    return;
+                };
+                info.progress = Some((downloaded, total.unwrap_or(0)));
+                info.clone()
+            };
+            let _ = h.emit("update://state", &info);
+            if last_notice.elapsed() >= Duration::from_millis(250) {
+                last_notice = std::time::Instant::now();
+                let mut notice = Notice::new(Kind::Progress, "update.download", "update-download");
+                let format_size = |bytes: u64| {
+                    if bytes >= 1_000_000 {
+                        format!("{:.1} MB", bytes as f64 / 1_000_000.0)
+                    } else {
+                        format!("{:.0} KB", bytes as f64 / 1_000.0)
+                    }
+                };
+                notice.description = match total.filter(|size| *size > 0) {
+                    Some(size) => {
+                        format!("{} / {}", format_size(downloaded), format_size(size))
+                    }
+                    None => format_size(downloaded),
+                };
+                notice.progress = total
+                    .filter(|size| *size > 0)
+                    .map(|size| downloaded as f64 / size as f64 * 100.0);
+                notifications::publish(&h, notice);
             }
         },
         move || {
@@ -260,17 +350,13 @@ fn download_inner(app: &AppHandle) -> Result<(), String> {
         },
     ))
     .map_err(|e| e.to_string())?;
-    if let Ok(mut b) = DOWNLOADED.lock() {
-        *b = Some(bytes);
-    }
-
-    if let Ok(mut c) = CURRENT.lock() {
-        if let Some(info) = c.as_mut() {
-            info.downloaded = true;
-            info.progress = None;
-        }
-    }
-    let info = current(app);
+    let info = {
+        let Ok(mut state) = UPDATE.lock() else {
+            return Err(crate::tr_msg("更新状态不可用", "Update state is unavailable").to_string());
+        };
+        state.finish_download(start_generation, bytes)?;
+        state.current.clone()
+    };
     let _ = app.emit("update://state", info);
     Ok(())
 }
@@ -286,16 +372,11 @@ pub fn install(app: &AppHandle) -> Result<(), String> {
             "An update installation is already in progress",
         )
     })?;
-    let bytes = DOWNLOADED
+    // 版本与字节必须来自同一次检查/下载代次，在同一把锁内一次取出。
+    let (update, bytes) = UPDATE
         .lock()
-        .ok()
-        .and_then(|b| b.clone())
-        .ok_or_else(|| {
-            crate::tr_msg("更新尚未下载", "Update has not been downloaded yet").to_string()
-        })?;
-    let update = PENDING.lock().ok().and_then(|p| p.clone()).ok_or_else(|| {
-        crate::tr_msg("没有待安装的更新", "No pending update to install").to_string()
-    })?;
+        .map_err(|_| crate::tr_msg("更新状态不可用", "Update state is unavailable").to_string())?
+        .install_payload()?;
     #[cfg(target_os = "macos")]
     macos_backup::install(app, || {
         update.install(bytes).map_err(|error| error.to_string())
@@ -349,6 +430,53 @@ pub fn tray_label(app: &AppHandle) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    struct TestUpdate(u32);
+
+    fn info(version: &str) -> UpdateInfo {
+        UpdateInfo {
+            version: version.into(),
+            notes: None,
+            downloaded: false,
+            progress: None,
+        }
+    }
+
+    #[test]
+    fn a_refreshed_check_discards_bytes_from_the_previous_generation() {
+        let mut state = UpdateState::<TestUpdate>::new();
+        state.apply_check(Some(TestUpdate(1)), Some(info("1.0.0")));
+        let (generation, update) = state.begin_download().unwrap();
+        assert_eq!(update, TestUpdate(1));
+
+        // 下载期间 check_once 发现了 2.0：旧字节不得配到新版本上。
+        state.apply_check(Some(TestUpdate(2)), Some(info("2.0.0")));
+        assert!(state.finish_download(generation, b"old".to_vec()).is_err());
+        assert!(state.downloaded.is_none());
+        let current = state.current.as_ref().unwrap();
+        assert_eq!(current.version, "2.0.0");
+        assert!(!current.downloaded);
+        assert!(state.install_payload().is_err());
+    }
+
+    #[test]
+    fn a_check_without_an_update_clears_pending_and_downloaded() {
+        let mut state = UpdateState::<TestUpdate>::new();
+        state.apply_check(Some(TestUpdate(1)), Some(info("1.0.0")));
+        let (generation, _) = state.begin_download().unwrap();
+        state.finish_download(generation, vec![1, 2, 3]).unwrap();
+        assert!(state.current.as_ref().unwrap().downloaded);
+        assert!(state.pending.is_some());
+        assert!(state.downloaded.is_some());
+
+        let before = state.generation;
+        state.apply_check(None, None);
+        assert_eq!(state.generation, before.wrapping_add(1));
+        assert!(state.pending.is_none());
+        assert!(state.downloaded.is_none());
+        assert!(state.current.is_none());
+    }
 
     /// #558：下载中途 panic（unwind）后 DOWNLOADING 必须被 guard 复位，
     /// 否则「重试下载」从此全部静默 no-op。

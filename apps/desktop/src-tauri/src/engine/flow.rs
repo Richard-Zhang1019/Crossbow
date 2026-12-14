@@ -27,12 +27,46 @@ fn render_schema(
 }
 
 /// 渲染已提交的当前配置（记录覆写错误到 store，供 UI 展示）。
+///
+/// 渲染可能执行外部覆写脚本，耗时不可控；锁内只克隆配置，渲染在锁外进行。
+/// 完成后只按 override id 回写本次渲染真正改变的 last_error，期间并发写入
+/// store 的其他修改（包括别的 override 错误）不会被整份快照覆盖。
 pub(crate) fn render_current(
     state: &AppState,
     use_overrides: bool,
 ) -> Result<crossbow_core::Rendered, String> {
-    let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    render_schema(store.data_mut(), use_overrides)
+    let mut snapshot = {
+        let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        store.data().clone()
+    };
+    let before: Vec<(String, Option<String>)> = snapshot
+        .overrides
+        .iter()
+        .map(|over| (over.id.clone(), over.last_error.clone()))
+        .collect();
+    let rendered = render_schema(&mut snapshot, use_overrides);
+    {
+        let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        let data = store.data_mut();
+        for (id, old_error) in before {
+            let Some(after) = snapshot.overrides.iter().find(|over| over.id == id) else {
+                continue;
+            };
+            if after.last_error == old_error {
+                continue;
+            }
+            // 渲染期间该 override 被并发修改过：保留用户的新状态，不覆盖。
+            let unchanged = data
+                .overrides
+                .iter()
+                .find(|over| over.id == id)
+                .is_some_and(|over| over.last_error == old_error);
+            if unchanged {
+                data.set_override_error(&id, after.last_error.clone());
+            }
+        }
+    }
+    rendered
 }
 
 /// 渲染当前档案并确保内核运行；替换运行中的内核使用 `core_restart`。
@@ -68,9 +102,26 @@ pub(crate) fn start_core_holding_op(
 /// A successful spawn only means the process exists. Do not expose TUN or
 /// system proxy as enabled until the controller confirms the core is ready.
 pub(crate) fn wait_core_running(state: &AppState) -> Result<(), String> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    wait_core_running_loop(
+        || state.core().status(),
+        || state.exit.ensure_open(),
+        std::time::Duration::from_secs(120),
+        std::time::Duration::from_millis(100),
+    )
+}
+
+/// 轮询期间每轮都检查退出标志：关机/注销准备时不能被最长 120s 的启动
+/// 等待拖住；错误立即可重试，内核由退出流程接手。
+fn wait_core_running_loop(
+    mut status: impl FnMut() -> CoreStatus,
+    mut ensure_open: impl FnMut() -> Result<(), String>,
+    timeout: std::time::Duration,
+    step: std::time::Duration,
+) -> Result<(), String> {
+    let deadline = std::time::Instant::now() + timeout;
     loop {
-        match state.core().status() {
+        ensure_open()?;
+        match status() {
             CoreStatus::Running => return Ok(()),
             CoreStatus::Crashed(error) => return Err(error),
             CoreStatus::Stopped => return Err(tr_msg("内核已停止", "Core is stopped").into()),
@@ -79,7 +130,7 @@ pub(crate) fn wait_core_running(state: &AppState) -> Result<(), String> {
         if std::time::Instant::now() >= deadline {
             return Err(tr_msg("等待内核启动超时", "Timed out waiting for core to start").into());
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::thread::sleep(step);
     }
 }
 
@@ -1009,6 +1060,34 @@ mod restart_window_tests {
         let error = out.unwrap_err();
         assert!(error.starts_with(CORE_RESTARTING_MARKER));
         assert!(error.contains("Connection refused"));
+    }
+
+    #[test]
+    fn core_wait_returns_as_soon_as_exit_begins() {
+        let started = std::time::Instant::now();
+        let error = wait_core_running_loop(
+            || CoreStatus::Starting,
+            || Err("application is exiting".into()),
+            Duration::from_secs(120),
+            Duration::from_millis(10),
+        )
+        .unwrap_err();
+        assert_eq!(error, "application is exiting");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "exit must not wait for the 120s core deadline"
+        );
+    }
+
+    #[test]
+    fn core_wait_still_returns_ok_when_already_running() {
+        wait_core_running_loop(
+            || CoreStatus::Running,
+            || Ok(()),
+            Duration::from_secs(120),
+            Duration::from_millis(10),
+        )
+        .unwrap();
     }
 
     #[test]

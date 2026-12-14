@@ -659,6 +659,13 @@ pub(crate) fn enable_sysproxy_checked(
     Ok(())
 }
 
+/// 并发切换的收敛判定：目标状态在进入 core_op 前算好，但拿到锁后必须
+/// 以实时状态为准。两个「开启」并发时都算出 true，先到者执行，后到者
+/// 看到已经开启就应当 no-op，而不是把它反向关掉。
+fn sysproxy_transition(current: bool, wanted: bool) -> Option<bool> {
+    (current != wanted).then_some(wanted)
+}
+
 /// 总开关：开启 = 确保内核运行 + 设置系统代理；关闭 = 还原系统代理（内核保持）。
 pub(crate) fn toggle_sysproxy_state(state: &AppState) -> Result<(), String> {
     state.exit.ensure_open()?;
@@ -670,18 +677,18 @@ pub(crate) fn toggle_sysproxy_state(state: &AppState) -> Result<(), String> {
         )
         .into());
     }
-    let enabled = state.sysproxy.status().enabled;
-    if !enabled && state.core().status() != CoreStatus::Running {
+    // 目标状态必须在取 core_op 之前确定：等锁期间另一次切换可能已经完成。
+    let want_enable = !state.sysproxy.status().enabled;
+    if want_enable && state.core().status() != CoreStatus::Running {
         start_core(state)?;
         wait_core_running(state)?;
     }
     let _operation = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
     state.exit.ensure_open()?;
-    let enabled = state.sysproxy.status().enabled;
-    let enable = !enabled;
-    if enabled == enable {
+    let current = state.sysproxy.status().enabled;
+    let Some(enable) = sysproxy_transition(current, want_enable) else {
         return Ok(());
-    }
+    };
     let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
     let port = store.data().engine.mixed_port;
     let tun_enabled = store.data().engine.tun_enable;
@@ -914,11 +921,7 @@ pub fn run() {
                 apply_window_appearance(&win, &store.data().ui.theme);
                 // 会话结束（关机/注销）兜底：还原系统代理（#334 review P3）
                 #[cfg(target_os = "windows")]
-                if let Ok(hwnd) = win.hwnd() {
-                    // tauri 的 hwnd() 返回 windows crate 的 HWND 结构体；
-                    // windows-sys 侧接口需要裸指针
-                    crate::lifecycle::windows_session_end::install(app.handle(), hwnd.0);
-                }
+                crate::lifecycle::exit_flow::install_windows_session_end(app.handle(), &win);
             }
 
             // 内核二进制定位：优先按持久化引擎精确解析；引擎对应内核缺失时
@@ -994,6 +997,22 @@ pub fn run() {
             // #793：启动决策需要读取 UI 设置；store 随后交给 AppState。
             let startup_ui = store.data().ui.clone();
 
+            // 收养的内核可能运行在 direct/global。UI 与托盘的首次模式切换
+            // 必须以实时模式为准，否则会把旧值当成当前值。查询失败时回退
+            // rule（与冷启动默认一致），不阻塞启动。
+            let adopted_mode = if adopted {
+                core.controller()
+                    .and_then(|(port, secret)| {
+                        crate::engine::api::Controller { port, secret }
+                            .live_mode()
+                            .ok()
+                            .flatten()
+                    })
+                    .unwrap_or_else(|| "rule".to_string())
+            } else {
+                "rule".to_string()
+            };
+
             app.manage(AppState {
                 instance_lock: Mutex::new(Some(instance_lock)),
                 exit: crate::lifecycle::shutdown::ExitState::default(),
@@ -1013,7 +1032,7 @@ pub fn run() {
                 proxy_op: Mutex::new(()),
                 autostart_op: Mutex::new(()),
                 sysproxy,
-                mode: Mutex::new("rule".to_string()),
+                mode: Mutex::new(adopted_mode),
                 #[cfg(not(target_os = "macos"))]
                 tray: Mutex::new(None),
                 ws: WsHub::default(),
@@ -1827,6 +1846,16 @@ mod tests {
         // journal 无记录（port 0 / 文件缺失）→ 不动
         assert!(!stale_proxy_should_clear(Some(0), false));
         assert!(!stale_proxy_should_clear(None, false));
+    }
+
+    #[test]
+    fn concurrent_sysproxy_toggles_converge_on_the_first_target() {
+        // 两个并发「开启」都从 false 算出目标 true：先执行，后到者 no-op。
+        assert_eq!(sysproxy_transition(false, true), Some(true));
+        assert_eq!(sysproxy_transition(true, true), None);
+        // 关闭方向同理：已经关闭时不得反向开启。
+        assert_eq!(sysproxy_transition(true, false), Some(false));
+        assert_eq!(sysproxy_transition(false, false), None);
     }
 
     #[test]
