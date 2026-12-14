@@ -135,6 +135,14 @@ const copy = {
     "Missing nodes or empty groups were skipped so the update could finish. Review them in Nodes → Custom groups.",
   ],
   "profile.updateFailed": ["订阅自动更新失败", "Automatic subscription update failed"],
+  "profile.outboundUnreachable": [
+    "配置已切换，但当前默认代理出口不可达",
+    "Profile switched, but the default proxy outbound is unreachable",
+  ],
+  "profile.outboundUnreachable.hint": [
+    "已在内核应用新配置。请在节点页手动切换可用节点，或打开诊断排查。",
+    "The new profile is active. Switch to a working node in Nodes or open Diagnostics to inspect.",
+  ],
   "core.crashed": ["内核运行异常", "Core stopped unexpectedly"],
   "core.recovered": ["内核已恢复运行", "Core is running again"],
   "core.safeMode": ["已进入安全模式", "Safe mode enabled"],
