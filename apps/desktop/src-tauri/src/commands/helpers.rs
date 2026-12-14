@@ -92,12 +92,13 @@ pub(crate) fn import_url_blocking(
     profile.traffic = fetched.traffic;
     profile.last_updated = Some(now_secs());
 
+    let use_overrides = !state.safe_mode.load(std::sync::atomic::Ordering::Acquire);
     let _session = state
         .package_session
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    persist_imported_profile(&mut store, &profile)?;
+    persist_imported_profile_with(&mut store, &profile, use_overrides)?;
     Ok(profile)
 }
 
@@ -123,20 +124,30 @@ pub(crate) fn import_content_blocking(
     profile.content = content;
     profile.last_updated = Some(now_secs());
 
+    let use_overrides = !state.safe_mode.load(std::sync::atomic::Ordering::Acquire);
     let _session = state
         .package_session
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    persist_imported_profile(&mut store, &profile)?;
+    persist_imported_profile_with(&mut store, &profile, use_overrides)?;
     Ok(profile)
 }
 
-fn persist_imported_profile(store: &mut Store, profile: &Profile) -> Result<(), String> {
+fn persist_imported_profile_with(
+    store: &mut Store,
+    profile: &Profile,
+    use_overrides: bool,
+) -> Result<(), String> {
     store.transaction(|data| {
-        validate_import_candidate(data, profile)?;
+        validate_import_candidate_with(data, profile, use_overrides)?;
         data.add_profile(profile.clone())
     })
+}
+
+#[cfg(test)]
+fn persist_imported_profile(store: &mut Store, profile: &Profile) -> Result<(), String> {
+    persist_imported_profile_with(store, profile, true)
 }
 
 /// Validate against the engine inside the same Store transaction as publication.
@@ -145,10 +156,18 @@ pub(crate) fn validate_import_candidate(
     data: &crossbow_core::StoreSchema,
     profile: &Profile,
 ) -> Result<(), String> {
+    validate_import_candidate_with(data, profile, true)
+}
+
+pub(crate) fn validate_import_candidate_with(
+    data: &crossbow_core::StoreSchema,
+    profile: &Profile,
+    use_overrides: bool,
+) -> Result<(), String> {
     let mut candidate = data.clone();
     candidate.profiles.push(profile.clone());
     candidate.active_profile = Some(profile.id.clone());
-    crossbow_core::render_config(&candidate)
+    crossbow_core::render_config_with(&candidate, use_overrides)
         .map(|_| ())
         .map_err(|_| {
             match data.engine.engine {
@@ -539,5 +558,24 @@ mod import_persistence_tests {
             std::fs::read(dir.path().join("store.json")).unwrap(),
             before_disk
         );
+    }
+
+    #[test]
+    fn safe_mode_import_validation_skips_broken_overrides() {
+        let mut schema = crossbow_core::StoreSchema::default();
+        schema.overrides.push(crossbow_core::OverrideDef {
+            id: "bad-ov".into(),
+            name: "Bad".into(),
+            kind: crossbow_core::OverrideKind::Script,
+            enabled: true,
+            content: "not valid javascript ((((".into(),
+            last_error: None,
+        });
+        let mut profile = make_profile("new".into(), "new".into(), ProfileKind::Local, None);
+        profile.content = "proxies: []\nrules: ['MATCH,DIRECT']".into();
+        profile.override_ids = vec!["bad-ov".into()];
+
+        assert!(validate_import_candidate_with(&schema, &profile, true).is_err());
+        assert!(validate_import_candidate_with(&schema, &profile, false).is_ok());
     }
 }

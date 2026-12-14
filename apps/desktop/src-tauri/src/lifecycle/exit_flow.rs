@@ -253,55 +253,70 @@ pub(crate) fn request_process_exit(
     }))
 }
 
-/// #572 轻量退出交接准备：内核 detach（描述符留档，进程继续跑）、跳过
-/// sysproxy 还原与内核停止——与更新接力同一条 handoff 链路，但交接后
-/// 由本进程直接退出，无安装器接力。返回是否成功交接；无可交接内核
-/// （未运行）返回 false，调用方回退普通退出。
-fn prepare_lightweight_exit(app: &AppHandle) -> Result<bool, String> {
-    let state = app.state::<AppState>();
-    if !state.exit.begin() {
-        return Err(crate::tr_msg(
-            "应用已经在准备退出",
-            "Application is already preparing to exit",
-        )
-        .into());
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LightweightExitPrep {
+    HandedOff,
+    NoCore,
+    AlreadyExiting,
+    Failed(String),
+}
+
+fn prepare_lightweight_exit_with(
+    exit: &crate::lifecycle::shutdown::ExitState,
+    handoff: &std::sync::atomic::AtomicBool,
+    prepare_handoff: impl FnOnce() -> Result<Option<u32>, String>,
+    cleanup: impl FnOnce() -> Result<(), String>,
+    resume_ownership: impl FnOnce(),
+) -> LightweightExitPrep {
+    if !exit.begin() {
+        // 已有退出或轻量退出在进行中：保持现有 handoff 与内核归属，避免
+        // 错误分支弹窗把正在交接的内核抢回并销毁。
+        return LightweightExitPrep::AlreadyExiting;
     }
-    let handed_off = {
-        let _operation = state
-            .core_op
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        state.core().prepare_handoff()
-    };
-    let handed_off = match handed_off {
-        Ok(Some(_)) => true,
+    match prepare_handoff() {
+        Ok(Some(_)) => {}
         Ok(None) => {
             // 内核未运行：没有可保留的东西，回退普通退出语义
-            state.exit.cancel();
-            return Ok(false);
+            exit.cancel();
+            return LightweightExitPrep::NoCore;
         }
         Err(error) => {
-            state.exit.cancel();
-            return Err(error);
+            exit.cancel();
+            return LightweightExitPrep::Failed(error);
         }
-    };
+    }
     // handoff 置位供 cleanup 判定交接（app.exit(0) 的 code=Some 分支
     // 不会消费它，不与轻量关窗的一次性拦截冲突）。
-    state
-        .handoff
-        .store(true, std::sync::atomic::Ordering::SeqCst);
-    let result = cleanup_before_process_exit(app, true);
-    if let Err(error) = result {
-        // 交接没有成立：撤销 handoff 并收回内核归属，避免下次启动/关窗
-        // 误判为已交接而跳过恢复与守护。
-        state.exit.cancel();
-        state
-            .handoff
-            .store(false, std::sync::atomic::Ordering::SeqCst);
-        state.core().resume_ownership();
-        return Err(error);
+    handoff.store(true, std::sync::atomic::Ordering::SeqCst);
+    if let Err(error) = cleanup() {
+        // 交接没有成立：先撤销 handoff 与内核归属，再重新开放 exit 状态，
+        // 避免并发触发在 cancel() 后仍读到残留的 handoff == true。
+        handoff.store(false, std::sync::atomic::Ordering::SeqCst);
+        resume_ownership();
+        exit.cancel();
+        return LightweightExitPrep::Failed(error);
     }
-    Ok(handed_off)
+    LightweightExitPrep::HandedOff
+}
+
+/// #572 轻量退出交接准备：内核 detach（描述符留档，进程继续跑）、跳过
+/// sysproxy 还原与内核停止——与更新接力同一条 handoff 链路，但交接后
+/// 由本进程直接退出，无安装器接力。
+fn prepare_lightweight_exit(app: &AppHandle) -> LightweightExitPrep {
+    let state = app.state::<AppState>();
+    prepare_lightweight_exit_with(
+        &state.exit,
+        &state.handoff,
+        || {
+            let _operation = state
+                .core_op
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            state.core().prepare_handoff()
+        },
+        || cleanup_before_process_exit(app, true),
+        || state.core().resume_ownership(),
+    )
 }
 
 /// #572 轻量退出入口：进程完全退出，内核与代理保持运行，下次启动
@@ -309,13 +324,14 @@ fn prepare_lightweight_exit(app: &AppHandle) -> Result<bool, String> {
 /// 交接准备遇到瞬时错误时中止退出并保留运行中的内核与代理。
 pub(crate) fn lightweight_process_exit(app: &AppHandle) {
     match prepare_lightweight_exit(app) {
-        Ok(true) => {}
-        Ok(false) => {
+        LightweightExitPrep::HandedOff => {}
+        LightweightExitPrep::NoCore => {
             // 没有可交接的内核：回退普通退出（失败已 cancel，可重试）。
             request_process_exit(app, None);
             return;
         }
-        Err(error) => {
+        LightweightExitPrep::AlreadyExiting => return,
+        LightweightExitPrep::Failed(error) => {
             // 瞬时错误（如系统调用失败）：不退出、不销毁内核/代理，复用
             // 既有退出阻塞通知与诊断入口，避免引入私有 toast 或新文案 key。
             if let Some(state) = app.try_state::<AppState>() {
@@ -1184,5 +1200,79 @@ mod tidy_tests {
             );
             assert_eq!(std::fs::read_dir(cwd.path()).unwrap().count(), 0);
         }
+    }
+
+    #[test]
+    fn lightweight_exit_returns_already_exiting_without_touching_handoff() {
+        let exit = crate::lifecycle::shutdown::ExitState::default();
+        assert!(exit.begin());
+        let handoff = std::sync::atomic::AtomicBool::new(true);
+        let called = std::cell::Cell::new(false);
+        let prep = prepare_lightweight_exit_with(
+            &exit,
+            &handoff,
+            || {
+                called.set(true);
+                Ok(Some(1))
+            },
+            || {
+                called.set(true);
+                Ok(())
+            },
+            || called.set(true),
+        );
+        assert_eq!(prep, LightweightExitPrep::AlreadyExiting);
+        assert!(!called.get());
+        assert!(handoff.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(exit.preparing());
+    }
+
+    #[test]
+    fn lightweight_exit_failure_resets_handoff_and_ownership_before_canceling_exit() {
+        let exit = crate::lifecycle::shutdown::ExitState::default();
+        let handoff = std::sync::atomic::AtomicBool::new(false);
+        let resumed = std::cell::Cell::new(false);
+        let prep = prepare_lightweight_exit_with(
+            &exit,
+            &handoff,
+            || Ok(Some(42)),
+            || Err("cleanup error".into()),
+            || {
+                assert!(
+                    !handoff.load(std::sync::atomic::Ordering::SeqCst),
+                    "handoff must be cleared before exit cancels"
+                );
+                assert!(
+                    exit.preparing(),
+                    "exit must stay closed until ownership is resumed"
+                );
+                resumed.set(true);
+            },
+        );
+        assert_eq!(prep, LightweightExitPrep::Failed("cleanup error".into()));
+        assert!(resumed.get());
+        assert!(!handoff.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(exit.ensure_open().is_ok());
+    }
+
+    #[test]
+    fn lightweight_exit_without_core_returns_no_core_and_reopens_exit() {
+        let exit = crate::lifecycle::shutdown::ExitState::default();
+        let handoff = std::sync::atomic::AtomicBool::new(false);
+        let called = std::cell::Cell::new(false);
+        let prep = prepare_lightweight_exit_with(
+            &exit,
+            &handoff,
+            || Ok(None),
+            || {
+                called.set(true);
+                Ok(())
+            },
+            || called.set(true),
+        );
+        assert_eq!(prep, LightweightExitPrep::NoCore);
+        assert!(!called.get());
+        assert!(!handoff.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(exit.ensure_open().is_ok());
     }
 }

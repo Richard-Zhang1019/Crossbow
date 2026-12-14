@@ -328,6 +328,7 @@ pub async fn import_config_package(app: AppHandle, id: String) -> Result<(), Str
             .pending
             .take_if(|p| p.id == id)
             .ok_or("pkg.errorStale")?;
+        let use_overrides = !state.safe_mode.load(std::sync::atomic::Ordering::Acquire);
         let validation_error = std::cell::RefCell::new(None);
         // This lock also guards subscription refresh writes and their outcome
         // saves, so an old response cannot write over a just-restored profile.
@@ -347,8 +348,8 @@ pub async fn import_config_package(app: AppHandle, id: String) -> Result<(), Str
                 if changes_active && data.active_profile.is_some() {
                     // The normal transaction skips engine apply when stopped.
                     // Validate the chosen profile and its enabled overrides anyway.
-                    let rendered =
-                        crossbow_core::render_config(data).map_err(|_| "pkg.errorActive")?;
+                    let rendered = crossbow_core::render_config_with(data, use_overrides)
+                        .map_err(|_| "pkg.errorActive")?;
                     policies
                         .validate_targets(&rendered.config)
                         .map_err(|e| e.to_string())?;
