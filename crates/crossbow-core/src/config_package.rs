@@ -28,6 +28,10 @@ pub struct ConfigPayload {
     process_rules: Vec<crate::ProcessRule>,
     #[serde(default)]
     rule_sets: Vec<crate::rule_sets::RuleSet>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    custom_groups: Vec<crate::custom_groups::Group>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dns: Option<crate::dns_settings::DnsSettings>,
 }
 
 #[derive(Debug, Serialize)]
@@ -73,12 +77,19 @@ pub enum PackageError {
 }
 
 pub fn export_package(data: &StoreSchema) -> Result<String, PackageError> {
+    let dns = if data.dns == crate::dns_settings::DnsSettings::default() {
+        None
+    } else {
+        Some(data.dns.clone())
+    };
     let mut payload = ConfigPayload {
         profiles: data.profiles.clone(),
         overrides: data.overrides.clone(),
         active_profile: data.active_profile.clone(),
         process_rules: data.process_rules.clone(),
         rule_sets: data.rule_sets.clone(),
+        custom_groups: data.custom_groups.clone(),
+        dns,
     };
     payload.clear_diagnostics();
     payload.validate()?;
@@ -129,7 +140,10 @@ impl ConfigPayload {
         // Older supported schemas share these portable fields. Serde fills in
         // optional fields before we validate references and drop diagnostics.
         if package.package_version == 1
-            && (!package.payload.process_rules.is_empty() || !package.payload.rule_sets.is_empty())
+            && (!package.payload.process_rules.is_empty()
+                || !package.payload.rule_sets.is_empty()
+                || !package.payload.custom_groups.is_empty()
+                || package.payload.dns.is_some())
         {
             return Err(PackageError::Version);
         }
@@ -158,6 +172,8 @@ impl ConfigPayload {
             && self.overrides.is_empty()
             && self.process_rules.is_empty()
             && self.rule_sets.is_empty()
+            && self.custom_groups.is_empty()
+            && self.dns.is_none()
         {
             return Err(PackageError::Empty);
         }
@@ -188,12 +204,18 @@ impl ConfigPayload {
                 || !names.insert(&set.name)
                 || !valid_target(&set.target)
                 || crate::rule_sets::canonical_url(&set.url).is_err()
-                || crate::rule_sets::parse_payload(
-                    &serde_json::json!({"payload":set.payload}).to_string(),
-                    set.behavior,
-                )
-                .is_err()
+                || crate::rule_sets::validate_payload_entries(&set.payload, set.behavior).is_err()
             {
+                return Err(PackageError::Policies);
+            }
+        }
+        if !self.custom_groups.is_empty()
+            && crate::custom_groups::validate(&self.custom_groups).is_err()
+        {
+            return Err(PackageError::Policies);
+        }
+        if let Some(dns) = &self.dns {
+            if crate::dns_settings::validate(dns).is_err() {
                 return Err(PackageError::Policies);
             }
         }
@@ -207,7 +229,7 @@ impl ConfigPayload {
             }
             if item.enabled
                 && item.kind == OverrideKind::Merge
-                && !serde_yaml::from_str::<serde_yaml::Value>(&item.content)
+                && !crate::yaml_util::parse_yaml(&item.content)
                     .is_ok_and(|value| value.is_mapping())
             {
                 return Err(PackageError::Overrides);
@@ -329,7 +351,7 @@ impl ConfigPayload {
                 .find(|p| &p.id == id)
         });
         let targets = selected
-            .and_then(|p| serde_yaml::from_str::<serde_json::Value>(&p.content).ok())
+            .and_then(|p| crate::yaml_util::parse_yaml_as_json(&p.content).ok())
             .map(|d| crate::rule_sets::targets(&d))
             .unwrap_or_default();
         let unverified_targets = self
@@ -365,7 +387,7 @@ impl ConfigPayload {
 
     pub fn validate_targets(&self, rendered: &str) -> Result<(), PackageError> {
         let document: serde_json::Value =
-            serde_yaml::from_str(rendered).map_err(|_| PackageError::Policies)?;
+            crate::yaml_util::parse_yaml_as_json(rendered).map_err(|_| PackageError::Policies)?;
         let targets = crate::rule_sets::targets(&document);
         let process_targets: BTreeSet<&str> = [("proxy-groups", "name"), ("outbounds", "tag")]
             .into_iter()
@@ -395,6 +417,8 @@ impl ConfigPayload {
     pub fn changes_active_profile(&self, current: &StoreSchema) -> bool {
         !self.process_rules.is_empty()
             || !self.rule_sets.is_empty()
+            || !self.custom_groups.is_empty()
+            || self.dns.is_some()
             || self.active_profile.is_some()
             || current
                 .active_profile
@@ -409,6 +433,13 @@ impl ConfigPayload {
             || current.rule_sets.len() + report.added_rule_sets > crate::rule_sets::MAX_SETS
         {
             return Err(PackageError::Policies);
+        }
+        if !self.custom_groups.is_empty() {
+            let mut merged_groups = current.custom_groups.clone();
+            merge_items(&mut merged_groups, self.custom_groups.clone(), |g| &g.id);
+            if crate::custom_groups::validate(&merged_groups).is_err() {
+                return Err(PackageError::Policies);
+            }
         }
 
         let profile_ids: BTreeSet<_> = self.profiles.iter().map(|p| p.id.as_str()).collect();
@@ -425,6 +456,12 @@ impl ConfigPayload {
             set.updated_at = crate::subscription::now_secs();
         }
         merge_items(&mut current.rule_sets, sets, |r| &r.id);
+        if !self.custom_groups.is_empty() {
+            merge_items(&mut current.custom_groups, self.custom_groups, |g| &g.id);
+        }
+        if let Some(dns) = self.dns {
+            current.dns = dns;
+        }
         current.profiles.extend(self.profiles);
         current.overrides.extend(self.overrides);
         if self.active_profile.is_some() {
@@ -974,5 +1011,45 @@ mod portable_policy_tests {
             std::fs::read(dir.path().join("store.json")).unwrap(),
             before
         );
+    }
+
+    #[test]
+    fn near_2mib_rule_set_roundtrips_without_json_reencode_overflow() {
+        let mut data = source();
+        data.rule_sets[0].payload = (0..49_000)
+            .map(|i| format!("h{i:05}.sub.example-domain-name.test"))
+            .collect();
+        let text = export_package(&data).unwrap();
+        let payload = ConfigPayload::parse(text.as_bytes()).unwrap();
+        assert_eq!(payload.rule_sets[0].payload.len(), 49_000);
+    }
+
+    #[test]
+    fn v2_roundtrips_custom_groups_and_dns_settings() {
+        let mut data = source();
+        data.custom_groups.push(crate::custom_groups::Group {
+            id: "cg-1".into(),
+            profile_id: "p".into(),
+            name: "Media".into(),
+            kind: crate::custom_groups::Kind::Select,
+            membership: crate::custom_groups::Membership::Filter,
+            members: vec![],
+            filter: "HK".into(),
+            url: "https://www.gstatic.com/generate_204".into(),
+            interval: 300,
+            tolerance: 50,
+        });
+        data.dns = crate::dns_settings::DnsSettings {
+            mode: crate::dns_settings::DnsMode::Custom,
+            proxy_nameservers: vec!["https://dns.example/dns-query".into()],
+            direct_nameservers: vec!["223.5.5.5".into()],
+            bootstrap_nameservers: vec!["119.29.29.29".into()],
+        };
+        let exported = export_package(&data).unwrap();
+        let payload = ConfigPayload::parse(exported.as_bytes()).unwrap();
+        let mut target = StoreSchema::default();
+        payload.merge_into(&mut target).unwrap();
+        assert_eq!(target.custom_groups, data.custom_groups);
+        assert_eq!(target.dns, data.dns);
     }
 }

@@ -103,6 +103,27 @@ fn proxy_dns_without_bootstrap_cannot_be_saved_before_a_profile_exists() {
 }
 
 #[test]
+fn mihomo_domain_upstream_requires_ip_bootstrap_and_emits_default_nameserver() {
+    let domain_only = DnsSettings {
+        mode: DnsMode::Custom,
+        proxy_nameservers: vec!["https://resolver.test/dns-query".into()],
+        direct_nameservers: vec!["https://direct.test/dns-query".into()],
+        bootstrap_nameservers: vec![],
+    };
+    assert!(validate_for_engine(&domain_only, Engine::Mihomo).is_err());
+
+    let mut with_bootstrap = domain_only;
+    with_bootstrap.bootstrap_nameservers = vec!["223.5.5.5".into()];
+    assert!(validate_for_engine(&with_bootstrap, Engine::Mihomo).is_ok());
+
+    let mut data = schema(Engine::Mihomo);
+    data.dns = with_bootstrap;
+    let rendered = render_config(&data).unwrap().config;
+    let yaml: serde_yaml::Value = serde_yaml::from_str(&rendered).unwrap();
+    assert_eq!(yaml["dns"]["default-nameserver"][0].as_str(), Some("223.5.5.5"));
+}
+
+#[test]
 fn unsupported_settings_never_succeed_silently() {
     let mut dns = custom();
     dns.bootstrap_nameservers.push("1.1.1.1".into());

@@ -52,6 +52,20 @@ pub fn render_config(store: &StoreSchema) -> Result<Rendered, RenderError> {
     render_config_with(store, true)
 }
 
+/// 按单配置 `profile.override_ids` 绑定顺序解析启用的覆写（忽略缺失、禁用和重复绑定）。
+fn bound_overrides<'a>(
+    store: &'a StoreSchema,
+    profile: &crate::Profile,
+) -> Vec<&'a crate::OverrideDef> {
+    let mut seen = std::collections::HashSet::new();
+    profile
+        .override_ids
+        .iter()
+        .filter(|id| seen.insert(id.as_str()))
+        .filter_map(|id| store.overrides.iter().find(|o| o.id == *id && o.enabled))
+        .collect()
+}
+
 /// `use_overrides=false` 为安全模式：跳过覆写链（坏覆写导致内核启动
 /// 失败时的自动降级路径）。
 pub fn render_config_with(
@@ -71,11 +85,7 @@ pub fn render_config_with(
         .ok_or_else(|| RenderError::MissingProfile(profile_id.to_string()))?;
 
     let active: Vec<&crate::OverrideDef> = if use_overrides {
-        store
-            .overrides
-            .iter()
-            .filter(|o| o.enabled && profile.override_ids.contains(&o.id))
-            .collect()
+        bound_overrides(store, profile)
     } else {
         Vec::new()
     };
@@ -102,11 +112,12 @@ pub fn render_config_with(
             // Native sing-box profiles may already have been round-tripped to
             // YAML by overrides/flag enrichment. Preserve their schema rather
             // than sending them through the Clash-only converter.
-            let document: serde_json::Value = serde_yaml::from_str(&config).map_err(|_| {
-                RenderError::InvalidYaml(
-                    crate::i18n::tr("配置语法无效", "Invalid config syntax").into(),
-                )
-            })?;
+            let document: serde_json::Value =
+                crate::yaml_util::parse_yaml_as_json(&config).map_err(|_| {
+                    RenderError::InvalidYaml(
+                        crate::i18n::tr("配置语法无效", "Invalid config syntax").into(),
+                    )
+                })?;
             let json = if document.get("proxies").is_none()
                 && document.get("outbounds").is_some_and(|v| v.is_array())
             {
@@ -148,11 +159,12 @@ pub fn render_config_with(
         crate::model::Engine::Mihomo => {
             // Native sing-box outbounds are not Clash proxies. Keep this
             // boundary shared by import previews and engine switches.
-            let document: serde_yaml::Value = serde_yaml::from_str(&config).map_err(|_| {
-                RenderError::InvalidYaml(
-                    crate::i18n::tr("配置语法无效", "Invalid config syntax").into(),
-                )
-            })?;
+            let document: serde_yaml::Value =
+                crate::yaml_util::parse_yaml(&config).map_err(|_| {
+                    RenderError::InvalidYaml(
+                        crate::i18n::tr("配置语法无效", "Invalid config syntax").into(),
+                    )
+                })?;
             if document.get("proxies").is_none()
                 && document.get("outbounds").is_some_and(|v| v.is_sequence())
             {
@@ -196,11 +208,7 @@ pub fn check_profile_custom_groups(
     let mut config = profile.content.clone();
     if use_overrides {
         let deadline = std::time::Instant::now() + crate::script_override::WORKER_TIMEOUT;
-        for o in store
-            .overrides
-            .iter()
-            .filter(|o| o.enabled && profile.override_ids.contains(&o.id))
-        {
+        for o in bound_overrides(store, profile) {
             let Ok(next) =
                 crate::override_patch::run_override_before(o.kind, &o.content, &config, deadline)
             else {
@@ -415,6 +423,37 @@ mod tests {
         let rendered = render_config(&fixture()).unwrap();
         assert!(rendered.config.contains("mixed-port: 7897"));
         assert!(rendered.config.contains("MATCH,DIRECT"));
+    }
+
+    #[test]
+    fn applies_overrides_in_profile_binding_order_not_global_order() {
+        let mut s = fixture();
+        s.overrides = vec![
+            OverrideDef {
+                id: "first".into(),
+                name: "first".into(),
+                kind: OverrideKind::Merge,
+                enabled: true,
+                content: "mixed-port: 1001\n".into(),
+                last_error: None,
+            },
+            OverrideDef {
+                id: "second".into(),
+                name: "second".into(),
+                kind: OverrideKind::Merge,
+                enabled: true,
+                content: "mixed-port: 1002\n".into(),
+                last_error: None,
+            },
+        ];
+        // 全局顺序为 [first, second]，但配置绑定顺序为 [second, first]，应以 first 覆盖 second。
+        s.profiles[0].override_ids = vec!["second".into(), "first".into()];
+        let rendered = render_config(&s).unwrap();
+        assert!(rendered.config.contains("mixed-port: 1001"));
+
+        s.profiles[0].override_ids = vec!["first".into(), "second".into()];
+        let rendered = render_config(&s).unwrap();
+        assert!(rendered.config.contains("mixed-port: 1002"));
     }
 
     #[test]

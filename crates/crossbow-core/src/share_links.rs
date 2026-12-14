@@ -152,9 +152,10 @@ fn vmess(raw: &str) -> Result<Value> {
     }
     let aid = match v.get("aid") {
         None => 0,
+        Some(x) if x.as_str().is_some_and(|s| s.trim().is_empty()) => 0,
         Some(x) => x
             .as_u64()
-            .or_else(|| x.as_str()?.parse().ok())
+            .or_else(|| x.as_str()?.trim().parse().ok())
             .ok_or_else(|| bad(tr("vmess alterId 无效", "invalid vmess alterId")))?,
     };
     let tls = v["tls"].as_str().unwrap_or("");
@@ -164,7 +165,12 @@ fn vmess(raw: &str) -> Result<Value> {
             "unsupported vmess TLS mode",
         )));
     }
-    let mut node = json!({"name":v["ps"].as_str().unwrap_or("VMess"),"type":"vmess","server":required(&v,"add")?,"port":port,"uuid":id,"alterId":aid,"cipher":v["scy"].as_str().unwrap_or("auto"),"tls":tls=="tls"});
+    let cipher = v["scy"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("auto");
+    let mut node = json!({"name":v["ps"].as_str().unwrap_or("VMess"),"type":"vmess","server":required(&v,"add")?,"port":port,"uuid":id,"alterId":aid,"cipher":cipher,"tls":tls=="tls"});
     for (source, target) in [("allowInsecure", "skip-cert-verify"), ("udp", "udp")] {
         if let Some(value) = v.get(source) {
             let value = value
@@ -201,10 +207,70 @@ fn vmess(raw: &str) -> Result<Value> {
     )?;
     Ok(node)
 }
+fn parse_legacy_ss(raw: &str) -> Result<Value> {
+    let (head, fragment) = match raw.split_once('#') {
+        Some((head, frag)) => (head, Some(frag)),
+        None => (raw, None),
+    };
+    let (encoded, query) = match head.split_once('?') {
+        Some((encoded, query)) => (encoded, Some(query)),
+        None => (head, None),
+    };
+    if query.is_some_and(|q| !q.is_empty()) {
+        return Err(bad(tr(
+            "ss 插件/传输参数暂不支持",
+            "ss plugin/transport parameters are not supported",
+        )));
+    }
+    let decoded = decode(encoded)?;
+    let (userinfo, hostport) = decoded
+        .rsplit_once('@')
+        .ok_or_else(|| bad(tr("URI 结构无效", "invalid URI syntax")))?;
+    let (cipher, password) = userinfo
+        .split_once(':')
+        .filter(|(c, p)| !c.is_empty() && !p.is_empty())
+        .ok_or_else(|| bad(tr("ss 缺少加密方法或密码", "ss missing cipher or password")))?;
+    let endpoint = url::Url::parse(&format!("ss://{hostport}"))
+        .map_err(|_| bad(tr("URI 结构无效", "invalid URI syntax")))?;
+    if !endpoint.username().is_empty()
+        || endpoint.password().is_some()
+        || endpoint.query().is_some()
+        || endpoint.fragment().is_some()
+    {
+        return Err(bad(tr("URI 结构无效", "invalid URI syntax")));
+    }
+    if !matches!(endpoint.path(), "" | "/") {
+        return Err(bad(tr(
+            "URI 路径未通过 path 查询参数指定",
+            "URI path must be passed via the `path` query parameter",
+        )));
+    }
+    let server = endpoint
+        .host_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| bad(tr("缺少服务器地址", "missing server host")))?
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    let port = match endpoint.port() {
+        Some(port) if port > 0 => port,
+        _ => return Err(bad(tr("缺少端口或端口无效", "missing or invalid port"))),
+    };
+    let name = unescape(fragment.unwrap_or("ss"))?;
+    Ok(json!({
+        "name": name,
+        "type": "ss",
+        "server": server,
+        "port": port,
+        "cipher": cipher,
+        "password": password,
+    }))
+}
 fn uri(line: &str) -> Result<Value> {
-    let (scheme, raw) = line
+    let (raw_scheme, raw) = line
         .split_once("://")
         .ok_or_else(|| bad(tr("节点不是分享链接", "line is not a share link")))?;
+    let scheme_lower = raw_scheme.to_ascii_lowercase();
+    let scheme = scheme_lower.as_str();
     if scheme == "vmess" {
         return vmess(raw);
     }
@@ -218,15 +284,11 @@ fn uri(line: &str) -> Result<Value> {
         )));
     }
     // Legacy SS encodes the entire method:password@host:port payload.
-    let full;
-    let input = if scheme == "ss" && !raw.split('#').next().unwrap_or(raw).contains('@') {
-        let (encoded, fragment) = raw.split_once('#').unwrap_or((raw, ""));
-        full = format!("ss://{}#{}", decode(encoded)?, fragment);
-        full.as_str()
-    } else {
-        line
-    };
-    let u = url::Url::parse(input).map_err(|_| bad(tr("URI 结构无效", "invalid URI syntax")))?;
+    // Parse structurally so passwords containing #/?/@/% are preserved verbatim.
+    if scheme == "ss" && !raw.split('#').next().unwrap_or(raw).contains('@') {
+        return parse_legacy_ss(raw);
+    }
+    let u = url::Url::parse(line).map_err(|_| bad(tr("URI 结构无效", "invalid URI syntax")))?;
     let server = u
         .host_str()
         .filter(|s| !s.is_empty())
@@ -687,7 +749,7 @@ pub fn normalize(content: &str) -> Result<String> {
         return Err(bad(tr("内容超过 8 MiB", "content exceeds 8 MiB")));
     }
     let text = content.trim().trim_start_matches('\u{feff}').trim();
-    if let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(text) {
+    if let Ok(doc) = crate::yaml_util::parse_yaml(text) {
         if doc.get("proxies").is_some()
             || doc.get("proxy-providers").is_some()
             || doc.get("outbounds").is_some()
@@ -896,6 +958,31 @@ mod tests {
         assert_eq!(doc["proxies"][1]["password"], "p@ss:word");
         assert_ne!(doc["proxies"][1]["name"], doc["proxies"][2]["name"]);
         assert_ne!(doc["proxies"][1]["name"], "DIRECT");
+    }
+    #[test]
+    fn uppercase_scheme_legacy_ss_special_password_and_empty_vmess_fields() {
+        let legacy = format!(
+            "SS://{}#LegacySpecial",
+            URL_SAFE_NO_PAD.encode("aes-256-gcm:p#a?s@s%20:1@[::1]:8388")
+        );
+        let vmess_link = format!(
+            "VMESS://{}",
+            STANDARD.encode(
+                json!({"add":"vm.example","port":"443","id":ID,"ps":"VM","aid":"","scy":""})
+                    .to_string()
+            )
+        );
+        let vless_link = format!("VLESS://{ID}@vl.example:443?security=tls#VL");
+        let doc: Value = serde_yaml::from_str(
+            &normalize(&format!("{legacy}\n{vmess_link}\n{vless_link}")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(doc["proxies"][0]["password"], "p#a?s@s%20:1");
+        assert_eq!(doc["proxies"][0]["server"], "::1");
+        assert_eq!(doc["proxies"][0]["port"], 8388);
+        assert_eq!(doc["proxies"][1]["alterId"], 0);
+        assert_eq!(doc["proxies"][1]["cipher"], "auto");
+        assert_eq!(doc["proxies"][2]["type"], "vless");
     }
     // ---- #599：Hy2 / TUIC / VLESS REALITY / flow ----
 

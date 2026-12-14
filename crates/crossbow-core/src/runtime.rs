@@ -190,12 +190,16 @@ fn apply_runtime_mihomo(base_yaml: &str, rt: &RuntimeConfig) -> Result<String, S
     }
     let patch_yaml = serde_yaml::to_string(&Value::Mapping(patch)).map_err(|e| e.to_string())?;
     let merged = apply_merge(base_yaml, &patch_yaml).map_err(|e| e.to_string())?;
-    inject_private_direct_rules(merged)
+    if rt.tun_enable {
+        inject_private_direct_rules(merged)
+    } else {
+        Ok(merged)
+    }
 }
 
-/// 私网直连规则前置（#145）：TUN 捕获场景下，tailnet/内网目的地若被
-/// 订阅兜底规则（Match→代理）接走，出口节点没有这些路由，内网必然
-/// 不可达。放在 rules 头部保证先于一切订阅规则命中。
+/// 私网直连兜底规则（#145 / #757）：仅在 TUN 启用时注入，并插在首个 `MATCH`/`FINAL`
+/// 兜底规则之前，避免 tailnet/内网流量落入订阅兜底代理，同时不越权覆盖用户显式配置
+/// 的进程规则、用户规则、规则集或覆写规则。
 const PRIVATE_DIRECT_RULES: [&str; 4] = [
     "IP-CIDR,100.64.0.0/10,DIRECT,no-resolve",
     "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
@@ -203,8 +207,16 @@ const PRIVATE_DIRECT_RULES: [&str; 4] = [
     "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
 ];
 
+fn is_catch_all_rule(rule: &Value) -> bool {
+    let Some(text) = rule.as_str() else {
+        return false;
+    };
+    let kind = text.split(',').next().unwrap_or("").trim();
+    kind.eq_ignore_ascii_case("MATCH") || kind.eq_ignore_ascii_case("FINAL")
+}
+
 fn inject_private_direct_rules(merged: String) -> Result<String, String> {
-    let mut root: Value = serde_yaml::from_str(&merged).map_err(|e| e.to_string())?;
+    let mut root: Value = crate::yaml_util::parse_yaml(&merged).map_err(|e| e.to_string())?;
     let Some(rules) = root
         .as_mapping_mut()
         .and_then(|m| m.get_mut(Value::from("rules")))
@@ -212,8 +224,12 @@ fn inject_private_direct_rules(merged: String) -> Result<String, String> {
     else {
         return Ok(merged); // 订阅没有 rules 段则不注入
     };
-    for rule in PRIVATE_DIRECT_RULES.iter().rev() {
-        rules.insert(0, Value::from(*rule));
+    let mut insert_at = rules.iter().position(is_catch_all_rule).unwrap_or(rules.len());
+    for rule in PRIVATE_DIRECT_RULES {
+        if !rules.iter().any(|existing| existing.as_str() == Some(rule)) {
+            rules.insert(insert_at, Value::from(rule));
+            insert_at += 1;
+        }
     }
     serde_yaml::to_string(&root).map_err(|e| e.to_string())
 }
@@ -442,6 +458,41 @@ mod tests {
         );
         assert!(first.ends_with("DIRECT,no-resolve"));
         assert!(head.contains("MATCH,DIRECT"), "订阅规则必须保留");
+    }
+
+    #[test]
+    fn private_direct_rules_skip_non_tun_and_preserve_explicit_user_rules() {
+        let base = "mixed-port: 7897\nproxies: []\nrules:\n  - PROCESS-NAME,ssh,CorpProxy\n  - IP-CIDR,10.20.0.0/16,CorpProxy,no-resolve\n  - MATCH,Proxy\n";
+        let non_tun = apply_runtime(
+            base,
+            &RuntimeConfig {
+                tun_enable: false,
+                ..RuntimeConfig::default()
+            },
+        )
+        .unwrap();
+        assert!(!non_tun.contains("100.64.0.0/10"));
+        assert!(!non_tun.contains("192.168.0.0/16"));
+
+        let tun = apply_runtime(
+            base,
+            &RuntimeConfig {
+                tun_enable: true,
+                ..RuntimeConfig::default()
+            },
+        )
+        .unwrap();
+        let doc: Value = serde_yaml::from_str(&tun).unwrap();
+        let rules: Vec<&str> = doc["rules"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(rules[0], "PROCESS-NAME,ssh,CorpProxy");
+        assert_eq!(rules[1], "IP-CIDR,10.20.0.0/16,CorpProxy,no-resolve");
+        assert_eq!(rules[2], "IP-CIDR,100.64.0.0/10,DIRECT,no-resolve");
+        assert_eq!(rules.last().copied(), Some("MATCH,Proxy"));
     }
 
     #[test]

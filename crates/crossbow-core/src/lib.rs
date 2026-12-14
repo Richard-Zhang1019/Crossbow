@@ -24,6 +24,7 @@ pub mod store;
 pub mod subscription;
 pub mod user_rules;
 pub mod worker_memory;
+pub(crate) mod yaml_util;
 
 pub use emoji::enrich_flags;
 pub use model::{

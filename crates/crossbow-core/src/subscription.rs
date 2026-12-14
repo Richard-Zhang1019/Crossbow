@@ -151,7 +151,7 @@ pub fn validate_profile_content(content: &str) -> Result<()> {
 /// 从 Clash/mihomo YAML 中提取节点名列表（仅用于 UI 展示与校验，
 /// 内核启动仍直接消费原文，避免重复实现内核语义）。
 pub fn parse_proxy_names(clash_yaml: &str) -> Result<Vec<String>> {
-    let doc: serde_yaml::Value = serde_yaml::from_str(clash_yaml).map_err(|_| {
+    let doc: serde_yaml::Value = crate::yaml_util::parse_yaml(clash_yaml).map_err(|_| {
         Error::Network(
             crate::i18n::tr(
                 "Clash YAML/JSON 配置语法无效；支持 Clash YAML、sing-box JSON、Base64 与分享链接列表",
