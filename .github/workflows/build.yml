@@ -367,6 +367,10 @@ jobs:
       - name: Desktop backend tests
         run: cargo test --locked --lib --manifest-path apps/desktop/src-tauri/Cargo.toml
 
+      - name: macOS AppKit tray menu test (main thread)
+        if: matrix.os == 'macos-15'
+        run: cargo test --locked --test macos_tray_menu --manifest-path apps/desktop/src-tauri/Cargo.toml
+
       - id: build
         name: Build (unsigned)
         run: python scripts/ci/build_desktop.py
