@@ -29,6 +29,15 @@ RELEASE_WORKFLOW = (
     Path(__file__).resolve().parents[3]
     / '.github/workflows/release.yml'
 )
+BUILD_WORKFLOW = (
+    Path(__file__).resolve().parents[3]
+    / '.github/workflows/build.yml'
+)
+LINUX_E2E_WORKFLOW = (
+    Path(__file__).resolve().parents[3]
+    / '.github/workflows/linux-e2e.yml'
+)
+APT_INSTALL_SCRIPT = Path(__file__).resolve().parents[1] / 'apt_install.sh'
 
 
 class NotaryFailures(unittest.TestCase):
@@ -351,6 +360,108 @@ class SecurityAuditWorkflowTest(unittest.TestCase):
                     if expected_exit != 0:
                         self.assertIn('::error::', res.stdout)
                         self.assertEqual(gh_out.read_text(encoding='utf-8'), '')
+
+
+class AptInstallScriptTest(unittest.TestCase):
+    """Clean runner third-party apt sources, then retry update/install."""
+
+    @staticmethod
+    def _stub(root, body):
+        stub = root / 'apt-get-stub'
+        stub.write_text(f'#!/usr/bin/env bash\n{body}', encoding='utf-8')
+        stub.chmod(0o755)
+        return stub
+
+    def run_installer(self, root, stub, *packages):
+        env = dict(
+            os.environ,
+            CROSSBOW_APT_SOURCES_DIR=str(root / 'sources.list.d'),
+            CROSSBOW_APT_CMD=str(stub),
+            CROSSBOW_APT_RETRY_BASE_DELAY='0',
+            APT_LOG=str(root / 'apt.log'),
+            APT_COUNTER=str(root / 'apt.counter'),
+        )
+        result = subprocess.run(
+            ['bash', str(APT_INSTALL_SCRIPT), *packages],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        log = root / 'apt.log'
+        return result, log.read_text(encoding='utf-8') if log.exists() else ''
+
+    def test_deb822_layout_keeps_ubuntu_sources_and_retries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sources = root / 'sources.list.d'
+            sources.mkdir()
+            (sources / 'ubuntu.sources').write_text('Types: deb\n', encoding='utf-8')
+            (sources / 'microsoft-prod.list').write_text('deb fixture\n', encoding='utf-8')
+            (sources / 'azure-cli.sources').write_text('Types: deb\n', encoding='utf-8')
+            (root / 'vendor.list').write_text('deb fixture\n', encoding='utf-8')
+            (sources / 'vendor.list').symlink_to(root / 'vendor.list')
+            stub = self._stub(root, '''
+printf '%s\n' "$*" >> "$APT_LOG"
+count=0
+if [ -f "$APT_COUNTER" ]; then count=$(cat "$APT_COUNTER"); fi
+count=$((count + 1))
+printf '%s\n' "$count" > "$APT_COUNTER"
+[ "$count" -ne 1 ]
+''')
+            result, log = self.run_installer(root, stub, 'pkg1', 'pkg2')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                sorted(path.name for path in sources.iterdir()),
+                ['ubuntu.sources'],
+            )
+            lines = log.splitlines()
+            self.assertEqual(sum(line.endswith(' update') for line in lines), 2)
+            self.assertEqual(
+                sum(line.endswith(' install -y pkg1 pkg2') for line in lines), 1)
+            self.assertTrue(all('-o Acquire::Retries=3' in line for line in lines))
+            self.assertIn('attempt 1/3', result.stderr)
+
+    def test_legacy_layout_removes_only_microsoft_sources_and_fails_after_retries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sources = root / 'sources.list.d'
+            sources.mkdir()
+            (sources / 'custom.list').write_text('deb fixture\n', encoding='utf-8')
+            (sources / 'microsoft-prod.list').write_text('deb fixture\n', encoding='utf-8')
+            (sources / 'microsoft-edge.sources').write_text('Types: deb\n', encoding='utf-8')
+            stub = self._stub(root, '''
+printf '%s\n' "$*" >> "$APT_LOG"
+exit 1
+''')
+            result, log = self.run_installer(root, stub, 'pkg1')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(
+                [path.name for path in sources.iterdir()],
+                ['custom.list'],
+            )
+            self.assertEqual(log.count(' update'), 3)
+            self.assertNotIn(' install ', log)
+            self.assertIn('attempt 3/3', result.stderr)
+
+    def test_missing_package_argument_is_rejected_before_apt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'sources.list.d').mkdir()
+            stub = self._stub(root, '''
+printf '%s\n' "$*" >> "$APT_LOG"
+exit 0
+''')
+            result, log = self.run_installer(root, stub)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('usage:', result.stderr)
+            self.assertEqual(log, '')
+
+    def test_linux_workflows_use_the_shared_installer(self):
+        for workflow in (RELEASE_WORKFLOW, BUILD_WORKFLOW, LINUX_E2E_WORKFLOW):
+            with self.subTest(workflow=workflow.name):
+                text = workflow.read_text(encoding='utf-8')
+                self.assertIn('scripts/ci/apt_install.sh', text)
+                self.assertNotIn('sudo apt-get', text)
 
 
 if __name__ == '__main__':
