@@ -177,6 +177,19 @@ pub(crate) async fn diag_log(app: AppHandle, line: String) -> Result<(), String>
         .map_err(|e| e.to_string())
 }
 
+const MAX_DIAG_LOG_LINE_BYTES: usize = 16 * 1024;
+
+fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
 /// 串行化 webview.log 的「查大小 → 裁剪 → 追加」：并发上报若在裁剪后
 /// 仍持有旧句柄追加，会绕开新文件把旧内容带回来。
 static DIAG_LOG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -186,6 +199,7 @@ fn diag_log_blocking(state: &AppState, line: String) {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
+    let line = truncate_utf8(&line, MAX_DIAG_LOG_LINE_BYTES);
     let entry = format!("{ts} {line}\n");
     let _serial = DIAG_LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _ = crate::platform::fs_perms::append_private_log_capped(
@@ -386,4 +400,18 @@ pub(crate) fn subscribe_traffic(
         .subscribe_traffic(port, &secret, move |ev, payload| {
             let _ = h.emit(ev, payload);
         })
+}
+
+#[cfg(test)]
+mod diag_log_tests {
+    use super::*;
+
+    #[test]
+    fn truncate_utf8_respects_char_boundaries_and_cap() {
+        assert_eq!(truncate_utf8("abc", 10), "abc");
+        let text = "中文".repeat(5000);
+        let clipped = truncate_utf8(&text, MAX_DIAG_LOG_LINE_BYTES);
+        assert!(clipped.len() <= MAX_DIAG_LOG_LINE_BYTES);
+        assert!(clipped.is_char_boundary(clipped.len()));
+    }
 }

@@ -182,28 +182,28 @@ fn accumulate_capped(map: &mut HashMap<String, [u64; 2]>, key: &str, up: u64, do
     slot[1] = slot[1].saturating_add(down);
 }
 
-/// #600 启动侧容量归并：把超限条目归入「其他」。返回是否真的发生归并——
-/// 只有发生归并才需要把清理结果回写磁盘，健康文件启动时不重写。
+/// #600 启动侧容量归并：把超限条目归入「其他」。若桶本身已在合法稳态
+/// （常规键 ≤ `MAX_ENTRIES_PER_DAY` 且长度均 ≤ 512，「其他」单独占位不挤占
+/// 常规名额），直接返回 `false`，避免随机遍历 HashMap 把合法条目误挤进「其他」
+/// 并每次重启重写 4 MiB 文件。
 fn compact_buckets(map: &mut HashMap<String, [u64; 2]>) -> bool {
-    let old = std::mem::take(map);
-    let mut merged = false;
+    let non_other = map
+        .len()
+        .saturating_sub(usize::from(map.contains_key(OTHER_KEY)));
+    if non_other <= MAX_ENTRIES_PER_DAY && map.keys().all(|key| key.len() <= 512) {
+        return false;
+    }
+    let mut old = std::mem::take(map);
+    let existing_other = old.remove(OTHER_KEY);
     for (key, [up, down]) in old {
-        let target = if key.len() > 512 {
-            OTHER_KEY
-        } else {
-            key.as_str()
-        };
-        let kept = if map.contains_key(target) || map.len() < MAX_ENTRIES_PER_DAY {
-            target
-        } else {
-            OTHER_KEY
-        };
-        if kept != key {
-            merged = true;
-        }
         accumulate_capped(map, &key, up, down);
     }
-    merged
+    if let Some([up, down]) = existing_other {
+        let slot = map.entry(OTHER_KEY.to_string()).or_insert([0, 0]);
+        slot[0] = slot[0].saturating_add(up);
+        slot[1] = slot[1].saturating_add(down);
+    }
+    true
 }
 
 /// 文件体积兜底：从最旧天开始丢桶直到序列化预算回到上限内。
@@ -755,6 +755,45 @@ mod tests {
         assert!(buckets.domains.contains_key(OTHER_KEY), "溢出必须归入其他");
         let total: u64 = buckets.domains.values().map(|bytes| bytes[0]).sum();
         assert_eq!(total, MAX_ENTRIES_PER_DAY as u64 + 1);
+    }
+
+    /// 合法满桶（MAX_ENTRIES_PER_DAY 个常规键 + OTHER_KEY）多次冷启动重开
+    /// 必须保持干净，不得改写字节或丢弃常规条目。
+    #[test]
+    fn compacted_full_bucket_reopen_stays_clean_and_preserves_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("traffic-stats.json");
+        let today = local_today();
+        let mut domains = serde_json::Map::new();
+        for i in 0..MAX_ENTRIES_PER_DAY {
+            domains.insert(format!("d{i}.test"), serde_json::json!([1, 0]));
+        }
+        domains.insert(OTHER_KEY.to_string(), serde_json::json!([42, 0]));
+        let mut days = serde_json::Map::new();
+        days.insert(
+            today.clone(),
+            serde_json::json!({ "domains": domains, "nodes": {} }),
+        );
+        let raw = serde_json::json!({
+            "basis": {},
+            "days": days,
+            "paused": false,
+            "rebaseline": false,
+        })
+        .to_string();
+        fs::write(&path, &raw).unwrap();
+
+        for _ in 0..5 {
+            let stats = TrafficStats::open(dir.path());
+            let inner = stats.inner.lock().unwrap();
+            assert!(!inner.dirty, "合法满桶重开不得标脏");
+            assert_eq!(
+                inner.days.get(&today).unwrap().domains.len(),
+                MAX_ENTRIES_PER_DAY + 1
+            );
+            drop(inner);
+            assert_eq!(fs::read(&path).unwrap(), raw.as_bytes());
+        }
     }
 
     #[test]

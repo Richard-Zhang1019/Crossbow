@@ -196,7 +196,7 @@ pub(crate) fn read_tail_utf8(path: &Path, max_bytes: usize) -> io::Result<String
             "expected a regular file",
         ));
     }
-    let take = metadata.len().min(max_bytes as u64);
+    let take = metadata.len().min(max_bytes as u64).min(i64::MAX as u64);
     file.seek(SeekFrom::End(-(take as i64)))?;
     let mut tail = Vec::with_capacity(take as usize);
     file.take(take).read_to_end(&mut tail)?;

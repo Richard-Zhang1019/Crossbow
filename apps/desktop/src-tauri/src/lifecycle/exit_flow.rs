@@ -833,9 +833,10 @@ pub(crate) fn tidy_runtime_files(dir: &std::path::Path) {
     }
     let _ = trim_private_log(&dir.join("webview.log"));
     // 运行期轮转只保证单次写入后不再无界增长；启动时再把上一实例遗留的
-    // panic / 决策日志收回同一上限内。
+    // panic / 决策 / 内核守护日志收回同一上限内。
     let _ = trim_private_log(&dir.join("panic.log"));
     let _ = trim_private_log(&dir.join("runtime/core-decision.log"));
+    let _ = trim_private_log(&dir.join("logs/kernel-guard.log"));
 }
 
 #[cfg(unix)]

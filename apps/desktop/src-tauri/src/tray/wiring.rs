@@ -1607,8 +1607,11 @@ pub(crate) fn run_tray_delay_test(handle: &AppHandle) {
                     if !current() || std::time::Instant::now() >= deadline {
                         break;
                     }
-                    // 与首页测速共用全局并发上限：拿不到许可就 25ms 后重试，
-                    // 取消/换代/超时立即退出，不把请求堆进内核。
+                    let Some(node) = queue.lock().ok().and_then(|mut q| q.pop_front()) else {
+                        break;
+                    };
+                    // 与首页测速共用全局并发上限：已领到节点后再等许可，拿不到
+                    // 就 25ms 后重试，取消/换代/超时立即退出；队列空则立刻结束。
                     let slot = loop {
                         if !current() || std::time::Instant::now() >= deadline {
                             break None;
@@ -1619,9 +1622,6 @@ pub(crate) fn run_tray_delay_test(handle: &AppHandle) {
                         }
                     };
                     let Some(_slot) = slot else {
-                        break;
-                    };
-                    let Some(node) = queue.lock().ok().and_then(|mut q| q.pop_front()) else {
                         break;
                     };
                     let result = match &client {

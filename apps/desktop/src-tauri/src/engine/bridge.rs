@@ -528,16 +528,17 @@ fn sleep_while_running(flag: &AtomicBool, total: Duration) -> bool {
 
 fn resolve_ws_addr(url: &str) -> Result<SocketAddr, ()> {
     let parsed = url::Url::parse(url).map_err(|_| ())?;
-    let host = parsed.host_str().ok_or(())?;
+    let host = parsed.host().ok_or(())?;
     let port = parsed.port_or_known_default().ok_or(())?;
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        return Ok(SocketAddr::new(ip, port));
+    match host {
+        url::Host::Ipv4(ip) => Ok(SocketAddr::new(IpAddr::V4(ip), port)),
+        url::Host::Ipv6(ip) => Ok(SocketAddr::new(IpAddr::V6(ip), port)),
+        url::Host::Domain(domain) => (domain, port)
+            .to_socket_addrs()
+            .map_err(|_| ())?
+            .next()
+            .ok_or(()),
     }
-    (host, port)
-        .to_socket_addrs()
-        .map_err(|_| ())?
-        .next()
-        .ok_or(())
 }
 
 /// 有界建连 + 握手：`tungstenite::connect` 没有超时，内核假死时读写线程
@@ -979,6 +980,19 @@ pub(crate) mod tests {
             start.elapsed()
         );
         server.join().unwrap();
+    }
+
+    #[test]
+    fn resolve_ws_addr_handles_ipv4_and_ipv6_literals() {
+        assert_eq!(
+            resolve_ws_addr("ws://127.0.0.1:9090/traffic").unwrap(),
+            SocketAddr::from(([127, 0, 0, 1], 9090))
+        );
+        assert_eq!(
+            resolve_ws_addr("ws://[::1]:9091/logs?token=abc").unwrap(),
+            SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 1], 9091))
+        );
+        assert!(resolve_ws_addr("not-a-url").is_err());
     }
 
     #[test]
