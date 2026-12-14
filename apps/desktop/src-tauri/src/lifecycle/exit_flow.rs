@@ -779,8 +779,12 @@ pub(crate) fn install_panic_hook() {
         let dir: Option<std::path::PathBuf> = None;
         if let Some(dir) = dir {
             let _ = std::fs::create_dir_all(&dir);
-            let _ = crate::platform::fs_perms::open_private_append(&dir.join("panic.log"))
-                .and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
+            // panic.log 也可能被反复崩溃写大：追加前按上限轮转，避免无界增长。
+            let _ = crate::platform::fs_perms::append_private_log_capped(
+                &dir.join("panic.log"),
+                line.as_bytes(),
+                512 * 1024,
+            );
         }
         default_hook(info);
     }));
@@ -812,6 +816,10 @@ pub(crate) fn tidy_runtime_files(dir: &std::path::Path) {
         ensure_private(&dir.join(name));
     }
     let _ = trim_private_log(&dir.join("webview.log"));
+    // 运行期轮转只保证单次写入后不再无界增长；启动时再把上一实例遗留的
+    // panic / 决策日志收回同一上限内。
+    let _ = trim_private_log(&dir.join("panic.log"));
+    let _ = trim_private_log(&dir.join("runtime/core-decision.log"));
 }
 
 #[cfg(unix)]

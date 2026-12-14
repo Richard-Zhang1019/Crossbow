@@ -16,6 +16,23 @@ const TUN_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5)
 /// 托盘批量测速并发上限，也是看门狗计算每批节点数的依据。
 #[cfg(any(target_os = "macos", test))]
 const SPEED_TEST_CONCURRENCY: usize = 10;
+/// 托盘测速等待全局并发许可的轮询间隔：取消/换代时最多多等 25ms。
+#[cfg(any(target_os = "macos", test))]
+const SPEED_TEST_SLOT_POLL: Duration = Duration::from_millis(25);
+/// 等待测速主循环结束：收到信号或 sender 被 drop 都会立即返回 false，
+/// 只有真的等到 timeout 才返回 true（需要恢复可点态）。把等待拆成纯
+/// 逻辑，看门狗线程不再每轮残留睡满 120s。
+#[cfg(any(target_os = "macos", test))]
+fn wait_for_speed_test_completion(
+    done_rx: &std::sync::mpsc::Receiver<()>,
+    timeout: Duration,
+) -> bool {
+    matches!(
+        done_rx.recv_timeout(timeout),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+    )
+}
+
 /// 两个目标各自预留内核响应时间，总预算不超过可见测速生命周期。
 #[cfg(any(target_os = "macos", test))]
 fn speed_test_timeout(total: usize) -> Duration {
@@ -1533,12 +1550,17 @@ pub(crate) fn run_tray_delay_test(handle: &AppHandle) {
             }
         }
 
-        // 看门狗按并发批次估算等待上限，超时恢复可点态。
+        // 看门狗按并发批次估算等待上限，超时恢复可点态。主循环结束（含
+        // 提前 return）时 done_tx 被 drop，看门狗立即退出，不再每轮残留
+        // 一个睡满超时的孤儿线程。
         let watchdog_handle = h.clone();
         let deadline = started + speed_test_timeout(total);
         let watchdog_timeout = deadline.saturating_duration_since(std::time::Instant::now());
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
         std::thread::spawn(move || {
-            std::thread::sleep(watchdog_timeout);
+            if !wait_for_speed_test_completion(&done_rx, watchdog_timeout) {
+                return;
+            }
             let Some(state) = watchdog_handle.try_state::<AppState>() else {
                 return;
             };
@@ -1556,6 +1578,8 @@ pub(crate) fn run_tray_delay_test(handle: &AppHandle) {
             );
         });
 
+        // 主循环在本闭包返回时 drop，含所有提前 return 路径。
+        let _done_tx = done_tx;
         let queue = std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from(
             targets,
         )));
@@ -1566,29 +1590,37 @@ pub(crate) fn run_tray_delay_test(handle: &AppHandle) {
             let tx = tx.clone();
             let h_worker = h.clone();
             std::thread::spawn(move || {
-                let client = match h_worker.try_state::<AppState>() {
-                    Some(s) => controller_client(&s),
-                    None => return,
+                let Some(state) = h_worker.try_state::<AppState>() else {
+                    return;
                 };
-                let url_scoped_history = h_worker.try_state::<AppState>().is_some_and(|state| {
-                    state
-                        .store
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .data()
-                        .engine
-                        .engine
-                        == crossbow_core::Engine::Mihomo
-                });
-                let current = || {
-                    h_worker
-                        .try_state::<AppState>()
-                        .is_some_and(|state| delay_test_current(&state, generation, core_pid))
-                };
+                let client = controller_client(&state);
+                let url_scoped_history = state
+                    .store
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .data()
+                    .engine
+                    .engine
+                    == crossbow_core::Engine::Mihomo;
+                let current = || delay_test_current(&state, generation, core_pid);
                 loop {
                     if !current() || std::time::Instant::now() >= deadline {
                         break;
                     }
+                    // 与首页测速共用全局并发上限：拿不到许可就 25ms 后重试，
+                    // 取消/换代/超时立即退出，不把请求堆进内核。
+                    let slot = loop {
+                        if !current() || std::time::Instant::now() >= deadline {
+                            break None;
+                        }
+                        match state.node_delay_slots.try_acquire() {
+                            Ok(permit) => break Some(permit),
+                            Err(_) => std::thread::sleep(SPEED_TEST_SLOT_POLL),
+                        }
+                    };
+                    let Some(_slot) = slot else {
+                        break;
+                    };
                     let Some(node) = queue.lock().ok().and_then(|mut q| q.pop_front()) else {
                         break;
                     };
@@ -2209,6 +2241,53 @@ mod tests {
         assert_eq!(speed_test_timeout(40), Duration::from_secs(76));
         assert_eq!(speed_test_timeout(70), Duration::from_secs(118));
         assert_eq!(speed_test_timeout(10000), Duration::from_secs(120));
+    }
+
+    /// 主测速循环结束（sender drop）或显式 send 时，看门狗必须在 200ms 内
+    /// 退出，而不是继续睡满整个 120s 预算。
+    #[test]
+    fn watchdog_exits_within_200ms_when_the_speed_test_finishes() {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let start = std::time::Instant::now();
+        drop(tx);
+        assert!(!wait_for_speed_test_completion(
+            &rx,
+            Duration::from_secs(120)
+        ));
+        assert!(
+            start.elapsed() < Duration::from_millis(200),
+            "sender drop 后看门狗应立即退出，实际 {:?}",
+            start.elapsed()
+        );
+
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            let _ = tx.send(());
+        });
+        let start = std::time::Instant::now();
+        assert!(!wait_for_speed_test_completion(
+            &rx,
+            Duration::from_secs(120)
+        ));
+        assert!(
+            start.elapsed() < Duration::from_millis(200),
+            "显式信号后看门狗应立即退出，实际 {:?}",
+            start.elapsed()
+        );
+        sender.join().unwrap();
+    }
+
+    /// 没有结束时看门狗仍按预算超时，恢复可点态的既有语义不变。
+    #[test]
+    fn watchdog_times_out_when_the_speed_test_is_still_running() {
+        let (_tx, rx) = std::sync::mpsc::channel::<()>();
+        let start = std::time::Instant::now();
+        assert!(wait_for_speed_test_completion(
+            &rx,
+            Duration::from_millis(40)
+        ));
+        assert!(start.elapsed() >= Duration::from_millis(40));
     }
 
     #[test]

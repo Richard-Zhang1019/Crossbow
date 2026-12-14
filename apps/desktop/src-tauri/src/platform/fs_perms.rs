@@ -3,9 +3,7 @@
 #[cfg(unix)]
 use std::fs;
 use std::fs::{File, OpenOptions};
-#[cfg(all(test, unix))]
-use std::io::Write as _;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 #[cfg(unix)]
@@ -127,21 +125,83 @@ pub(crate) fn tighten_private(path: &Path) -> io::Result<Option<u32>> {
 /// Call only when no process can be writing the log.
 pub(crate) fn trim_private_log(path: &Path) -> io::Result<()> {
     const LIMIT: usize = 256 * 1024;
+    trim_private_log_to(path, LIMIT)
+}
+
+/// Keep the newest `limit` bytes. A byte offset may land in the middle of a
+/// UTF-8 character, so the leading continuation bytes are skipped.
+fn trim_private_log_to(path: &Path, limit: usize) -> io::Result<()> {
     let mut file = open_private(path, OpenOptions::new().read(true))?;
-    if file.metadata()?.len() <= LIMIT as u64 {
+    if file.metadata()?.len() <= limit as u64 {
         return Ok(());
     }
-    file.seek(SeekFrom::End(-(LIMIT as i64)))?;
-    let mut tail = vec![0; LIMIT];
+    file.seek(SeekFrom::End(-(limit as i64)))?;
+    let mut tail = vec![0; limit];
     file.read_exact(&mut tail)?;
     drop(file);
-    // The byte limit may land in the middle of a UTF-8 character.
-    let partial = tail
+    let partial = utf8_continuation_prefix(&tail);
+    write_private(path, &tail[partial..])
+}
+
+/// Number of leading UTF-8 continuation bytes (a truncated multi-byte
+/// character, at most 3 bytes) to drop from a byte window.
+fn utf8_continuation_prefix(bytes: &[u8]) -> usize {
+    bytes
         .iter()
         .take(3)
-        .take_while(|&&b| b & 0xc0 == 0x80)
-        .count();
-    write_private(path, &tail[partial..])
+        .take_while(|&&byte| byte & 0xc0 == 0x80)
+        .count()
+}
+
+/// Append one log line while keeping the file bounded. The size check happens
+/// before every write; an oversized file is first rewritten to its newest
+/// `max_bytes / 2` bytes so appends stay cheap and the file can never grow
+/// without bound. Must be serialized by the caller when several threads write
+/// the same path.
+pub(crate) fn append_private_log_capped(
+    path: &Path,
+    line: &[u8],
+    max_bytes: u64,
+) -> io::Result<()> {
+    if max_bytes == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "log byte cap must be positive",
+        ));
+    }
+    if path
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.len() > max_bytes)
+    {
+        // Keep half the cap so the next rotation is not triggered immediately.
+        trim_private_log_to(path, (max_bytes / 2).max(1) as usize)?;
+    }
+    let mut file = open_private_append(path)?;
+    file.write_all(line)
+}
+
+/// Read at most the newest `max_bytes` of a regular file. Large logs are
+/// never loaded whole: the handle seeks to the tail first, then the leading
+/// truncated UTF-8 bytes are dropped before lossy decoding.
+pub(crate) fn read_tail_utf8(path: &Path, max_bytes: usize) -> io::Result<String> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    let mut file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "expected a regular file",
+        ));
+    }
+    let take = metadata.len().min(max_bytes as u64);
+    file.seek(SeekFrom::End(-(take as i64)))?;
+    let mut tail = Vec::with_capacity(take as usize);
+    file.take(take).read_to_end(&mut tail)?;
+    let partial = utf8_continuation_prefix(&tail);
+    Ok(String::from_utf8_lossy(&tail[partial..]).into_owned())
 }
 
 #[cfg(all(test, unix))]
@@ -188,6 +248,64 @@ mod tests {
         assert_eq!(mode(&path), 0o600);
         file.write_all(b" new").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"old new");
+    }
+
+    #[test]
+    fn append_private_log_capped_rotates_and_keeps_the_newest_valid_tail() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("panic.log");
+        let line = "线程 panic 记录：中文内容\n".as_bytes();
+        for _ in 0..64 {
+            append_private_log_capped(&path, line, 512).unwrap();
+        }
+        append_private_log_capped(&path, "最新一行\n".as_bytes(), 512).unwrap();
+
+        let bytes = fs::read(&path).unwrap();
+        assert!(
+            bytes.len() <= 512 + 64,
+            "rotated log must stay near the cap: {}",
+            bytes.len()
+        );
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        assert!(text.ends_with("最新一行\n"), "{text}");
+        assert!(
+            !text.contains('\u{fffd}'),
+            "trim must not split UTF-8: {text}"
+        );
+        assert_eq!(mode(&path), 0o600);
+    }
+
+    #[test]
+    fn read_tail_utf8_reads_only_the_tail_on_a_character_boundary() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("core-stdio.log");
+        fs::write(&path, format!("{}{}", "x".repeat(4096), "中文字符边界")).unwrap();
+
+        // 8 bytes back from EOF starts inside 符: its two continuation bytes
+        // must be skipped so the decoded tail begins at 边.
+        let tail = read_tail_utf8(&path, 8).unwrap();
+        assert_eq!(tail, "边界");
+
+        let bounded = read_tail_utf8(&path, 18).unwrap();
+        assert_eq!(bounded, "中文字符边界");
+        assert!(
+            bounded.len() < 4096,
+            "must not decode the whole file: {}",
+            bounded.len()
+        );
+        let window = read_tail_utf8(&path, 64).unwrap();
+        assert_eq!(window.len(), 64, "reading must stop at the byte budget");
+        assert!(read_tail_utf8(&dir.path().join("missing.log"), 16).is_err());
+    }
+
+    #[test]
+    fn read_tail_utf8_tolerates_invalid_bytes_and_empty_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("core-stdio.log");
+        fs::write(&path, b"ok\n\xffbad\n").unwrap();
+        assert!(read_tail_utf8(&path, 1024).unwrap().ends_with("bad\n"));
+        fs::write(&path, b"").unwrap();
+        assert_eq!(read_tail_utf8(&path, 1024).unwrap(), "");
     }
 
     #[test]

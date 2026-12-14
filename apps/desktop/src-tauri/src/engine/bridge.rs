@@ -6,7 +6,7 @@
 //! 连接断开（内核重启中）自动重连。
 
 use std::collections::{HashMap, HashSet};
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -24,6 +24,13 @@ pub const EV_LOG_STATUS: &str = "logs://status";
 
 /// 每通道订阅态：活跃标志 + 最近活动时间（冻结判定用，#111）。
 type ChannelSubscriptions = HashMap<&'static str, (Arc<AtomicBool>, Arc<Mutex<Instant>>)>;
+
+/// WS 建连上限：内核假死时 TCP connect 不能无限等待。
+const WS_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+/// WS 握手上限：内核假死时握手 read/write 不能无限等待。
+const WS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(3);
+/// 可中断等待的轮询粒度：停核/退订后最迟 50ms 退出。
+const WS_CANCEL_POLL: Duration = Duration::from_millis(50);
 
 /// connections 快照推送间隔下限（mihomo 原生 1Hz）。
 const CONN_MIN_INTERVAL: Duration = Duration::from_millis(1000);
@@ -503,6 +510,60 @@ fn ws_url(port: u16, secret: &str, path: &str) -> String {
     format!("ws://127.0.0.1:{port}{path}{sep}token={secret}")
 }
 
+/// 可中断等待：每 [`WS_CANCEL_POLL`] 检查一次运行标志。返回 `false` 表示
+/// 等待期间已停核/退订，调用方应立即退出而不是继续重连。
+fn sleep_while_running(flag: &AtomicBool, total: Duration) -> bool {
+    let deadline = Instant::now() + total;
+    loop {
+        if !flag.load(Ordering::SeqCst) {
+            return false;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return true;
+        }
+        std::thread::sleep(remaining.min(WS_CANCEL_POLL));
+    }
+}
+
+fn resolve_ws_addr(url: &str) -> Result<SocketAddr, ()> {
+    let parsed = url::Url::parse(url).map_err(|_| ())?;
+    let host = parsed.host_str().ok_or(())?;
+    let port = parsed.port_or_known_default().ok_or(())?;
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return Ok(SocketAddr::new(ip, port));
+    }
+    (host, port)
+        .to_socket_addrs()
+        .map_err(|_| ())?
+        .next()
+        .ok_or(())
+}
+
+/// 有界建连 + 握手：`tungstenite::connect` 没有超时，内核假死时读写线程
+/// 会永久卡在 connect/握手。这里先按超时建 TCP，再把读写超时压到握手预算内。
+/// 注意：握手成功后读循环会重新设置自己的读超时。
+fn connect_bounded_with(
+    url: &str,
+    connect_timeout: Duration,
+    handshake_timeout: Duration,
+) -> Result<tungstenite::WebSocket<TcpStream>, ()> {
+    let addr = resolve_ws_addr(url)?;
+    let tcp = TcpStream::connect_timeout(&addr, connect_timeout).map_err(|_| ())?;
+    let _ = tcp.set_nodelay(true);
+    tcp.set_read_timeout(Some(handshake_timeout))
+        .map_err(|_| ())?;
+    tcp.set_write_timeout(Some(handshake_timeout))
+        .map_err(|_| ())?;
+    tungstenite::client(url, tcp)
+        .map(|(ws, _)| ws)
+        .map_err(|_| ())
+}
+
+fn connect_bounded(url: &str) -> Result<tungstenite::WebSocket<TcpStream>, ()> {
+    connect_bounded_with(url, WS_CONNECT_TIMEOUT, WS_HANDSHAKE_TIMEOUT)
+}
+
 /// 阻塞式 WS 读循环：断线自动重连，退订后于下一条消息前退出。
 /// WS 读循环（自动重连）。
 ///
@@ -523,15 +584,17 @@ fn read_loop(
 ) {
     const READ_TIMEOUT: Duration = Duration::from_secs(2);
     'outer: while flag.load(Ordering::SeqCst) {
-        let mut ws = match tungstenite::connect(url) {
-            Ok((ws, _)) => ws,
-            Err(_) => {
+        let mut ws = match connect_bounded(url) {
+            Ok(ws) => ws,
+            Err(()) => {
                 if flag.load(Ordering::SeqCst) {
                     if let Some(status) = on_status.as_mut() {
                         status(false);
                     }
                 }
-                std::thread::sleep(Duration::from_secs(1));
+                if !sleep_while_running(&flag, Duration::from_secs(1)) {
+                    break 'outer;
+                }
                 continue;
             }
         };
@@ -541,14 +604,12 @@ fn read_loop(
         if let Some(status) = on_status.as_mut() {
             status(true);
         }
-        if let tungstenite::stream::MaybeTlsStream::Plain(tcp) = ws.get_ref() {
-            let timeout = if stale.is_some() {
-                READ_TIMEOUT
-            } else {
-                LOG_FLUSH_INTERVAL
-            };
-            let _ = tcp.set_read_timeout(Some(timeout));
-        }
+        let timeout = if stale.is_some() {
+            READ_TIMEOUT
+        } else {
+            LOG_FLUSH_INTERVAL
+        };
+        let _ = ws.get_ref().set_read_timeout(Some(timeout));
         let mut last_msg = Instant::now();
         loop {
             if !flag.load(Ordering::SeqCst) {
@@ -586,7 +647,9 @@ fn read_loop(
             }
         }
         drop(ws);
-        std::thread::sleep(Duration::from_millis(500));
+        if !sleep_while_running(&flag, Duration::from_millis(500)) {
+            break;
+        }
     }
 }
 
@@ -859,6 +922,64 @@ fn parse_rfc3339_ms(s: &str) -> Option<u64> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn sleep_while_running_returns_immediately_after_stop() {
+        let flag = AtomicBool::new(false);
+        let start = Instant::now();
+        assert!(!sleep_while_running(&flag, Duration::from_secs(5)));
+        assert!(
+            start.elapsed() < Duration::from_millis(200),
+            "停核标记为 false 时必须立即返回，实际 {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn sleep_while_running_completes_and_is_interruptible() {
+        let flag = AtomicBool::new(true);
+        let start = Instant::now();
+        assert!(sleep_while_running(&flag, Duration::from_millis(120)));
+        assert!(start.elapsed() >= Duration::from_millis(100));
+
+        let flag = Arc::new(AtomicBool::new(true));
+        let stopper = flag.clone();
+        let stopper_thread = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            stopper.store(false, Ordering::SeqCst);
+        });
+        let start = Instant::now();
+        assert!(!sleep_while_running(&flag, Duration::from_secs(10)));
+        assert!(
+            start.elapsed() < Duration::from_millis(500),
+            "退订后重连等待必须可中断，实际 {:?}",
+            start.elapsed()
+        );
+        stopper_thread.join().unwrap();
+    }
+
+    #[test]
+    fn handshake_timeout_bounds_a_silent_ws_server() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            // Accept but never answer the HTTP upgrade.
+            let (_stream, _) = listener.accept().unwrap();
+            std::thread::sleep(Duration::from_millis(400));
+        });
+        let url = format!("ws://{addr}/traffic");
+        let start = Instant::now();
+        assert!(
+            connect_bounded_with(&url, Duration::from_millis(200), Duration::from_millis(120))
+                .is_err()
+        );
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "握手必须有界，实际 {:?}",
+            start.elapsed()
+        );
+        server.join().unwrap();
+    }
 
     #[test]
     fn connection_times_keep_fractional_timezone_and_reject_invalid_dates() {

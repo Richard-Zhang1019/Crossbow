@@ -124,19 +124,39 @@ fn comparable_delay(node: &serde_json::Value) -> Option<u64> {
 }
 
 impl Controller {
-    fn agent() -> ureq::Agent {
-        ureq::AgentBuilder::new()
-            .try_proxy_from_env(false)
-            .timeout(Duration::from_secs(5))
-            .build()
+    /// 共享 agent = 共享连接池；每次请求新建 agent 会为每个调用重新建连、
+    /// 反复握手。OnceLock 保证进程内只构造一次。
+    fn agent() -> &'static ureq::Agent {
+        static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+        AGENT.get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .try_proxy_from_env(false)
+                .timeout(Duration::from_secs(5))
+                .build()
+        })
     }
 
     /// 测速用的长超时 agent（组测速可能到 5s+）。
-    fn slow_agent() -> ureq::Agent {
-        ureq::AgentBuilder::new()
-            .try_proxy_from_env(false)
-            .timeout(Duration::from_secs(30))
-            .build()
+    fn slow_agent() -> &'static ureq::Agent {
+        static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+        AGENT.get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .try_proxy_from_env(false)
+                .timeout(Duration::from_secs(30))
+                .build()
+        })
+    }
+
+    /// 单节点测速不跟随重定向：请求级 timeout 覆盖每个探测的剩余预算。
+    fn no_redirect_agent() -> &'static ureq::Agent {
+        static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+        AGENT.get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .try_proxy_from_env(false)
+                .redirects(0)
+                .timeout(Duration::from_secs(30))
+                .build()
+        })
     }
 
     fn req_on(
@@ -152,7 +172,7 @@ impl Controller {
     }
 
     fn req(&self, method: &str, path: &str) -> ureq::Request {
-        Self::req_on(&Self::agent(), self.port, &self.secret, method, path)
+        Self::req_on(Self::agent(), self.port, &self.secret, method, path)
     }
 
     fn get_json(&self, path: &str) -> Result<serde_json::Value, String> {
@@ -241,7 +261,7 @@ impl Controller {
         }))
         .map_err(|e| e.to_string())?;
         let resp = Self::req_on(
-            &Self::reload_agent(),
+            Self::reload_agent(),
             self.port,
             &self.secret,
             "PUT",
@@ -256,11 +276,14 @@ impl Controller {
         }
     }
 
-    fn reload_agent() -> ureq::Agent {
-        ureq::AgentBuilder::new()
-            .try_proxy_from_env(false)
-            .timeout(Duration::from_secs(60))
-            .build()
+    fn reload_agent() -> &'static ureq::Agent {
+        static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+        AGENT.get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .try_proxy_from_env(false)
+                .timeout(Duration::from_secs(60))
+                .build()
+        })
     }
 
     pub fn patch_mode(&self, mode: &str) -> Result<(), String> {
@@ -402,8 +425,7 @@ impl Controller {
             build_path(&["/group", group, "delay"]),
             BENCHMARK_URL
         );
-        let agent = Self::slow_agent();
-        let resp = Self::req_on(&agent, self.port, &self.secret, "GET", &path)
+        let resp = Self::req_on(Self::slow_agent(), self.port, &self.secret, "GET", &path)
             .call()
             .map_err(|e| format!("group delay {group}: {e}"))?;
         if resp.status() >= 400 {
@@ -653,14 +675,17 @@ impl Controller {
             "{}?url={url}&timeout=5000",
             build_path(&["/proxies", node, "delay"])
         );
-        let agent = ureq::AgentBuilder::new()
-            .try_proxy_from_env(false)
-            .redirects(0)
-            .timeout(timeout)
-            .build();
-        let resp = Self::req_on(&agent, self.port, &self.secret, "GET", &path)
-            .call()
-            .map_err(|error| NodeDelayError::from_request(node, error))?;
+        // 复用共享连接池；请求级 timeout 覆盖 agent 默认值。
+        let resp = Self::req_on(
+            Self::no_redirect_agent(),
+            self.port,
+            &self.secret,
+            "GET",
+            &path,
+        )
+        .timeout(timeout)
+        .call()
+        .map_err(|error| NodeDelayError::from_request(node, error))?;
         if resp.status() != 200 {
             return Err(NodeDelayError::Controller(format!(
                 "node delay {node}: HTTP {}",

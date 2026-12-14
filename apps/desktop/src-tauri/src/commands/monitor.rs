@@ -177,17 +177,22 @@ pub(crate) async fn diag_log(app: AppHandle, line: String) -> Result<(), String>
         .map_err(|e| e.to_string())
 }
 
+/// 串行化 webview.log 的「查大小 → 裁剪 → 追加」：并发上报若在裁剪后
+/// 仍持有旧句柄追加，会绕开新文件把旧内容带回来。
+static DIAG_LOG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn diag_log_blocking(state: &AppState, line: String) {
-    use std::io::Write;
-    if let Ok(mut f) =
-        crate::platform::fs_perms::open_private_append(&state.data_dir.join("webview.log"))
-    {
-        let ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        let _ = writeln!(f, "{ts} {line}");
-    }
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let entry = format!("{ts} {line}\n");
+    let _serial = DIAG_LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = crate::platform::fs_perms::append_private_log_capped(
+        &state.data_dir.join("webview.log"),
+        entry.as_bytes(),
+        512 * 1024,
+    );
 }
 
 #[tauri::command]
