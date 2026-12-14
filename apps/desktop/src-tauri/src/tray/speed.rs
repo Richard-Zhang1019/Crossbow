@@ -21,15 +21,15 @@ use objc2_app_kit::{
     NSAppearance, NSAppearanceNameDarkAqua, NSApplication, NSBaselineOffsetAttributeName,
     NSCellImagePosition, NSColor, NSControlSize, NSEvent, NSEventModifierFlags, NSFont,
     NSFontAttributeName, NSFontWeightMedium, NSFontWeightRegular, NSForegroundColorAttributeName,
-    NSImage, NSImageView, NSLineBreakMode, NSMenu, NSMenuDelegate, NSMenuItem, NSMenuItemBadge,
+    NSImage, NSImageView, NSLineBreakMode, NSMenu, NSMenuDelegate, NSMenuItem,
     NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSProgressIndicator,
     NSProgressIndicatorStyle, NSStatusBar, NSStatusItem, NSTextAlignment, NSTextField, NSView,
 };
 // 显示宽度计算在 menu.rs，一级菜单的标题截断在各平台共用。
 pub(crate) use crate::tray::menu::display_width;
 use objc2_foundation::{
-    NSAttributedString, NSAttributedStringKey, NSData, NSDictionary, NSNumber, NSObject,
-    NSObjectProtocol, NSString,
+    NSAttributedString, NSAttributedStringKey, NSData, NSDictionary, NSMutableAttributedString,
+    NSNumber, NSObject, NSObjectProtocol, NSRange, NSString,
 };
 
 const FONT_SIZE: f64 = 9.5;
@@ -880,28 +880,49 @@ fn is_node_menu(menu: &NSMenu) -> bool {
         .is_some_and(|item| item_id(&item).as_deref() == Some("tray-delay-test"))
 }
 
-/// 一级菜单用右侧原生徽标表示勾选，避免 AppKit 的左侧状态列在开关开启后
-/// 为整组菜单项预留勾选宽度、把标题整体右移；子菜单继续使用自定义勾选行。
-fn root_uses_badge_checks(is_root: bool, badge_supported: bool) -> bool {
-    is_root && badge_supported
-}
-
-/// macOS 14 起 `NSMenuItem` 才响应 `setBadge:`；旧系统回退到状态列 + `setState`。
-fn menu_item_badge_supported() -> bool {
-    let cls = <NSMenuItem as objc2::ClassType>::class();
-    unsafe { msg_send![cls, instancesRespondToSelector: objc2::sel!(setBadge:)] }
-}
-
-/// 一级菜单用右侧原生徽标表示勾选时，`NSMenuItem::state` 必须保持 `0`：
+/// 一级菜单用行内 `✓` 表示勾选时，`NSMenuItem::state` 必须保持 `0`：
 /// 只要任一项 `state == 1`，AppKit 就会忽略 `showsStateColumn = false`，
 /// 仍绘制左侧 `✓` 并把整列文字向右推出状态列宽度。
-/// 子菜单（自定义 `TrayCheckRowView`）与 macOS 13 回退路径保持原 `state`。
-fn native_item_state(checked: bool, use_badge_checks: bool, has_custom_view: bool) -> isize {
-    if use_badge_checks && !has_custom_view {
+/// 子菜单（自定义 `TrayCheckRowView`）保持原 `state`。
+fn native_item_state(checked: bool, is_root: bool, has_custom_view: bool) -> isize {
+    if is_root && !has_custom_view {
         0
     } else {
         isize::from(checked)
     }
+}
+
+/// 一级菜单开启项的展示文案：标题与 `✓` 之间固定一个空格。
+fn inline_checked_title_text(title: &str) -> String {
+    format!("{title} ✓")
+}
+
+/// 一级菜单开启项的行内勾选标题：文案沿用菜单字体，末尾 `✓` 用 14pt 粗体，
+/// 与系统/子菜单勾选字重一致。不设置前景色，交给 AppKit 按浅色/深色、
+/// 高亮和禁用态原生自适应。
+fn build_inline_checked_title(title: &str) -> Retained<NSAttributedString> {
+    let text = inline_checked_title_text(title);
+    let attributed = NSMutableAttributedString::initWithString(
+        NSMutableAttributedString::alloc(),
+        &NSString::from_str(&text),
+    );
+    let title_len = title.encode_utf16().count();
+    let check_len = "✓".encode_utf16().count();
+    unsafe {
+        let menu_font = NSFont::menuFontOfSize(0.0);
+        attributed.addAttribute_value_range(
+            NSFontAttributeName,
+            &menu_font,
+            NSRange::new(0, title_len + 1),
+        );
+        let check_font = NSFont::boldSystemFontOfSize(14.0);
+        attributed.addAttribute_value_range(
+            NSFontAttributeName,
+            &check_font,
+            NSRange::new(title_len + 1, check_len),
+        );
+    }
+    attributed.into_super()
 }
 
 fn build_native_menu(
@@ -917,9 +938,8 @@ fn build_native_menu(
     if let Some(target) = target {
         menu.setDelegate(Some(ProtocolObject::from_ref(target)));
     }
-    let use_badge_checks = root_uses_badge_checks(is_root, menu_item_badge_supported());
-    if use_badge_checks {
-        // 一级菜单不再为勾选预留左侧整列空白；勾选由右侧徽标表达，
+    if is_root {
+        // 一级菜单不再为勾选预留左侧整列空白；勾选由文案后的行内 ✓ 表达，
         // 对应菜单项的 state 在下方保持为 0，避免 AppKit 重新启用状态列。
         menu.setShowsStateColumn(false);
     }
@@ -972,26 +992,21 @@ fn build_native_menu(
                 item.setEnabled(*enabled);
                 if let Some(checked) = checked {
                     let has_custom_view = check_width.is_some();
-                    // 自定义勾选行与旧系统回退仍用 state 表达勾选；右侧徽标
-                    // 路径必须让 state 保持 0，否则 AppKit 会重新绘制左侧 ✓。
-                    item.setState(native_item_state(
-                        *checked,
-                        use_badge_checks,
-                        has_custom_view,
-                    ));
+                    // 自定义勾选行仍用 state 表达勾选；根菜单行内 ✓ 路径
+                    // 必须让 state 保持 0，否则 AppKit 会重新绘制左侧 ✓。
+                    item.setState(native_item_state(*checked, is_root, has_custom_view));
                     if let Some(width) = check_width {
                         let view = make_check_row_view(mtm, width);
                         update_check_row_view(&view, title, *checked, width);
                         item.setView(Some(&view));
-                    } else if use_badge_checks {
-                        // 一级菜单把勾选放到右侧徽标，关闭项显式清空。
-                        let badge = checked.then(|| {
-                            NSMenuItemBadge::initWithString(
-                                NSMenuItemBadge::alloc(),
-                                &NSString::from_str("✓"),
-                            )
-                        });
-                        item.setBadge(badge.as_deref());
+                    } else if is_root {
+                        if *checked {
+                            let display = inline_checked_title_text(title);
+                            item.setTitle(&NSString::from_str(&display));
+                            item.setAttributedTitle(Some(&build_inline_checked_title(title)));
+                        } else {
+                            item.setAttributedTitle(None);
+                        }
                     }
                 }
                 item
@@ -1023,16 +1038,25 @@ fn build_native_menu(
     menu
 }
 
-/// 一级菜单徽标勾选的真实 AppKit 回归校验。必须由主线程调用；集成测试
-/// `tests/macos_tray_menu.rs` 使用 `harness = false`，进程 main 天然在主线程。
-pub(crate) fn verify_root_badge_menu_layout() -> Result<String, String> {
+/// 一级菜单行内勾选与无左侧状态列的真实 AppKit 回归校验。必须由主线程调用；
+/// 集成测试 `tests/macos_tray_menu.rs` 使用 `harness = false`，进程 main 天然在主线程。
+pub(crate) fn verify_root_inline_check_menu_layout() -> Result<String, String> {
     let mtm = MainThreadMarker::new().ok_or_else(|| "must run on macOS main thread".to_string())?;
-    if !menu_item_badge_supported() {
-        return Ok("skipped: NSMenuItem badge API unavailable".to_string());
-    }
     // 真实布局测量需要 NSApplication 就绪。
     let _ = NSApplication::sharedApplication(mtm);
-    let entries = vec![
+    let off_entries = vec![
+        Entry::check("toggle-proxy", "系统代理".into(), false),
+        Entry::check("toggle-tun", "TUN 模式".into(), false),
+        Entry::Separator,
+        Entry::Submenu(
+            "模式：规则".into(),
+            vec![Entry::check("mode-rule", "规则".into(), true)],
+        ),
+        Entry::action("copy-proxy", "复制终端代理命令".into(), true),
+        Entry::action("open", "打开主界面".into(), true),
+        Entry::action("quit", "退出".into(), true),
+    ];
+    let on_entries = vec![
         Entry::check("toggle-proxy", "系统代理".into(), true),
         Entry::check("toggle-tun", "TUN 模式".into(), false),
         Entry::Separator,
@@ -1040,40 +1064,69 @@ pub(crate) fn verify_root_badge_menu_layout() -> Result<String, String> {
             "模式：规则".into(),
             vec![Entry::check("mode-rule", "规则".into(), true)],
         ),
+        Entry::action("copy-proxy", "复制终端代理命令".into(), true),
         Entry::action("open", "打开主界面".into(), true),
         Entry::action("quit", "退出".into(), true),
     ];
-    let root = build_native_menu(mtm, "", &entries, None, true);
+    let off_root = build_native_menu(mtm, "", &off_entries, None, true);
+    let root = build_native_menu(mtm, "", &on_entries, None, true);
+    let off_size = off_root.size();
+    let fixed_size = root.size();
+
     if root.showsStateColumn() {
-        return Err("root badge menu still shows the native state column".to_string());
+        return Err("root inline-check menu still shows the native state column".to_string());
     }
     let items = root.itemArray();
     let proxy_item = items.objectAtIndex(0);
     if proxy_item.state() != 0 {
         return Err(format!(
-            "badge item state is {}, expected 0",
+            "checked root item state is {}, expected 0",
             proxy_item.state()
         ));
     }
-    let proxy_badge = proxy_item
-        .badge()
-        .and_then(|badge| badge.stringValue())
-        .map(|value| value.to_string());
-    if proxy_badge.as_deref() != Some("✓") {
+    let Some(proxy_title) = proxy_item.attributedTitle() else {
+        return Err("checked root item has no attributed title".to_string());
+    };
+    let proxy_title_text = proxy_title.string().to_string();
+    if proxy_title_text != "系统代理 ✓" {
         return Err(format!(
-            "badge item check mark is {proxy_badge:?}, expected Some(\"✓\")"
+            "checked root item attributed title is {proxy_title_text:?}, expected \"系统代理 ✓\""
+        ));
+    }
+    let proxy_plain_title = proxy_item.title().to_string();
+    if proxy_plain_title != "系统代理 ✓" {
+        return Err(format!(
+            "checked root item title is {proxy_plain_title:?}, expected \"系统代理 ✓\""
         ));
     }
     let tun_item = items.objectAtIndex(1);
     if tun_item.state() != 0 {
         return Err(format!(
-            "unchecked badge item state is {}, expected 0",
+            "unchecked root item state is {}, expected 0",
             tun_item.state()
         ));
     }
-    if tun_item.badge().is_some() {
-        return Err("unchecked badge item unexpectedly has a badge".to_string());
+    if tun_item.attributedTitle().is_some() {
+        return Err("unchecked root item unexpectedly has an attributed title".to_string());
     }
+    let tun_plain_title = tun_item.title().to_string();
+    if tun_plain_title != "TUN 模式" {
+        return Err(format!(
+            "unchecked root item title is {tun_plain_title:?}, expected \"TUN 模式\""
+        ));
+    }
+
+    // macOS 14+ 仍可能有人误加右侧胶囊徽标；直接查 selector，不依赖已移除的 feature。
+    let badge_selector = objc2::sel!(badge);
+    let menu_item_class = <NSMenuItem as objc2::ClassType>::class();
+    if unsafe { msg_send![menu_item_class, instancesRespondToSelector: badge_selector] } {
+        let proxy_badge: Option<Retained<AnyObject>> = unsafe { msg_send![&*proxy_item, badge] };
+        let tun_badge: Option<Retained<AnyObject>> = unsafe { msg_send![&*tun_item, badge] };
+        if proxy_badge.is_some() || tun_badge.is_some() {
+            return Err("root menu items unexpectedly use NSMenuItemBadge".to_string());
+        }
+    }
+
     let mode_menu = items
         .objectAtIndex(3)
         .submenu()
@@ -1085,12 +1138,19 @@ pub(crate) fn verify_root_badge_menu_layout() -> Result<String, String> {
             mode_item.state()
         ));
     }
-    if mode_item.badge().is_some() {
-        return Err("custom checked submenu row unexpectedly has a badge".to_string());
+    if mode_item.view().is_none() {
+        return Err("custom checked submenu row is missing its TrayCheckRowView".to_string());
+    }
+
+    if fixed_size.width != off_size.width || fixed_size.height != off_size.height {
+        return Err(format!(
+            "toggling the root check changed menu size: off={}x{}pt on={}x{}pt",
+            off_size.width, off_size.height, fixed_size.width, fixed_size.height
+        ));
     }
 
     // 实测宽度：任一项 state=1 时 AppKit 会重新分配左侧状态列。
-    let fixed_width = root.size().width;
+    let fixed_width = fixed_size.width;
     proxy_item.setState(1);
     let buggy_width = root.size().width;
     let delta = buggy_width - fixed_width;
@@ -1100,7 +1160,8 @@ pub(crate) fn verify_root_badge_menu_layout() -> Result<String, String> {
         ));
     }
     Ok(format!(
-        "fixed={fixed_width}pt buggy={buggy_width}pt delta={delta}pt"
+        "off={}x{}pt fixed={}x{}pt buggy={}pt delta={delta}pt",
+        off_size.width, off_size.height, fixed_size.width, fixed_size.height, buggy_width
     ))
 }
 
@@ -1352,20 +1413,12 @@ fn update_node_rows(root: &NSMenu, title: &str, rows: &[TrayNodeRow], testing: b
 
 #[cfg(test)]
 mod tests {
-    use super::{native_item_state, root_uses_badge_checks};
+    use super::{inline_checked_title_text, native_item_state};
 
     #[test]
-    fn badge_checks_apply_only_to_root_items_on_supported_systems() {
-        assert!(root_uses_badge_checks(true, true));
-        // 子菜单继续用自定义勾选行，旧系统沿用原生状态列。
-        assert!(!root_uses_badge_checks(false, true));
-        assert!(!root_uses_badge_checks(true, false));
-    }
-
-    #[test]
-    fn native_item_state_only_clears_state_for_root_badge_items() {
+    fn native_item_state_only_clears_state_for_root_inline_checks() {
         let cases = [
-            // checked, use_badge_checks, has_custom_view, expected
+            // checked, is_root, has_custom_view, expected
             (false, false, false, 0),
             (true, false, false, 1),
             (false, false, true, 0),
@@ -1375,12 +1428,18 @@ mod tests {
             (false, true, true, 0),
             (true, true, true, 1),
         ];
-        for (checked, use_badge_checks, has_custom_view, expected) in cases {
+        for (checked, is_root, has_custom_view, expected) in cases {
             assert_eq!(
-                native_item_state(checked, use_badge_checks, has_custom_view),
+                native_item_state(checked, is_root, has_custom_view),
                 expected,
-                "checked={checked} use_badge_checks={use_badge_checks} has_custom_view={has_custom_view}"
+                "checked={checked} is_root={is_root} has_custom_view={has_custom_view}"
             );
         }
+    }
+
+    #[test]
+    fn inline_checked_title_keeps_one_space_before_check() {
+        assert_eq!(inline_checked_title_text("系统代理"), "系统代理 ✓");
+        assert_eq!(inline_checked_title_text("System Proxy"), "System Proxy ✓");
     }
 }

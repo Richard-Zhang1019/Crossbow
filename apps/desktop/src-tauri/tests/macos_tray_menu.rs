@@ -5,7 +5,7 @@
 
 #[cfg(target_os = "macos")]
 fn main() {
-    match crossbow_desktop_lib::verify_macos_tray_badge_menu() {
+    match crossbow_desktop_lib::verify_macos_tray_menu() {
         Ok(summary) => println!("macos_tray_menu ok: {summary}"),
         Err(error) => {
             eprintln!("macos_tray_menu failed: {error}");
