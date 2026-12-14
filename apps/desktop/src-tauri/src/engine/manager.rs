@@ -1733,7 +1733,20 @@ fn updater_text_path(path: &Path, expected: &Path, temporary_root: &Path) -> boo
         return false;
     };
     let parts: Vec<_> = relative.components().collect();
-    parts.len() == 5
+    // Tauri 2's updater moves the old bundle to
+    // <tmp>/tauri_updated_app<id>/Contents/MacOS/<binary>. Older Tauri
+    // releases used <tmp>/tauri_current_app<id>/current_app/Contents/MacOS/<binary>.
+    // Accept both shapes, but only when the bundle and binary names are exact.
+    let updated_bundle = parts.len() == 4
+        && parts[0].as_os_str().to_str().is_some_and(|v| {
+            v.strip_prefix("tauri_updated_app").is_some_and(|suffix| {
+                !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_alphanumeric())
+            })
+        })
+        && parts[1].as_os_str() == "Contents"
+        && parts[2].as_os_str() == "MacOS"
+        && parts[3].as_os_str() == name;
+    let current_bundle = parts.len() == 5
         && parts[0].as_os_str().to_str().is_some_and(|v| {
             v.strip_prefix("tauri_current_app").is_some_and(|suffix| {
                 !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_alphanumeric())
@@ -1742,7 +1755,8 @@ fn updater_text_path(path: &Path, expected: &Path, temporary_root: &Path) -> boo
         && parts[1].as_os_str() == "current_app"
         && parts[2].as_os_str() == "Contents"
         && parts[3].as_os_str() == "MacOS"
-        && parts[4].as_os_str() == name
+        && parts[4].as_os_str() == name;
+    updated_bundle || current_bundle
 }
 
 #[cfg(target_os = "macos")]
@@ -5117,12 +5131,22 @@ pub(crate) mod tests {
         let root = Path::new("/private/tmp/test-root");
         let expected = Path::new("/Applications/Crossbow.app/Contents/MacOS/mihomo");
         assert!(updater_text_path(
+            &root.join("tauri_updated_apppJ3JJE/Contents/MacOS/mihomo"),
+            expected,
+            root
+        ));
+        assert!(updater_text_path(
             &root.join("tauri_current_appRu7F6K/current_app/Contents/MacOS/mihomo"),
             expected,
             root
         ));
         for bad in [
             "other/current_app/Contents/MacOS/mihomo",
+            "tauri_updated_app/Contents/MacOS/mihomo",
+            "tauri_updated_appABC/other/Contents/MacOS/mihomo",
+            "tauri_updated_appABC/Contents/MacOS/sleep",
+            "tauri_updated_appABC/Contents/MacOS/mihomo/extra",
+            "../tauri_updated_appABC/Contents/MacOS/mihomo",
             "tauri_current_app/current_app/Contents/MacOS/mihomo",
             "tauri_current_appABC/other/Contents/MacOS/mihomo",
             "tauri_current_appABC/current_app/Contents/MacOS/sleep",
