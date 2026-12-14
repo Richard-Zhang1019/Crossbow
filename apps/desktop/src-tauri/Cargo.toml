@@ -70,7 +70,6 @@ objc2-app-kit = { version = "0.3", features = [
     "NSTrackingArea",
     "NSMenu",
     "NSMenuItem",
-    "NSMenuItemBadge",
     "NSAttributedString",
     "NSAppearance",
     "NSWindow",
@@ -98,3 +97,9 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 crossbow-core = { path = "../../../crates/crossbow-core", features = ["test-io-inject"] }
+
+# AppKit 只能在进程主线程上创建/测量 NSMenu；标准 libtest 会为每个 `#[test]`
+# 另起线程，因此这套真实布局断言使用无 harness 的集成测试，让 main 留在主线程。
+[[test]]
+name = "macos_tray_menu"
+harness = false

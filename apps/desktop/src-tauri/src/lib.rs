@@ -1444,6 +1444,14 @@ pub fn run() {
         });
 }
 
+/// 集成测试入口（`tests/macos_tray_menu.rs`，`harness = false`）：进程 main
+/// 天然在 macOS 主线程上，因此能真实执行 AppKit 菜单布局断言。
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub fn verify_macos_tray_menu() -> Result<String, String> {
+    crate::tray::speed::verify_root_inline_check_menu_layout()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
