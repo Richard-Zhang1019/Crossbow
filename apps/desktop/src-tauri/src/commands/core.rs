@@ -32,6 +32,9 @@ pub(crate) fn set_core_mode_blocking(
         crate::engine::api::Controller { port, secret }.patch_mode(&mode)?;
     }
     *state.mode.lock().unwrap_or_else(|e| e.into_inner()) = mode.clone();
+    if mode == "direct" {
+        crate::engine::flow::clear_profile_switch_outbound_notice(app);
+    }
     let _ = app.emit("core://mode", mode);
     refresh_tray(app);
     Ok(())
@@ -153,6 +156,7 @@ fn core_stop_blocking(state: &AppState) -> Result<(), String> {
     let _operation = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
     state.exit.ensure_open()?;
     if state.core().stop() {
+        crate::engine::flow::clear_profile_switch_outbound_notice(&state.app);
         Ok(())
     } else {
         Err(tr_msg(

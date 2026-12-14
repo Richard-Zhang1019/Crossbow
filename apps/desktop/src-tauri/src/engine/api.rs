@@ -635,7 +635,10 @@ impl Controller {
         self.probe_config_outbound_detailed(targets).reachable
     }
 
-    pub(crate) fn probe_config_outbound_detailed(&self, targets: [&str; 2]) -> OutboundProbeOutcome {
+    pub(crate) fn probe_config_outbound_detailed(
+        &self,
+        targets: [&str; 2],
+    ) -> OutboundProbeOutcome {
         let first = self.probe_config_outbound_once(targets[0]);
         if first.reachable != Some(false) {
             return first;
@@ -654,7 +657,9 @@ impl Controller {
             .append_pair("timeout", "3000")
             .finish();
         let path = format!("{}?{query}", build_path(&["/group", group, "delay"]));
-        let _ = self.req("GET", &path).call();
+        let _ = Self::req_on(Self::slow_agent(), self.port, &self.secret, "GET", &path)
+            .timeout(Duration::from_secs(6))
+            .call();
     }
 
     fn probe_config_outbound_once(&self, target: &str) -> OutboundProbeOutcome {
@@ -707,7 +712,10 @@ impl Controller {
             Err(ureq::Error::Status(status @ (503 | 504), _)) => {
                 (Some(false), Some(format!("HTTP {status}")))
             }
-            Err(error) => (None, Some(error.to_string())),
+            Err(ureq::Error::Status(status, _)) => (None, Some(format!("HTTP {status}"))),
+            Err(ureq::Error::Transport(transport)) => {
+                (None, Some(format!("{:?}", transport.kind())))
+            }
         };
         OutboundProbeOutcome {
             reachable,

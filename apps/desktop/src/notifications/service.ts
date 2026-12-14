@@ -140,8 +140,8 @@ const copy = {
     "Profile switched, but the default proxy outbound is unreachable",
   ],
   "profile.outboundUnreachable.hint": [
-    "已在内核应用新配置。请在节点页手动切换可用节点，或打开诊断排查。",
-    "The new profile is active. Switch to a working node in Nodes or open Diagnostics to inspect.",
+    "已在内核应用新配置。若当前组沿用了缓存节点或默认节点失效，请在节点页切换可用节点，或打开诊断排查。",
+    "The new profile is active. If a cached or default node is unreachable, switch to a working node in Nodes or open Diagnostics.",
   ],
   "core.crashed": ["内核运行异常", "Core stopped unexpectedly"],
   "core.recovered": ["内核已恢复运行", "Core is running again"],

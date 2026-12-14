@@ -483,6 +483,8 @@ pub(crate) fn commit_config_change_locked(
     let verify_outbound = should_verify_outbound(live.mihomo, &before, after);
     let warn_switched_outbound = should_warn_switched_outbound(live.mihomo, &before, after);
     let switched_profile_id = after.active_profile.clone();
+    let profile_changed = before.active_profile != after.active_profile;
+    let engine_changed = before.engine.engine != after.engine.engine;
     let mut transaction = ConfigChange {
         state,
         before,
@@ -505,19 +507,35 @@ pub(crate) fn commit_config_change_locked(
     };
     // Rollback may have changed the actual proxy state, even when it failed.
     let _ = state.app.emit("sysproxy://status", state.sysproxy.status());
-    if result.is_ok() && running {
-        // A successful reload does not produce a CoreManager Running callback.
-        // Invalidate the old group's cache before fetching the new group order.
-        state
-            .node_menu
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .invalidate_config();
-        #[cfg(target_os = "macos")]
-        refresh_tray_nodes(&state.app, false);
-        if warn_switched_outbound {
+    if result.is_ok() {
+        if running {
+            // A successful reload does not produce a CoreManager Running callback.
+            // Invalidate the old group's cache before fetching the new group order.
+            state
+                .node_menu
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .invalidate_config();
+            #[cfg(target_os = "macos")]
+            refresh_tray_nodes(&state.app, false);
+        }
+        if warn_switched_outbound && running {
+            let probe_gen =
+                PROFILE_SWITCH_PROBE_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
             notifications::resolve(&state.app, PROFILE_SWITCH_OUTBOUND_SOURCE);
-            spawn_profile_switch_outbound_check(state.app.clone(), switched_profile_id);
+            let expected_rev = state
+                .node_delay_revision
+                .load(std::sync::atomic::Ordering::SeqCst);
+            let expected_pid = state.core().pid();
+            spawn_profile_switch_outbound_check(
+                state.app.clone(),
+                switched_profile_id,
+                probe_gen,
+                expected_rev,
+                expected_pid,
+            );
+        } else if profile_changed || engine_changed || verify_outbound {
+            clear_profile_switch_outbound_notice(&state.app);
         }
     }
     let _ = state.app.emit("core://status", state.core().status());
@@ -927,6 +945,7 @@ pub fn profile_group_order_str(content: &str) -> Vec<String> {
 pub(crate) fn select_proxy_inner(state: &AppState, group: &str, name: &str) -> Result<(), String> {
     let _op = state.proxy_op.lock().unwrap_or_else(|e| e.into_inner());
     controller_client(state)?.select_proxy(group, name)?;
+    clear_profile_switch_outbound_notice(&state.app);
     let _ = state.app.emit("proxy://selection-changed", ());
     Ok(())
 }
@@ -1022,6 +1041,28 @@ pub(crate) struct EngineView {
 // ---------- 深链接 ----------
 
 const PROFILE_SWITCH_OUTBOUND_SOURCE: &str = "profile-switch-outbound";
+static PROFILE_SWITCH_PROBE_GEN: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn clear_profile_switch_outbound_notice(app: &AppHandle) {
+    PROFILE_SWITCH_PROBE_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    notifications::resolve(app, PROFILE_SWITCH_OUTBOUND_SOURCE);
+}
+
+fn profile_switch_probe_is_current(
+    expected_gen: u64,
+    current_gen: u64,
+    session_current: bool,
+    expected_rev: u64,
+    current_rev: u64,
+    expected_profile: &Option<String>,
+    current_profile: &Option<String>,
+) -> bool {
+    expected_gen == current_gen
+        && session_current
+        && expected_rev == current_rev
+        && expected_profile == current_profile
+}
 
 /// #451 的出口连通性回滚门控仅用于「同配置内容更新 / DNS 变更」，
 /// 用户主动切换 `active_profile` 时不因新配置默认出口不可达而阻断并回滚（#836）。
@@ -1077,46 +1118,60 @@ fn format_outbound_unreachable_details(
         }
     }
     if let Some(node) = &outcome.node {
-        route_parts.push(node.as_str());
+        if route_parts.last().copied() != Some(node.as_str()) {
+            route_parts.push(node.as_str());
+        }
     }
     let route = if route_parts.is_empty() {
-        tr_msg("未知出口", "unknown outbound").to_string()
+        "unknown".to_string()
     } else {
         route_parts.join(" -> ")
     };
-    let reason = outcome
-        .last_error
-        .as_deref()
-        .unwrap_or_else(|| tr_msg("探测超时或返回异常", "probe timed out or failed"));
-    trf!(
-        "默认出口链路：{route}；探测结果：{reason}。若该组保留了旧配置缓存节点（store-selected）或默认节点当前不可用，可在「节点」页手动切换。",
-        "Default outbound chain: {route}; probe result: {reason}. If a cached node selection (store-selected) or unreachable default node is active, switch nodes in Nodes."
-    )
+    match outcome.last_error.as_deref() {
+        Some(reason) if !reason.is_empty() => format!("{route} ({reason})"),
+        _ => route,
+    }
 }
 
-fn spawn_profile_switch_outbound_check(app: AppHandle, expected_profile: Option<String>) {
+fn spawn_profile_switch_outbound_check(
+    app: AppHandle,
+    expected_profile: Option<String>,
+    probe_gen: u64,
+    expected_rev: u64,
+    expected_pid: Option<u32>,
+) {
     std::thread::spawn(move || {
         let Some(state) = app.try_state::<AppState>() else {
             return;
         };
-        if state.core().status() != CoreStatus::Running {
+        let still_current = |state: &AppState| -> bool {
+            let current_profile = state
+                .store
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .data()
+                .active_profile
+                .clone();
+            profile_switch_probe_is_current(
+                probe_gen,
+                PROFILE_SWITCH_PROBE_GEN.load(std::sync::atomic::Ordering::SeqCst),
+                state.node_delay_session_current(expected_pid),
+                expected_rev,
+                state
+                    .node_delay_revision
+                    .load(std::sync::atomic::Ordering::SeqCst),
+                &expected_profile,
+                &current_profile,
+            )
+        };
+        if !still_current(&state) {
             return;
         }
         let Ok(client) = controller_client(&state) else {
             return;
         };
         let outcome = client.probe_config_outbound_detailed(CONFIG_OUTBOUND_PROBE_TARGETS);
-        if state.core().status() != CoreStatus::Running {
-            return;
-        }
-        let current_profile = state
-            .store
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .data()
-            .active_profile
-            .clone();
-        if current_profile != expected_profile {
+        if !still_current(&state) {
             return;
         }
         match outcome.reachable {
@@ -1305,7 +1360,11 @@ mod restart_window_tests {
         let mut content_changed = before.clone();
         content_changed.profiles[0].content = "proxies: [{name: A}]".into();
         assert!(should_verify_outbound(true, &before, &content_changed));
-        assert!(!should_warn_switched_outbound(true, &before, &content_changed));
+        assert!(!should_warn_switched_outbound(
+            true,
+            &before,
+            &content_changed
+        ));
     }
 
     #[test]
@@ -1318,9 +1377,34 @@ mod restart_window_tests {
             last_error: Some("HTTP 504".into()),
         };
         let details = format_outbound_unreachable_details(&outcome);
-        assert!(details.contains("PROXY -> AUTO -> JP-01"), "{details}");
-        assert!(details.contains("HTTP 504"), "{details}");
-        assert!(details.contains("store-selected"), "{details}");
+        assert_eq!(details, "PROXY -> AUTO -> JP-01 (HTTP 504)");
+
+        let direct_leaf = crate::engine::api::OutboundProbeOutcome {
+            reachable: Some(false),
+            target_group: Some("JP-01".into()),
+            auto_group: None,
+            node: Some("JP-01".into()),
+            last_error: Some("HTTP 503".into()),
+        };
+        assert_eq!(
+            format_outbound_unreachable_details(&direct_leaf),
+            "JP-01 (HTTP 503)"
+        );
+    }
+
+    #[test]
+    fn profile_switch_probe_guard_rejects_stale_generation_revision_session_or_profile() {
+        let p2 = Some("p2".to_string());
+        let p1 = Some("p1".to_string());
+        assert!(profile_switch_probe_is_current(5, 5, true, 9, 9, &p2, &p2));
+        assert!(!profile_switch_probe_is_current(5, 6, true, 9, 9, &p2, &p2));
+        assert!(!profile_switch_probe_is_current(
+            5, 5, false, 9, 9, &p2, &p2
+        ));
+        assert!(!profile_switch_probe_is_current(
+            5, 5, true, 9, 10, &p2, &p2
+        ));
+        assert!(!profile_switch_probe_is_current(5, 5, true, 9, 9, &p2, &p1));
     }
 
     #[test]
