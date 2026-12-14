@@ -133,19 +133,55 @@ fn comparable_delay(node: &serde_json::Value) -> Option<u64> {
 }
 
 impl Controller {
-    fn agent() -> ureq::Agent {
-        ureq::AgentBuilder::new()
-            .try_proxy_from_env(false)
-            .timeout(Duration::from_secs(5))
-            .build()
+    /// 共享 agent = 共享连接池（仅用于幂等无体 GET/DELETE）；每次请求新建 agent
+    /// 会为每个调用重新建连、反复握手。匹配测速 10 并发把每主机空闲连接上限调到 12。
+    fn agent() -> &'static ureq::Agent {
+        static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+        AGENT.get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .try_proxy_from_env(false)
+                .max_idle_connections_per_host(12)
+                .timeout(Duration::from_secs(5))
+                .build()
+        })
     }
 
     /// 测速用的长超时 agent（组测速可能到 5s+）。
-    fn slow_agent() -> ureq::Agent {
-        ureq::AgentBuilder::new()
-            .try_proxy_from_env(false)
-            .timeout(Duration::from_secs(30))
-            .build()
+    fn slow_agent() -> &'static ureq::Agent {
+        static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+        AGENT.get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .try_proxy_from_env(false)
+                .max_idle_connections_per_host(4)
+                .timeout(Duration::from_secs(30))
+                .build()
+        })
+    }
+
+    /// 单节点测速不跟随重定向：请求级 timeout 覆盖每个探测的剩余预算。
+    fn no_redirect_agent() -> &'static ureq::Agent {
+        static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+        AGENT.get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .try_proxy_from_env(false)
+                .redirects(0)
+                .max_idle_connections_per_host(12)
+                .timeout(Duration::from_secs(30))
+                .build()
+        })
+    }
+
+    /// 带非空 body 的 PATCH/PUT 写请求不被 ureq 2.12 视作可自动重试；禁用
+    /// 空闲池复用，避免命中半关闭/重启后陈旧连接导致切换偶发失败。
+    fn write_agent() -> &'static ureq::Agent {
+        static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+        AGENT.get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .try_proxy_from_env(false)
+                .max_idle_connections(0)
+                .timeout(Duration::from_secs(5))
+                .build()
+        })
     }
 
     fn req_on(
@@ -161,7 +197,12 @@ impl Controller {
     }
 
     fn req(&self, method: &str, path: &str) -> ureq::Request {
-        Self::req_on(&Self::agent(), self.port, &self.secret, method, path)
+        Self::req_on(Self::agent(), self.port, &self.secret, method, path)
+    }
+
+    fn write_req(&self, method: &str, path: &str) -> ureq::Request {
+        Self::req_on(Self::write_agent(), self.port, &self.secret, method, path)
+            .set("Connection", "close")
     }
 
     fn get_json(&self, path: &str) -> Result<serde_json::Value, String> {
@@ -206,6 +247,17 @@ impl Controller {
             .map(str::to_owned))
     }
 
+    /// 查询内核实时运行模式（GET /configs），统一转 ASCII 小写。
+    /// 未知取值（旧内核/异常响应）不作为有效模式返回，调用方回退 rule。
+    pub fn live_mode(&self) -> Result<Option<String>, String> {
+        let configs = self.get_json("/configs")?;
+        Ok(configs
+            .get("mode")
+            .and_then(|mode| mode.as_str())
+            .map(str::to_ascii_lowercase)
+            .filter(|mode| MODES.contains(&mode.as_str())))
+    }
+
     /// 切换运行模式（direct / rule / global）。运行时生效，不落盘。
     /// 热切换 TUN（PATCH /configs）：内核不重启，mihomo 运行时重建
     /// tun 栈。关 TUN 由此绕开「杀 root 内核 → 端口交接 → 重启探测」
@@ -218,7 +270,7 @@ impl Controller {
         }))
         .map_err(|e| e.to_string())?;
         let resp = self
-            .req("PATCH", "/configs")
+            .write_req("PATCH", "/configs")
             .send_bytes(&body)
             .map_err(|e| format!("patch tun: {e}"))?;
         if resp.status() < 300 {
@@ -239,12 +291,13 @@ impl Controller {
         }))
         .map_err(|e| e.to_string())?;
         let resp = Self::req_on(
-            &Self::reload_agent(),
+            Self::reload_agent(),
             self.port,
             &self.secret,
             "PUT",
             "/configs?force=true",
         )
+        .set("Connection", "close")
         .send_bytes(&body)
         .map_err(|e| format!("reload config: {e}"))?;
         if resp.status() < 300 {
@@ -254,11 +307,15 @@ impl Controller {
         }
     }
 
-    fn reload_agent() -> ureq::Agent {
-        ureq::AgentBuilder::new()
-            .try_proxy_from_env(false)
-            .timeout(Duration::from_secs(60))
-            .build()
+    fn reload_agent() -> &'static ureq::Agent {
+        static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+        AGENT.get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .try_proxy_from_env(false)
+                .max_idle_connections(0)
+                .timeout(Duration::from_secs(60))
+                .build()
+        })
     }
 
     pub fn patch_mode(&self, mode: &str) -> Result<(), String> {
@@ -268,7 +325,7 @@ impl Controller {
         let body =
             serde_json::to_vec(&serde_json::json!({ "mode": mode })).map_err(|e| e.to_string())?;
         let resp = self
-            .req("PATCH", "/configs")
+            .write_req("PATCH", "/configs")
             .send_bytes(&body)
             .map_err(|e| format!("patch mode: {e}"))?;
         if resp.status() < 300 {
@@ -366,7 +423,7 @@ impl Controller {
         let body =
             serde_json::to_vec(&serde_json::json!({ "name": name })).map_err(|e| e.to_string())?;
         let resp = self
-            .req("PUT", &path)
+            .write_req("PUT", &path)
             .send_bytes(&body)
             .map_err(|e| format!("select {group}: {e}"))?;
         if resp.status() < 300 {
@@ -400,8 +457,7 @@ impl Controller {
             build_path(&["/group", group, "delay"]),
             BENCHMARK_URL
         );
-        let agent = Self::slow_agent();
-        let resp = Self::req_on(&agent, self.port, &self.secret, "GET", &path)
+        let resp = Self::req_on(Self::slow_agent(), self.port, &self.secret, "GET", &path)
             .call()
             .map_err(|e| format!("group delay {group}: {e}"))?;
         if resp.status() >= 400 {
@@ -477,7 +533,21 @@ impl Controller {
             .get("mode")
             .and_then(|m| m.as_str())
             .unwrap_or("rule")
-            .to_string();
+            .to_ascii_lowercase();
+        // Direct 模式没有规则/节点决策：出口恒为 DIRECT。提前返回也避免
+        // 在直连模式下白等 /proxies 或 /rules。
+        if mode == "direct" {
+            return Ok((
+                OutboundInfo {
+                    mode,
+                    node: "DIRECT".into(),
+                    delay_ms: None,
+                    chain: vec!["DIRECT".into()],
+                },
+                Some("Direct".into()),
+                None,
+            ));
+        }
         let proxies_v = self.get_json("/proxies")?;
         let all = proxies_v
             .get("proxies")
@@ -692,14 +762,17 @@ impl Controller {
             "{}?url={url}&timeout=5000",
             build_path(&["/proxies", node, "delay"])
         );
-        let agent = ureq::AgentBuilder::new()
-            .try_proxy_from_env(false)
-            .redirects(0)
-            .timeout(timeout)
-            .build();
-        let resp = Self::req_on(&agent, self.port, &self.secret, "GET", &path)
-            .call()
-            .map_err(|error| NodeDelayError::from_request(node, error))?;
+        // 复用共享连接池；请求级 timeout 覆盖 agent 默认值。
+        let resp = Self::req_on(
+            Self::no_redirect_agent(),
+            self.port,
+            &self.secret,
+            "GET",
+            &path,
+        )
+        .timeout(timeout)
+        .call()
+        .map_err(|error| NodeDelayError::from_request(node, error))?;
         if resp.status() != 200 {
             return Err(NodeDelayError::Controller(format!(
                 "node delay {node}: HTTP {}",
@@ -1298,6 +1371,90 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn live_mode_normalizes_case_and_rejects_unknown_values() {
+        for (raw, expected) in [
+            ("Direct", Some("direct")),
+            ("GLOBAL", Some("global")),
+            ("rule", Some("rule")),
+            ("tun", None),
+        ] {
+            let (c, server) = scripted_controller(vec![(
+                "GET",
+                "/configs".into(),
+                200,
+                format!(r#"{{"mode":"{raw}"}}"#),
+            )]);
+            assert_eq!(c.live_mode().unwrap().as_deref(), expected);
+            server.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn direct_mode_returns_without_querying_proxies_or_rules() {
+        for raw in ["direct", "Direct", "DIRECT"] {
+            let (c, server) = scripted_controller(vec![(
+                "GET",
+                "/configs".into(),
+                200,
+                format!(r#"{{"mode":"{raw}"}}"#),
+            )]);
+            let (info, kind, auto_group) = c.outbound_snapshot(None).unwrap();
+            assert_eq!(info.mode, "direct");
+            assert_eq!(info.node, "DIRECT");
+            assert_eq!(info.chain, vec!["DIRECT".to_string()]);
+            assert!(info.delay_ms.is_none());
+            assert_eq!(kind.as_deref(), Some("Direct"));
+            assert!(auto_group.is_none());
+            server.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn global_mode_is_normalized_and_resolves_the_global_selector() {
+        let (c, server) = scripted_controller(vec![
+            (
+                "GET",
+                "/configs".into(),
+                200,
+                r#"{"mode":"GLOBAL"}"#.into(),
+            ),
+            (
+                "GET",
+                "/proxies".into(),
+                200,
+                r#"{"proxies":{"GLOBAL":{"type":"Selector","all":["JP"],"now":"JP"},"JP":{"type":"Shadowsocks"}}}"#.into(),
+            ),
+        ]);
+        let info = c.current_outbound(None).unwrap();
+        assert_eq!(info.mode, "global");
+        assert_eq!(info.node, "JP");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn rule_mode_is_normalized_and_uses_the_match_target() {
+        let (c, server) = scripted_controller(vec![
+            ("GET", "/configs".into(), 200, r#"{"mode":"RULE"}"#.into()),
+            (
+                "GET",
+                "/proxies".into(),
+                200,
+                r#"{"proxies":{"AUTO":{"type":"URLTest","all":["JP"],"now":"JP"},"JP":{"type":"Shadowsocks"}}}"#.into(),
+            ),
+            (
+                "GET",
+                "/rules".into(),
+                200,
+                r#"{"rules":[{"type":"Match","proxy":"AUTO"}]}"#.into(),
+            ),
+        ]);
+        let info = c.current_outbound(None).unwrap();
+        assert_eq!(info.mode, "rule");
+        assert_eq!(info.node, "JP");
+        server.join().unwrap();
+    }
+
+    #[test]
     fn config_outbound_requires_two_definite_failures_and_triggers_auto_group_refresh() {
         let targets = ["https://one.invalid/a", "https://two.invalid/b"];
         let encode = |s: &str| s.replace(':', "%3A").replace('/', "%2F");
@@ -1842,5 +1999,102 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(missing["Status"].as_i64(), Some(3));
         mgr.stop();
+    }
+
+    #[test]
+    fn write_requests_do_not_reuse_stale_keepalive_connections() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_server = stop.clone();
+
+        let read_req = |stream: &mut std::net::TcpStream| -> String {
+            let mut request = Vec::new();
+            let mut buf = [0_u8; 1024];
+            loop {
+                let n = stream.read(&mut buf).unwrap();
+                assert!(n > 0);
+                request.extend_from_slice(&buf[..n]);
+                if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&request[..end]).to_ascii_lowercase();
+                    let length = headers
+                        .lines()
+                        .find_map(|line| line.strip_prefix("content-length: "))
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .unwrap_or(0);
+                    if request.len() >= end + 4 + length {
+                        break;
+                    }
+                }
+            }
+            String::from_utf8(request).unwrap()
+        };
+
+        let server = std::thread::spawn(move || {
+            // 连接 1：GET /version 以 keep-alive 回复，随后保持挂起模拟池内半死旧连接。
+            let (mut pooled, _) = listener.accept().unwrap();
+            pooled.set_nonblocking(false).unwrap();
+            let req1 = read_req(&mut pooled);
+            assert!(req1.starts_with("GET /version "), "{req1}");
+            let body = r#"{"version":"1.0"}"#;
+            write!(
+                pooled,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            pooled.flush().unwrap();
+
+            let pooled_guard = std::thread::spawn(move || {
+                pooled
+                    .set_read_timeout(Some(Duration::from_millis(30)))
+                    .unwrap();
+                let mut probe = [0_u8; 64];
+                while !stop_server.load(Ordering::Acquire) {
+                    if let Ok(n) = pooled.read(&mut probe) {
+                        if n > 0 {
+                            panic!("write request illegally reused pooled GET keep-alive socket");
+                        }
+                        break;
+                    }
+                }
+            });
+
+            // 连接 2 & 3：PATCH /configs 与 PUT /configs?force=true 必须走新连接且带 Connection: close。
+            for expected_prefix in ["PATCH /configs ", "PUT /configs?force=true "] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.set_nonblocking(false).unwrap();
+                let req = read_req(&mut stream);
+                assert!(req.starts_with(expected_prefix), "{req}");
+                assert!(
+                    req.to_ascii_lowercase().contains("connection: close"),
+                    "{req}"
+                );
+                write!(
+                    stream,
+                    "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+            }
+            pooled_guard.join().unwrap();
+        });
+
+        let c = Controller {
+            port,
+            secret: "test-secret".into(),
+        };
+        assert_eq!(c.version().unwrap(), "1.0");
+        c.patch_mode("global").unwrap();
+        c.reload_config(std::path::Path::new("/tmp/test-config.yaml"))
+            .unwrap();
+        stop.store(true, Ordering::Release);
+        server.join().unwrap();
     }
 }

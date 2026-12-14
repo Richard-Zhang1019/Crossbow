@@ -123,8 +123,9 @@ fn gui_alive(dir: &Path) -> bool {
     read(&dir.join("app.pid"))
         .ok()
         .and_then(|raw| std::str::from_utf8(&raw).ok()?.trim().parse::<u32>().ok())
-        .filter(|&pid| pid > 0 && pid <= i32::MAX as u32)
-        .is_some_and(crate::engine::manager::pid_is_alive)
+        // A reused PID belongs to an unrelated process; treating it as the
+        // GUI would stall guard recovery forever.
+        .is_some_and(crate::engine::manager::pid_is_crossbow_gui)
 }
 fn plist_path() -> Option<PathBuf> {
     std::env::var_os("HOME")

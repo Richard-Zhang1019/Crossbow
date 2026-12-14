@@ -39,7 +39,8 @@ pub fn toggle_tun(state: &AppState, enable: bool) -> Result<(), String> {
             )
             .into());
         }
-        crate::render_current(state, true)?;
+        let use_overrides = !state.safe_mode.load(std::sync::atomic::Ordering::Acquire);
+        crate::render_current(state, use_overrides)?;
         let own = state.core().pid().into_iter().collect::<Vec<_>>();
         crossbow_service::linux_network::ensure_available_with_wireguard(
             None,

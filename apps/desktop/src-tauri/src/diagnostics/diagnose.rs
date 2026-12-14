@@ -10,6 +10,9 @@ use serde::Serialize;
 
 use crate::AppState;
 
+/// 直连 DNS 诊断预算：系统解析器自身没有超时参数。
+const DIRECT_DNS_BUDGET: Duration = Duration::from_secs(4);
+
 #[derive(Debug, Clone, Serialize)]
 pub struct CheckResult {
     /// 稳定 id，前端据此取本地化标题。
@@ -151,12 +154,15 @@ pub fn run(state: &AppState, run_id: &str, send: impl Fn(Progress)) -> Diagnosti
 
     // 3. 配置可渲染
     results.start("config_renders");
-    {
+    let use_overrides = !state.safe_mode.load(std::sync::atomic::Ordering::Acquire);
+    let snapshot = {
         let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        match crossbow_core::render_config(store.data()) {
-            Ok(r) => results.push(ok("config_renders", format!("profile {}", r.profile_id))),
-            Err(e) => results.push(bad("config_renders", e.to_string(), None)),
-        }
+        store.data().clone()
+    };
+    // 覆写脚本可能很慢：渲染必须在 store 锁外进行。
+    match crossbow_core::render_config_with(&snapshot, use_overrides) {
+        Ok(r) => results.push(ok("config_renders", format!("profile {}", r.profile_id))),
+        Err(e) => results.push(bad("config_renders", e.to_string(), None)),
     }
 
     // 4. 混合端口监听
@@ -247,19 +253,12 @@ pub fn run(state: &AppState, run_id: &str, send: impl Fn(Progress)) -> Diagnosti
     }
     // 7. 直连 DNS
     results.start("dns_direct");
-    match ("www.gstatic.com", 80u16).to_socket_addrs() {
-        Ok(mut addrs) => {
-            let first = addrs.next().map(|a| a.ip().to_string()).unwrap_or_default();
-            results.push(ok(
-                "dns_direct",
-                crate::trf!("解析正常（{first}）", "Resolved ({first})"),
-            ));
-        }
-        Err(e) => results.push(bad(
+    match resolve_direct_dns("www.gstatic.com", 80, DIRECT_DNS_BUDGET) {
+        Ok(first) => results.push(ok(
             "dns_direct",
-            crate::trf!("系统 DNS 解析失败：{e}", "System DNS lookup failed: {e}"),
-            None,
+            crate::trf!("解析正常（{first}）", "Resolved ({first})"),
         )),
+        Err(error) => results.push(bad("dns_direct", error, None)),
     }
 
     let core_version = results
@@ -547,6 +546,51 @@ pub(crate) fn inspect_tun(state: &AppState, enabled: bool) -> &'static str {
     }
 }
 
+fn map_dns_recv<T>(
+    result: Result<std::io::Result<T>, std::sync::mpsc::RecvTimeoutError>,
+) -> Result<T, String> {
+    match result {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(error)) => Err(crate::trf!(
+            "系统 DNS 解析失败：{error}",
+            "System DNS lookup failed: {error}"
+        )),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            Err(crate::tr_msg("系统 DNS 解析超时", "System DNS lookup timed out").to_string())
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(crate::tr_msg(
+            "系统 DNS 解析线程异常中断",
+            "System DNS lookup worker terminated unexpectedly",
+        )
+        .to_string()),
+    }
+}
+
+/// 在独立线程执行可能永久阻塞的解析，调用方按预算放弃等待。
+fn lookup_with_timeout<T, F>(budget: Duration, lookup: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> std::io::Result<T> + Send + 'static,
+{
+    let (sender, receiver) = std::sync::mpsc::channel();
+    // 解析线程不可取消：超时后丢弃结果，不能阻塞诊断向导。
+    std::thread::spawn(move || {
+        let _ = sender.send(lookup());
+    });
+    map_dns_recv(receiver.recv_timeout(budget))
+}
+
+fn resolve_direct_dns(name: &'static str, port: u16, budget: Duration) -> Result<String, String> {
+    let address = lookup_with_timeout(budget, move || {
+        (name, port)
+            .to_socket_addrs()
+            .map(|mut addresses| addresses.next().map(|addr| addr.ip().to_string()))
+    })?;
+    address.ok_or_else(|| {
+        crate::tr_msg("系统 DNS 没有返回地址", "System DNS returned no addresses").to_string()
+    })
+}
+
 /// 经混合端口探测 204 端点。
 fn proxied_probe(mixed_port: u16) -> Result<(), String> {
     let proxy = ureq::Proxy::new(format!("http://127.0.0.1:{mixed_port}"))
@@ -571,6 +615,47 @@ fn proxied_probe(mixed_port: u16) -> Result<(), String> {
 
 #[cfg(test)]
 mod progress_tests {
+    #[test]
+    fn dns_lookup_times_out_instead_of_blocking_the_wizard() {
+        let started = std::time::Instant::now();
+        let error = super::lookup_with_timeout(std::time::Duration::from_millis(20), || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            Ok("late".to_string())
+        })
+        .unwrap_err();
+        assert!(
+            error.contains("超时") || error.contains("timed out"),
+            "{error}"
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn dns_lookup_returns_the_injected_value() {
+        let value =
+            super::lookup_with_timeout(std::time::Duration::from_secs(1), || Ok(42u8)).unwrap();
+        assert_eq!(value, 42);
+    }
+
+    #[test]
+    fn dns_lookup_reports_disconnected_worker_distinct_from_timeout() {
+        let disconnected: Result<std::io::Result<u8>, std::sync::mpsc::RecvTimeoutError> =
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected);
+        let timeout: Result<std::io::Result<u8>, std::sync::mpsc::RecvTimeoutError> =
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout);
+        let err_disc = super::map_dns_recv(disconnected).unwrap_err();
+        let err_time = super::map_dns_recv(timeout).unwrap_err();
+        assert_ne!(err_disc, err_time);
+        assert!(
+            err_disc.contains("异常中断") || err_disc.contains("terminated"),
+            "{err_disc}"
+        );
+        assert!(
+            err_time.contains("超时") || err_time.contains("timed out"),
+            "{err_time}"
+        );
+    }
+
     #[test]
     fn a_live_tun_does_not_mask_bad_or_unknown_system_proxy_settings() {
         let running = crate::CoreStatus::Running;

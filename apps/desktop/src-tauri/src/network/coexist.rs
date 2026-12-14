@@ -183,22 +183,7 @@ pub fn detect(state: &crate::AppState) -> Vec<CoexistFinding> {
 
     let mut findings = build_findings(tunnel, service, cores);
 
-    // 3) Tailscale（#145）：exit node 接管默认路由 = 与 TUN 互斥（横幅）；
-    //    纯组网（tailscaled 在跑、无默认路由接管）= 兼容（信息性）
-    if let Some(text) = command_stdout("netstat", &["-rn", "-f", "inet"]) {
-        if tailscale_exit_node(&text) {
-            findings.push(CoexistFinding {
-                kind: "tunnel".into(),
-                detail: crate::tr_msg(
-                    "检测到 Tailscale 出口节点接管默认路由，与 TUN 互斥；请在 Tailscale 关闭出口节点",
-                    "Tailscale exit node owns the default route and conflicts with TUN; turn off the exit node in Tailscale",
-                )
-                .into(),
-            });
-        }
-    }
-
-    // 4) #547：系统代理设置丢失引导（不自动恢复，横幅提示手动开启）
+    // 3) #547：系统代理设置丢失引导（不自动恢复，横幅提示手动开启）
     if let Some(finding) = sysproxy_lost_finding(state) {
         findings.push(finding);
     }
@@ -245,19 +230,6 @@ fn sysproxy_lost_finding(state: &crate::AppState) -> Option<CoexistFinding> {
             "System proxy settings were cleared (possibly by another app), while the core and port {} are still running. Re-enable System Proxy here to resume",
             port
         ),
-    })
-}
-
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
-fn tailscale_exit_node(text: &str) -> bool {
-    text.lines().any(|line| {
-        let cols: Vec<&str> = line.split_whitespace().collect();
-        match cols.as_slice() {
-            [dest, _gw, _flags, netif, ..] => {
-                *dest == "default" && netif.eq_ignore_ascii_case("Tailscale")
-            }
-            _ => false,
-        }
     })
 }
 
@@ -351,7 +323,7 @@ pub fn detect(_state: &crate::AppState) -> Vec<CoexistFinding> {
     findings
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg(target_os = "windows")]
 fn command_stdout(program: &str, args: &[&str]) -> Option<String> {
     let output = crate::process::command(program).args(args).output().ok()?;
     output
@@ -531,14 +503,6 @@ mod tests {
             "\"Tailscale\",\"Tailscale Tunnel\"\n",
         ))
         .is_empty());
-    }
-
-    /// #145：Tailscale exit node = default 路由经 Tailscale 接口
-    #[test]
-    fn tailscale_exit_node_detection() {
-        assert!(tailscale_exit_node("default 100.64.0.1 UGSc Tailscale\n"));
-        assert!(!tailscale_exit_node("default 192.168.31.1 UGScg en0\n"));
-        assert!(!tailscale_exit_node(""));
     }
 
     #[test]

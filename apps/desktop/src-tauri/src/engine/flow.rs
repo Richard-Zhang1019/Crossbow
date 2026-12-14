@@ -26,13 +26,87 @@ fn render_schema(
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OverrideRenderStamp {
+    id: String,
+    kind: crossbow_core::OverrideKind,
+    enabled: bool,
+    content: String,
+    last_error: Option<String>,
+}
+
+impl OverrideRenderStamp {
+    fn capture(over: &crossbow_core::OverrideDef) -> Self {
+        Self {
+            id: over.id.clone(),
+            kind: over.kind,
+            enabled: over.enabled,
+            content: over.content.clone(),
+            last_error: over.last_error.clone(),
+        }
+    }
+
+    fn matches_unchanged(&self, current: &crossbow_core::OverrideDef) -> bool {
+        current.kind == self.kind
+            && current.enabled == self.enabled
+            && current.content == self.content
+            && current.last_error == self.last_error
+    }
+}
+
+fn apply_render_override_errors(
+    data: &mut crossbow_core::StoreSchema,
+    active_profile: &Option<String>,
+    before: &[OverrideRenderStamp],
+    after: &crossbow_core::StoreSchema,
+) {
+    if data.active_profile != *active_profile {
+        return;
+    }
+    for stamp in before {
+        let Some(rendered_over) = after.overrides.iter().find(|over| over.id == stamp.id) else {
+            continue;
+        };
+        if rendered_over.last_error == stamp.last_error {
+            continue;
+        }
+        // 渲染期间该 override 的内容/开关/类型/错误状态若被并发修改，保留新状态，不覆盖。
+        let unchanged = data
+            .overrides
+            .iter()
+            .find(|over| over.id == stamp.id)
+            .is_some_and(|over| stamp.matches_unchanged(over));
+        if unchanged {
+            data.set_override_error(&stamp.id, rendered_over.last_error.clone());
+        }
+    }
+}
+
 /// 渲染已提交的当前配置（记录覆写错误到 store，供 UI 展示）。
+///
+/// 渲染可能执行外部覆写脚本，耗时不可控；锁内只克隆配置，渲染在锁外进行。
+/// 完成后只按 override id 回写本次渲染真正改变的 last_error，期间并发写入
+/// store 的其他修改（包括别的 override 错误）或新修改过的覆写脚本不会被旧报错覆盖。
 pub(crate) fn render_current(
     state: &AppState,
     use_overrides: bool,
 ) -> Result<crossbow_core::Rendered, String> {
-    let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    render_schema(store.data_mut(), use_overrides)
+    let mut snapshot = {
+        let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        store.data().clone()
+    };
+    let active_profile = snapshot.active_profile.clone();
+    let before: Vec<OverrideRenderStamp> = snapshot
+        .overrides
+        .iter()
+        .map(OverrideRenderStamp::capture)
+        .collect();
+    let rendered = render_schema(&mut snapshot, use_overrides);
+    {
+        let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        apply_render_override_errors(store.data_mut(), &active_profile, &before, &snapshot);
+    }
+    rendered
 }
 
 /// 渲染当前档案并确保内核运行；替换运行中的内核使用 `core_restart`。
@@ -68,9 +142,26 @@ pub(crate) fn start_core_holding_op(
 /// A successful spawn only means the process exists. Do not expose TUN or
 /// system proxy as enabled until the controller confirms the core is ready.
 pub(crate) fn wait_core_running(state: &AppState) -> Result<(), String> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    wait_core_running_loop(
+        || state.core().status(),
+        || state.exit.ensure_open(),
+        std::time::Duration::from_secs(120),
+        std::time::Duration::from_millis(100),
+    )
+}
+
+/// 轮询期间每轮都检查退出标志：关机/注销准备时不能被最长 120s 的启动
+/// 等待拖住；错误立即可重试，内核由退出流程接手。
+fn wait_core_running_loop(
+    mut status: impl FnMut() -> CoreStatus,
+    mut ensure_open: impl FnMut() -> Result<(), String>,
+    timeout: std::time::Duration,
+    step: std::time::Duration,
+) -> Result<(), String> {
+    let deadline = std::time::Instant::now() + timeout;
     loop {
-        match state.core().status() {
+        ensure_open()?;
+        match status() {
             CoreStatus::Running => return Ok(()),
             CoreStatus::Crashed(error) => return Err(error),
             CoreStatus::Stopped => return Err(tr_msg("内核已停止", "Core is stopped").into()),
@@ -79,7 +170,7 @@ pub(crate) fn wait_core_running(state: &AppState) -> Result<(), String> {
         if std::time::Instant::now() >= deadline {
             return Err(tr_msg("等待内核启动超时", "Timed out waiting for core to start").into());
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::thread::sleep(step);
     }
 }
 
@@ -1124,6 +1215,34 @@ mod restart_window_tests {
     }
 
     #[test]
+    fn core_wait_returns_as_soon_as_exit_begins() {
+        let started = std::time::Instant::now();
+        let error = wait_core_running_loop(
+            || CoreStatus::Starting,
+            || Err("application is exiting".into()),
+            Duration::from_secs(120),
+            Duration::from_millis(10),
+        )
+        .unwrap_err();
+        assert_eq!(error, "application is exiting");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "exit must not wait for the 120s core deadline"
+        );
+    }
+
+    #[test]
+    fn core_wait_still_returns_ok_when_already_running() {
+        wait_core_running_loop(
+            || CoreStatus::Running,
+            || Ok(()),
+            Duration::from_secs(120),
+            Duration::from_millis(10),
+        )
+        .unwrap();
+    }
+
+    #[test]
     fn runtime_from_engine_forwards_unified_delay() {
         let engine = crossbow_core::EngineConfig {
             unified_delay: false,
@@ -1204,4 +1323,55 @@ mod restart_window_tests {
         assert!(details.contains("store-selected"), "{details}");
     }
 
+    #[test]
+    fn render_current_skips_stale_error_when_override_content_or_enabled_changed() {
+        let make_override =
+            |content: &str, enabled: bool, err: Option<&str>| crossbow_core::OverrideDef {
+                id: "ov1".into(),
+                name: "Test".into(),
+                kind: crossbow_core::OverrideKind::Script,
+                enabled,
+                content: content.into(),
+                last_error: err.map(str::to_string),
+            };
+        let before_schema = crossbow_core::StoreSchema {
+            active_profile: Some("p1".into()),
+            overrides: vec![make_override("old script", true, None)],
+            ..crossbow_core::StoreSchema::default()
+        };
+        let before: Vec<OverrideRenderStamp> = before_schema
+            .overrides
+            .iter()
+            .map(OverrideRenderStamp::capture)
+            .collect();
+
+        let mut after = before_schema.clone();
+        after.set_override_error("ov1", Some("old syntax error".into()));
+
+        // 并发修改内容后不得回写旧错误。
+        let mut edited = before_schema.clone();
+        edited.overrides[0].content = "fixed script".into();
+        apply_render_override_errors(&mut edited, &Some("p1".into()), &before, &after);
+        assert!(edited.overrides[0].last_error.is_none());
+
+        // 并发禁用后不得回写旧错误。
+        let mut disabled = before_schema.clone();
+        disabled.overrides[0].enabled = false;
+        apply_render_override_errors(&mut disabled, &Some("p1".into()), &before, &after);
+        assert!(disabled.overrides[0].last_error.is_none());
+
+        // 激活档案切换后不得回写。
+        let mut switched = before_schema.clone();
+        switched.active_profile = Some("p2".into());
+        apply_render_override_errors(&mut switched, &Some("p1".into()), &before, &after);
+        assert!(switched.overrides[0].last_error.is_none());
+
+        // 仅未变化时正常写回。
+        let mut unchanged = before_schema;
+        apply_render_override_errors(&mut unchanged, &Some("p1".into()), &before, &after);
+        assert_eq!(
+            unchanged.overrides[0].last_error.as_deref(),
+            Some("old syntax error")
+        );
+    }
 }
