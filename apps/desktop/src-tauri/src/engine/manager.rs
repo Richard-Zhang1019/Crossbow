@@ -872,35 +872,40 @@ impl CoreManager {
                     "Cleaned up leftover core holding the port with admin privileges; ",
                 ));
             }
-            // Windows：卸载流程不杀内核子进程，旧安装的内核（可能装在别的目录）
-            // 常驻占端口——路径匹配会漏。netstat 定位端口监听者，镜像名精确
-            // 匹配本应用内核（mihomo.exe/sing-box.exe）后 taskkill 清理。
+            // Windows：卸载流程不杀内核子进程，旧安装的内核可能常驻占端口。
+            // netstat 定位监听者后，只清理能通过 #560 持句柄验证、确认属于
+            // 本应用候选路径的内核；第三方 mihomo.exe/sing-box.exe 或无法
+            // 校验的进程绝不终止（用户拍板：不误杀外部核心）。
             #[cfg(target_os = "windows")]
             if wait_for_mixed_port(&try_bind, Duration::from_secs(5)).is_err() {
                 for (pid, image) in windows_port_listeners(engine_rt.mixed_port) {
-                    let image_l = image.to_lowercase();
-                    if image_l == "mihomo.exe" || image_l == "sing-box.exe" {
-                        let killed = std::process::Command::new("taskkill")
-                            .args(["/F", "/PID", &pid.to_string()])
-                            .output()
-                            .map(|o| o.status.success())
-                            .unwrap_or(false);
-                        if killed {
-                            note.push_str(&crate::trf!(
-                                "已清理本应用残留内核 {image}（pid={pid}）；",
-                                "Cleaned up leftover core {image} (pid={pid}); "
-                            ));
-                        } else {
-                            note.push_str(&crate::trf!(
-                                "残留内核 {image}（pid={pid}）清理失败（可能需要管理员权限）；",
-                                "Failed to clean up leftover core {image} (pid={pid}) (admin privileges may be required); "
-                            ));
-                        }
+                    let display = if image.is_empty() {
+                        "unknown"
                     } else {
+                        image.as_str()
+                    };
+                    let candidate = candidates.iter().find(|candidate| {
+                        candidate.file_name().is_some_and(|name| {
+                            name.eq_ignore_ascii_case(std::ffi::OsStr::new(&image))
+                        })
+                    });
+                    let Some(candidate) = candidate else {
                         note.push_str(&crate::trf!(
-                            "占用者 {image}（pid={pid}）；",
-                            "Occupied by {image} (pid={pid}); "
+                            "端口被外部进程 {display}（pid={pid}）占用，非本应用内核已跳过清理；",
+                            "Port held by external process {display} (pid={pid}); not a Crossbow core, skipped; "
                         ));
+                        continue;
+                    };
+                    match terminate_verified_process(pid, candidate) {
+                        Some(true) => note.push_str(&crate::trf!(
+                            "已清理本应用残留内核 {display}（pid={pid}）；",
+                            "Cleaned up leftover core {display} (pid={pid}); "
+                        )),
+                        Some(false) => {}
+                        None => note.push_str(&crate::trf!(
+                            "端口占用进程 {display}（pid={pid}）未能验证为本应用内核，已跳过清理；",
+                            "Port holder {display} (pid={pid}) could not be verified as a Crossbow core; skipped; "
+                        )),
                     }
                 }
             }
@@ -1029,6 +1034,11 @@ impl CoreManager {
         let Some(d) = Shared::read_descriptor(&self.shared.work_dir) else {
             return false;
         };
+        // A malformed descriptor must never turn into libc::kill(0) or an
+        // overflowing negative pid; PID 0 is a process group, not a core.
+        if d.pid == 0 || (cfg!(unix) && d.pid > i32::MAX as u32) {
+            return false;
+        }
         // A Linux TUN lease ends with its owning GUI connection. Never adopt
         // that capability-bearing process as an ordinary detached core.
         #[cfg(target_os = "linux")]
@@ -1519,8 +1529,13 @@ fn terminate_unix(
 
 #[cfg(unix)]
 pub(crate) fn pid_is_alive(pid: u32) -> bool {
+    // Never pass 0 (the caller's process group) or a wrapped negative value to
+    // kill(2): PID 0 would probe every process in our group.
+    let Some(pid) = i32::try_from(pid).ok().filter(|&pid| pid > 0) else {
+        return false;
+    };
     unsafe {
-        let rc = libc::kill(pid as i32, 0);
+        let rc = libc::kill(pid, 0);
         rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
     }
 }
@@ -1533,6 +1548,9 @@ pub(crate) fn pid_is_alive(pid: u32) -> bool {
     use windows_sys::Win32::System::Threading::{
         GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
+    if pid == 0 {
+        return false;
+    }
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if process.is_null() {
@@ -1548,6 +1566,113 @@ pub(crate) fn pid_is_alive(pid: u32) -> bool {
 #[cfg(not(any(unix, windows)))]
 pub(crate) fn pid_is_alive(_pid: u32) -> bool {
     true // 无身份信息时宁可保留描述，也不把 PID 当作安全目标
+}
+
+/// 目标 PID 的可执行文件路径。查询失败（进程已退出、权限不足、平台
+/// 不支持）返回 None；调用方必须按「身份未知」失败关闭，不能回退成
+/// 「PID 存活 = 本应用」。
+#[cfg(target_os = "macos")]
+fn process_executable(pid: u32) -> Option<PathBuf> {
+    use std::ffi::CStr;
+    use std::os::raw::{c_int, c_void};
+
+    #[link(name = "proc")]
+    unsafe extern "C" {
+        fn proc_pidpath(pid: c_int, buffer: *mut c_void, buffersize: u32) -> c_int;
+    }
+
+    let pid = i32::try_from(pid).ok().filter(|&pid| pid > 0)?;
+    let mut buffer = [0_i8; 4096];
+    let len = unsafe { proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
+    if len <= 0 {
+        return None;
+    }
+    let value = unsafe { CStr::from_ptr(buffer.as_ptr()) }.to_str().ok()?;
+    Some(PathBuf::from(value))
+}
+
+#[cfg(target_os = "linux")]
+fn process_executable(pid: u32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok()
+}
+
+#[cfg(target_os = "windows")]
+fn process_executable(pid: u32) -> Option<PathBuf> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let mut buf = [0_u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len);
+        CloseHandle(handle);
+        if ok == 0 || len == 0 {
+            return None;
+        }
+        Some(PathBuf::from(String::from_utf16_lossy(
+            &buf[..len as usize],
+        )))
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+fn process_executable(_pid: u32) -> Option<PathBuf> {
+    None
+}
+
+/// 可执行路径是否属于当前 GUI。规范化后完全一致即匹配；否则退化为
+/// 文件名 ASCII 大小写无关比较——macOS updater 会把旧 .app 移到临时
+/// 目录再启动新副本，路径变化但可执行文件名不变。
+pub(crate) fn is_crossbow_gui_path(actual: &Path, current_exe: &Path) -> bool {
+    let normalize =
+        |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let actual = normalize(actual);
+    let current_exe = normalize(current_exe);
+    if actual == current_exe {
+        return true;
+    }
+    #[cfg(windows)]
+    if actual
+        .as_os_str()
+        .eq_ignore_ascii_case(current_exe.as_os_str())
+    {
+        return true;
+    }
+    match (actual.file_name(), current_exe.file_name()) {
+        (Some(actual), Some(expected)) => actual
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&expected.to_string_lossy()),
+        _ => false,
+    }
+}
+
+/// 目标 PID 是否为当前用户的 Crossbow GUI。app.pid 仅凭 PID 存活会让
+/// 崩溃/重启后的 PID 复用永久阻断启动，或让内核守护误判 GUI 仍在。
+/// 权限不足（系统/他用户进程）与已退出都按「不是 GUI」处理；仅没有路径
+/// 查询能力的平台回退到 pid_is_alive。
+pub(crate) fn pid_is_crossbow_gui(pid: u32) -> bool {
+    if pid == 0 || pid == std::process::id() {
+        return false;
+    }
+    if !pid_is_alive(pid) {
+        return false;
+    }
+    let path_identity = std::env::current_exe()
+        .ok()
+        .zip(process_executable(pid))
+        .is_some_and(|(current_exe, actual)| is_crossbow_gui_path(&actual, &current_exe));
+    if path_identity {
+        return true;
+    }
+    // Only platforms without any process-path query may fall back to liveness.
+    cfg!(not(any(unix, windows))) && pid_is_alive(pid)
 }
 
 /// Escape a string for inclusion inside an AppleScript double-quoted string literal.
@@ -1858,6 +1983,14 @@ fn core_binary_candidates(binary_path: &Path, work_dir: &Path) -> Vec<PathBuf> {
             }
         }
         for name in ["mihomo", "sing-box"] {
+            // Must match the cache path used by engine::download::install_core
+            // (data_dir/binaries/<name>); without it a running cache core is
+            // invisible to port/geo-file cleanup.
+            candidates.push(
+                data_dir
+                    .join("binaries")
+                    .join(crate::engine::download::core_bin_file(name)),
+            );
             candidates.push(data_dir.join(crate::engine::download::core_bin_file(name)));
         }
     }
@@ -1878,6 +2011,20 @@ fn kill_geo_file_holders(binary_path: &Path, work_dir: &Path, exclude: Option<u3
         .filter(|(pid, _)| Some(*pid) != exclude)
         .filter(|(pid, path)| kill_external_checked(*pid, Some(path), Some(work_dir)))
         .count()
+}
+
+/// 规范化后匹配候选路径，解析 /var -> /private/var 与符号链接别名。
+/// canonicalize 失败（并发删除/权限）时回退原路径，绝不因规范化失败
+/// 就把本应用残留内核当成第三方进程漏清理。
+#[cfg(any(target_os = "macos", test))]
+fn match_candidate_path(actual: &Path, candidates: &[PathBuf]) -> Option<PathBuf> {
+    let normalize =
+        |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let actual = normalize(actual);
+    candidates
+        .iter()
+        .find(|candidate| normalize(candidate) == actual)
+        .cloned()
 }
 
 /// 枚举可执行路径与任一候选完全一致的进程（识别本应用残留内核，
@@ -1917,9 +2064,8 @@ fn find_leftover_core_pids(candidates: &[PathBuf]) -> Vec<(u32, PathBuf)> {
             let Ok(path) = CStr::from_ptr(buf.as_ptr()).to_str() else {
                 continue;
             };
-            let path = PathBuf::from(path);
-            if candidates.contains(&path) {
-                out.push((*pid as u32, path));
+            if let Some(candidate) = match_candidate_path(Path::new(path), candidates) {
+                out.push((*pid as u32, candidate));
             }
         }
     }
@@ -1983,48 +2129,68 @@ fn find_leftover_core_pids(_candidates: &[PathBuf]) -> Vec<(u32, PathBuf)> {
     Vec::new()
 }
 
+/// 解析 netstat -ano 输出：本地地址列（第 2 列）最后一个冒号后的端口
+/// 必须精确等于 port，状态列必须精确为 LISTENING。不能做子串匹配——
+/// 否则 :789 会命中 :7890，远端地址列也会误伤。
+#[cfg(any(target_os = "windows", test))]
+fn parse_netstat_listening_pids(text: &str, port: u16) -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for line in text.lines() {
+        let columns: Vec<&str> = line.split_whitespace().collect();
+        if columns.len() != 5 || !columns[0].eq_ignore_ascii_case("TCP") {
+            continue;
+        }
+        if !columns[3].eq_ignore_ascii_case("LISTENING") {
+            continue;
+        }
+        let Some((_, local_port)) = columns[1].rsplit_once(':') else {
+            continue;
+        };
+        if local_port.parse::<u16>() != Ok(port) {
+            continue;
+        }
+        let Ok(pid) = columns[4].parse::<u32>() else {
+            continue;
+        };
+        if pid == 0 || !seen.insert(pid) {
+            continue;
+        }
+        out.push(pid);
+    }
+    out
+}
+
 /// Windows：解析 netstat -ano 找出端口 LISTENING 的 pid，配 tasklist 取
 /// 进程镜像名。内核以管理员/SYSTEM 运行时同样可见（netstat 读内核表）。
+/// 两条命令都走 crate::process::command，避免 GUI 下弹出控制台黑窗。
 #[cfg(target_os = "windows")]
 fn windows_port_listeners(port: u16) -> Vec<(u32, String)> {
-    let Ok(out) = std::process::Command::new("netstat")
+    let Ok(out) = crate::process::command("netstat")
         .args(["-ano", "-p", "tcp"])
         .output()
     else {
         return Vec::new();
     };
     let text = String::from_utf8_lossy(&out.stdout);
-    let needle = format!(":{port} ");
-    let mut out = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for line in text.lines() {
-        if !line.to_uppercase().contains("LISTENING") || !line.contains(&needle) {
-            continue;
-        }
-        let Some(last) = line.split_whitespace().last() else {
-            continue;
-        };
-        let Ok(pid) = last.parse::<u32>() else {
-            continue;
-        };
-        if pid == 0 || !seen.insert(pid) {
-            continue;
-        }
-        let image = std::process::Command::new("tasklist")
-            .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .unwrap_or_default();
-        // CSV 形如 "mihomo.exe","1234","Console",... 取第一列去引号
-        let image = image
-            .split(',')
-            .next()
-            .unwrap_or("")
-            .trim_matches('"')
-            .to_string();
-        out.push((pid, image));
-    }
-    out
+    parse_netstat_listening_pids(&text, port)
+        .into_iter()
+        .map(|pid| {
+            let image = crate::process::command("tasklist")
+                .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_default();
+            // CSV 形如 "mihomo.exe","1234","Console",... 取第一列去引号
+            let image = image
+                .split(',')
+                .next()
+                .unwrap_or("")
+                .trim_matches('"')
+                .to_string();
+            (pid, image)
+        })
+        .collect()
 }
 
 /// The privileged port lookup may see listeners hidden from the GUI user.
@@ -3214,6 +3380,102 @@ pub(crate) mod tests {
     /// 收养死亡回调的测试桩：不做任何重建。
     fn noop_death() -> impl Fn() + Send + 'static {
         || {}
+    }
+
+    /// PID 0 是进程组，溢出成负数会命中无关进程；两者都必须拒绝，
+    /// 而当前进程自身必须存活。
+    #[test]
+    fn pid_liveness_rejects_invalid_pids_and_accepts_self() {
+        assert!(!pid_is_alive(0));
+        assert!(!pid_is_alive(u32::MAX));
+        assert!(!pid_is_alive(i32::MAX as u32 + 1));
+        assert!(pid_is_alive(std::process::id()));
+    }
+
+    /// app.pid 只能相信「同一 GUI 可执行文件」这一身份，不能只信 PID。
+    #[test]
+    fn gui_identity_rejects_self_and_matches_moved_app_path() {
+        assert!(!pid_is_crossbow_gui(0));
+        assert!(!pid_is_crossbow_gui(std::process::id()));
+
+        let exe = std::env::current_exe().unwrap();
+        assert!(is_crossbow_gui_path(&exe, &exe));
+        let moved =
+            PathBuf::from("/moved/Crossbow.app/Contents/MacOS").join(exe.file_name().unwrap());
+        assert!(
+            is_crossbow_gui_path(&moved, &exe),
+            "moved app with the same executable name must be recognized"
+        );
+        assert!(!is_crossbow_gui_path(
+            Path::new("/usr/bin/some-unrelated-program"),
+            &exe
+        ));
+    }
+
+    /// netstat 解析必须按列与精确端口匹配：:789 不能命中 :7890，
+    /// 远端地址列与 ESTABLISHED 状态同样不能算监听者。
+    #[test]
+    fn netstat_parser_matches_exact_port_and_listening_state() {
+        let text = r#"
+  Proto  Local Address          Foreign Address        State           PID
+  TCP    127.0.0.1:7890         127.0.0.1:0            LISTENING       111
+  TCP    0.0.0.0:7890           0.0.0.0:0              LISTENING       222
+  TCP    [::]:7890              [::]:0                 LISTENING       333
+  TCP    127.0.0.1:78901        127.0.0.1:0            LISTENING       444
+  TCP    127.0.0.1:17890        127.0.0.1:7890         ESTABLISHED     555
+  TCP    127.0.0.1:789          127.0.0.1:0            LISTENING       666
+  UDP    0.0.0.0:7890           *:*                                    777
+"#;
+        assert_eq!(
+            parse_netstat_listening_pids(text, 7890),
+            vec![111, 222, 333]
+        );
+    }
+
+    /// 下载缓存目录（data_dir/binaries/<core>）必须参与残留内核识别，
+    /// 否则端口占用清理看不到实际运行中的缓存内核。
+    #[test]
+    fn core_binary_candidates_include_download_cache() {
+        let root = tempfile::tempdir().unwrap();
+        let data_dir = root.path().join("data");
+        let work_dir = data_dir.join("runtime");
+        let candidates =
+            core_binary_candidates(&root.path().join("bundle").join("mihomo"), &work_dir);
+        assert!(candidates.contains(
+            &data_dir
+                .join("binaries")
+                .join(crate::engine::download::core_bin_file("mihomo"))
+        ));
+        assert!(candidates.contains(
+            &data_dir
+                .join("binaries")
+                .join(crate::engine::download::core_bin_file("sing-box"))
+        ));
+    }
+
+    /// /var -> /private/var 与符号链接别名必须命中同一候选。
+    #[cfg(unix)]
+    #[test]
+    fn candidate_path_matching_resolves_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real-core");
+        std::fs::write(&real, b"core").unwrap();
+        let link = dir.path().join("link-core");
+        symlink(&real, &link).unwrap();
+
+        assert_eq!(
+            match_candidate_path(&real, std::slice::from_ref(&link)),
+            Some(link.clone())
+        );
+        assert_eq!(
+            match_candidate_path(&link, std::slice::from_ref(&real)),
+            Some(real.clone())
+        );
+        let unrelated = dir.path().join("unrelated");
+        std::fs::write(&unrelated, b"other").unwrap();
+        assert_eq!(match_candidate_path(&unrelated, &[real]), None);
     }
 
     #[cfg(windows)]
