@@ -23,12 +23,39 @@ impl StoreLock {
         opts.create(true).read(true).write(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+            let file = opts.open(&lock_path)?;
+            let meta = file.metadata()?;
+            if !meta.is_file() {
+                return Err(Error::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "expected a regular file",
+                )));
+            }
+            if meta.permissions().mode() & 0o7777 != 0o600 {
+                file.set_permissions(fs::Permissions::from_mode(0o600))?;
+            }
+            Self::lock_exclusive(&file)?;
+            Ok(Self { file })
         }
-        let file = opts.open(&lock_path)?;
-        Self::lock_exclusive(&file)?;
-        Ok(Self { file })
+        #[cfg(not(unix))]
+        {
+            match lock_path.symlink_metadata() {
+                Ok(meta) if !meta.is_file() => {
+                    return Err(Error::Io(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "expected a regular file",
+                    )));
+                }
+                Ok(_) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err.into()),
+            }
+            let file = opts.open(&lock_path)?;
+            Self::lock_exclusive(&file)?;
+            Ok(Self { file })
+        }
     }
 
     #[cfg(unix)]
@@ -273,12 +300,21 @@ impl Store {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
+        Self::quarantine_corrupt_at(path, nanos)
+    }
+
+    fn quarantine_corrupt_at(path: &Path, nanos: u128) -> Result<Option<String>> {
         let base = format!("store.json.corrupt-{nanos:020}");
         let mut backup = path.with_file_name(&base);
         let mut seq = 1u32;
-        while backup.exists() {
+        while backup.symlink_metadata().is_ok() {
             backup = path.with_file_name(format!("{base}-{seq}"));
-            seq = seq.saturating_add(1);
+            seq = seq.checked_add(1).ok_or_else(|| {
+                Error::Io(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "corrupt backup sequence exhausted",
+                ))
+            })?;
         }
         fs::rename(path, &backup).map_err(Error::Io)?;
         let name = backup
@@ -440,8 +476,13 @@ impl Store {
             }
         }
         let mut snap_path = snap_dir.join(format!("store-{ts:020}.json"));
-        while snap_path.exists() {
-            ts = ts.saturating_add(1);
+        while snap_path.symlink_metadata().is_ok() {
+            ts = ts.checked_add(1).ok_or_else(|| {
+                Error::Io(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "snapshot timestamp sequence exhausted",
+                ))
+            })?;
             snap_path = snap_dir.join(format!("store-{ts:020}.json"));
         }
         // fs::copy 不设权限（umask 下落 0644），改为读 + 私有安全写入。
@@ -912,7 +953,8 @@ mod tests {
             }
             let snaps = store.snapshots().unwrap();
             assert_eq!(snaps.len(), MAX_SNAPSHOTS);
-            let timestamps: Vec<u128> = snaps.iter().filter_map(|p| snapshot_timestamp(p)).collect();
+            let timestamps: Vec<u128> =
+                snaps.iter().filter_map(|p| snapshot_timestamp(p)).collect();
             assert!(timestamps.windows(2).all(|w| w[0] < w[1]));
         }
 
@@ -921,12 +963,66 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let primary = dir.path().join("store.json");
             fs::write(&primary, "{bad-1").unwrap();
-            let first = Store::quarantine_corrupt(&primary).unwrap().unwrap();
+            let first = Store::quarantine_corrupt_at(&primary, 12345)
+                .unwrap()
+                .unwrap();
             fs::write(&primary, "{bad-2").unwrap();
-            let second = Store::quarantine_corrupt(&primary).unwrap().unwrap();
-            assert_ne!(first, second);
+            let second = Store::quarantine_corrupt_at(&primary, 12345)
+                .unwrap()
+                .unwrap();
+            fs::write(&primary, "{bad-3").unwrap();
+            let third = Store::quarantine_corrupt_at(&primary, 12345)
+                .unwrap()
+                .unwrap();
+            assert_eq!(first, "store.json.corrupt-00000000000000012345");
+            assert_eq!(second, "store.json.corrupt-00000000000000012345-1");
+            assert_eq!(third, "store.json.corrupt-00000000000000012345-2");
             assert!(dir.path().join(&first).is_file());
             assert!(dir.path().join(&second).is_file());
+            assert!(dir.path().join(&third).is_file());
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn open_rejects_symlinked_store_lock() {
+            use std::os::unix::fs::{symlink, PermissionsExt};
+            let root = tempfile::tempdir().unwrap();
+            let outside = root.path().join("outside.txt");
+            fs::write(&outside, b"keep-me").unwrap();
+            fs::set_permissions(&outside, fs::Permissions::from_mode(0o644)).unwrap();
+            let local = root.path().join("local");
+            fs::create_dir(&local).unwrap();
+            symlink(&outside, local.join(LOCK_FILE_NAME)).unwrap();
+            assert!(Store::open(&local).is_err());
+            assert_eq!(
+                outside.metadata().unwrap().permissions().mode() & 0o777,
+                0o644
+            );
+            assert_eq!(fs::read(&outside).unwrap(), b"keep-me");
+        }
+
+        #[test]
+        fn store_lock_serializes_concurrent_acquisitions() {
+            let dir = tempfile::tempdir().unwrap();
+            let lock = StoreLock::acquire(dir.path()).unwrap();
+            let (started_tx, started_rx) = std::sync::mpsc::channel();
+            let (acquired_tx, acquired_rx) = std::sync::mpsc::channel();
+            let path = dir.path().to_path_buf();
+            let handle = std::thread::spawn(move || {
+                started_tx.send(()).unwrap();
+                let _second = StoreLock::acquire(&path).unwrap();
+                acquired_tx.send(()).unwrap();
+            });
+            started_rx.recv().unwrap();
+            assert!(matches!(
+                acquired_rx.recv_timeout(std::time::Duration::from_millis(50)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            ));
+            drop(lock);
+            acquired_rx
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap();
+            handle.join().unwrap();
         }
     }
 }

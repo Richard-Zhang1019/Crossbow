@@ -77,10 +77,10 @@ pub enum PackageError {
 }
 
 pub fn export_package(data: &StoreSchema) -> Result<String, PackageError> {
-    let dns = if data.dns == crate::dns_settings::DnsSettings::default() {
-        None
-    } else {
+    let dns = if data.dns.mode == crate::dns_settings::DnsMode::Custom {
         Some(data.dns.clone())
+    } else {
+        None
     };
     let mut payload = ConfigPayload {
         profiles: data.profiles.clone(),
@@ -164,6 +164,11 @@ impl ConfigPayload {
         }
         for override_def in &mut self.overrides {
             override_def.last_error = None;
+        }
+        if let Some(dns) = &mut self.dns {
+            if dns.mode != crate::dns_settings::DnsMode::Custom {
+                *dns = crate::dns_settings::DnsSettings::default();
+            }
         }
     }
 
@@ -266,8 +271,7 @@ impl ConfigPayload {
     pub fn preview(&self, current: &StoreSchema) -> Result<ConfigImportReport, PackageError> {
         let profile_ids: BTreeSet<_> = self.profiles.iter().map(|p| p.id.as_str()).collect();
         let override_ids: BTreeSet<_> = self.overrides.iter().map(|o| o.id.as_str()).collect();
-        // The order in StoreSchema.overrides is the execution order. Replacing
-        // or moving a shared override could change a profile outside the package.
+        // Replacing a shared override changes a profile outside the package.
         if current.profiles.iter().any(|p| {
             !profile_ids.contains(p.id.as_str())
                 && p.override_ids
@@ -319,6 +323,19 @@ impl ConfigPayload {
             .chain(self.rule_sets.iter())
         {
             if !set_names.insert(&r.name) {
+                policy_conflicts += 1;
+            }
+        }
+        let incoming_group_ids: BTreeSet<_> =
+            self.custom_groups.iter().map(|g| g.id.as_str()).collect();
+        let mut group_names = BTreeSet::new();
+        for g in current
+            .custom_groups
+            .iter()
+            .filter(|g| !incoming_group_ids.contains(g.id.as_str()))
+            .chain(self.custom_groups.iter())
+        {
+            if !group_names.insert((g.profile_id.as_str(), g.name.as_str())) {
                 policy_conflicts += 1;
             }
         }
@@ -383,6 +400,14 @@ impl ConfigPayload {
             replaced_overrides,
             selects_profile: self.active_profile.is_some(),
         })
+    }
+
+    pub fn validate_for_engine(&self, engine: crate::Engine) -> Result<(), PackageError> {
+        if let Some(dns) = &self.dns {
+            crate::dns_settings::validate_for_engine(dns, engine)
+                .map_err(|_| PackageError::Policies)?;
+        }
+        Ok(())
     }
 
     pub fn validate_targets(&self, rendered: &str) -> Result<(), PackageError> {
@@ -1057,5 +1082,117 @@ mod portable_policy_tests {
         payload.merge_into(&mut target).unwrap();
         assert_eq!(target.custom_groups, data.custom_groups);
         assert_eq!(target.dns, data.dns);
+    }
+
+    #[test]
+    fn inherit_dns_with_inactive_drafts_is_not_exported_and_preserves_target_dns() {
+        let mut data = source();
+        data.dns = crate::dns_settings::DnsSettings {
+            mode: crate::dns_settings::DnsMode::Inherit,
+            proxy_nameservers: vec!["https://secret-draft.invalid/dns-query".into()],
+            direct_nameservers: vec!["223.5.5.5".into()],
+            bootstrap_nameservers: vec!["119.29.29.29".into()],
+        };
+        let exported = export_package(&data).unwrap();
+        assert!(!exported.contains("secret-draft.invalid"));
+        assert!(!exported.contains("\"dns\""));
+
+        let target_dns = crate::dns_settings::DnsSettings {
+            mode: crate::dns_settings::DnsMode::Custom,
+            proxy_nameservers: vec!["https://dns.example/dns-query".into()],
+            direct_nameservers: vec!["223.5.5.5".into()],
+            bootstrap_nameservers: vec![],
+        };
+        let mut target = StoreSchema {
+            dns: target_dns.clone(),
+            ..StoreSchema::default()
+        };
+        let payload = ConfigPayload::parse(exported.as_bytes()).unwrap();
+        payload.merge_into(&mut target).unwrap();
+        assert_eq!(target.dns, target_dns);
+
+        let hand_edited = serde_json::json!({
+            "package_version": 2,
+            "schema_version": SCHEMA_VERSION,
+            "payload": {
+                "profiles": [],
+                "overrides": [],
+                "dns": {
+                    "mode": "inherit",
+                    "proxy_nameservers": ["https://draft.invalid/dns-query"],
+                    "direct_nameservers": [],
+                    "bootstrap_nameservers": []
+                }
+            }
+        });
+        let parsed = ConfigPayload::parse(&serde_json::to_vec(&hand_edited).unwrap()).unwrap();
+        assert_eq!(
+            parsed.dns,
+            Some(crate::dns_settings::DnsSettings::default())
+        );
+    }
+
+    #[test]
+    fn preview_reports_custom_group_name_conflicts_before_merge() {
+        let group = crate::custom_groups::Group {
+            id: "cg-incoming".into(),
+            profile_id: "p".into(),
+            name: "Media".into(),
+            kind: crate::custom_groups::Kind::Select,
+            membership: crate::custom_groups::Membership::Filter,
+            members: vec![],
+            filter: "HK".into(),
+            url: "https://www.gstatic.com/generate_204".into(),
+            interval: 300,
+            tolerance: 50,
+        };
+        let mut data = source();
+        data.custom_groups.push(group.clone());
+        let exported = export_package(&data).unwrap();
+        let payload = ConfigPayload::parse(exported.as_bytes()).unwrap();
+
+        let mut target = StoreSchema::default();
+        let mut existing = group;
+        existing.id = "cg-existing".into();
+        target.custom_groups.push(existing);
+
+        assert_eq!(payload.preview(&target).unwrap().policy_conflicts, 1);
+        let before = serde_json::to_vec(&target).unwrap();
+        assert!(matches!(
+            payload.merge_into(&mut target),
+            Err(PackageError::Policies)
+        ));
+        assert_eq!(serde_json::to_vec(&target).unwrap(), before);
+    }
+
+    #[test]
+    fn validate_for_engine_rejects_incompatible_package_dns() {
+        let mut mihomo_domain = source();
+        mihomo_domain.dns = crate::dns_settings::DnsSettings {
+            mode: crate::dns_settings::DnsMode::Custom,
+            proxy_nameservers: vec!["https://resolver.test/dns-query".into()],
+            direct_nameservers: vec!["https://direct.test/dns-query".into()],
+            bootstrap_nameservers: vec![],
+        };
+        let mihomo_payload =
+            ConfigPayload::parse(export_package(&mihomo_domain).unwrap().as_bytes()).unwrap();
+        assert!(matches!(
+            mihomo_payload.validate_for_engine(crate::Engine::Mihomo),
+            Err(PackageError::Policies)
+        ));
+
+        let mut singbox_multi = source();
+        singbox_multi.dns = crate::dns_settings::DnsSettings {
+            mode: crate::dns_settings::DnsMode::Custom,
+            proxy_nameservers: vec!["1.1.1.1".into(), "8.8.8.8".into()],
+            direct_nameservers: vec!["223.5.5.5".into()],
+            bootstrap_nameservers: vec![],
+        };
+        let singbox_payload =
+            ConfigPayload::parse(export_package(&singbox_multi).unwrap().as_bytes()).unwrap();
+        assert!(matches!(
+            singbox_payload.validate_for_engine(crate::Engine::SingBox),
+            Err(PackageError::Policies)
+        ));
     }
 }

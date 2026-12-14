@@ -207,6 +207,7 @@ fn package_target(data: &crossbow_core::StoreSchema) -> Result<[u8; 32], String>
             &data.dns,
             &data.process_rules,
             &rule_sets,
+            &data.custom_groups,
         ),
     )
     .map_err(|_| "pkg.errorCommit".to_owned())?;
@@ -338,6 +339,9 @@ pub async fn import_config_package(app: AppHandle, id: String) -> Result<(), Str
                         .map_err(|_| "pkg.errorActive")?;
                 }
                 if data.active_profile.is_none() {
+                    policies
+                        .validate_for_engine(data.engine.engine)
+                        .map_err(|e| e.to_string())?;
                     policies
                         .validate_targets("proxy-groups: []")
                         .map_err(|e| e.to_string())?;
@@ -582,6 +586,22 @@ mod tests {
         target.dns.mode = crossbow_core::dns_settings::DnsMode::Custom;
         assert_ne!(package_target(&target).unwrap(), stamp);
         target.dns = crossbow_core::dns_settings::DnsSettings::default();
+        target
+            .custom_groups
+            .push(crossbow_core::custom_groups::Group {
+                id: "cg".into(),
+                profile_id: "p".into(),
+                name: "Media".into(),
+                kind: crossbow_core::custom_groups::Kind::Select,
+                membership: crossbow_core::custom_groups::Membership::Filter,
+                members: vec![],
+                filter: "HK".into(),
+                url: "https://www.gstatic.com/generate_204".into(),
+                interval: 300,
+                tolerance: 50,
+            });
+        assert_ne!(package_target(&target).unwrap(), stamp);
+        target.custom_groups.clear();
         target.ui.lang = "en".into();
         assert_eq!(package_target(&target).unwrap(), stamp);
         target.active_profile = Some("new-active".into());

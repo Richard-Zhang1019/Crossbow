@@ -150,7 +150,10 @@ fn plain_text_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn validate_payload_entries(entries: &[String], behavior: Behavior) -> Result<(), String> {
+pub(crate) fn validate_payload_entries(
+    entries: &[String],
+    behavior: Behavior,
+) -> Result<(), String> {
     if entries.is_empty() || entries.len() > 50_000 {
         return Err(crate::i18n::tr(
             "规则集需包含 1–50000 条规则",
@@ -163,7 +166,14 @@ pub(crate) fn validate_payload_entries(entries: &[String], behavior: Behavior) -
         return Err(crate::i18n::tr("规则集超过 2 MiB", "Rule set exceeds 2 MiB").into());
     }
     for (index, entry) in entries.iter().enumerate() {
-        headless(behavior, entry.trim())
+        if entry.trim() != entry {
+            return Err(crate::trf!(
+                "规则集第 {} 条：包含首尾空白",
+                "Rule-set entry {}: contains leading or trailing whitespace",
+                index + 1
+            ));
+        }
+        headless(behavior, entry)
             .map_err(|e| crate::trf!("规则集第 {} 条：{e}", "Rule-set entry {}: {e}", index + 1))?;
     }
     Ok(())
@@ -197,9 +207,7 @@ pub fn parse_payload(body: &str, behavior: Behavior) -> Result<Vec<String>, Stri
                 .collect::<Result<Vec<_>, _>>()?,
             None => {
                 let lines = plain_text_lines(text);
-                if !lines.is_empty()
-                    && lines.iter().all(|line| headless(behavior, line).is_ok())
-                {
+                if !lines.is_empty() && lines.iter().all(|line| headless(behavior, line).is_ok()) {
                     lines
                 } else {
                     return Err(crate::i18n::tr(
@@ -861,7 +869,10 @@ mod tests {
     fn plain_text_classical_with_colon_falls_back_from_yaml_object() {
         let body = "DOMAIN-KEYWORD,service: api\nDOMAIN,example.com\n";
         let parsed = parse_payload(body, Behavior::Classical).unwrap();
-        assert_eq!(parsed, vec!["DOMAIN-KEYWORD,service: api", "DOMAIN,example.com"]);
+        assert_eq!(
+            parsed,
+            vec!["DOMAIN-KEYWORD,service: api", "DOMAIN,example.com"]
+        );
         assert!(parse_payload("other_key: value\n", Behavior::Classical).is_err());
     }
 
@@ -875,5 +886,10 @@ mod tests {
         assert!(plain_bytes <= MAX_BYTES);
         assert!(json_bytes > MAX_BYTES);
         assert!(validate_payload_entries(&entries, Behavior::Domain).is_ok());
+    }
+
+    #[test]
+    fn validate_payload_entries_rejects_untrimmed_entries() {
+        assert!(validate_payload_entries(&[" example.com ".into()], Behavior::Domain).is_err());
     }
 }

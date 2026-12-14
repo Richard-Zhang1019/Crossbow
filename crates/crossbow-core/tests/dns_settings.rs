@@ -120,7 +120,10 @@ fn mihomo_domain_upstream_requires_ip_bootstrap_and_emits_default_nameserver() {
     data.dns = with_bootstrap;
     let rendered = render_config(&data).unwrap().config;
     let yaml: serde_yaml::Value = serde_yaml::from_str(&rendered).unwrap();
-    assert_eq!(yaml["dns"]["default-nameserver"][0].as_str(), Some("223.5.5.5"));
+    assert_eq!(
+        yaml["dns"]["default-nameserver"][0].as_str(),
+        Some("223.5.5.5")
+    );
 }
 
 #[test]

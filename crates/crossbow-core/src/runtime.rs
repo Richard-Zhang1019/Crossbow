@@ -224,7 +224,10 @@ fn inject_private_direct_rules(merged: String) -> Result<String, String> {
     else {
         return Ok(merged); // 订阅没有 rules 段则不注入
     };
-    let mut insert_at = rules.iter().position(is_catch_all_rule).unwrap_or(rules.len());
+    let mut insert_at = rules
+        .iter()
+        .position(is_catch_all_rule)
+        .unwrap_or(rules.len());
     for rule in PRIVATE_DIRECT_RULES {
         if !rules.iter().any(|existing| existing.as_str() == Some(rule)) {
             rules.insert(insert_at, Value::from(rule));

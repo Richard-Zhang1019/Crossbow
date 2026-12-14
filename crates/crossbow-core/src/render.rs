@@ -112,8 +112,8 @@ pub fn render_config_with(
             // Native sing-box profiles may already have been round-tripped to
             // YAML by overrides/flag enrichment. Preserve their schema rather
             // than sending them through the Clash-only converter.
-            let document: serde_json::Value =
-                crate::yaml_util::parse_yaml_as_json(&config).map_err(|_| {
+            let document: serde_json::Value = crate::yaml_util::parse_yaml_as_json(&config)
+                .map_err(|_| {
                     RenderError::InvalidYaml(
                         crate::i18n::tr("配置语法无效", "Invalid config syntax").into(),
                     )

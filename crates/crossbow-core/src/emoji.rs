@@ -113,6 +113,13 @@ pub fn enrich_name(name: &str) -> Option<String> {
 
 /// 更新 Clash/mihomo 规则行中直引节点名的 target 字段（保留末尾 `no-resolve`/`src` 选项）。
 fn rewrite_rule_target(rule: &str, renames: &[(String, String)]) -> Option<String> {
+    if rule
+        .split(',')
+        .next()
+        .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("SUB-RULE"))
+    {
+        return None;
+    }
     let mut head = rule;
     let mut suffix = "";
     while let Some((left, right)) = head.rsplit_once(',') {
@@ -206,6 +213,21 @@ pub fn enrich_flags(config_yaml: &str) -> Result<String, serde_yaml::Error> {
             if let Some(text) = rule.as_str() {
                 if let Some(updated) = rewrite_rule_target(text, &renames) {
                     *rule = Value::from(updated);
+                }
+            }
+        }
+    }
+
+    // 同步 sub-rules 中直接引用节点名的规则目标。
+    if let Some(sub_rules) = doc.get_mut("sub-rules").and_then(Value::as_mapping_mut) {
+        for (_, entries) in sub_rules.iter_mut() {
+            if let Some(list) = entries.as_sequence_mut() {
+                for rule in list.iter_mut() {
+                    if let Some(text) = rule.as_str() {
+                        if let Some(updated) = rewrite_rule_target(text, &renames) {
+                            *rule = Value::from(updated);
+                        }
+                    }
                 }
             }
         }
@@ -329,5 +351,48 @@ rules:
     fn config_without_proxies_passes_through() {
         let out = enrich_flags("port: 7890\n").unwrap();
         assert!(out.contains("port: 7890"));
+    }
+
+    #[test]
+    fn preserves_sub_rule_targets_and_rewrites_sub_rules_entries() {
+        let cfg = r#"
+proxies:
+  - name: 美国-01
+    type: ss
+    server: b
+    port: 2
+sub-rules:
+  美国-01:
+    - DOMAIN,inner.example,美国-01
+rules:
+  - SUB-RULE,(NETWORK,tcp),美国-01
+  - DOMAIN,outer.example,美国-01
+  - MATCH,DIRECT
+"#;
+        let out = enrich_flags(cfg).unwrap();
+        let v: Value = serde_yaml::from_str(&out).unwrap();
+        let proxies = v["proxies"].as_sequence().unwrap();
+        assert_eq!(proxies[0]["name"].as_str(), Some("🇺🇸|美国-01"));
+        let sub_rules: Vec<&str> = v["sub-rules"]["美国-01"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(sub_rules, vec!["DOMAIN,inner.example,🇺🇸|美国-01"]);
+        let rules: Vec<&str> = v["rules"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(
+            rules,
+            vec![
+                "SUB-RULE,(NETWORK,tcp),美国-01",
+                "DOMAIN,outer.example,🇺🇸|美国-01",
+                "MATCH,DIRECT",
+            ]
+        );
     }
 }
