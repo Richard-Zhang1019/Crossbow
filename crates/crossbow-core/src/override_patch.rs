@@ -34,7 +34,7 @@ pub(crate) fn run_override_before(
     }
     match kind {
         OverrideKind::Merge => {
-            let patch: Value = serde_yaml::from_str(content).map_err(|e| e.to_string())?;
+            let patch: Value = crate::yaml_util::parse_yaml(content).map_err(|e| e.to_string())?;
             if !matches!(patch, Value::Null | Value::Mapping(_)) {
                 return Err(tr(
                     "merge 覆写顶层必须是 YAML 键值映射",
@@ -55,12 +55,12 @@ pub(crate) fn run_override_before(
 
 /// 应用一个 merge 补丁，返回合并后的 YAML 字符串。
 pub fn apply_merge(base_yaml: &str, patch_yaml: &str) -> Result<String, serde_yaml::Error> {
-    let patch: Value = serde_yaml::from_str(patch_yaml)?;
+    let patch: Value = crate::yaml_util::parse_yaml(patch_yaml)?;
     apply_merge_value(base_yaml, &patch)
 }
 
 fn apply_merge_value(base_yaml: &str, patch: &Value) -> Result<String, serde_yaml::Error> {
-    let mut base: Value = serde_yaml::from_str(base_yaml)?;
+    let mut base: Value = crate::yaml_util::parse_yaml(base_yaml)?;
     if matches!(patch, Value::Null) {
         return serde_yaml::to_string(&base);
     }

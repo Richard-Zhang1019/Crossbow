@@ -142,32 +142,82 @@ fn headless(behavior: Behavior, entry: &str) -> Result<Value, String> {
         .into()),
     })
 }
+fn plain_text_lines(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("//"))
+        .map(str::to_owned)
+        .collect()
+}
+
+pub(crate) fn validate_payload_entries(
+    entries: &[String],
+    behavior: Behavior,
+) -> Result<(), String> {
+    if entries.is_empty() || entries.len() > 50_000 {
+        return Err(crate::i18n::tr(
+            "规则集需包含 1–50000 条规则",
+            "Rule set must contain 1–50,000 entries",
+        )
+        .into());
+    }
+    let approx_bytes: usize = entries.iter().map(|s| s.len().saturating_add(1)).sum();
+    if approx_bytes > MAX_BYTES {
+        return Err(crate::i18n::tr("规则集超过 2 MiB", "Rule set exceeds 2 MiB").into());
+    }
+    for (index, entry) in entries.iter().enumerate() {
+        if entry.trim() != entry {
+            return Err(crate::trf!(
+                "规则集第 {} 条：包含首尾空白",
+                "Rule-set entry {}: contains leading or trailing whitespace",
+                index + 1
+            ));
+        }
+        headless(behavior, entry)
+            .map_err(|e| crate::trf!("规则集第 {} 条：{e}", "Rule-set entry {}: {e}", index + 1))?;
+    }
+    Ok(())
+}
+
 pub fn parse_payload(body: &str, behavior: Behavior) -> Result<Vec<String>, String> {
     if body.len() > MAX_BYTES {
         return Err(crate::i18n::tr("规则集超过 2 MiB", "Rule set exceeds 2 MiB").into());
     }
     let text = body.trim().trim_start_matches('\u{feff}').trim();
-    let entries = match serde_yaml::from_str::<Value>(text) {
-        Ok(Value::Object(doc)) => doc
-            .get("payload")
-            .and_then(Value::as_array)
-            .ok_or_else(|| {
-                crate::i18n::tr(
-                    "规则集 YAML 必须包含 payload 列表",
-                    "Rule-set YAML must contain a payload list",
-                )
-            })?
-            .iter()
-            .map(|v| {
-                v.as_str().map(str::to_owned).ok_or_else(|| {
+    let entries = match crate::yaml_util::parse_yaml_as_json(text) {
+        Ok(Value::Object(doc)) => match doc.get("payload") {
+            Some(payload) => payload
+                .as_array()
+                .ok_or_else(|| {
                     crate::i18n::tr(
-                        "payload 条目必须是字符串",
-                        "Payload entries must be strings",
+                        "规则集 YAML 必须包含 payload 列表",
+                        "Rule-set YAML must contain a payload list",
                     )
-                    .to_owned()
+                })?
+                .iter()
+                .map(|v| {
+                    v.as_str().map(str::to_owned).ok_or_else(|| {
+                        crate::i18n::tr(
+                            "payload 条目必须是字符串",
+                            "Payload entries must be strings",
+                        )
+                        .to_owned()
+                    })
                 })
-            })
-            .collect::<Result<Vec<_>, _>>()?,
+                .collect::<Result<Vec<_>, _>>()?,
+            None => {
+                let lines = plain_text_lines(text);
+                if !lines.is_empty() && lines.iter().all(|line| headless(behavior, line).is_ok()) {
+                    lines
+                } else {
+                    return Err(crate::i18n::tr(
+                        "规则集 YAML 必须包含 payload 列表",
+                        "Rule-set YAML must contain a payload list",
+                    )
+                    .into());
+                }
+            }
+        },
         Ok(Value::Array(_)) => {
             return Err(crate::i18n::tr(
                 "YAML 规则集需要 payload 包装",
@@ -175,12 +225,7 @@ pub fn parse_payload(body: &str, behavior: Behavior) -> Result<Vec<String>, Stri
             )
             .into())
         }
-        _ => text
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("//"))
-            .map(str::to_owned)
-            .collect(),
+        _ => plain_text_lines(text),
     };
     if entries.is_empty() || entries.len() > 50_000 {
         return Err(crate::i18n::tr(
@@ -318,7 +363,7 @@ pub fn inject_yaml(config: &str, sets: &[RuleSet]) -> Result<String, String> {
     if sets.is_empty() {
         return Ok(config.into());
     }
-    let mut doc: Value = serde_yaml::from_str(config)
+    let mut doc: Value = crate::yaml_util::parse_yaml_as_json(config)
         .map_err(|_| crate::i18n::tr("配置 YAML 无效", "Invalid config YAML"))?;
     if !doc.is_object() {
         return Err(crate::i18n::tr("配置必须为对象", "Config must be an object").into());
@@ -818,5 +863,33 @@ mod tests {
                 "outbounds must be a list"
             );
         });
+    }
+
+    #[test]
+    fn plain_text_classical_with_colon_falls_back_from_yaml_object() {
+        let body = "DOMAIN-KEYWORD,service: api\nDOMAIN,example.com\n";
+        let parsed = parse_payload(body, Behavior::Classical).unwrap();
+        assert_eq!(
+            parsed,
+            vec!["DOMAIN-KEYWORD,service: api", "DOMAIN,example.com"]
+        );
+        assert!(parse_payload("other_key: value\n", Behavior::Classical).is_err());
+    }
+
+    #[test]
+    fn validate_payload_entries_accepts_near_2mib_without_json_inflation() {
+        let entries: Vec<String> = (0..49_000)
+            .map(|i| format!("h{i:05}.sub.example-domain-name-0123.test"))
+            .collect();
+        let plain_bytes: usize = entries.iter().map(|s| s.len() + 1).sum();
+        let json_bytes = json!({"payload": entries}).to_string().len();
+        assert!(plain_bytes <= MAX_BYTES);
+        assert!(json_bytes > MAX_BYTES);
+        assert!(validate_payload_entries(&entries, Behavior::Domain).is_ok());
+    }
+
+    #[test]
+    fn validate_payload_entries_rejects_untrimmed_entries() {
+        assert!(validate_payload_entries(&[" example.com ".into()], Behavior::Domain).is_err());
     }
 }

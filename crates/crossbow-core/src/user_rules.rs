@@ -167,7 +167,8 @@ pub fn inject(config: &str, rules: &[UserRule], is_json: bool) -> Result<String,
     if rules.is_empty() {
         return Ok(config.into());
     }
-    let mut doc: Value = serde_yaml::from_str(config).map_err(|_| "Invalid configuration")?;
+    let mut doc: Value =
+        crate::yaml_util::parse_yaml_as_json(config).map_err(|_| "Invalid configuration")?;
     let names = targets(&doc);
     let mut added = Vec::new();
     for rule in rules.iter().filter(|r| r.enabled) {

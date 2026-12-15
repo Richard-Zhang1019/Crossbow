@@ -226,8 +226,8 @@ pub fn convert_to_singbox(
     allow_lan: bool,
     dns: Option<&crate::dns_settings::DnsSettings>,
 ) -> Result<String, ConvertError> {
-    let doc: Value =
-        serde_yaml::from_str(clash_yaml).map_err(|e| ConvertError::Parse(format!("yaml: {e}")))?;
+    let doc: Value = crate::yaml_util::parse_yaml_as_json(clash_yaml)
+        .map_err(|e| ConvertError::Parse(format!("yaml: {e}")))?;
 
     check_unsupported_top_level(&doc)?;
 

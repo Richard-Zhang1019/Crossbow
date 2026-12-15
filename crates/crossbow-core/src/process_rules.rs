@@ -58,7 +58,7 @@ pub fn inject_yaml(config_yaml: &str, rules: &[ProcessRule]) -> Result<String, s
     if rules.is_empty() {
         return Ok(config_yaml.to_string());
     }
-    let mut doc: Yaml = serde_yaml::from_str(config_yaml)?;
+    let mut doc: Yaml = crate::yaml_util::parse_yaml(config_yaml)?;
     let names = group_names(&doc);
     let valid = |target: &str| {
         target == "DIRECT" || target == "REJECT" || names.contains(&target.to_string())

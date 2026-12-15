@@ -1,6 +1,6 @@
 //! 持久化存储：JSON 落盘 + 写前快照（升级不丢配置的兜底）。
 
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -9,6 +9,155 @@ use crate::{Error, Result};
 
 /// 快照保留数量。
 const MAX_SNAPSHOTS: usize = 5;
+const LOCK_FILE_NAME: &str = ".store.lock";
+
+struct StoreLock {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    file: fs::File,
+}
+
+impl StoreLock {
+    fn acquire(dir: &Path) -> Result<Self> {
+        let lock_path = dir.join(LOCK_FILE_NAME);
+        let mut opts = OpenOptions::new();
+        opts.create(true).read(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+            let file = opts.open(&lock_path)?;
+            let meta = file.metadata()?;
+            if !meta.is_file() {
+                return Err(Error::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "expected a regular file",
+                )));
+            }
+            if meta.permissions().mode() & 0o7777 != 0o600 {
+                file.set_permissions(fs::Permissions::from_mode(0o600))?;
+            }
+            Self::lock_exclusive(&file)?;
+            Ok(Self { file })
+        }
+        #[cfg(not(unix))]
+        {
+            match lock_path.symlink_metadata() {
+                Ok(meta) if !meta.is_file() => {
+                    return Err(Error::Io(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "expected a regular file",
+                    )));
+                }
+                Ok(_) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err.into()),
+            }
+            let file = opts.open(&lock_path)?;
+            Self::lock_exclusive(&file)?;
+            Ok(Self { file })
+        }
+    }
+
+    #[cfg(unix)]
+    fn lock_exclusive(file: &fs::File) -> std::io::Result<()> {
+        use std::os::unix::io::AsRawFd;
+        loop {
+            let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
+            if rc == 0 {
+                return Ok(());
+            }
+            let err = std::io::Error::last_os_error();
+            if err.kind() != std::io::ErrorKind::Interrupted {
+                return Err(err);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    fn lock_exclusive(file: &fs::File) -> std::io::Result<()> {
+        use std::os::windows::io::AsRawHandle;
+        #[repr(C)]
+        struct Overlapped {
+            internal: usize,
+            internal_high: usize,
+            offset: u32,
+            offset_high: u32,
+            h_event: *mut std::ffi::c_void,
+        }
+        extern "system" {
+            fn LockFileEx(
+                h_file: *mut std::ffi::c_void,
+                dw_flags: u32,
+                dw_reserved: u32,
+                n_number_of_bytes_to_lock_low: u32,
+                n_number_of_bytes_to_lock_high: u32,
+                lp_overlapped: *mut Overlapped,
+            ) -> i32;
+        }
+        const LOCKFILE_EXCLUSIVE_LOCK: u32 = 0x0000_0002;
+        let mut overlapped = Overlapped {
+            internal: 0,
+            internal_high: 0,
+            offset: 0,
+            offset_high: 0,
+            h_event: std::ptr::null_mut(),
+        };
+        let ok = unsafe {
+            LockFileEx(
+                file.as_raw_handle(),
+                LOCKFILE_EXCLUSIVE_LOCK,
+                0,
+                1,
+                0,
+                &mut overlapped,
+            )
+        };
+        if ok == 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    fn lock_exclusive(_file: &fs::File) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+impl Drop for StoreLock {
+    fn drop(&mut self) {
+        use std::os::windows::io::AsRawHandle;
+        #[repr(C)]
+        struct Overlapped {
+            internal: usize,
+            internal_high: usize,
+            offset: u32,
+            offset_high: u32,
+            h_event: *mut std::ffi::c_void,
+        }
+        extern "system" {
+            fn UnlockFileEx(
+                h_file: *mut std::ffi::c_void,
+                dw_reserved: u32,
+                n_number_of_bytes_to_unlock_low: u32,
+                n_number_of_bytes_to_unlock_high: u32,
+                lp_overlapped: *mut Overlapped,
+            ) -> i32;
+        }
+        let mut overlapped = Overlapped {
+            internal: 0,
+            internal_high: 0,
+            offset: 0,
+            offset_high: 0,
+            h_event: std::ptr::null_mut(),
+        };
+        unsafe {
+            UnlockFileEx(self.file.as_raw_handle(), 0, 1, 0, &mut overlapped);
+        }
+    }
+}
 
 #[derive(Debug)]
 pub struct Store {
@@ -40,6 +189,7 @@ impl Store {
     /// 未来 schema 同样向上传播——旧版本不得自动降级覆盖新数据。
     pub fn open(dir: &Path) -> Result<Self> {
         crate::secure_write::ensure_private_dir(dir)?;
+        let _lock = StoreLock::acquire(dir)?;
         let path = dir.join("store.json");
         let present = match crate::secure_write::ensure_private(&path) {
             Ok(()) => true,
@@ -143,14 +293,29 @@ impl Store {
         })
     }
 
-    /// 隔离损坏主文件：`store.json` → `store.json.corrupt-<纳秒>`（同目录
-    /// 原子 rename，不删除；返回备份文件名）。已存在同名备份时追加序号。
+    /// 隔离损坏主文件：`store.json` → `store.json.corrupt-<20位纳秒>`（同目录
+    /// 原子 rename，不删除；返回备份文件名）。已存在同名备份时追加递增序号。
     fn quarantine_corrupt(path: &Path) -> Result<Option<String>> {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let backup = path.with_file_name(format!("store.json.corrupt-{nanos}"));
+        Self::quarantine_corrupt_at(path, nanos)
+    }
+
+    fn quarantine_corrupt_at(path: &Path, nanos: u128) -> Result<Option<String>> {
+        let base = format!("store.json.corrupt-{nanos:020}");
+        let mut backup = path.with_file_name(&base);
+        let mut seq = 1u32;
+        while backup.symlink_metadata().is_ok() {
+            backup = path.with_file_name(format!("{base}-{seq}"));
+            seq = seq.checked_add(1).ok_or_else(|| {
+                Error::Io(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "corrupt backup sequence exhausted",
+                ))
+            })?;
+        }
         fs::rename(path, &backup).map_err(Error::Io)?;
         let name = backup
             .file_name()
@@ -159,7 +324,7 @@ impl Store {
         Ok(Some(name))
     }
 
-    /// 数据目录下的快照列表，文件名倒序（纳秒时间戳命名 = 时间倒序）。
+    /// 数据目录下的快照列表，按时间戳数值倒序（兼容旧版未补零与新版 20 位补零命名）。
     fn snapshots_valid_sorted(dir: &Path) -> Result<Vec<PathBuf>> {
         let snap_dir = dir.join("snapshots");
         let mut snaps = Vec::new();
@@ -175,7 +340,7 @@ impl Store {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
-        snaps.sort();
+        sort_snapshots_asc(&mut snaps);
         snaps.reverse();
         Ok(snaps)
     }
@@ -217,17 +382,28 @@ impl Store {
     /// Candidate state is published only after persistence. If replacement
     /// happened before an error, attempt restoration and read the actual disk
     /// state back, so an error never leaves a fictitious in-memory rollback.
+    fn parent_dir(&self) -> Result<&Path> {
+        self.path.parent().ok_or_else(|| {
+            Error::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Store path has no parent directory",
+            ))
+        })
+    }
+
     pub fn transaction<T>(
         &mut self,
         edit: impl FnOnce(&mut StoreSchema) -> std::result::Result<T, String>,
     ) -> std::result::Result<T, String> {
+        let _lock = StoreLock::acquire(self.parent_dir().map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
         let mut candidate = Self {
             path: self.path.clone(),
             data: self.data.clone(),
             recovery: None,
         };
         let result = edit(&mut candidate.data)?;
-        if let Err(error) = candidate.save() {
+        if let Err(error) = candidate.save_unlocked() {
             let expected =
                 serde_json::to_vec_pretty(&candidate.data).map_err(|error| error.to_string())?;
             let disk = fs::read(&self.path);
@@ -266,6 +442,11 @@ impl Store {
 
     /// 保存：先把现有文件轮转为快照，再原子写入（tmp + rename）。
     pub fn save(&mut self) -> Result<()> {
+        let _lock = StoreLock::acquire(self.parent_dir()?)?;
+        self.save_unlocked()
+    }
+
+    fn save_unlocked(&mut self) -> Result<()> {
         self.data.schema_version = SCHEMA_VERSION;
         if self.path.exists() {
             self.rotate_snapshot()?;
@@ -280,20 +461,33 @@ impl Store {
     }
 
     fn rotate_snapshot(&self) -> Result<()> {
-        let snap_dir = self.path.parent().unwrap().join("snapshots");
+        let snap_dir = self.parent_dir()?.join("snapshots");
         // 专用目录 0700（#595）：快照含订阅内容，与主文件同一私有边界。
         crate::secure_write::ensure_private_dir(&snap_dir)?;
-        // 纳秒精度：同一秒内连续保存也不互相覆盖。
-        let ts = SystemTime::now()
+        // 20 位补零 + 单调递增：避免 Windows 粗粒度时钟碰撞与跨位数排序错乱。
+        let mut ts = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
+        let existing = self.snapshots()?;
+        if let Some(max_ts) = existing.iter().filter_map(|p| snapshot_timestamp(p)).max() {
+            if ts <= max_ts {
+                ts = max_ts.saturating_add(1);
+            }
+        }
+        let mut snap_path = snap_dir.join(format!("store-{ts:020}.json"));
+        while snap_path.symlink_metadata().is_ok() {
+            ts = ts.checked_add(1).ok_or_else(|| {
+                Error::Io(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "snapshot timestamp sequence exhausted",
+                ))
+            })?;
+            snap_path = snap_dir.join(format!("store-{ts:020}.json"));
+        }
         // fs::copy 不设权限（umask 下落 0644），改为读 + 私有安全写入。
         let contents = fs::read(&self.path)?;
-        crate::secure_write::write_private_atomic(
-            &snap_dir.join(format!("store-{ts}.json")),
-            &contents,
-        )?;
+        crate::secure_write::write_private_atomic(&snap_path, &contents)?;
         let mut snaps = self.snapshots()?;
         while snaps.len() > MAX_SNAPSHOTS {
             let oldest = snaps.remove(0);
@@ -315,7 +509,7 @@ impl Store {
 
     /// 列出可用快照（设置页「回滚配置」用）。
     pub fn snapshots(&self) -> Result<Vec<PathBuf>> {
-        let snap_dir = self.path.parent().unwrap().join("snapshots");
+        let snap_dir = self.parent_dir()?.join("snapshots");
         if !snap_dir.exists() {
             return Ok(Vec::new());
         }
@@ -326,9 +520,25 @@ impl Store {
             .filter(|e| e.file_type().is_ok_and(|kind| kind.is_file()))
             .map(|e| e.path())
             .collect();
-        snaps.sort();
+        sort_snapshots_asc(&mut snaps);
         Ok(snaps)
     }
+}
+
+fn snapshot_timestamp(path: &Path) -> Option<u128> {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|name| name.strip_prefix("store-"))
+        .and_then(|name| name.strip_suffix(".json"))
+        .and_then(|ts| ts.parse::<u128>().ok())
+}
+
+fn sort_snapshots_asc(snaps: &mut [PathBuf]) {
+    snaps.sort_by(|a, b| {
+        snapshot_timestamp(a)
+            .cmp(&snapshot_timestamp(b))
+            .then_with(|| a.cmp(b))
+    });
 }
 
 fn is_snapshot_name(name: &std::ffi::OsStr) -> bool {
@@ -450,7 +660,12 @@ mod tests {
             for snapshot in store.snapshots().unwrap() {
                 assert_eq!(fs::read(snapshot).unwrap(), before);
             }
-            assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
+            let visible = fs::read_dir(root.path())
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .filter(|e| e.file_name() != LOCK_FILE_NAME)
+                .count();
+            assert_eq!(visible, 2);
         }
         store.save().unwrap();
         assert_eq!(
@@ -715,6 +930,99 @@ mod tests {
                 .join("snapshots")
                 .join("store-100.json")
                 .is_file());
+        }
+
+        #[test]
+        fn snapshots_sort_numerically_across_digit_widths_and_rapid_saves() {
+            let dir = tempfile::tempdir().unwrap();
+            seed_snapshots(
+                dir.path(),
+                &[
+                    ("store-99.json", valid_schema_json("ninety-nine")),
+                    ("store-100.json", valid_schema_json("hundred")),
+                ],
+            );
+            fs::write(dir.path().join("store.json"), "{broken").unwrap();
+            let store = Store::open(dir.path()).unwrap();
+            assert_eq!(store.data().active_profile.as_deref(), Some("hundred"));
+
+            let mut store = Store::open(dir.path()).unwrap();
+            for i in 0..6 {
+                store.data_mut().active_profile = Some(format!("rapid-{i}"));
+                store.save().unwrap();
+            }
+            let snaps = store.snapshots().unwrap();
+            assert_eq!(snaps.len(), MAX_SNAPSHOTS);
+            let timestamps: Vec<u128> =
+                snaps.iter().filter_map(|p| snapshot_timestamp(p)).collect();
+            assert!(timestamps.windows(2).all(|w| w[0] < w[1]));
+        }
+
+        #[test]
+        fn quarantine_corrupt_deduplicates_existing_backup_names() {
+            let dir = tempfile::tempdir().unwrap();
+            let primary = dir.path().join("store.json");
+            fs::write(&primary, "{bad-1").unwrap();
+            let first = Store::quarantine_corrupt_at(&primary, 12345)
+                .unwrap()
+                .unwrap();
+            fs::write(&primary, "{bad-2").unwrap();
+            let second = Store::quarantine_corrupt_at(&primary, 12345)
+                .unwrap()
+                .unwrap();
+            fs::write(&primary, "{bad-3").unwrap();
+            let third = Store::quarantine_corrupt_at(&primary, 12345)
+                .unwrap()
+                .unwrap();
+            assert_eq!(first, "store.json.corrupt-00000000000000012345");
+            assert_eq!(second, "store.json.corrupt-00000000000000012345-1");
+            assert_eq!(third, "store.json.corrupt-00000000000000012345-2");
+            assert!(dir.path().join(&first).is_file());
+            assert!(dir.path().join(&second).is_file());
+            assert!(dir.path().join(&third).is_file());
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn open_rejects_symlinked_store_lock() {
+            use std::os::unix::fs::{symlink, PermissionsExt};
+            let root = tempfile::tempdir().unwrap();
+            let outside = root.path().join("outside.txt");
+            fs::write(&outside, b"keep-me").unwrap();
+            fs::set_permissions(&outside, fs::Permissions::from_mode(0o644)).unwrap();
+            let local = root.path().join("local");
+            fs::create_dir(&local).unwrap();
+            symlink(&outside, local.join(LOCK_FILE_NAME)).unwrap();
+            assert!(Store::open(&local).is_err());
+            assert_eq!(
+                outside.metadata().unwrap().permissions().mode() & 0o777,
+                0o644
+            );
+            assert_eq!(fs::read(&outside).unwrap(), b"keep-me");
+        }
+
+        #[test]
+        fn store_lock_serializes_concurrent_acquisitions() {
+            let dir = tempfile::tempdir().unwrap();
+            let lock = StoreLock::acquire(dir.path()).unwrap();
+            let (started_tx, started_rx) = std::sync::mpsc::channel();
+            let (acquired_tx, acquired_rx) = std::sync::mpsc::channel();
+            let path = dir.path().to_path_buf();
+            let handle = std::thread::spawn(move || {
+                started_tx.send(()).unwrap();
+                let _second = StoreLock::acquire(&path).unwrap();
+                acquired_tx.send(()).unwrap();
+            });
+            started_rx.recv().unwrap();
+            assert!(matches!(
+                acquired_rx.recv_timeout(std::time::Duration::from_millis(50)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            ));
+            drop(lock);
+            acquired_rx
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap();
+            handle.join().unwrap();
         }
     }
 }
