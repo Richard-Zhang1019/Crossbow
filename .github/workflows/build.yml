@@ -13,7 +13,9 @@ on:
       - 'apps/service/**'
       - 'apps/desktop/src-tauri/**'
       - 'apps/desktop/src/**'
+      - 'apps/desktop/public/**'
       - 'apps/desktop/index.html'
+      - 'apps/desktop/tauri.ci.conf.json'
       - 'apps/desktop/package.json'
       - 'apps/desktop/vite.config.ts'
       - 'apps/desktop/tsconfig.json'
@@ -376,6 +378,22 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
+      - name: Core/service clippy and tests (macOS)
+        if: matrix.os == 'macos-15'
+        run: |
+          cargo clippy --locked -p crossbow-core -- -D warnings
+          cargo clippy --locked -p crossbow-service --all-targets -- -D warnings
+          cargo test --locked -p crossbow-core
+          cargo test --locked -p crossbow-service
+
+      - name: Core/service clippy and tests (Windows)
+        if: matrix.os == 'windows-2022'
+        run: |
+          cargo clippy --locked -p crossbow-core -- -D warnings
+          cargo clippy --locked -p crossbow-service --all-targets -- -D warnings
+          cargo test --locked -p crossbow-core
+          cargo test --locked -p crossbow-service
+
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 9
@@ -411,22 +429,6 @@ jobs:
 
       - name: Desktop backend tests
         run: cargo test --locked --lib --manifest-path apps/desktop/src-tauri/Cargo.toml
-
-      - name: Core/service clippy and tests (macOS)
-        if: matrix.os == 'macos-15'
-        run: |
-          cargo clippy --locked -p crossbow-core -- -D warnings
-          cargo clippy --locked -p crossbow-service --all-targets -- -D warnings
-          cargo test --locked -p crossbow-core
-          cargo test --locked -p crossbow-service
-
-      - name: Core/service clippy and tests (Windows)
-        if: matrix.os == 'windows-2022'
-        run: |
-          cargo clippy --locked -p crossbow-core -- -D warnings
-          cargo clippy --locked -p crossbow-service --all-targets -- -D warnings
-          cargo test --locked -p crossbow-core
-          cargo test --locked -p crossbow-service
 
       - name: macOS AppKit tray menu test (main thread)
         if: matrix.os == 'macos-15'
