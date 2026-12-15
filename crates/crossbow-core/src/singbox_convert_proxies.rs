@@ -486,4 +486,3 @@ pub(super) fn convert_proxy(p: &ClashProxy) -> Result<Value, ConvertError> {
     Ok(out)
 }
 
-/// #500：行为字段无法等价表达时的可定位拒绝（组名 + 字段 + 值 + 原因）。
