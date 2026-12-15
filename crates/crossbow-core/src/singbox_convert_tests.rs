@@ -4,27 +4,27 @@ const SAMPLE: &str = r#"
 mixed-port: 7897
 proxies:
   - name: "HK-01"
-type: ss
-server: a.example.com
-port: 8388
-cipher: aes-128-gcm
-password: pw1
+    type: ss
+    server: a.example.com
+    port: 8388
+    cipher: aes-128-gcm
+    password: pw1
   - name: "JP-Trojan"
-type: trojan
-server: b.example.com
-port: 443
-password: pw2
-skip-cert-verify: true
+    type: trojan
+    server: b.example.com
+    port: 443
+    password: pw2
+    skip-cert-verify: true
 proxy-groups:
   - name: 节点选择
-type: select
-proxies: [HK-01, JP-Trojan, DIRECT]
+    type: select
+    proxies: [HK-01, JP-Trojan, DIRECT]
   - name: 自动
-type: url-test
-proxies: [HK-01]
-url: http://www.gstatic.com/generate_204
-interval: 300
-tolerance: 120
+    type: url-test
+    proxies: [HK-01]
+    url: http://www.gstatic.com/generate_204
+    interval: 300
+    tolerance: 120
 rules:
   - DOMAIN-SUFFIX,twitter.com,节点选择
   - GEOIP,CN,DIRECT
@@ -44,11 +44,11 @@ hosts:
   db.internal.example: 10.1.1.9
 proxies:
   - name: "HK-01"
-type: ss
-server: a.example.com
-port: 8388
-cipher: aes-128-gcm
-password: pw1
+    type: ss
+    server: a.example.com
+    port: 8388
+    cipher: aes-128-gcm
+    password: pw1
 rules:
   - MATCH,HK-01
 "#;
@@ -88,11 +88,11 @@ tun:
   enable: false
 proxies:
   - name: "HK-01"
-type: ss
-server: a.example.com
-port: 8388
-cipher: aes-128-gcm
-password: pw1
+    type: ss
+    server: a.example.com
+    port: 8388
+    cipher: aes-128-gcm
+    password: pw1
 rules:
   - MATCH,HK-01
 "#;
@@ -107,18 +107,18 @@ sniffer:
   enable: true
 proxies:
   - name: "HK-01"
-type: ss
-server: a.example.com
-port: 8388
-cipher: aes-128-gcm
-password: pw1
+    type: ss
+    server: a.example.com
+    port: 8388
+    cipher: aes-128-gcm
+    password: pw1
 rules:
   - MATCH,HK-01
 "#;
     let err = convert_to_singbox(sniffer, 7897, false, None).unwrap_err();
     assert!(err.to_string().contains("sniffer"));
 
-    let tun = r#"
+        let tun = r#"
 mixed-port: 7897
 tun:
   enable: true
@@ -146,11 +146,11 @@ dns:
   enable: false
 proxies:
   - name: "HK-01"
-type: ss
-server: a.example.com
-port: 8388
-cipher: aes-128-gcm
-password: pw1
+    type: ss
+    server: a.example.com
+    port: 8388
+    cipher: aes-128-gcm
+    password: pw1
 rules:
   - MATCH,HK-01
 "#;
@@ -165,11 +165,11 @@ mixed-port: 7897
 dns: "broken-string-value"
 proxies:
   - name: "HK-01"
-type: ss
-server: a.example.com
-port: 8388
-cipher: aes-128-gcm
-password: pw1
+    type: ss
+    server: a.example.com
+    port: 8388
+    cipher: aes-128-gcm
+    password: pw1
 rules:
   - MATCH,HK-01
 "#;
@@ -198,17 +198,17 @@ fn renders_unsupported_fields_error_distinct_from_yaml_error() {
     let err = match crate::render::render_config(&store) {
         Err(e) => e,
         Ok(_) => panic!("expected UnsupportedFields error"),
-    };
-    assert!(matches!(
-        err,
-        crate::render::RenderError::UnsupportedFields { .. }
-    ));
-}
+        };
+        assert!(matches!(
+            err,
+            crate::render::RenderError::UnsupportedFields { .. }
+        ));
+    }
 
-#[test]
-fn unsupported_or_malformed_sections_are_rejected_without_values() {
-    for (key, value) in [
-        ("dns", "{ipv6: true}"),
+    #[test]
+    fn unsupported_or_malformed_sections_are_rejected_without_values() {
+        for (key, value) in [
+            ("dns", "{ipv6: true}"),
         ("dns", "{nameserver: ['2001:db8::53']}"),
         ("hosts", "[private.invalid]"),
         ("hosts", "'private.invalid'"),
@@ -238,11 +238,11 @@ fn native_singbox_dns_and_hosts_bypass_clash_conversion_gate() {
         kind: crate::model::ProfileKind::Local,
         url: None,
         content: r#"{
-            "outbounds": [{"type":"direct","tag":"DIRECT"}],
-            "dns": {"servers":[{"type":"hosts","tag":"local","predefined":{
-                "internal.invalid":"10.0.0.1"
-            }}]}
-        }"#
+                "outbounds": [{"type":"direct","tag":"DIRECT"}],
+                "dns": {"servers":[{"type":"hosts","tag":"local","predefined":{
+                    "internal.invalid":"10.0.0.1"
+                }}]}
+            }"#
         .into(),
         update_interval_min: 0,
         override_ids: Vec::new(),
@@ -339,11 +339,11 @@ fn reject_rules_use_action_reject_without_legacy_block_outbound() {
     let cfg = r#"mixed-port: 7898
 proxies:
   - name: HK-01
-type: ss
-server: 1.2.3.4
-port: 5
-cipher: aes-128-gcm
-password: p
+    type: ss
+    server: 1.2.3.4
+    port: 5
+    cipher: aes-128-gcm
+    password: p
 rules:
   - DOMAIN,s1.example.com,DIRECT
   - DOMAIN,api.ip.sb,REJECT
@@ -371,11 +371,11 @@ rules:
 fn reject_match_rule_uses_tail_action_and_safe_detour() {
     let without_groups = r#"proxies:
   - name: HK-01
-type: ss
-server: 1.2.3.4
-port: 5
-cipher: aes-128-gcm
-password: p
+    type: ss
+    server: 1.2.3.4
+    port: 5
+    cipher: aes-128-gcm
+    password: p
 rules:
   - GEOSITE,cn,DIRECT
   - MATCH,REJECT"#;
@@ -393,19 +393,19 @@ rules:
         &json!({"action": "reject"})
     );
     assert!(v["dns"]["servers"][0].get("detour").is_none());
-    assert!(v["route"]["rule_set"][0].get("download_detour").is_none());
+        assert!(v["route"]["rule_set"][0].get("download_detour").is_none());
 
     let with_group = r#"proxies:
   - name: HK-01
-type: ss
-server: 1.2.3.4
-port: 5
-cipher: aes-128-gcm
-password: p
+    type: ss
+    server: 1.2.3.4
+    port: 5
+    cipher: aes-128-gcm
+    password: p
 proxy-groups:
   - name: Proxy
-type: select
-proxies: [HK-01]
+    type: select
+    proxies: [HK-01]
 rules:
   - GEOSITE,cn,DIRECT
   - MATCH,REJECT"#;
@@ -451,7 +451,7 @@ fn rule_set_refs_get_remote_defs() {
     // SAMPLE 的 MATCH → 节点选择（非 DIRECT）→ download_detour 跟随
     assert!(defs[0]
         .get("download_detour")
-        .map(|d| d == "节点选择")
+            .map(|d| d == "节点选择")
         .unwrap_or(false));
     assert_eq!(defs.len(), 1, "SAMPLE 只引用 geoip-cn");
 }
@@ -464,7 +464,7 @@ fn direct_final_omits_detours() {
     let out = convert_to_singbox(yaml, 7897, false, None).unwrap();
     let v: Value = serde_json::from_str(&out).unwrap();
     assert!(v["dns"]["servers"][0].get("detour").is_none());
-    assert!(v["route"]["rule_set"][0].get("download_detour").is_none());
+        assert!(v["route"]["rule_set"][0].get("download_detour").is_none());
 }
 // ===== #489：策略组成员与选路语义 =====
 
@@ -661,7 +661,7 @@ fn membership_source_fields_fail_locatably() {
         (
             "    include-all-proxies: true\n    filter: \".*HK\"\n",
             "filter",
-            ".*HK",
+                ".*HK",
         ),
         ("    exclude-filter: HK\n", "exclude-filter", "HK"),
         ("    exclude-type: ss\n", "exclude-type", "ss"),
@@ -824,15 +824,15 @@ fn vless_ws_transport_is_converted() {
     let base = r#"
 proxies:
   - name: node
-type: vless
-server: 127.0.0.1
-port: 9001
-uuid: b06ca1c3-3493-4f4d-a011-1198d90f10f5
-network: ws
-ws-opts:
-  path: /proxy
-  headers:
-    Host: example.test
+    type: vless
+    server: 127.0.0.1
+    port: 9001
+    uuid: b06ca1c3-3493-4f4d-a011-1198d90f10f5
+    network: ws
+    ws-opts:
+      path: /proxy
+      headers:
+        Host: example.test
 rules: ['MATCH,node']
 "#;
     let out: serde_json::Value =
@@ -850,11 +850,11 @@ fn ws_without_path_uses_root() {
     let base = r#"
 proxies:
   - name: node
-type: vless
-server: 127.0.0.1
-port: 9001
-uuid: b06ca1c3-3493-4f4d-a011-1198d90f10f5
-network: ws
+    type: vless
+    server: 127.0.0.1
+    port: 9001
+    uuid: b06ca1c3-3493-4f4d-a011-1198d90f10f5
+    network: ws
 rules: ['MATCH,node']
 "#;
     let config: Value =
@@ -868,13 +868,13 @@ fn unsupported_network_is_rejected() {
     let base = r#"
 proxies:
   - name: node
-type: vless
-server: 127.0.0.1
-port: 9001
-uuid: b06ca1c3-3493-4f4d-a011-1198d90f10f5
-network: grpc
-grpc-opts:
-  grpc-service-name: x
+    type: vless
+    server: 127.0.0.1
+    port: 9001
+    uuid: b06ca1c3-3493-4f4d-a011-1198d90f10f5
+    network: grpc
+    grpc-opts:
+      grpc-service-name: x
 rules: ['MATCH,node']
 "#;
     let err = convert_to_singbox(base, 7897, false, None).unwrap_err();
@@ -891,17 +891,17 @@ fn websocket_preserves_headers_and_tls_name_precedence() {
     let yaml = r#"
 proxies:
   - name: node
-type: vmess
-server: 127.0.0.1
-port: 443
-uuid: b06ca1c3-3493-4f4d-a011-1198d90f10f5
-alterId: 4
-network: ws
-tls: true
-servername: sni.example.test
-ws-opts:
-  path: /proxy
-  headers: {hOsT: ws.example.test, X-Route: blue}
+    type: vmess
+    server: 127.0.0.1
+    port: 443
+    uuid: b06ca1c3-3493-4f4d-a011-1198d90f10f5
+    alterId: 4
+    network: ws
+    tls: true
+    servername: sni.example.test
+    ws-opts:
+      path: /proxy
+      headers: {hOsT: ws.example.test, X-Route: blue}
 rules: ['MATCH,node']
 "#;
     for (input, expected_sni) in [
@@ -960,7 +960,7 @@ fn websocket_rejects_unsupported_options_without_echoing_values() {
         ),
         (
             "type: vless, network: ws, tls: true, name-cert-verify: secret-marker",
-            "name-cert-verify",
+                "name-cert-verify",
         ),
     ] {
         let yaml = format!(
@@ -980,10 +980,10 @@ fn plain_vless_has_no_transport() {
     let base = r#"
 proxies:
   - name: node
-type: vless
-server: 127.0.0.1
-port: 9001
-uuid: b06ca1c3-3493-4f4d-a011-1198d90f10f5
+    type: vless
+    server: 127.0.0.1
+    port: 9001
+    uuid: b06ca1c3-3493-4f4d-a011-1198d90f10f5
 rules: ['MATCH,node']
 "#;
     for input in [
@@ -1002,27 +1002,27 @@ fn tcp_and_ws_vmess_vless_preserve_sni_and_servername() {
     let yaml = r#"
 proxies:
   - name: tcp-vmess-servername
-type: vmess
-server: 1.2.3.4
-port: 8443
-uuid: b06ca1c3-3493-4f4d-a011-1198d90f10f5
-tls: true
-servername: sni-vm.example.test
+    type: vmess
+    server: 1.2.3.4
+    port: 8443
+    uuid: b06ca1c3-3493-4f4d-a011-1198d90f10f5
+    tls: true
+    servername: sni-vm.example.test
   - name: tcp-vless-sni
-type: vless
-server: 1.2.3.5
-port: 443
-uuid: b06ca1c3-3493-4f4d-a011-1198d90f10f5
-tls: true
-sni: sni-vl.example.test
+    type: vless
+    server: 1.2.3.5
+    port: 443
+    uuid: b06ca1c3-3493-4f4d-a011-1198d90f10f5
+    tls: true
+    sni: sni-vl.example.test
   - name: ws-vless-sni
-type: vless
-server: 1.2.3.6
-port: 443
-uuid: b06ca1c3-3493-4f4d-a011-1198d90f10f5
-network: ws
-tls: true
-sni: sni-ws.example.test
+    type: vless
+    server: 1.2.3.6
+    port: 443
+    uuid: b06ca1c3-3493-4f4d-a011-1198d90f10f5
+    network: ws
+    tls: true
+    sni: sni-ws.example.test
 rules: ['MATCH,tcp-vmess-servername']
 "#;
     let out: Value =
@@ -1068,18 +1068,18 @@ fn tuic_outbound_converts_and_validates_required_fields() {
     let yaml = r#"
 proxies:
   - name: tuic-node
-type: tuic
-server: tuic.example.test
-port: 443
-uuid: 00000000-0000-4000-8000-000000000001
-password: pw
-sni: sni.tuic.example.test
-alpn: [h3, hq]
-congestion-controller: bbr
-udp-relay-mode: native
-reduce-rtt: true
-heartbeat-interval: 10000
-skip-cert-verify: false
+    type: tuic
+    server: tuic.example.test
+    port: 443
+    uuid: 00000000-0000-4000-8000-000000000001
+    password: pw
+    sni: sni.tuic.example.test
+    alpn: [h3, hq]
+    congestion-controller: bbr
+    udp-relay-mode: native
+    reduce-rtt: true
+    heartbeat-interval: 10000
+    skip-cert-verify: false
 rules: ['MATCH,tuic-node']
 "#;
     let out: Value =
@@ -1089,7 +1089,7 @@ rules: ['MATCH,tuic-node']
     assert_eq!(tuic["uuid"], "00000000-0000-4000-8000-000000000001");
     assert_eq!(tuic["password"], "pw");
     assert_eq!(tuic["congestion_control"], "bbr");
-    assert_eq!(tuic["udp_relay_mode"], "native");
+        assert_eq!(tuic["udp_relay_mode"], "native");
     assert_eq!(tuic["zero_rtt_handshake"], true);
     assert_eq!(tuic["heartbeat"], "10000ms");
     assert_eq!(tuic["tls"]["server_name"], "sni.tuic.example.test");
@@ -1108,34 +1108,34 @@ fn protocol_fields_convert_or_reject_without_silent_drops() {
     let supported = r#"
 proxies:
   - name: ss-uot
-type: ss
-server: 1.2.3.4
-port: 8388
-cipher: aes-128-gcm
-password: pw
-udp-over-tcp: true
-udp: false
-smux: { enabled: false }
+    type: ss
+    server: 1.2.3.4
+    port: 8388
+    cipher: aes-128-gcm
+    password: pw
+    udp-over-tcp: true
+    udp: false
+    smux: { enabled: false }
   - name: hy2-bw
-type: hysteria2
-server: 1.2.3.5
-port: 443
-password: pw
-up: "100 Mbps"
-down: 200
-alpn: [h3]
-udp: false
+    type: hysteria2
+    server: 1.2.3.5
+    port: 443
+    password: pw
+    up: "100 Mbps"
+    down: 200
+    alpn: [h3]
+    udp: false
   - name: trojan-alpn
-type: trojan
-server: 1.2.3.6
-port: 443
-password: pw
-alpn: [h2, http/1.1]
+    type: trojan
+    server: 1.2.3.6
+    port: 443
+    password: pw
+    alpn: [h2, http/1.1]
   - name: http-443-plain
-type: http
-server: 1.2.3.7
-port: 443
-udp: false
+    type: http
+    server: 1.2.3.7
+    port: 443
+    udp: false
 rules: ['MATCH,ss-uot']
 "#;
     let out: Value =
@@ -1226,62 +1226,62 @@ fn singbox_114_validation_fixtures() -> Vec<(String, String)> {
     let clash_yaml = r#"
 proxies:
   - name: ss-uot
-type: ss
-server: 127.0.0.1
-port: 8388
-cipher: aes-128-gcm
-password: pw
-udp-over-tcp: true
-udp: false
+    type: ss
+    server: 127.0.0.1
+    port: 8388
+    cipher: aes-128-gcm
+    password: pw
+    udp-over-tcp: true
+    udp: false
   - name: vmess-tcp
-type: vmess
-server: 127.0.0.1
-port: 8443
-uuid: 00000000-0000-4000-8000-000000000001
-tls: true
-servername: vm.example.test
+    type: vmess
+    server: 127.0.0.1
+    port: 8443
+    uuid: 00000000-0000-4000-8000-000000000001
+    tls: true
+    servername: vm.example.test
   - name: vless-ws
-type: vless
-server: 127.0.0.1
-port: 8444
-uuid: 00000000-0000-4000-8000-000000000001
-network: ws
-tls: true
-sni: vl.example.test
+    type: vless
+    server: 127.0.0.1
+    port: 8444
+    uuid: 00000000-0000-4000-8000-000000000001
+    network: ws
+    tls: true
+    sni: vl.example.test
   - name: trojan-node
-type: trojan
-server: 127.0.0.1
-port: 8445
-password: pw
-alpn: [h2, http/1.1]
+    type: trojan
+    server: 127.0.0.1
+    port: 8445
+    password: pw
+    alpn: [h2, http/1.1]
   - name: hy2-node
-type: hysteria2
-server: 127.0.0.1
-port: 8446
-password: pw
-up: "50 Mbps"
-down: "100 Mbps"
-alpn: [h3]
+    type: hysteria2
+    server: 127.0.0.1
+    port: 8446
+    password: pw
+    up: "50 Mbps"
+    down: "100 Mbps"
+    alpn: [h3]
   - name: tuic-node
-type: tuic
-server: 127.0.0.1
-port: 8447
-uuid: 00000000-0000-4000-8000-000000000001
-password: pw
-congestion-controller: bbr
-udp-relay-mode: native
-reduce-rtt: true
-heartbeat-interval: 10000
-alpn: [h3]
+    type: tuic
+    server: 127.0.0.1
+    port: 8447
+    uuid: 00000000-0000-4000-8000-000000000001
+    password: pw
+    congestion-controller: bbr
+    udp-relay-mode: native
+    reduce-rtt: true
+    heartbeat-interval: 10000
+    alpn: [h3]
   - name: http-443
-type: http
-server: 127.0.0.1
-port: 8448
-udp: false
+    type: http
+    server: 127.0.0.1
+    port: 8448
+    udp: false
 proxy-groups:
   - name: Proxy
-type: select
-include-all-proxies: true
+    type: select
+    include-all-proxies: true
 rules:
   - DOMAIN,ads.example.test,REJECT
   - GEOSITE,cn,DIRECT
@@ -1333,7 +1333,7 @@ rules:
             },
             crate::rule_sets::RuleSet {
                 id: "dir".into(),
-                name: "Direct".into(),
+                    name: "Direct".into(),
                 url: "https://example.test/dir.txt".into(),
                 behavior: crate::rule_sets::Behavior::Domain,
                 target: "DIRECT".into(),
@@ -1460,7 +1460,7 @@ fn converted_and_native_configs_satisfy_singbox_114_schema_invariants() {
                     }
                     for forbidden in [
                         "congestion-controller",
-                        "udp-relay-mode",
+                            "udp-relay-mode",
                         "heartbeat-interval",
                         "reduce-rtt",
                     ] {
@@ -1511,8 +1511,8 @@ fn converted_and_native_configs_satisfy_singbox_114_schema_invariants() {
                     );
                 }
                 if let Some(detour) = rs.get("download_detour").and_then(Value::as_str) {
-                    assert!(
-                        detour != "REJECT" && detour != "DIRECT",
+                        assert!(
+                            detour != "REJECT" && detour != "DIRECT",
                         "{name}: invalid download_detour {detour}"
                     );
                     assert!(
@@ -1530,8 +1530,8 @@ fn converted_and_native_configs_satisfy_singbox_114_schema_invariants() {
         {
             for srv in servers {
                 if let Some(detour) = srv.get("detour").and_then(Value::as_str) {
-                    assert!(
-                        detour != "REJECT" && detour != "DIRECT",
+                        assert!(
+                            detour != "REJECT" && detour != "DIRECT",
                         "{name}: invalid dns detour {detour}"
                     );
                     assert!(

@@ -79,29 +79,29 @@ fn probe_failures_are_classified_for_the_decision_log() {
     );
     assert_eq!(probe_failure_class("failed to resolve dns name"), "dns");
     assert_eq!(probe_failure_class("unexpected"), "other");
-}
+    }
 
-#[test]
-fn batch_budget_covers_two_requests_but_stays_inside_visible_lifetime() {
-    assert_eq!(speed_test_timeout(40), Duration::from_secs(76));
-    assert_eq!(speed_test_timeout(70), Duration::from_secs(118));
-    assert_eq!(speed_test_timeout(10000), Duration::from_secs(120));
-}
+    #[test]
+    fn batch_budget_covers_two_requests_but_stays_inside_visible_lifetime() {
+        assert_eq!(speed_test_timeout(40), Duration::from_secs(76));
+        assert_eq!(speed_test_timeout(70), Duration::from_secs(118));
+        assert_eq!(speed_test_timeout(10000), Duration::from_secs(120));
+    }
 
-/// 主测速循环结束（sender drop）或显式 send 时，看门狗必须在 200ms 内
-/// 退出，而不是继续睡满整个 120s 预算。
-#[test]
-fn watchdog_exits_within_200ms_when_the_speed_test_finishes() {
-    let (tx, rx) = std::sync::mpsc::channel::<()>();
-    let start = std::time::Instant::now();
-    drop(tx);
-    assert!(!wait_for_speed_test_completion(
-        &rx,
-        Duration::from_secs(120)
-    ));
-    assert!(
-        start.elapsed() < Duration::from_millis(200),
-        "sender drop 后看门狗应立即退出，实际 {:?}",
+    /// 主测速循环结束（sender drop）或显式 send 时，看门狗必须在 200ms 内
+    /// 退出，而不是继续睡满整个 120s 预算。
+    #[test]
+    fn watchdog_exits_within_200ms_when_the_speed_test_finishes() {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let start = std::time::Instant::now();
+        drop(tx);
+        assert!(!wait_for_speed_test_completion(
+            &rx,
+            Duration::from_secs(120)
+        ));
+        assert!(
+            start.elapsed() < Duration::from_millis(200),
+            "sender drop 后看门狗应立即退出，实际 {:?}",
         start.elapsed()
     );
 

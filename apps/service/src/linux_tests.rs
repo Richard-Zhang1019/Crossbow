@@ -40,11 +40,11 @@ fn privileged_config_replaces_network_controls_after_yaml_merge() {
     assert!(value["dns"]["listen"].is_null());
     assert_eq!(
         value["dns"]["nameserver"][0].as_str(),
-        Some("https://example.invalid/dns")
+            Some("https://example.invalid/dns")
     );
     assert_eq!(
         value["external-controller"].as_str(),
-        Some("127.0.0.1:29090")
+            Some("127.0.0.1:29090")
     );
     assert_eq!(
         value["secret"].as_str(),
