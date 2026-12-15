@@ -134,30 +134,29 @@
     color: var(--cb-warn);
   }
   .cb-node-filter-empty {
-    display: grid;
-    place-items: center;
-    flex: 1;
-    color: var(--cb-text-dim);
-    font-size: var(--cb-type-body);
+    min-height: 76px;
   }
   @media (hover: hover) {
     .cb-node-search:hover:not(:focus-within) {
       border-color: var(--cb-accent-line);
     }
   }
-  /* Keep a single toolbar row; each input shrinks within the actual workspace. */
-  @container node-group (max-width: 600px) {
+  /* Keep a single toolbar row; each input shrinks or wraps within the workspace. */
+  @container node-group (max-width: 660px) {
     .cb-node-filters {
+      flex-wrap: wrap;
       gap: var(--cb-space-6);
     }
     .cb-node-search {
-      flex: 1 2 120px;
+      flex: 1 1 180px;
+      min-width: 140px;
+      max-width: none;
     }
     .cb-node-filter-select {
-      max-width: 116px;
+      max-width: 132px;
     }
-    .cb-node-availability > button {
-      padding: 0 var(--cb-space-8);
+    .cb-node-availability.cb-segments[data-size="compact"] > button {
+      padding: 0 var(--cb-space-control);
     }
   }
   @media (max-width: 760px) {
@@ -258,10 +257,16 @@
   }
 
   /* v03 策略组列表：与右侧选中节点卡片同一套选中语言（强调色描边 + 淡底） */
-  /* #716：卡片左侧无内缩、右侧补与页面相同的水平内边距，使卡片到左右边界的留白一致。 */
+  /* #716：卡片左侧无内缩、右侧滚动条紧贴竖分隔线，保持节点网格与侧栏内边距对称。 */
   .cb-node-toolbar-page .cb-context-nav {
     padding-left: 0;
-    padding-right: calc(var(--cb-page-pad-x) + var(--cb-space-9));
+    padding-right: var(--cb-page-pad-x);
+  }
+  @media (min-width: 721px) {
+    .cb-node-toolbar-page .cb-context-scroll {
+      margin-inline-end: calc(-1 * var(--cb-page-pad-x));
+      padding-inline-end: calc(var(--cb-page-pad-x) - var(--cb-space-9));
+    }
   }
   .cb-node-toolbar-page .cb-context-nav .cb-group-item {
     display: flex;
@@ -505,11 +510,6 @@
     margin: 0 var(--cb-space-4) var(--cb-space-10);
     flex: none;
   }
-  .cb-group-empty {
-    padding: var(--cb-space-16) var(--cb-space-10);
-    font-size: var(--cb-type-secondary);
-    color: var(--cb-text-dim);
-  }
   .cb-node-toolbar-page .cb-nodes-workspace {
     overflow: visible;
     min-width: 0;
@@ -543,8 +543,6 @@
     }
   }
   .cb-node-filter-empty {
-    min-height: 76px;
-    gap: var(--cb-space-8);
     align-content: center;
   }
   .cb-node-selected {
@@ -562,7 +560,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  @container node-group (max-width: 600px) {
+  @container node-group (max-width: 660px) {
     .cb-node-heading h1 {
       font-size: var(--cb-type-compat-18);
     }

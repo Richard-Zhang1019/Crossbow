@@ -112,10 +112,10 @@
     display: inline-grid;
     grid-auto-columns: minmax(0, 1fr);
     grid-auto-flow: column;
-    height: 32px;
+    height: var(--cb-control-height);
     box-sizing: border-box;
     padding: var(--cb-space-2);
-    border-radius: var(--cb-radius-7);
+    border-radius: var(--cb-radius-control);
   }
   .cb-segments[data-size="compact"]::before {
     top: 2px;

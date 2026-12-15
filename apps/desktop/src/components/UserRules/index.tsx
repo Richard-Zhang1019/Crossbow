@@ -5,6 +5,7 @@ import { useT } from "@/i18n/i18n";
 import { ruleCandidate } from "@/lib/ruleCandidate";
 import { subscriptionCleanup } from "@/lib/unlisten";
 import { notify } from "@/notifications/service";
+import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/Button";
 import { Input } from "@/components/Controls";
 import Modal from "@/components/Modal";
@@ -130,13 +131,15 @@ export default function UserRules({ preset }: { preset?: string }) {
       ) : !status ? (
         <p role="status">{t("workflow.loading")}</p>
       ) : status.rules.length === 0 ? (
-        <div className="cb-process-empty">{t("ur.empty")}</div>
+        <EmptyState variant="card" description={t("ur.empty")} />
       ) : (
         <div className="cb-card cb-process-table" role="table" aria-label={t("ur.title")}>
-          <div className="cb-th cb-table-row cb-user-row" role="row">
-            <span role="columnheader">{t("ur.match")}</span>
-            <span role="columnheader">{t("pr.targetLabel")}</span>
-            <span role="columnheader">{t("pr.actions")}</span>
+          <div className="cb-table-heading" role="rowgroup">
+            <div className="cb-th cb-table-row cb-user-row" role="row">
+              <span role="columnheader">{t("ur.match")}</span>
+              <span role="columnheader">{t("pr.targetLabel")}</span>
+              <span role="columnheader">{t("pr.actions")}</span>
+            </div>
           </div>
           {status.rules.map((rule, index) => (
             <div className="cb-table-row cb-process-row cb-user-row" role="row" key={rule.id}>

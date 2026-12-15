@@ -129,6 +129,7 @@ export default function DnsCheck({ revision }: { revision: MutableRefObject<numb
           <div className="cb-dnsprobe-type">
             <span>{t("dnsprobe.type")}</span>
             <SegmentedControl
+              size="compact"
               label={t("dnsprobe.type")}
               value={recordType}
               options={[

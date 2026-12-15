@@ -1,5 +1,14 @@
 /* Connection toolbar and chain pill belong to the connections page. */
 @layer components {
+  .cb-connection-title {
+    margin: 0 var(--cb-space-4) 0 0;
+    flex: none;
+    font-size: var(--cb-type-page);
+    font-weight: var(--cb-weight-semibold);
+    line-height: var(--cb-line-title);
+    letter-spacing: var(--cb-tracking-7);
+    color: var(--cb-text);
+  }
   .cb-connection-search {
     flex: 0 1 280px;
     max-width: 280px;

@@ -325,9 +325,7 @@ export default function App() {
                 if (
                   target instanceof Element &&
                   e.currentTarget.contains(target) &&
-                  !target.closest(
-                    "button, a, input, select, [role='button'], #notification-history-panel, .cb-popover-panel",
-                  )
+                  !target.closest("button, a, input, select, [role='button'], .cb-popover-panel")
                 ) {
                   dragWindow(e);
                 }

@@ -2,7 +2,7 @@ import { IconAction } from "@/components/IconAction";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Select from "@/components/Select";
 import Modal from "@/components/Modal";
-import { Icon } from "@/components/Icon";
+import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/Button";
 import { Input } from "@/components/Controls";
 import { notify } from "@/notifications/service";
@@ -126,20 +126,24 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
         </Button>
       </div>
       {readError ? (
-        <div className="cb-process-empty">
-          <p>{t("home.statePendingHint")}</p>
-          <Button onClick={() => void load()}>{t("home.retryState")}</Button>
-        </div>
+        <EmptyState
+          variant="card"
+          description={t("home.statePendingHint")}
+          action={<Button onClick={() => void load()}>{t("home.retryState")}</Button>}
+        />
       ) : !status ? (
         <p role="status" className="cb-control-note">
           {t("workflow.loading")}
         </p>
       ) : status.rules.length === 0 ? (
-        <div className="cb-process-empty">
-          <Icon name="sliders" size={26} />
-          <h3>{t("pr.emptyTitle")}</h3>
-          <p>{t("pr.empty")}</p>
-        </div>
+        <EmptyState
+          variant="card"
+          icon="sliders"
+          iconSize={26}
+          headingLevel={3}
+          title={t("pr.emptyTitle")}
+          description={t("pr.empty")}
+        />
       ) : (
         <div className="cb-card cb-process-table" role="table" aria-label={t("pr.list")}>
           <div className="cb-table-heading" role="rowgroup">

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/Button";
 import { Input, Switch } from "@/components/Controls";
 import Modal from "@/components/Modal";
@@ -99,17 +100,20 @@ export default function RuleSets() {
         </Button>
       </div>
       {failed ? (
-        <div className="cb-rulesets-empty">
-          <p>{t("rs.loadFailed")}</p>
-          <Button onClick={() => void load()}>{t("home.retryState")}</Button>
-        </div>
+        <EmptyState
+          variant="card"
+          description={t("rs.loadFailed")}
+          action={<Button onClick={() => void load()}>{t("home.retryState")}</Button>}
+        />
       ) : !status ? (
         <p role="status">{t("workflow.loading")}</p>
       ) : status.sets.length === 0 ? (
-        <div className="cb-rulesets-empty">
-          <h3>{t("rs.emptyTitle")}</h3>
-          <p>{t("rs.emptyHint")}</p>
-        </div>
+        <EmptyState
+          variant="card"
+          headingLevel={3}
+          title={t("rs.emptyTitle")}
+          description={t("rs.emptyHint")}
+        />
       ) : (
         <div className="cb-card cb-rulesets-table" role="table" aria-label={t("rs.title")}>
           <div className="cb-table-heading" role="rowgroup">

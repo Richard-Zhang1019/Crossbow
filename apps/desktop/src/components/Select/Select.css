@@ -11,10 +11,10 @@
     gap: var(--cb-space-10);
     width: 100%;
     min-width: 0;
-    height: 34px;
+    height: var(--cb-control-height-toolbar);
     padding: 0 var(--cb-space-10);
     border: var(--cb-stroke-1) solid var(--cb-line-strong);
-    border-radius: var(--cb-radius-7);
+    border-radius: var(--cb-radius-control);
     background: var(--cb-bg);
     color: var(--cb-text);
     font: inherit;
@@ -26,9 +26,9 @@
       border-color var(--cb-duration-120) var(--cb-ease-out);
   }
   .cb-select[data-size="compact"] .cb-select-trigger {
-    height: 32px;
+    height: var(--cb-control-height);
     padding-inline: var(--cb-space-9);
-    gap: var(--cb-space-8);
+    gap: var(--cb-space-control);
   }
   .cb-select-value {
     min-width: 0;
@@ -98,7 +98,6 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     outline: none;
-    scrollbar-width: thin;
   }
   .cb-select-option {
     display: flex;

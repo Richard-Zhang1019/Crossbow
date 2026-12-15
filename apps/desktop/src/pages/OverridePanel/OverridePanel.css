@@ -47,6 +47,7 @@
     gap: var(--cb-space-12);
   }
   .cb-override-create-form > label {
+    margin: 0;
     font-size: var(--cb-type-secondary);
   }
   .cb-override-create-form > input {

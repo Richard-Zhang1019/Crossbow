@@ -14,6 +14,7 @@ import {
   type ProcessAgg,
 } from "@/lib/workflow";
 import type { TKey } from "@/i18n/i18n";
+import { EmptyState } from "@/components/EmptyState";
 import { ButtonBase, Button } from "@/components/Button";
 import PopoverPanel from "@/components/PopoverPanel";
 import NodeName from "@/components/NodeName";
@@ -152,8 +153,10 @@ export default function ConnectionsPage() {
 
   return (
     <div className="cb-connections-page">
-      <div className="cb-connection-toolbar">
+      <header className="cb-connection-toolbar">
+        <h1 className="cb-connection-title">{t("conn.title")}</h1>
         <SegmentedControl
+          size="compact"
           label={t("conn.title")}
           value={view}
           onChange={setView}
@@ -173,6 +176,7 @@ export default function ConnectionsPage() {
           {`${snapshot.truncated ? t("conn.rowCountTruncated", { n: snapshot.truncated, shown: rows.length }) : t("conn.rowCount", { n: rows.length })} · ↑${fmtBytes(snapshot.upload_total)} ↓${fmtBytes(snapshot.download_total)} · ${t("conn.mem")} ${fmtBytes(snapshot.memory)}`}
         </span>
         <Select
+          size="compact"
           label={t("conn.sort")}
           value={sort}
           onChange={setSort}
@@ -184,7 +188,7 @@ export default function ConnectionsPage() {
         <Button aria-pressed={paused} onClick={togglePause}>
           {paused ? t("conn.paused") : t("conn.pause")}
         </Button>
-      </div>
+      </header>
 
       <div className="cb-card cb-connection-table">
         {view === "list" ? (
@@ -208,7 +212,10 @@ export default function ConnectionsPage() {
               </div>
             }
             empty={
-              <Empty text={snapshot.rows.length === 0 ? t("conn.empty") : t("conn.noMatch")} />
+              <EmptyState
+                variant="compact"
+                description={snapshot.rows.length === 0 ? t("conn.empty") : t("conn.noMatch")}
+              />
             }
             render={(row: ConnRow) => (
               <Row
@@ -240,7 +247,10 @@ export default function ConnectionsPage() {
               </div>
             }
             empty={
-              <Empty text={snapshot.rows.length === 0 ? t("conn.empty") : t("conn.noMatch")} />
+              <EmptyState
+                variant="compact"
+                description={snapshot.rows.length === 0 ? t("conn.empty") : t("conn.noMatch")}
+              />
             }
             render={(app: ProcessAgg) => (
               <AppRow
@@ -346,16 +356,7 @@ export default function ConnectionsPage() {
   );
 }
 
-function Empty({ text }: { text: string }) {
-  return (
-    <div
-      className="flex items-center justify-center cb-legacy-text-xs"
-      style={{ minHeight: 160, color: "var(--cb-text-dim)" }}
-    >
-      {text}
-    </div>
-  );
-}
+/* Empty state moved to shared EmptyState component. */
 
 function Row({
   row,

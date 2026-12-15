@@ -20,6 +20,14 @@
   .cb-settings-group + .cb-settings-group {
     margin-top: var(--cb-space-20);
   }
+  .cb-settings-group-title {
+    margin: 0;
+    padding: 0 0 var(--cb-space-control);
+    font-size: var(--cb-type-secondary);
+    font-weight: var(--cb-weight-medium);
+    color: var(--cb-text-dim);
+    flex: none;
+  }
   .cb-port-editor {
     flex: 0 1 auto;
   }

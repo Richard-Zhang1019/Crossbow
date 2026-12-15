@@ -1,0 +1,74 @@
+@layer components {
+  .cb-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    flex: 1;
+    min-height: 0;
+    gap: var(--cb-space-12);
+    padding: var(--cb-space-48) var(--cb-space-panel);
+    text-align: center;
+    color: var(--cb-text-dim);
+    font-size: var(--cb-type-body);
+  }
+  .cb-empty svg {
+    flex: none;
+    margin: 0 auto;
+  }
+  .cb-empty-title {
+    margin: 0;
+    color: var(--cb-text);
+    font-size: var(--cb-type-section);
+    font-weight: var(--cb-weight-medium);
+    line-height: var(--cb-leading-24-px);
+  }
+  .cb-empty-description {
+    margin: 0;
+    max-width: 390px;
+    font-size: var(--cb-type-body);
+    line-height: var(--cb-leading-1_6);
+  }
+  .cb-empty-action {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--cb-space-control);
+    margin-top: var(--cb-space-4);
+  }
+  .cb-empty[data-variant="card"] {
+    flex: none;
+    padding: var(--cb-space-44) var(--cb-space-panel);
+    border: var(--cb-stroke-1) solid var(--cb-line);
+    border-radius: var(--cb-radius-panel);
+  }
+  .cb-empty[data-variant="card"] .cb-empty-title {
+    font-size: var(--cb-type-body);
+    font-weight: var(--cb-weight-semibold);
+  }
+  .cb-empty[data-variant="compact"] {
+    min-height: 120px;
+    gap: var(--cb-space-control);
+    padding: var(--cb-space-38) var(--cb-space-12);
+  }
+  .cb-empty[data-variant="compact"] .cb-empty-title {
+    font-size: var(--cb-type-body);
+  }
+  .cb-empty[data-variant="compact"] .cb-empty-description {
+    max-width: 260px;
+    font-size: var(--cb-type-secondary);
+  }
+  .cb-empty[data-variant="inline"] {
+    flex: none;
+    align-items: flex-start;
+    text-align: left;
+    gap: var(--cb-space-4);
+    padding: var(--cb-space-section) var(--cb-space-10);
+    font-size: var(--cb-type-secondary);
+  }
+  .cb-empty[data-variant="inline"] .cb-empty-description {
+    max-width: none;
+    font-size: var(--cb-type-secondary);
+    line-height: var(--cb-leading-1_5);
+  }
+}

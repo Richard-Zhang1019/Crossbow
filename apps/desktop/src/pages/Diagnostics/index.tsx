@@ -21,7 +21,7 @@ import {
   type FaultEvidenceHistory,
 } from "@/services/ipc";
 import { currentLang, lookup, useT, type TKey } from "@/i18n/i18n";
-import { PageHead } from "@/pages/Home";
+import { PageHead } from "@/components/PageHead";
 import { ProgressRing } from "@/components/ProgressRing";
 import { DIAG_STEPS, navigateTo } from "@/lib/workflow";
 import {

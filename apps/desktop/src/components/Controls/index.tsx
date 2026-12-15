@@ -6,6 +6,7 @@ import {
   useState,
   type InputHTMLAttributes,
   type ReactNode,
+  type TextareaHTMLAttributes,
   type ButtonHTMLAttributes,
 } from "react";
 import { ButtonBase } from "@/components/Button";
@@ -57,6 +58,21 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
     );
   },
 );
+export const Textarea = forwardRef<
+  HTMLTextAreaElement,
+  TextareaHTMLAttributes<HTMLTextAreaElement>
+>(function Textarea({ className = "", ...props }, ref) {
+  const field = useContext(ControlLabel);
+  return (
+    <textarea
+      aria-labelledby={props["aria-labelledby"] ?? (props["aria-label"] ? undefined : field?.label)}
+      aria-describedby={field?.hint}
+      {...props}
+      ref={ref}
+      className={`cb-input cb-textarea cb-selectable ${className}`}
+    />
+  );
+});
 export const SearchField = forwardRef<
   HTMLInputElement,
   InputHTMLAttributes<HTMLInputElement> & { label: string }

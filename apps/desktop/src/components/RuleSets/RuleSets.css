@@ -20,6 +20,8 @@
   }
   .cb-rulesets-table.cb-card {
     overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
     min-height: 0;
     background: transparent;
   }
@@ -67,22 +69,6 @@
     align-items: center;
     justify-content: flex-end;
     gap: var(--cb-space-12);
-  }
-  .cb-rulesets-empty {
-    padding: var(--cb-space-44) var(--cb-space-24);
-    text-align: center;
-    border: var(--cb-stroke-1) solid var(--cb-line);
-    border-radius: var(--cb-radius-12);
-    color: var(--cb-text-dim);
-  }
-  .cb-rulesets-empty h3 {
-    margin: 0 0 var(--cb-space-12);
-    color: var(--cb-text);
-    font-size: var(--cb-type-section);
-  }
-  .cb-rulesets-empty p {
-    margin: 0;
-    line-height: var(--cb-leading-1_6);
   }
   .cb-rulesets-menu {
     display: flex;

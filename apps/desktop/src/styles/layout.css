@@ -1128,6 +1128,7 @@
   /* #732：概览页去掉 600px 封顶后，避免 @media (max-height: 740px) 的 14px -> 2.1vh 阶跃
    在 740→741px 处压缩内容高度；740px 以下维持 14px，以上平滑过渡至 24px。 */
   .cb-page-content:has(.cb-home-page) {
+    max-height: 1000px;
     --cb-page-pad-y: clamp(
       var(--cb-space-14),
       calc(var(--cb-space-14) + (100vh - 740px) * 0.045),
@@ -1222,38 +1223,12 @@
     overflow-wrap: anywhere;
     text-align: right;
   }
-  .cb-settings-group > div:first-child {
-    padding: 0 0 var(--cb-space-16);
-    font-size: var(--cb-type-body);
-    color: var(--cb-text);
-    font-weight: var(--cb-weight-emphasis);
-  }
   .cb-settings-group .cb-rows .cb-setting-row {
     border-bottom: var(--cb-stroke-1) solid var(--cb-line);
     border-top: 0;
   }
   .cb-settings-group .cb-setting-row .cb-toggle {
     margin-left: auto;
-  }
-  .cb-empty {
-    padding: var(--cb-space-64) var(--cb-space-24);
-    text-align: center;
-    color: var(--cb-text-dim);
-    font-size: var(--cb-type-body);
-  }
-  .cb-empty svg {
-    /* flex 列里 auto margin 会吞掉全部剩余空间、把内容推到底部（#232），水平居中交给 align-items */
-    margin: 0 auto var(--cb-space-16);
-  }
-  .cb-empty h2 {
-    font-size: var(--cb-type-section);
-    font-weight: var(--cb-weight-medium);
-    color: var(--cb-text);
-    margin-bottom: var(--cb-space-8);
-  }
-  .cb-empty p {
-    font-size: var(--cb-type-body);
-    line-height: var(--cb-leading-22-px);
   }
   .cb-profile-detail {
     min-width: 0;
@@ -1476,7 +1451,6 @@
     --cb-page-pad-x: clamp(var(--cb-space-18), 2.3vw, var(--cb-space-32));
     width: 100%;
     max-width: 1660px;
-    max-height: 1000px;
     flex: 1;
     min-height: 0;
     overflow: visible;
@@ -1667,14 +1641,6 @@
     min-height: 0;
     flex: none;
   }
-  .cb-settings-group > div:first-child {
-    padding: 0 0 var(--cb-space-8);
-    border-bottom: 0;
-    font-size: var(--cb-type-secondary);
-    font-weight: var(--cb-weight-medium);
-    color: var(--cb-text-dim);
-    flex: none;
-  }
   .cb-settings-group .cb-rows {
     display: flex;
     flex-direction: column;
@@ -1735,6 +1701,10 @@
     margin-block-end: calc(-1 * var(--cb-page-pad-y));
     padding-block-end: var(--cb-page-pad-y);
   }
+  .cb-profile-url-input {
+    min-height: 96px;
+    max-height: 240px;
+  }
   .cb-config-bar {
     display: flex;
     align-items: center;
@@ -1768,12 +1738,21 @@
     justify-content: flex-start;
     gap: var(--cb-space-6);
     width: 100%;
+    min-width: 0;
+    overflow: hidden;
     height: auto;
     padding: var(--cb-space-10);
     border-radius: var(--cb-radius-8);
     border: var(--cb-stroke-1) solid transparent;
     text-align: left;
     color: var(--cb-text-dim);
+  }
+  .cb-context-nav .cb-profile-list-item > span:not(.cb-profile-item-head) {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .cb-context-nav .cb-profile-list-item > .cb-profile-item-head {
     display: flex;
@@ -1967,6 +1946,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--cb-space-12);
+    min-width: 0;
     min-height: 0;
   }
   .cb-override-detail .cb-control-note {
@@ -2031,15 +2011,6 @@
     font-size: var(--cb-type-secondary);
     line-height: var(--cb-leading-18-px);
   }
-  .cb-empty {
-    flex: 1;
-    min-height: 0;
-    padding: var(--cb-space-24);
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    align-items: center;
-  }
   /* One subtle input focus treatment, instead of separated double outlines. */
   /* 壳内搜索输入（cb-input-inner）不参与：外壳用 :focus-within 统一画焦点环，
    内层再画一圈会露出左右两条竖边（#388 审核发现）。 */
@@ -2096,9 +2067,6 @@
     .cb-site-card small {
       margin-bottom: var(--cb-space-3);
     }
-    .cb-settings-group .cb-rows {
-      column-gap: var(--cb-space-18);
-    }
     .cb-setting-row {
       padding: var(--cb-space-6) 0;
       gap: var(--cb-space-8);
@@ -2125,9 +2093,6 @@
     .cb-site-card:nth-child(3) {
       padding-left: var(--cb-space-10);
     }
-    .cb-settings-group .cb-rows {
-      column-gap: var(--cb-space-16);
-    }
     .cb-setting-row {
       flex-wrap: wrap;
       align-content: center;
@@ -2142,9 +2107,6 @@
     }
     .cb-settings-group .cb-setting-row .cb-toggle {
       margin-left: 0;
-    }
-    .cb-setting-row > div:first-child > div:first-child {
-      font-size: var(--cb-type-secondary);
     }
   }
 
@@ -3040,10 +3002,6 @@
   }
   .cb-dnsprobe-history-verdict[data-state="warn"] {
     color: var(--cb-warn);
-  }
-
-  .cb-empty .cb-button {
-    margin-top: var(--cb-space-6);
   }
   @media (max-height: 620px) {
     .cb-diag-summary {

@@ -1,6 +1,7 @@
 import { IconAction } from "@/components/IconAction";
 import ImportCompatibility from "./ImportCompatibility";
-import { Input } from "@/components/Controls";
+import { EmptyState } from "@/components/EmptyState";
+import { Input, Textarea } from "@/components/Controls";
 import type { NavigationTarget } from "@/lib/workflow";
 import ConfigRecovery from "@/components/ConfigRecovery";
 import { Button, ButtonBase } from "@/components/Button";
@@ -543,14 +544,13 @@ export default function ProfilesPage({
           <RuleSets />
         )
       ) : profiles.length === 0 ? (
-        <div className="cb-empty">
-          <Icon name="document" size={26} />
-          <h2>{t("profiles.empty")}</h2>
-          <p>{t("profiles.dropHint")}</p>
-          <Button className="mt-4" onClick={() => setImporting(true)}>
-            {t("studio.importSource")}
-          </Button>
-        </div>
+        <EmptyState
+          icon="document"
+          iconSize={26}
+          title={t("profiles.empty")}
+          description={t("profiles.dropHint")}
+          action={<Button onClick={() => setImporting(true)}>{t("studio.importSource")}</Button>}
+        />
       ) : (
         <div className="cb-context-layout">
           <nav className="cb-context-nav" aria-label={t("studio.sources")}>
@@ -662,14 +662,13 @@ export default function ProfilesPage({
           <p id="profile-source-hint" className="cb-control-note">
             {t("profiles.sourceHint")}
           </p>
-          <textarea
+          <Textarea
             id="profile-url"
             rows={4}
             aria-describedby="profile-source-hint"
             spellCheck={false}
             autoCapitalize="off"
             autoCorrect="off"
-            style={{ width: "100%", resize: "vertical", minHeight: 96, maxHeight: 240 }}
             value={url}
             onChange={(e) => {
               setCanImport(false);
@@ -687,7 +686,7 @@ export default function ProfilesPage({
                 void importUrl();
               }
             }}
-            className="cb-input cb-selectable"
+            className="cb-profile-url-input"
           />
           <ImportCompatibility content={url} onReady={setCanImport} />
         </Modal>

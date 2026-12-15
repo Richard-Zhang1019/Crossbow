@@ -3,6 +3,7 @@ import { Icon } from "@/components/Icon";
 import Modal from "@/components/Modal";
 import Select from "@/components/Select";
 import { SearchField } from "@/components/Controls";
+import { EmptyState } from "@/components/EmptyState";
 import { ButtonBase, Button } from "@/components/Button";
 import NodeName from "@/components/NodeName";
 import { notify } from "@/notifications/service";
@@ -402,7 +403,7 @@ export default function LogsPage() {
 
   return (
     <div className="cb-logs-page">
-      <div className="cb-log-toolbar cb-log-single-toolbar">
+      <header className="cb-log-toolbar cb-log-single-toolbar">
         <h1 className="cb-log-title">{t("logs.title")}</h1>
         <Select
           multiple
@@ -480,7 +481,7 @@ export default function LogsPage() {
         <span className="sr-only" role="status">
           {!following ? t("logs.followPaused") : ""}
         </span>
-      </div>
+      </header>
       <div
         ref={boxRef}
         onPointerEnter={(event) => {
@@ -503,12 +504,10 @@ export default function LogsPage() {
         className="cb-card cb-log-scroll cb-selectable cb-mono text-[var(--cb-type-body)] leading-5"
       >
         {shown.length === 0 ? (
-          <div
-            className="flex h-full flex-col items-center justify-center gap-3"
-            style={{ color: "var(--cb-text-dim)" }}
-          >
-            <span>
-              {loading
+          <EmptyState
+            variant="compact"
+            description={
+              loading
                 ? t("logs.loading")
                 : lines.length > 0
                   ? t("logs.filteredEmpty")
@@ -516,18 +515,20 @@ export default function LogsPage() {
                     ? t("logs.stopped")
                     : connected
                       ? t("logs.empty")
-                      : t("logs.connecting")}
-            </span>
-            {!loading && lines.length === 0 && (!coreRunning || !connected) && (
-              <Button
-                onClick={() =>
-                  window.dispatchEvent(new CustomEvent("cb:goto", { detail: "diagnostics" }))
-                }
-              >
-                {t("nav.diagnostics")}
-              </Button>
-            )}
-          </div>
+                      : t("logs.connecting")
+            }
+            action={
+              !loading && lines.length === 0 && (!coreRunning || !connected) ? (
+                <Button
+                  onClick={() =>
+                    window.dispatchEvent(new CustomEvent("cb:goto", { detail: "diagnostics" }))
+                  }
+                >
+                  {t("nav.diagnostics")}
+                </Button>
+              ) : undefined
+            }
+          />
         ) : (
           <>
             <div className="cb-log-grid cb-log-head">
