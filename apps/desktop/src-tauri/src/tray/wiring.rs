@@ -11,7 +11,12 @@ use crate::engine::manager::CoreStatus;
 use crate::engine::timing;
 #[cfg_attr(not(target_os = "macos"), allow(unused_imports))]
 use crate::profile_group_order;
-use crate::{notifications, platform, tr, update_check};
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "windows")),
+    allow(unused_imports)
+)]
+use crate::update_check;
+use crate::{notifications, platform, tr};
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 #[path = "tun_monitor.rs"]
@@ -22,7 +27,7 @@ use tun_monitor::*;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 #[allow(unused_imports)]
 pub(crate) use tun_monitor::{
-    probe_tun_network, reestablish_tun_if_enabled, spawn_tun_health_monitor,
+    probe_tun_network, reestablish_tun_if_enabled, spawn_tun_health_monitor, HealthRecovery,
 };
 
 /// 系统代理端口恢复重试间隔（等待端口释放）。
