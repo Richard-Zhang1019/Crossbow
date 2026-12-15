@@ -40,11 +40,11 @@ fn privileged_config_replaces_network_controls_after_yaml_merge() {
     assert!(value["dns"]["listen"].is_null());
     assert_eq!(
         value["dns"]["nameserver"][0].as_str(),
-            Some("https://example.invalid/dns")
+        Some("https://example.invalid/dns")
     );
     assert_eq!(
         value["external-controller"].as_str(),
-            Some("127.0.0.1:29090")
+        Some("127.0.0.1:29090")
     );
     assert_eq!(
         value["secret"].as_str(),
@@ -91,9 +91,7 @@ fn config_rejects_unsafe_provider_and_controller_inputs() {
         base()
     );
     assert!(controlled_config(merged_escape.as_bytes(), false).is_err());
-    assert!(
-        controlled_config(base().replace("127.0.0.1", "0.0.0.0").as_bytes(), false).is_err()
-    );
+    assert!(controlled_config(base().replace("127.0.0.1", "0.0.0.0").as_bytes(), false).is_err());
     assert!(controlled_config(base().replace("19080", "80").as_bytes(), false).is_err());
     assert!(controlled_config(
         base()
@@ -345,8 +343,7 @@ fn wireguard_journal_keeps_guard_ahead_of_capture_and_rejects_unknown_resources(
     let resources = Resource::for_session(Some(&plan));
     assert_eq!(resources.last(), Some(&Resource::WireguardCapture(6)),);
     let ids: Vec<_> = resources.iter().map(Resource::id).collect();
-    let record =
-        json!({"version":2, "uid":uid(), "ifindex":7, "resources":ids, "pending":null});
+    let record = json!({"version":2, "uid":uid(), "ifindex":7, "resources":ids, "pending":null});
     assert_eq!(
         Journal::decode(record.to_string().as_bytes())
             .unwrap()

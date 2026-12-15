@@ -896,4 +896,3 @@ pub(crate) fn spawn_tun_health_monitor(app: &AppHandle) {
         }
     });
 }
-

@@ -169,7 +169,11 @@ impl NetworkSetup {
     }
 
     /// 生成单个服务的开启命令，供整批执行与单服务调用共用。
-    pub(super) fn enable_commands(service: &str, port: u16, extra_bypass: &[String]) -> Vec<String> {
+    pub(super) fn enable_commands(
+        service: &str,
+        port: u16,
+        extra_bypass: &[String],
+    ) -> Vec<String> {
         let port = port.to_string();
         let mut commands: Vec<_> = [
             "-setwebproxy",

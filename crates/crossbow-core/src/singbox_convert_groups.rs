@@ -287,4 +287,3 @@ fn convert_urltest_tolerance(g: &ClashGroup) -> Result<u16, ConvertError> {
     }
     Ok(tolerance)
 }
-

@@ -192,7 +192,6 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::NetworkSetup;
 
-
 #[cfg(windows)]
 #[path = "sysproxy_windows.rs"]
 mod windows;
@@ -1661,12 +1660,10 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
             .map_err(|error| format!("read TUN proxy journal: {error}"))?;
         self.restore_suspended_proxy_locked(suspended, true, true)
     }
-
 }
 
 #[path = "sysproxy_recovery.rs"]
 mod recovery;
-
 
 /// 解析 `-listallnetworkservices` 输出：跳过说明行，跳过禁用（`*`）服务。
 #[cfg_attr(target_os = "linux", allow(dead_code))]
@@ -1762,7 +1759,6 @@ fn parse_proxy_enabled(output: &str) -> bool {
         l.starts_with("Enabled:") && l.ends_with("Yes")
     })
 }
-
 
 #[cfg(test)]
 #[path = "sysproxy_tests.rs"]

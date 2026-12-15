@@ -485,4 +485,3 @@ pub(super) fn convert_proxy(p: &ClashProxy) -> Result<Value, ConvertError> {
     }
     Ok(out)
 }
-

@@ -252,7 +252,11 @@ pub(super) fn escalate_admin_stop(pid: u32, expected: &Path, started: &str) -> O
 }
 
 /// Stop a verified external process and preserve its descriptor on failure.
-pub(super) fn kill_external_checked(pid: u32, expected: Option<&Path>, work_dir: Option<&Path>) -> bool {
+pub(super) fn kill_external_checked(
+    pid: u32,
+    expected: Option<&Path>,
+    work_dir: Option<&Path>,
+) -> bool {
     let Some(expected) = expected else {
         if !pid_is_alive(pid) {
             return true;

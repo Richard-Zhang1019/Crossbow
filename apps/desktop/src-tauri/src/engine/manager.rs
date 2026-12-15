@@ -1951,7 +1951,6 @@ fn port_listeners_via_lsof(_port: u16) -> Vec<(u32, String)> {
     Vec::new()
 }
 
-
 impl Shared {
     fn read_descriptor(work_dir: &Path) -> Option<CoreDescriptor> {
         let raw = std::fs::read_to_string(Self::descriptor_path(work_dir)).ok()?;
@@ -2621,18 +2620,16 @@ fn append_core_log(work_dir: &std::path::Path, line: &str) {
 
 #[path = "manager_tun.rs"]
 mod tun;
-#[allow(unused_imports)]
-use tun::*;
 #[cfg(target_os = "macos")]
 pub(crate) use tun::tun_route_diagnostics;
-
+#[allow(unused_imports)]
+use tun::*;
 
 /// 分配一个空闲 TCP 端口（先绑定 0 拿端口再释放，存在极小竞态，S2 可接受）。
 pub fn free_port() -> Option<u16> {
     let l = TcpListener::bind(("127.0.0.1", 0)).ok()?;
     l.local_addr().ok().map(|a| a.port())
 }
-
 
 #[cfg(test)]
 #[path = "manager_tests.rs"]

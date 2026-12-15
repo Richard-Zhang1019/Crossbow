@@ -466,7 +466,6 @@ pub(super) fn probe_tun_targets(agent: &ureq::Agent, targets: &[&str]) -> Result
     Err(last_error)
 }
 
-
 /// 托盘速率看门狗（进程级单例）：内核 Running 期间 /traffic 静默超过阈值
 /// 即强制重订。mihomo/sing-box 的 /traffic 即使零流量也每秒推帧，因此
 /// 「订阅还在但静默」必然意味着读线程死亡、socket 半开或内核假活——
@@ -1281,7 +1280,6 @@ pub(crate) fn refresh_tray(app: &AppHandle) {
         }
     }
 }
-
 
 #[cfg(test)]
 #[path = "wiring_tests.rs"]

@@ -118,7 +118,7 @@ rules:
     let err = convert_to_singbox(sniffer, 7897, false, None).unwrap_err();
     assert!(err.to_string().contains("sniffer"));
 
-        let tun = r#"
+    let tun = r#"
 mixed-port: 7897
 tun:
   enable: true
@@ -198,17 +198,17 @@ fn renders_unsupported_fields_error_distinct_from_yaml_error() {
     let err = match crate::render::render_config(&store) {
         Err(e) => e,
         Ok(_) => panic!("expected UnsupportedFields error"),
-        };
-        assert!(matches!(
-            err,
-            crate::render::RenderError::UnsupportedFields { .. }
-        ));
-    }
+    };
+    assert!(matches!(
+        err,
+        crate::render::RenderError::UnsupportedFields { .. }
+    ));
+}
 
-    #[test]
-    fn unsupported_or_malformed_sections_are_rejected_without_values() {
-        for (key, value) in [
-            ("dns", "{ipv6: true}"),
+#[test]
+fn unsupported_or_malformed_sections_are_rejected_without_values() {
+    for (key, value) in [
+        ("dns", "{ipv6: true}"),
         ("dns", "{nameserver: ['2001:db8::53']}"),
         ("hosts", "[private.invalid]"),
         ("hosts", "'private.invalid'"),
@@ -393,7 +393,7 @@ rules:
         &json!({"action": "reject"})
     );
     assert!(v["dns"]["servers"][0].get("detour").is_none());
-        assert!(v["route"]["rule_set"][0].get("download_detour").is_none());
+    assert!(v["route"]["rule_set"][0].get("download_detour").is_none());
 
     let with_group = r#"proxies:
   - name: HK-01
@@ -410,8 +410,7 @@ rules:
   - GEOSITE,cn,DIRECT
   - MATCH,REJECT"#;
     let v2: Value =
-        serde_json::from_str(&convert_to_singbox(with_group, 7898, false, None).unwrap())
-            .unwrap();
+        serde_json::from_str(&convert_to_singbox(with_group, 7898, false, None).unwrap()).unwrap();
     assert_eq!(v2["dns"]["servers"][0]["detour"], "Proxy");
     assert_eq!(v2["route"]["rule_set"][0]["download_detour"], "Proxy");
     assert_eq!(
@@ -451,7 +450,7 @@ fn rule_set_refs_get_remote_defs() {
     // SAMPLE 的 MATCH → 节点选择（非 DIRECT）→ download_detour 跟随
     assert!(defs[0]
         .get("download_detour")
-            .map(|d| d == "节点选择")
+        .map(|d| d == "节点选择")
         .unwrap_or(false));
     assert_eq!(defs.len(), 1, "SAMPLE 只引用 geoip-cn");
 }
@@ -464,7 +463,7 @@ fn direct_final_omits_detours() {
     let out = convert_to_singbox(yaml, 7897, false, None).unwrap();
     let v: Value = serde_json::from_str(&out).unwrap();
     assert!(v["dns"]["servers"][0].get("detour").is_none());
-        assert!(v["route"]["rule_set"][0].get("download_detour").is_none());
+    assert!(v["route"]["rule_set"][0].get("download_detour").is_none());
 }
 // ===== #489：策略组成员与选路语义 =====
 
@@ -496,8 +495,7 @@ fn url_test_keeps_proxy_only_members_and_valid_tolerance() {
 #[test]
 fn zero_and_default_tolerance_reject_semantic_change() {
     for tolerance in ["", "    tolerance: 0\n", "    tolerance: null\n"] {
-        let err =
-            convert_to_singbox(&url_test_config(tolerance), 7897, false, None).unwrap_err();
+        let err = convert_to_singbox(&url_test_config(tolerance), 7897, false, None).unwrap_err();
         assert!(
             matches!(err, ConvertError::UnsupportedGroup(ref m)
                 if m.contains("auto") && m.contains("tolerance")
@@ -661,7 +659,7 @@ fn membership_source_fields_fail_locatably() {
         (
             "    include-all-proxies: true\n    filter: \".*HK\"\n",
             "filter",
-                ".*HK",
+            ".*HK",
         ),
         ("    exclude-filter: HK\n", "exclude-filter", "HK"),
         ("    exclude-type: ss\n", "exclude-type", "ss"),
@@ -777,8 +775,7 @@ fn legal_rules_forms_still_convert() {
     // 缺省
     let no_rules = "proxies:\n  - {name: n, type: http, server: 127.0.0.1, port: 1}\n";
     let out: serde_json::Value =
-        serde_json::from_str(&convert_to_singbox(no_rules, 7897, false, None).unwrap())
-            .unwrap();
+        serde_json::from_str(&convert_to_singbox(no_rules, 7897, false, None).unwrap()).unwrap();
     assert_eq!(out["route"]["final"], "DIRECT");
     // 空列表
     let empty = "rules: []\nproxies:\n  - {name: n, type: http, server: 127.0.0.1, port: 1}\n";
@@ -788,8 +785,7 @@ fn legal_rules_forms_still_convert() {
     // 显式 MATCH,DIRECT
     let explicit = "rules:\n  - MATCH,DIRECT\nproxies:\n  - {name: n, type: http, server: 127.0.0.1, port: 1}\n";
     let out: serde_json::Value =
-        serde_json::from_str(&convert_to_singbox(explicit, 7897, false, None).unwrap())
-            .unwrap();
+        serde_json::from_str(&convert_to_singbox(explicit, 7897, false, None).unwrap()).unwrap();
     assert_eq!(out["route"]["final"], "DIRECT");
 }
 
@@ -912,8 +908,7 @@ rules: ['MATCH,node']
         ),
     ] {
         let config: Value =
-            serde_json::from_str(&convert_to_singbox(&input, 7897, false, None).unwrap())
-                .unwrap();
+            serde_json::from_str(&convert_to_singbox(&input, 7897, false, None).unwrap()).unwrap();
         let node = &config["outbounds"][0];
         assert_eq!(node["alter_id"], 4);
         assert_eq!(node["transport"]["headers"]["Host"], "ws.example.test");
@@ -924,8 +919,7 @@ rules: ['MATCH,node']
 
     let cleartext = yaml.replace("tls: true", "tls: false");
     let config: Value =
-        serde_json::from_str(&convert_to_singbox(&cleartext, 7897, false, None).unwrap())
-            .unwrap();
+        serde_json::from_str(&convert_to_singbox(&cleartext, 7897, false, None).unwrap()).unwrap();
     assert!(config["outbounds"][0].get("tls").is_none());
 }
 
@@ -960,7 +954,7 @@ fn websocket_rejects_unsupported_options_without_echoing_values() {
         ),
         (
             "type: vless, network: ws, tls: true, name-cert-verify: secret-marker",
-                "name-cert-verify",
+            "name-cert-verify",
         ),
     ] {
         let yaml = format!(
@@ -991,8 +985,7 @@ rules: ['MATCH,node']
         base.replace("    type: vless", "    type: vless\n    network: tcp"),
     ] {
         let out: Value =
-            serde_json::from_str(&convert_to_singbox(&input, 7897, false, None).unwrap())
-                .unwrap();
+            serde_json::from_str(&convert_to_singbox(&input, 7897, false, None).unwrap()).unwrap();
         assert!(out["outbounds"][0].get("transport").is_none());
     }
 }
@@ -1089,7 +1082,7 @@ rules: ['MATCH,tuic-node']
     assert_eq!(tuic["uuid"], "00000000-0000-4000-8000-000000000001");
     assert_eq!(tuic["password"], "pw");
     assert_eq!(tuic["congestion_control"], "bbr");
-        assert_eq!(tuic["udp_relay_mode"], "native");
+    assert_eq!(tuic["udp_relay_mode"], "native");
     assert_eq!(tuic["zero_rtt_handshake"], true);
     assert_eq!(tuic["heartbeat"], "10000ms");
     assert_eq!(tuic["tls"]["server_name"], "sni.tuic.example.test");
@@ -1139,8 +1132,7 @@ proxies:
 rules: ['MATCH,ss-uot']
 "#;
     let out: Value =
-        serde_json::from_str(&convert_to_singbox(supported, 7897, false, None).unwrap())
-            .unwrap();
+        serde_json::from_str(&convert_to_singbox(supported, 7897, false, None).unwrap()).unwrap();
     assert_eq!(out["outbounds"][0]["udp_over_tcp"], true);
     assert_eq!(out["outbounds"][0]["network"], "tcp");
     assert_eq!(out["outbounds"][1]["up_mbps"], 100);
@@ -1333,7 +1325,7 @@ rules:
             },
             crate::rule_sets::RuleSet {
                 id: "dir".into(),
-                    name: "Direct".into(),
+                name: "Direct".into(),
                 url: "https://example.test/dir.txt".into(),
                 behavior: crate::rule_sets::Behavior::Domain,
                 target: "DIRECT".into(),
@@ -1460,7 +1452,7 @@ fn converted_and_native_configs_satisfy_singbox_114_schema_invariants() {
                     }
                     for forbidden in [
                         "congestion-controller",
-                            "udp-relay-mode",
+                        "udp-relay-mode",
                         "heartbeat-interval",
                         "reduce-rtt",
                     ] {
@@ -1511,8 +1503,8 @@ fn converted_and_native_configs_satisfy_singbox_114_schema_invariants() {
                     );
                 }
                 if let Some(detour) = rs.get("download_detour").and_then(Value::as_str) {
-                        assert!(
-                            detour != "REJECT" && detour != "DIRECT",
+                    assert!(
+                        detour != "REJECT" && detour != "DIRECT",
                         "{name}: invalid download_detour {detour}"
                     );
                     assert!(
@@ -1530,8 +1522,8 @@ fn converted_and_native_configs_satisfy_singbox_114_schema_invariants() {
         {
             for srv in servers {
                 if let Some(detour) = srv.get("detour").and_then(Value::as_str) {
-                        assert!(
-                            detour != "REJECT" && detour != "DIRECT",
+                    assert!(
+                        detour != "REJECT" && detour != "DIRECT",
                         "{name}: invalid dns detour {detour}"
                     );
                     assert!(

@@ -507,11 +507,9 @@ fn cache_ready(session: &Path) -> Result<bool, String> {
     }
 }
 
-
 #[path = "linux_resources.rs"]
 mod resources;
 use resources::*;
-
 
 enum VerifyFailure {
     Network(String),
@@ -953,7 +951,6 @@ fn serve() -> Result<(), String> {
     let recovered = cleanup();
     result.and(recovered)
 }
-
 
 #[cfg(test)]
 #[path = "linux_tests.rs"]

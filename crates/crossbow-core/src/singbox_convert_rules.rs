@@ -72,7 +72,6 @@ pub(super) fn srs_def(tag: &str, detour: &str) -> Result<Value, ConvertError> {
     Ok(def)
 }
 
-
 pub(super) fn convert_rules(
     items: &[Value],
     declared: &std::collections::BTreeSet<String>,
@@ -210,4 +209,3 @@ fn convert_rule(
     }
     Ok(rule)
 }
-

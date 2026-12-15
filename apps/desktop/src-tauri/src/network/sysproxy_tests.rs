@@ -261,11 +261,9 @@ impl SysProxyBackend for FakeBackend {
             host: "127.0.0.1".into(),
             port,
         });
-        let merged_bypass = crossbow_core::model::merge_bypass_domains(
-            &["127.0.0.1", "localhost"],
-            extra_bypass,
-        )
-        .join("\n");
+        let merged_bypass =
+            crossbow_core::model::merge_bypass_domains(&["127.0.0.1", "localhost"], extra_bypass)
+                .join("\n");
         self.inner
             .current
             .lock()
@@ -628,8 +626,8 @@ fn network_reapply_only_changes_primary_and_retains_original_journal() {
         bypass: Some("corp.example".into()),
         ..Default::default()
     };
-    let backend = FakeBackend::new(&["Office WLAN", "Ethernet"])
-        .with_preset("Office WLAN", original.clone());
+    let backend =
+        FakeBackend::new(&["Office WLAN", "Ethernet"]).with_preset("Office WLAN", original.clone());
     let manager = manager_with(backend.clone(), &dir);
     manager.enable(7898).unwrap();
     let saved = std::fs::read(&manager.journal_path).unwrap();
@@ -1770,8 +1768,7 @@ mod ownership_tests {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let live_port = listener.local_addr().unwrap().port();
         let dir = tempfile::tempdir().unwrap();
-        let backend =
-            FakeBackend::new(&["Wi-Fi"]).with_preset("Wi-Fi", owned_snapshot(live_port));
+        let backend = FakeBackend::new(&["Wi-Fi"]).with_preset("Wi-Fi", owned_snapshot(live_port));
         let mgr = manager_with(backend.clone(), &dir);
         mgr.enable(7898).unwrap();
         assert!(dir.path().join("journal.json").exists());
@@ -1802,8 +1799,7 @@ mod ownership_tests {
             drop(listener);
             port
         };
-        let backend =
-            FakeBackend::new(&["Wi-Fi"]).with_preset("Wi-Fi", owned_snapshot(dead_port));
+        let backend = FakeBackend::new(&["Wi-Fi"]).with_preset("Wi-Fi", owned_snapshot(dead_port));
         let mgr = manager_with(backend.clone(), &dir);
         mgr.enable(7898).unwrap();
 
@@ -2154,8 +2150,7 @@ mod ownership_tests {
     }
 
     #[test]
-    fn custom_bypass_applies_on_enable_updates_live_without_clobbering_journal_and_rolls_back()
-    {
+    fn custom_bypass_applies_on_enable_updates_live_without_clobbering_journal_and_rolls_back() {
         let dir = tempfile::tempdir().unwrap();
         let original = ServiceSnapshot {
             bypass: Some("preexisting.example".into()),
@@ -2361,8 +2356,8 @@ An asterisk (*) denotes that a network service is disabled.
     }
 
     #[test]
-    fn partial_own_inspection_and_diagnosis_disable_under_tun_clears_residue_and_preserves_foreign(
-    ) {
+    fn partial_own_inspection_and_diagnosis_disable_under_tun_clears_residue_and_preserves_foreign()
+    {
         let dir = tempfile::tempdir().unwrap();
         let backend = FakeBackend::new(&["Wi-Fi", "Thunderbolt Bridge", "Tailscale"])
             .with_optional(&["Tailscale"]);
@@ -2520,8 +2515,8 @@ An asterisk (*) denotes that a network service is disabled.
     }
 
     #[test]
-    fn tun_clear_partial_own_rolls_back_tun_journal_on_disable_failure_and_tracks_windows_suspend(
-    ) {
+    fn tun_clear_partial_own_rolls_back_tun_journal_on_disable_failure_and_tracks_windows_suspend()
+    {
         let dir = tempfile::tempdir().unwrap();
         let preset_9000 = ServiceSnapshot {
             web: Some(ProxyEndpoint {

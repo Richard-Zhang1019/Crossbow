@@ -401,7 +401,6 @@ pub fn convert_to_singbox(
     Ok(serde_json::to_string_pretty(&cfg)?)
 }
 
-
 fn value_type(value: &Value) -> &'static str {
     match value {
         Value::Null => "null",
@@ -412,7 +411,6 @@ fn value_type(value: &Value) -> &'static str {
         Value::Object(_) => "object",
     }
 }
-
 
 #[path = "singbox_convert_groups.rs"]
 mod groups;

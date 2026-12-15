@@ -8,8 +8,7 @@ fn startup_error_classification_does_not_depend_on_localized_text() {
     assert_eq!(wire["kind"], "portUnavailable");
     assert_eq!(wire["port"], 7897);
     assert_eq!(wire["message"], "arbitrary bind detail");
-    let other =
-        serde_json::to_value(CoreStartError::from("无法绑定 is only detail here")).unwrap();
+    let other = serde_json::to_value(CoreStartError::from("无法绑定 is only detail here")).unwrap();
     assert_eq!(other["kind"], "startFailed");
     assert!(other["port"].is_null());
 }
@@ -37,8 +36,7 @@ fn gui_identity_rejects_self_and_matches_moved_app_path() {
 
     let exe = std::env::current_exe().unwrap();
     assert!(is_crossbow_gui_path(&exe, &exe));
-    let moved =
-        PathBuf::from("/moved/Crossbow.app/Contents/MacOS").join(exe.file_name().unwrap());
+    let moved = PathBuf::from("/moved/Crossbow.app/Contents/MacOS").join(exe.file_name().unwrap());
     assert!(
         is_crossbow_gui_path(&moved, &exe),
         "moved app with the same executable name must be recognized"
@@ -155,10 +153,10 @@ fn windows_path_matcher_accepts_exact_and_staged_backup_only() {
     let dir = tempfile::tempdir().unwrap();
     let bin_dir = dir.path().join("binaries");
     let other_dir = dir.path().join("other");
-        std::fs::create_dir_all(&bin_dir).unwrap();
-        std::fs::create_dir_all(&other_dir).unwrap();
+    std::fs::create_dir_all(&bin_dir).unwrap();
+    std::fs::create_dir_all(&other_dir).unwrap();
 
-        let expected = bin_dir.join("mihomo.exe");
+    let expected = bin_dir.join("mihomo.exe");
     assert!(windows_path_matches_expected(&expected, &expected));
     assert!(windows_path_matches_expected(
         &bin_dir.join(".mihomo.exe.old.9.abcd"),
@@ -240,12 +238,7 @@ fn cleanup_matches_staged_backup_image_name_against_candidate() {
         Some(true)
     };
     assert_eq!(
-        terminate_matching_candidates(
-            42,
-            ".mihomo.exe.old.9.deadbeef",
-            &candidates,
-            &terminator
-        ),
+        terminate_matching_candidates(42, ".mihomo.exe.old.9.deadbeef", &candidates, &terminator),
         CandidateTermination::Terminated
     );
 }
@@ -265,8 +258,7 @@ fn core_binary_candidates_include_download_cache() {
     let root = tempfile::tempdir().unwrap();
     let data_dir = root.path().join("data");
     let work_dir = data_dir.join("runtime");
-    let candidates =
-        core_binary_candidates(&root.path().join("bundle").join("mihomo"), &work_dir);
+    let candidates = core_binary_candidates(&root.path().join("bundle").join("mihomo"), &work_dir);
     assert!(candidates.contains(
         &data_dir
             .join("binaries")
@@ -301,14 +293,14 @@ fn candidate_path_matching_resolves_symlinks() {
     );
     let unrelated = dir.path().join("unrelated");
     std::fs::write(&unrelated, b"other").unwrap();
-        assert_eq!(match_candidate_path(&unrelated, &[real]), None);
-    }
+    assert_eq!(match_candidate_path(&unrelated, &[real]), None);
+}
 
-    #[cfg(windows)]
-    #[test]
-    fn verified_termination_rejects_foreign_image_and_handles_missing_pid() {
-        assert_eq!(
-            terminate_verified_process(std::process::id(), Path::new("unrelated-missing-core.exe")),
+#[cfg(windows)]
+#[test]
+fn verified_termination_rejects_foreign_image_and_handles_missing_pid() {
+    assert_eq!(
+        terminate_verified_process(std::process::id(), Path::new("unrelated-missing-core.exe")),
         None
     );
     assert_eq!(
@@ -383,9 +375,9 @@ fn startup_log_trim_skips_a_possible_writer() {
     std::fs::write(&log, &bytes).unwrap();
     std::fs::write(&descriptor, b"unresolved descriptor").unwrap();
 
-        let mut writer = fs_perms::open_private_append(&log).unwrap();
-        manager.trim_startup_log();
-        writer.write_all(b"still writing").unwrap();
+    let mut writer = fs_perms::open_private_append(&log).unwrap();
+    manager.trim_startup_log();
+    writer.write_all(b"still writing").unwrap();
     drop(writer);
     bytes.extend_from_slice(b"still writing");
     assert_eq!(std::fs::read(&log).unwrap(), bytes);
@@ -436,13 +428,13 @@ fn error_summary_picks_last_error_line_and_extracts_msg() {
     .unwrap();
     let s = core_error_summary(dir.path(), 200).unwrap();
     assert_eq!(s, "Start Configuration error");
-    }
+}
 
-    #[test]
-    fn error_summary_none_when_only_info_lines() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("core-stdio.log"),
+#[test]
+fn error_summary_none_when_only_info_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("core-stdio.log"),
         "level=info msg=\"[TCP] traffic\"\n",
     )
     .unwrap();
@@ -495,7 +487,8 @@ fn tun_probe_requires_mihomo_gvisor_and_auto_route() {
 #[cfg(target_os = "macos")]
 #[test]
 fn tun_probe_uses_only_the_adapter_reported_by_its_core() {
-    let log = "level=info msg=\"[TUN] Tun adapter listening at: utun8([198.18.0.1/30]), stack: gvisor\"";
+    let log =
+        "level=info msg=\"[TUN] Tun adapter listening at: utun8([198.18.0.1/30]), stack: gvisor\"";
     assert_eq!(logged_tun_interface(log), Some("utun8"));
     assert_eq!(
         logged_tun_interface(&log.replace("198.18.0.1", "10.0.0.1")),
@@ -955,7 +948,11 @@ fn real_privileged_to_user_port_handover() {
     client
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
-    client.write_all(b"GET http://127.0.0.1:1/ HTTP/1.1\r\nHost: 127.0.0.1:1\r\nConnection: close\r\n\r\n").unwrap();
+    client
+        .write_all(
+            b"GET http://127.0.0.1:1/ HTTP/1.1\r\nHost: 127.0.0.1:1\r\nConnection: close\r\n\r\n",
+        )
+        .unwrap();
     let mut response = String::new();
     client.read_to_string(&mut response).unwrap();
     assert!(response.starts_with("HTTP/1.1"));
@@ -1329,8 +1326,8 @@ fn crashed_service_lease_without_binary_is_released_only_through_the_service() {
         .stderr(std::process::Stdio::null())
         .spawn()
         .expect("spawn sleeper");
-        let pid = sleeper.id();
-        assert!(pid_is_alive(pid), "sleeper exited before the restart check");
+    let pid = sleeper.id();
+    assert!(pid_is_alive(pid), "sleeper exited before the restart check");
     {
         let mut inner = mgr.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.status = CoreStatus::Crashed("服务托管内核启动失败/超时".into());
@@ -1430,9 +1427,9 @@ fn service_spawn_records_the_binary_the_service_actually_launches() {
         .stderr(std::process::Stdio::null())
         .spawn()
         .expect("spawn sleeper");
-        let pid = sleeper.id();
-        let result = mgr.start_with_spawner(
-            "proxies: []\nrules:\n  - MATCH,DIRECT\n",
+    let pid = sleeper.id();
+    let result = mgr.start_with_spawner(
+        "proxies: []\nrules:\n  - MATCH,DIRECT\n",
         &RuntimeConfig {
             mixed_port: free_port().unwrap(),
             ..RuntimeConfig::default()
@@ -1659,11 +1656,11 @@ fn stop_kills_adopted_external_core() {
         .arg("30")
         .spawn()
         .expect("spawn sleeper");
-        {
-            let mut inner = mgr.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-            inner.detached = true;
-            inner.status = CoreStatus::Running;
-            inner.controller = Some((1, "x".into()));
+    {
+        let mut inner = mgr.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.detached = true;
+        inner.status = CoreStatus::Running;
+        inner.controller = Some((1, "x".into()));
         inner.external_pid = Some(sleeper.id());
         inner.external_binary = Some(PathBuf::from("/bin/sleep"));
     }
@@ -1688,12 +1685,12 @@ fn detach_survives_manager_drop() {
         .arg("30")
         .spawn()
         .expect("spawn sleeper");
-        let child_pid = sleeper.id();
-        {
-            let mut inner = mgr.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-            inner.detached = true;
-            inner.status = CoreStatus::Running;
-            inner.controller = Some((19099, "sec".into()));
+    let child_pid = sleeper.id();
+    {
+        let mut inner = mgr.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.detached = true;
+        inner.status = CoreStatus::Running;
+        inner.controller = Some((19099, "sec".into()));
         inner.child = Some(sleeper); // 所有权交给管理器
     }
     mgr.detach();
@@ -2342,10 +2339,10 @@ fn spawn_sleeper() -> std::process::Child {
     #[cfg(unix)]
     return crate::process::command("sh")
         .args(["-c", "sleep 60 # cb-752-sleeper"])
-            .spawn()
-            .unwrap();
-        #[cfg(windows)]
-        return crate::process::command("powershell")
+        .spawn()
+        .unwrap();
+    #[cfg(windows)]
+    return crate::process::command("powershell")
         .args(["-NoProfile", "-Command", "Start-Sleep -Seconds 60"])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
