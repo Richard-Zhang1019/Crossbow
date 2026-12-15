@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import PopoverPanel from "@/components/PopoverPanel";
 import { Button, ButtonBase } from "@/components/Button";
 import { Icon } from "@/components/Icon";
-import { ipc, type Profile } from "@/services/ipc";
+import { ipc } from "@/services/ipc";
 import { useT } from "@/i18n/i18n";
 import { notify } from "@/notifications/service";
+import { useDesktopState } from "@/state/DesktopStateProvider";
 import "./ProfileSwitcher.css";
+
 export default function ProfileSwitcher({
   currentName,
   onManage,
@@ -14,42 +16,29 @@ export default function ProfileSwitcher({
   onManage: () => void;
 }) {
   const t = useT();
-  const [profiles, setProfiles] = useState<Profile[]>([]),
-    [active, setActive] = useState<string | null>(null),
-    [busy, setBusy] = useState<string | null>(null),
-    [failed, setFailed] = useState(false),
-    [loading, setLoading] = useState(true);
-  const flight = useRef(false),
-    alive = useRef(true),
-    revision = useRef(0);
+  const {
+    profiles,
+    activeProfileId: active,
+    profilesLoaded,
+    profilesError,
+    refreshProfiles,
+  } = useDesktopState();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const flight = useRef(false);
+
   const load = async () => {
-    const current = ++revision.current;
     setLoading(true);
     try {
-      const [list, id] = await Promise.all([ipc.listProfiles(), ipc.activeProfileId()]);
-      if (alive.current && current === revision.current) {
-        setProfiles(list);
-        setActive(id);
-        setFailed(false);
-        void notify.resolve("profile-switch-read");
-      }
+      await refreshProfiles();
+      void notify.resolve("profile-switch-read");
     } catch (e) {
-      if (alive.current && current === revision.current) {
-        setFailed(true);
-        notify.error(e, "profile-switch-read");
-      }
+      notify.error(e, "profile-switch-read");
     } finally {
-      if (alive.current && current === revision.current) setLoading(false);
+      setLoading(false);
     }
   };
-  useEffect(() => {
-    alive.current = true;
-    void load();
-    return () => {
-      alive.current = false;
-      revision.current++;
-    };
-  }, [currentName]);
+
   const choose = async (id: string, close: () => void) => {
     if (flight.current || id === active) return;
     flight.current = true;
@@ -61,18 +50,20 @@ export default function ProfileSwitcher({
       undefined,
       { feedback: "error-only", titleKey: "profiles.setActive" },
     );
-    if (result.ok && alive.current) {
-      // 后端在切换成功时发 profile://switched，由 App 转成 cb:profile-switched 通知各页，
-      // 页头名称随之更新并经 currentName 让本组件重读列表；这里不再重复发事件、重复读取。
-      setActive(id);
+    if (result.ok) {
+      await refreshProfiles();
       close();
-    } else if (alive.current) {
-      await load(); // 失败：以后端真实状态为准
+    } else {
+      await load();
     }
     flight.current = false;
-    if (alive.current) setBusy(null);
+    setBusy(null);
   };
+
   const selected = profiles.find((p) => p.id === active);
+  const failed = Boolean(profilesError);
+  const initialLoading = !profilesLoaded || (loading && profiles.length === 0);
+
   return (
     <PopoverPanel
       label={t("layout.quickProfiles")}
@@ -116,7 +107,7 @@ export default function ProfileSwitcher({
               items[next]?.focus();
             }}
           >
-            {loading && profiles.length === 0 ? (
+            {initialLoading ? (
               <p role="status">{t("workflow.loading")}</p>
             ) : failed ? (
               <Button onClick={() => void load()}>{t("home.retryState")}</Button>
