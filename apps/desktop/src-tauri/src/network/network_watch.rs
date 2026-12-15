@@ -255,15 +255,7 @@ mod runtime {
         )
         .is_ok();
         let controller_ok = state.core().controller().is_some_and(|(port, secret)| {
-            ureq::AgentBuilder::new()
-                .try_proxy_from_env(false)
-                .redirects(0)
-                .timeout(Duration::from_secs(2))
-                .build()
-                .get(&format!("http://127.0.0.1:{port}/version"))
-                .set("Authorization", &format!("Bearer {secret}"))
-                .call()
-                .is_ok_and(|resp| resp.status() == 200)
+            crate::engine::api::probe_controller_version(port, &secret, Duration::from_secs(2))
         });
         port_ok && controller_ok
     }

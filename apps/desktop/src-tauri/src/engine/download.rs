@@ -26,7 +26,7 @@ pub const SINGBOX_SOURCES: &[&str] = &[
 
 /// 内核版本锁定（升级走 PR 审查，DESIGN §5.3）。
 pub const CORE_VERSION: &str = "v1.19.32";
-pub const SINGBOX_VERSION: &str = "1.14.2";
+pub use crossbow_core::SINGBOX_VERSION;
 
 /// #465：固定 SHA-256（审阅过的上游 digest；key = 资产名）。镜像与官方源
 /// 遵守同一校验规则；未列出的资产拒绝下载（fail closed）。
