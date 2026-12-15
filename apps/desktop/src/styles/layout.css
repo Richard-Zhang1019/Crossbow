@@ -11,9 +11,6 @@
     padding: 0 var(--cb-space-8);
     min-width: 0;
   }
-  .cb-frame.is-windows {
-    font-family: var(--cb-font-ui-windows);
-  }
   .cb-global-nav {
     display: flex;
     align-items: center;
@@ -1125,11 +1122,7 @@
    在 740→741px 处压缩内容高度；740px 以下维持 14px，以上平滑过渡至 24px。 */
   .cb-page-content:has(.cb-home-page) {
     max-height: 1000px;
-    --cb-page-pad-y: clamp(
-      var(--cb-space-14),
-      calc(var(--cb-space-14) + (100vh - 740px) * 0.045),
-      var(--cb-space-24)
-    );
+    padding-block: var(--cb-home-page-pad-y);
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -1170,12 +1163,6 @@
   }
   .cb-node-group input {
     max-width: 220px;
-  }
-  .cb-node-group .rounded-full {
-    border-radius: var(--cb-radius-6);
-  }
-  .cb-node-grid .text-\[10\.5px\] {
-    font-size: var(--cb-type-secondary);
   }
   .cb-site-section {
     border-top: var(--cb-stroke-1) solid var(--cb-line);
@@ -1443,8 +1430,6 @@
     overflow: hidden;
   }
   .cb-page-content {
-    --cb-page-pad-y: clamp(var(--cb-space-12), 2.1vh, var(--cb-space-24));
-    --cb-page-pad-x: clamp(var(--cb-space-18), 2.3vw, var(--cb-space-32));
     width: 100%;
     max-width: 1660px;
     flex: 1;
@@ -1782,7 +1767,7 @@
   .cb-profile-active-pill {
     flex: none;
     padding: var(--cb-space-1) var(--cb-space-7);
-    border-radius: var(--cb-radius-pill-999);
+    border-radius: var(--cb-radius-pill);
     border: var(--cb-stroke-1) solid var(--cb-accent-line);
     background: var(--cb-accent-soft);
     color: var(--cb-accent);
@@ -1803,14 +1788,14 @@
     display: block;
     width: 100%;
     height: 3px;
-    border-radius: var(--cb-radius-pill-999);
+    border-radius: var(--cb-radius-pill);
     background: var(--cb-line);
     overflow: hidden;
   }
   .cb-profile-quota-track > span {
     display: block;
     height: 100%;
-    border-radius: var(--cb-radius-pill-999);
+    border-radius: var(--cb-radius-pill);
     background: var(--cb-accent);
   }
   .cb-profile-quota-track-lg {
@@ -2016,7 +2001,7 @@
     outline: none;
     outline-offset: 0;
     border-color: var(--cb-accent);
-    box-shadow: var(--cb-shadow-focus-subtle);
+    box-shadow: var(--cb-shadow-focus);
   }
   @media (forced-colors: active) {
     input:not([type="checkbox"]):not([type="radio"]):not(.cb-input-inner):focus-visible,
@@ -2034,9 +2019,6 @@
   @media (max-height: 740px) {
     .cb-frame {
       grid-template-rows: 52px minmax(0, 1fr) 24px;
-    }
-    .cb-page-content {
-      --cb-page-pad-y: var(--cb-space-14);
     }
     .cb-primary-nav button.active:after {
       bottom: 8px;
@@ -2497,7 +2479,7 @@
   }
   .cb-diag-band-chip {
     padding: var(--cb-space-1) var(--cb-space-9);
-    border-radius: var(--cb-radius-pill-999);
+    border-radius: var(--cb-radius-pill);
     background: var(--cb-accent-soft);
     color: var(--cb-accent);
     font-size: var(--cb-type-caption);
@@ -2528,7 +2510,7 @@
   }
   .cb-fault-evidence-toggle:focus-visible {
     outline: var(--cb-stroke-2) solid var(--cb-accent);
-    outline-offset: -2px;
+    outline-offset: calc(-1 * var(--cb-stroke-2));
   }
   .cb-diag-disclosure-text {
     display: flex;
@@ -2565,7 +2547,7 @@
     margin-left: auto;
     flex: none;
     padding: var(--cb-space-2) var(--cb-space-10);
-    border-radius: var(--cb-radius-pill-999);
+    border-radius: var(--cb-radius-pill);
     font-size: var(--cb-type-caption);
     color: var(--cb-text-dim);
     background: var(--cb-surface-2);
@@ -2618,7 +2600,7 @@
     align-items: center;
     gap: var(--cb-space-6);
     padding: var(--cb-space-2) var(--cb-space-10);
-    border-radius: var(--cb-radius-pill-999);
+    border-radius: var(--cb-radius-pill);
     font-size: var(--cb-type-caption);
     width: fit-content;
   }
@@ -2714,7 +2696,7 @@
   }
   .cb-diag-scroll:focus-visible {
     outline: var(--cb-stroke-2) solid var(--cb-accent);
-    outline-offset: -2px;
+    outline-offset: calc(-1 * var(--cb-stroke-2));
   }
   /* 首个失败项在列表内升级，替代独立的优先处理大卡 */
   .cb-diagnostic-step.first-failed {
@@ -2732,7 +2714,7 @@
   }
   .cb-prio-tag {
     padding: var(--cb-space-1) var(--cb-space-8);
-    border-radius: var(--cb-radius-pill-999);
+    border-radius: var(--cb-radius-pill);
     background: color-mix(in srgb, var(--cb-warn) 12%, transparent);
     color: var(--cb-warn);
     font-size: var(--cb-type-caption);
@@ -2768,7 +2750,7 @@
   }
   .cb-dnsprobe-check-toggle:focus-visible {
     outline: var(--cb-stroke-2) solid var(--cb-accent);
-    outline-offset: -2px;
+    outline-offset: calc(-1 * var(--cb-stroke-2));
   }
   .cb-dnsprobe-check.open .cb-fault-chev {
     transform: rotate(90deg);
@@ -2785,7 +2767,7 @@
     max-width: 34%;
     overflow-wrap: anywhere;
     padding: var(--cb-space-2) var(--cb-space-10);
-    border-radius: var(--cb-radius-pill-999);
+    border-radius: var(--cb-radius-pill);
     font-size: var(--cb-type-caption);
     color: var(--cb-text-dim);
     background: var(--cb-surface-2);
@@ -2887,7 +2869,7 @@
   }
   .cb-dnsprobe-pill {
     padding: var(--cb-space-1) var(--cb-space-8);
-    border-radius: var(--cb-radius-pill-999);
+    border-radius: var(--cb-radius-pill);
     font-size: var(--cb-type-caption);
     background: var(--cb-surface-2);
     color: var(--cb-text-dim);
@@ -2945,7 +2927,7 @@
   .cb-dnsprobe-unknown-chip {
     padding: var(--cb-space-1) var(--cb-space-8);
     border: var(--cb-stroke-1) solid var(--cb-line);
-    border-radius: var(--cb-radius-pill-999);
+    border-radius: var(--cb-radius-pill);
     font-size: var(--cb-type-caption);
     color: var(--cb-faint);
   }
@@ -2989,7 +2971,7 @@
   }
   .cb-dnsprobe-history-item:focus-visible {
     outline: var(--cb-stroke-2) solid var(--cb-accent);
-    outline-offset: -2px;
+    outline-offset: calc(-1 * var(--cb-stroke-2));
   }
   .cb-dnsprobe-history-verdict {
     margin-left: auto;

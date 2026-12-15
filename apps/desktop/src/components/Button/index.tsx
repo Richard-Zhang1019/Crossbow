@@ -1,12 +1,13 @@
 import { forwardRef, type ButtonHTMLAttributes } from "react";
 import "./Button.css";
 
-export type ButtonVariant = "secondary" | "primary";
+export type ButtonVariant = "secondary" | "primary" | "ghost" | "inline";
+export type ButtonTone = "neutral" | "danger" | "accent" | "muted";
 export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: ButtonVariant;
   context?: "content" | "toolbar";
   size?: "default" | "small";
-  tone?: "neutral" | "danger";
+  tone?: ButtonTone;
   iconOnly?: boolean;
   loading?: boolean;
 };

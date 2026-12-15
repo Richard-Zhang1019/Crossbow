@@ -501,7 +501,7 @@ export default function LogsPage() {
             setFollowing(false);
           }
         }}
-        className="cb-card cb-log-scroll cb-selectable cb-mono text-[var(--cb-type-body)] leading-5"
+        className="cb-card cb-log-scroll cb-selectable cb-mono"
       >
         {shown.length === 0 ? (
           <EmptyState

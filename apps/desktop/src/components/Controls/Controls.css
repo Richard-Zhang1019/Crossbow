@@ -86,7 +86,7 @@
     padding: 0;
     position: relative;
     border: var(--cb-stroke-1) solid var(--cb-line-strong);
-    border-radius: var(--cb-radius-pill-99);
+    border-radius: var(--cb-radius-pill);
     background: color-mix(in srgb, var(--cb-text-dim) 10%, var(--cb-bg));
     box-shadow: none;
     outline: none;

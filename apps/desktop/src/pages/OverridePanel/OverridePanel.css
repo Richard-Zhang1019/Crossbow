@@ -107,7 +107,9 @@
     overflow: auto;
     background: transparent;
     color: var(--cb-text);
-    font: 13px / 26px var(--cb-mono);
+    font-family: var(--cb-mono);
+    font-size: var(--cb-type-body);
+    line-height: var(--cb-leading-26-px);
   }
   /* A clipped textarea ring is invisible; the shell carries the keyboard focus. */
   .cb-editor:focus-within {

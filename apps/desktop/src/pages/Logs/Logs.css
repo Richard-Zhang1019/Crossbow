@@ -58,6 +58,8 @@
     overflow: auto;
     overscroll-behavior: contain;
     scrollbar-gutter: stable;
+    font-size: var(--cb-type-body);
+    line-height: var(--cb-line-body);
   }
   .cb-log-scroll > .cb-empty {
     min-height: 100%;

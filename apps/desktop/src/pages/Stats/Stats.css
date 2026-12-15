@@ -21,7 +21,7 @@
     grid-template-columns: 230px minmax(0, 1fr);
     gap: var(--cb-space-32);
     padding: var(--cb-space-22) 0 var(--cb-space-20);
-    border-block: 1px solid var(--cb-line);
+    border-block: var(--cb-stroke-1) solid var(--cb-line);
     flex: none;
   }
   .cb-stats-total > p {
@@ -110,7 +110,7 @@
     align-items: end;
     gap: var(--cb-space-8);
     min-width: 0;
-    border-block: 1px solid var(--cb-line);
+    border-block: var(--cb-stroke-1) solid var(--cb-line);
     position: relative;
   }
   .cb-stats-plot::before {

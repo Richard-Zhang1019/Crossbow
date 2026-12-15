@@ -380,7 +380,6 @@ function Row({
       style={{
         height: ROW_H,
         gridTemplateColumns: CONNECTION_COLUMNS,
-        borderBottom: "1px solid var(--cb-line)",
         fontSize: "var(--cb-type-body)",
         color: "var(--cb-text-dim)",
       }}
@@ -404,7 +403,7 @@ function Row({
           <NodeName name={row.chains} />
         </span>
       </span>
-      <span className="flex items-center gap-1.5 truncate">
+      <span className="cb-conn-process truncate">
         <ProcessAvatar name={row.process} size={14} />
         {row.process}
       </span>
@@ -458,14 +457,13 @@ function AppRow({ agg, onInspect }: { agg: ProcessAgg; onInspect: () => void }) 
     <ButtonBase
       onClick={onInspect}
       title={t("conn.inspectHint")}
-      className="cb-table-row w-full text-left"
+      className="cb-table-row cb-app-row w-full text-left"
       style={{
         height: 44,
         gridTemplateColumns: PROCESS_COLUMNS,
-        borderBottom: "1px solid var(--cb-line)",
       }}
     >
-      <span className="flex items-center gap-2 truncate">
+      <span className="cb-app-process truncate">
         <ProcessAvatar name={agg.process} size={22} />
         <span
           className="cb-selectable truncate text-[var(--cb-type-secondary)]"
@@ -517,7 +515,7 @@ export function ProcessAvatar({ name, size = 14 }: { name: string; size?: number
   const [bg, fg] = AVATAR_COLORS[hash % AVATAR_COLORS.length];
   return (
     <span
-      className="grid flex-none place-items-center rounded-full font-[var(--cb-weight-semibold)]"
+      className="cb-process-avatar"
       style={{
         width: size,
         height: size,

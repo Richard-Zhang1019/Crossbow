@@ -962,6 +962,8 @@ function GroupCard({
                       </span>
                     </span>
                     <Button
+                      variant="inline"
+                      tone="muted"
                       iconOnly
                       size="small"
                       className="cb-node-test"

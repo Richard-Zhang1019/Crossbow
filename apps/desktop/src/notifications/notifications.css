@@ -121,7 +121,9 @@
     overflow: auto;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    font: 11px / 1.6 var(--cb-mono);
+    font-family: var(--cb-mono);
+    font-size: var(--cb-type-caption);
+    line-height: var(--cb-leading-1_6);
   }
   .cb-notification-details span {
     display: block;
@@ -153,7 +155,10 @@
     border-radius: var(--cb-radius-6);
     background: var(--cb-accent-soft);
     color: var(--cb-accent);
-    font: 600 12px / 1 var(--cb-mono);
+    font-family: var(--cb-mono);
+    font-size: var(--cb-type-secondary);
+    font-weight: var(--cb-weight-semibold);
+    line-height: var(--cb-leading-1);
     font-variant-numeric: tabular-nums;
   }
   .cb-notification-percent > span {
@@ -384,7 +389,9 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     margin: 0 0 var(--cb-space-7);
-    font: 11px / 1.6 var(--cb-mono);
+    font-family: var(--cb-mono);
+    font-size: var(--cb-type-caption);
+    line-height: var(--cb-leading-1_6);
     color: var(--cb-text-dim);
   }
   .cb-history-details > button {

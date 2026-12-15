@@ -11,7 +11,7 @@
   }
   .cb-node-nav-count {
     padding: var(--cb-space-1) var(--cb-space-6);
-    border-radius: var(--cb-radius-pill-99);
+    border-radius: var(--cb-radius-pill);
     background: var(--cb-surface-2);
     color: var(--cb-faint);
     font-size: var(--cb-type-caption);
@@ -112,7 +112,7 @@
   .cb-node-search:focus-within {
     border-color: var(--cb-accent);
     outline: none;
-    box-shadow: var(--cb-shadow-focus-compact);
+    box-shadow: var(--cb-shadow-focus);
   }
   @media (forced-colors: active) {
     .cb-node-search:focus-within {
@@ -173,22 +173,10 @@
     position: relative;
     z-index: var(--z-content);
     margin-left: var(--cb-space-2);
-    /* 每卡测速入口降噪：去边框盒，常时弱化；悬停浮出，测试中转强调色 */
-    --button-bg: transparent;
-    --button-line: transparent;
-    --button-hover: var(--cb-surface);
-    --button-hover-line: transparent;
-    --button-pressed: var(--cb-surface-2);
-    --button-ink: var(--cb-faint);
-    --button-height: 24px;
-    width: 24px;
+    width: var(--cb-space-24);
     opacity: var(--cb-opacity-0_85);
   }
-  .cb-node-card .cb-node-test:hover {
-    --button-ink: var(--cb-text-dim);
-  }
   .cb-node-card .cb-node-test[aria-busy="true"] {
-    --button-ink: var(--cb-accent);
     opacity: 1;
   }
   .cb-node-card[data-selected] .cb-node-title {

@@ -149,14 +149,10 @@ export default function SiteConnectivity({ contextKey }: { contextKey: string })
 
   return (
     <section className="cb-site-section" aria-label={t("sites.title")}>
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+      <div className="cb-site-head">
         <div>
-          <h2 className="text-[var(--cb-type-body)] font-[var(--cb-weight-semibold)]">
-            {t("sites.title")}
-          </h2>
-          <p className="text-[var(--cb-type-caption)] mt-1" style={{ color: "var(--cb-text-dim)" }}>
-            {t("sites.hint")}
-          </p>
+          <h2 className="cb-site-title">{t("sites.title")}</h2>
+          <p className="cb-site-hint">{t("sites.hint")}</p>
         </div>
         <div className="cb-site-actions">
           <Button
@@ -233,10 +229,7 @@ export default function SiteConnectivity({ contextKey }: { contextKey: string })
                     </span>
                   </span>
                 )}
-                <span
-                  className="flex items-center gap-1.5 text-[var(--cb-type-caption)] mt-2"
-                  style={{ color }}
-                >
+                <span className="cb-site-status" style={{ color }}>
                   {pending ? (
                     <ProgressRing value={null} label={t("sites.testing")} size={12} />
                   ) : (
@@ -253,7 +246,7 @@ export default function SiteConnectivity({ contextKey }: { contextKey: string })
                   >
                     {text}
                   </span>
-                  <span className="ml-auto tabular-nums">
+                  <span className="cb-site-latency tabular-nums">
                     {!pending && result?.latency_ms !== null && result?.latency_ms !== undefined
                       ? `${result.latency_ms} ms`
                       : ""}
@@ -266,9 +259,7 @@ export default function SiteConnectivity({ contextKey }: { contextKey: string })
         {Object.values(results).some((r) => r.status === "restricted") && (
           <p className="cb-control-note">{t("workflow.httpRestricted")}</p>
         )}
-        <p className="text-[var(--cb-type-compat-10)] mt-3" style={{ color: "var(--cb-faint)" }}>
-          {running ? t("sites.scope") : t("sites.stopped")}
-        </p>
+        <p className="cb-site-scope">{running ? t("sites.scope") : t("sites.stopped")}</p>
       </div>
     </section>
   );

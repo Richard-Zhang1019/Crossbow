@@ -1058,8 +1058,8 @@ export default function SettingsPage({
                         : undefined
                 }
               >
-                <div className="flex max-w-[240px] flex-col items-end gap-1.5">
-                  <div className="flex items-center gap-2">
+                <div className="cb-update-settings-actions">
+                  <div className="cb-update-settings-buttons">
                     {(updateState === null || updateChecking) && (
                       <Button
                         onClick={runUpdateCheck}

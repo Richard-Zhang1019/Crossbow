@@ -133,7 +133,7 @@
   .cb-select-option[data-selected][data-highlighted] {
     background: var(--cb-accent-soft);
     outline: var(--cb-stroke-1) solid var(--cb-accent-line);
-    outline-offset: -1px;
+    outline-offset: calc(-1 * var(--cb-stroke-1));
   }
   .cb-select-option[data-disabled] {
     opacity: var(--cb-opacity-0_45);
@@ -153,7 +153,7 @@
   @media (forced-colors: active) {
     .cb-select-option[data-highlighted] {
       outline: var(--cb-stroke-1) solid Highlight;
-      outline-offset: -1px;
+      outline-offset: calc(-1 * var(--cb-stroke-1));
     }
     .cb-select-trigger:focus-visible {
       outline: var(--cb-stroke-2) solid Highlight;

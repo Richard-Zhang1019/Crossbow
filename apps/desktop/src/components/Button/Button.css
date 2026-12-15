@@ -67,6 +67,23 @@
     width: var(--button-height);
     padding: 0;
   }
+  .cb-button[data-variant="ghost"] {
+    --button-bg: transparent;
+    --button-line: transparent;
+    --button-ink: var(--cb-text-dim);
+    --button-hover: var(--cb-surface-2);
+    --button-hover-line: var(--cb-line-strong);
+  }
+  .cb-button[data-variant="inline"] {
+    --button-height: var(--cb-space-24);
+    --button-bg: transparent;
+    --button-line: transparent;
+    --button-ink: var(--cb-accent);
+    --button-hover: transparent;
+    --button-hover-line: transparent;
+    --button-pressed: transparent;
+    vertical-align: middle;
+  }
   .cb-button[data-variant="primary"] {
     --button-bg: var(--cb-primary);
     --button-ink: var(--cb-on-primary);
@@ -98,6 +115,22 @@
     --button-hover: color-mix(in srgb, var(--cb-bad) 88%, var(--cb-text));
     --button-pressed: color-mix(in srgb, var(--cb-bad) 80%, var(--cb-text));
   }
+  .cb-button[data-tone="accent"] {
+    --button-line: var(--cb-accent-line);
+    --button-ink: var(--cb-text);
+    --button-hover: var(--cb-accent-soft);
+  }
+  .cb-button[data-tone="muted"] {
+    --button-ink: var(--cb-faint);
+    --button-hover: var(--cb-surface);
+    --button-pressed: var(--cb-surface-2);
+  }
+  .cb-button[data-tone="muted"][aria-busy="true"] {
+    --button-ink: var(--cb-accent);
+  }
+  .cb-button[data-success] {
+    --button-ink: var(--cb-ok);
+  }
   .cb-button-label {
     display: inline-flex;
     align-items: center;
@@ -123,6 +156,14 @@
       background: var(--button-hover);
       border-color: var(--button-hover-line);
       color: var(--button-ink);
+    }
+    .cb-button[data-variant="inline"][data-tone="neutral"]:hover:not(:disabled):not(
+      [aria-disabled="true"]
+    ):not([data-success]) {
+      --button-ink: color-mix(in srgb, var(--cb-accent) 75%, var(--cb-text));
+    }
+    .cb-button[data-tone="muted"]:hover:not(:disabled):not([aria-disabled="true"]) {
+      --button-ink: var(--cb-text-dim);
     }
   }
   .cb-button:active:not(:disabled):not([aria-disabled="true"]) {
