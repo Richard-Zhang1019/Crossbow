@@ -43,7 +43,6 @@ import {
 } from "./firstConnection";
 import { mergeRateHistory, RATE_POINTS } from "./rateHistory";
 import { RateValue, Sparkline } from "./TrafficSparkline";
-import "./Home.css";
 
 const POINTS = RATE_POINTS;
 

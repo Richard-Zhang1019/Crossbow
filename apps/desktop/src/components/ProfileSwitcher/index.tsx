@@ -31,9 +31,6 @@ export default function ProfileSwitcher({
     setLoading(true);
     try {
       await refreshProfiles();
-      void notify.resolve("profile-switch-read");
-    } catch (e) {
-      notify.error(e, "profile-switch-read");
     } finally {
       setLoading(false);
     }

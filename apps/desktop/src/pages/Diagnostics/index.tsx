@@ -32,7 +32,6 @@ import {
   type DiagnosisSnapshot,
 } from "./report";
 import DnsCheck from "./DnsCheck";
-import "./Diagnostics.css";
 
 let previousReport: DiagnosisSnapshot | null = null;
 

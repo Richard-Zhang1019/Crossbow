@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 import { subscribeAll, subscriptionCleanup, unsubscribe } from "@/lib/unlisten";
-import { resolveRestartHints } from "@/notifications/service";
+import { notify, resolveRestartHints } from "@/notifications/service";
 import {
   ipc,
   type CoreStatus,
@@ -78,10 +78,12 @@ export function DesktopStateProvider({ children }: { children: React.ReactNode }
       setActiveProfileId(id);
       setProfilesError(null);
       setProfilesLoaded(true);
+      void notify.resolve("profile-switch-read");
     } catch (err) {
       if (!alive.current || rev !== profileRev.current) return;
       setProfilesError(err);
       setProfilesLoaded(true);
+      notify.error(err, "profile-switch-read");
     }
   }, []);
 
@@ -89,8 +91,8 @@ export function DesktopStateProvider({ children }: { children: React.ReactNode }
     try {
       const cfg = await ipc.getEngineConfig();
       if (alive.current) setEngineConfig(cfg);
-    } catch {
-      /* 由调用方处理读取失败 */
+    } catch (err) {
+      notify.error(err, "app-engine-read");
     }
   }, []);
 
@@ -99,7 +101,7 @@ export function DesktopStateProvider({ children }: { children: React.ReactNode }
       const tun = await ipc.tunStatus();
       if (alive.current) setTunStatus(tun);
     } catch {
-      /* 由调用方处理读取失败 */
+      /* 暂无消费者；读取失败保留上一次值 */
     }
   }, []);
 
