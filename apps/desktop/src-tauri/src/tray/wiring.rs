@@ -9,17 +9,21 @@ use crate::app_state::AppState;
 use crate::engine::flow::controller_client;
 use crate::engine::manager::CoreStatus;
 use crate::engine::timing;
-use crate::{notifications, platform, profile_group_order, tr, update_check};
+#[cfg_attr(not(target_os = "macos"), allow(unused_imports))]
+use crate::profile_group_order;
+use crate::{notifications, platform, tr, update_check};
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 #[path = "tun_monitor.rs"]
 mod tun_monitor;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 #[allow(unused_imports)]
 use tun_monitor::*;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 #[allow(unused_imports)]
-pub(crate) use tun_monitor::probe_tun_network;
-#[allow(unused_imports)]
-pub(crate) use tun_monitor::{reestablish_tun_if_enabled, spawn_tun_health_monitor};
+pub(crate) use tun_monitor::{
+    probe_tun_network, reestablish_tun_if_enabled, spawn_tun_health_monitor,
+};
 
 /// 系统代理端口恢复重试间隔（等待端口释放）。
 const SYS_PROXY_RETRY_WAIT: std::time::Duration = std::time::Duration::from_millis(200);

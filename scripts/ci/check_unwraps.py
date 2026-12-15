@@ -44,13 +44,15 @@ TEST_ITEM = re.compile(
     r"(?:pub(?:\s*\([^)]*\))?\s+)?"
     r"(?:mod\s+\w+|(?:async\s+|unsafe\s+|const\s+)*fn\s+\w+|impl\b)[^{};]*\{"
 )
-# External test-only module declaration: `#[cfg(test)] mod foo;` in mod.rs/lib.rs.
+# External test-only module declaration: `#[cfg(test)] mod foo;` or
+# `#[cfg(test)] #[path = "foo_tests.rs"] mod tests;`.
 EXTERNAL_TEST_MOD = re.compile(
     r"#\s*\[\s*cfg\s*\((?:(?!not\s*\()[^\]])*?\btest\b[^\]]*\]\s*"
-    r"(?:#\s*\[[^\]]*\]\s*)*"
+    r"((?:#\s*\[[^\]]*\]\s*)*)"
     r"(?:pub(?:\s*\([^)]*\))?\s+)?"
     r"mod\s+(\w+)\s*;"
 )
+PATH_ATTR = re.compile(r'#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]')
 BRACE = re.compile(r"[{}]")
 BLOCK_COMMENT = re.compile(r"/\*|\*/")
 NON_CODE = re.compile(
@@ -116,22 +118,53 @@ def violations(source: str, limit: int, expect_limit: int = 0) -> list[str]:
     return findings
 
 
+def strip_comments(source: str) -> str:
+    """Remove // and /* */ comments while preserving string literals."""
+    parts = []
+    offset = 0
+    while match := NON_CODE.search(source, offset):
+        parts.append(source[offset:match.start()])
+        offset = match.end()
+        token = match.group()
+        if token.startswith("//"):
+            parts.append(" ")
+        elif token == "/*":
+            depth = 1
+            for marker in BLOCK_COMMENT.finditer(source, offset):
+                depth += 1 if marker.group() == "/*" else -1
+                if depth == 0:
+                    offset = marker.end()
+                    break
+            else:
+                offset = len(source)
+            parts.append(" ")
+        else:
+            parts.append(token)
+    parts.append(source[offset:])
+    return "".join(parts)
+
+
 def external_test_modules(directory: Path) -> set[Path]:
-    """Return file/dir paths declared via `#[cfg(test)] mod foo;` in mod.rs/lib.rs."""
+    """Return file/dir paths declared via `#[cfg(test)] mod foo;` or `#[path = "..."]`."""
     excluded: set[Path] = set()
     for path in directory.rglob("*.rs"):
-        if path.name not in ("mod.rs", "lib.rs"):
-            continue
-        code = code_only(path.read_text(encoding="utf-8"))
+        code = strip_comments(path.read_text(encoding="utf-8"))
         for match in EXTERNAL_TEST_MOD.finditer(code):
-            name = match.group(1)
-            excluded.add(path.parent / f"{name}.rs")
-            excluded.add(path.parent / name)
+            path_match = PATH_ATTR.search(match.group(1))
+            if path_match:
+                excluded.add((path.parent / path_match.group(1)).resolve())
+                continue
+            if path.name not in ("mod.rs", "lib.rs"):
+                continue
+            name = match.group(2)
+            excluded.add((path.parent / f"{name}.rs").resolve())
+            excluded.add((path.parent / name).resolve())
     return excluded
 
 
 def is_excluded_test_module(path: Path, excluded: set[Path]) -> bool:
-    return path in excluded or any(parent in excluded for parent in path.parents)
+    resolved = path.resolve()
+    return resolved in excluded or any(parent in excluded for parent in resolved.parents)
 
 
 def budgets() -> dict[Path, int]:

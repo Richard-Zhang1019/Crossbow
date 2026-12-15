@@ -47,14 +47,14 @@ impl Resource {
             Self::WireguardEndpoint(endpoint) => format!("wg-endpoint|{endpoint}"),
         }
     }
-    fn all() -> Vec<Self> {
+    pub(super) fn all() -> Vec<Self> {
         [4, 6]
             .into_iter()
             .flat_map(|f| (0..prefixes(f).len()).map(move |i| Self::Route(f, i)))
             .chain([Self::Rule(4), Self::Rule(6)])
             .collect()
     }
-    fn for_session(wireguard: Option<&WireguardPlan>) -> Vec<Self> {
+    pub(super) fn for_session(wireguard: Option<&WireguardPlan>) -> Vec<Self> {
         let mut resources = Vec::new();
         if let Some(plan) = wireguard {
             // Both routes are Crossbow-owned. If the kernel removes the device
@@ -79,7 +79,7 @@ impl Resource {
         }));
         resources
     }
-    fn parse(id: &str, version: u64) -> Option<Self> {
+    pub(super) fn parse(id: &str, version: u64) -> Option<Self> {
         if let Some(resource) = Self::all().into_iter().find(|r| r.id() == id) {
             return Some(resource);
         }
@@ -117,7 +117,7 @@ impl Resource {
         let length = if endpoint.is_ipv4() { 32 } else { 128 };
         format!("{endpoint}/{length}")
     }
-    fn family(&self) -> u8 {
+    pub(super) fn family(&self) -> u8 {
         match self {
             Self::Route(f, _)
             | Self::Rule(f)
@@ -128,19 +128,19 @@ impl Resource {
             _ => 4,
         }
     }
-    fn is_rule(&self) -> bool {
+    pub(super) fn is_rule(&self) -> bool {
         matches!(
             self,
             Self::Rule(_) | Self::WireguardRule(_) | Self::WireguardCapture(_)
         )
     }
-    fn table(&self) -> u32 {
+    pub(super) fn table(&self) -> u32 {
         match self {
             Self::WireguardRule(_) | Self::WireguardRoute { .. } => WIREGUARD_TABLE,
             _ => TABLE,
         }
     }
-    fn args(&self, action: &str) -> Vec<String> {
+    pub(super) fn args(&self, action: &str) -> Vec<String> {
         let mut args = vec![format!("-{}", self.family())];
         match self {
             Self::WireguardRule(_) | Self::WireguardCapture(_) => {
@@ -242,7 +242,7 @@ impl Resource {
         }
         args
     }
-    fn matches(&self, row: &Value) -> bool {
+    pub(super) fn matches(&self, row: &Value) -> bool {
         let number = |key: &str, n: u32| {
             row[key].as_u64() == Some(n as u64)
                 || row[key].as_str().and_then(|s| s.parse::<u32>().ok()) == Some(n)
@@ -390,7 +390,7 @@ impl Resource {
     pub(super) fn exists(&self) -> Result<bool, String> {
         self.exists_in(&network::routing_rows(self.family(), self.is_rule())?)
     }
-    fn exists_in(&self, rows: &[Value]) -> Result<bool, String> {
+    pub(super) fn exists_in(&self, rows: &[Value]) -> Result<bool, String> {
         let count = rows
             .iter()
             .filter(|row| in_table(row, self.table()) && self.matches(row))
@@ -401,14 +401,14 @@ impl Resource {
         Ok(count == 1)
     }
 }
-fn in_table(row: &Value, table: u32) -> bool {
+pub(super) fn in_table(row: &Value, table: u32) -> bool {
     row["table"].as_u64() == Some(u64::from(table))
         || row["table"]
             .as_str()
             .and_then(|value| value.parse::<u32>().ok())
             == Some(table)
 }
-fn prefixes(family: u8) -> &'static [&'static str] {
+pub(super) fn prefixes(family: u8) -> &'static [&'static str] {
     if family == 4 {
         V4
     } else {
@@ -500,7 +500,7 @@ impl Journal {
             .and_then(|f| f.sync_all())
             .map_err(|e| e.to_string())
     }
-    fn install(&mut self, resources: &[Resource]) -> Result<(), String> {
+    pub(super) fn install(&mut self, resources: &[Resource]) -> Result<(), String> {
         self.save()?;
         for resource in resources {
             self.install_one(
@@ -512,7 +512,7 @@ impl Journal {
         }
         Ok(())
     }
-    fn install_one(
+    pub(super) fn install_one(
         &mut self,
         resource: Resource,
         exists: impl FnOnce() -> Result<bool, String>,

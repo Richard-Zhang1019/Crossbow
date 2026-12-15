@@ -1,5 +1,4 @@
 use std::ffi::{c_void, OsStr, OsString};
-use std::io::Read;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
