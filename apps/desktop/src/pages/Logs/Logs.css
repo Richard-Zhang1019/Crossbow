@@ -15,9 +15,10 @@
   .cb-log-title {
     margin: 0;
     flex: none;
-    font-size: var(--cb-type-compat-22);
+    font-size: var(--cb-type-page);
     font-weight: var(--cb-weight-semibold);
-    line-height: var(--cb-leading-32-px);
+    line-height: var(--cb-line-title);
+    letter-spacing: var(--cb-tracking-7);
   }
   .cb-log-level-select {
     flex: 0 1 140px;
@@ -48,9 +49,6 @@
       width: 32px;
       padding: 0;
     }
-    .cb-log-title {
-      font-size: var(--cb-type-page);
-    }
   }
 
   /* 日志列表与表头（五列网格，表头吸顶；原始日志与结构化行共享左列宽与悬停/级别语义） */
@@ -59,6 +57,12 @@
     min-height: 0;
     overflow: auto;
     overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    font-size: var(--cb-type-body);
+    line-height: var(--cb-line-body);
+  }
+  .cb-log-scroll > .cb-empty {
+    min-height: 100%;
   }
   .cb-log-scroll.cb-card {
     background: transparent;
@@ -86,7 +90,7 @@
     padding-right: var(--cb-space-48);
     background: var(--cb-bg);
     border-bottom: var(--cb-stroke-1) solid var(--cb-line-strong);
-    font-family: var(--cb-sans, -apple-system, sans-serif);
+    font-family: var(--cb-font-ui);
     font-size: var(--cb-type-secondary);
     font-weight: var(--cb-weight-regular);
     color: var(--cb-faint);

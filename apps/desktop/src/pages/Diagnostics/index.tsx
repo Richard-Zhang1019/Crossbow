@@ -4,14 +4,7 @@ import { Icon } from "@/components/Icon";
 import { Button, ButtonBase } from "@/components/Button";
 import { notify, notificationText } from "@/notifications/service";
 import { useOperationNotice } from "@/notifications/NotificationProvider";
-import {
-  Fragment,
-  useEffect,
-  useRef,
-  useState,
-  type MutableRefObject,
-  type ReactNode,
-} from "react";
+import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import {
   ipc,
   type CheckResult,
@@ -21,7 +14,7 @@ import {
   type FaultEvidenceHistory,
 } from "@/services/ipc";
 import { currentLang, lookup, useT, type TKey } from "@/i18n/i18n";
-import { PageHead } from "@/pages/Home";
+import { PageHead } from "@/components/PageHead";
 import { ProgressRing } from "@/components/ProgressRing";
 import { DIAG_STEPS, navigateTo } from "@/lib/workflow";
 import {
@@ -117,18 +110,37 @@ function FaultSamples({ fault }: { fault: FaultEvidence }) {
   ];
   return (
     <>
-      <dl className="cb-fault-probe-grid">
-        <div className="cb-fault-grid-h">{t("fault.layerHeader")}</div>
-        <div className="cb-fault-grid-h">{t("fault.primary")}</div>
-        <div className="cb-fault-grid-h">{t("fault.review")}</div>
-        {layers.map((layer) => (
-          <Fragment key={layer.key}>
-            <div className="cb-fault-grid-c cb-fault-layer-name">{t(`fault.${layer.key}`)}</div>
-            <div className="cb-fault-grid-c">{layer.primary}</div>
-            <div className="cb-fault-grid-c">{layer.review}</div>
-          </Fragment>
-        ))}
-      </dl>
+      <table className="cb-fault-probe-grid">
+        <colgroup>
+          <col className="cb-fault-col-layer" />
+          <col />
+          <col />
+        </colgroup>
+        <thead>
+          <tr>
+            <th scope="col" className="cb-fault-grid-h">
+              {t("fault.layerHeader")}
+            </th>
+            <th scope="col" className="cb-fault-grid-h">
+              {t("fault.primary")}
+            </th>
+            <th scope="col" className="cb-fault-grid-h">
+              {t("fault.review")}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {layers.map((layer) => (
+            <tr key={layer.key}>
+              <th scope="row" className="cb-fault-grid-c cb-fault-layer-name">
+                {t(`fault.${layer.key}`)}
+              </th>
+              <td className="cb-fault-grid-c">{layer.primary}</td>
+              <td className="cb-fault-grid-c">{layer.review}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
       {fault.recovery && (
         <p className="cb-fault-time">
           {t("fault.recoveryProbe")}：{layerText(fault.recovery.proxyHttps)} ·{" "}

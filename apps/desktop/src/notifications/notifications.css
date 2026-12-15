@@ -93,12 +93,14 @@
     text-decoration: underline;
   }
   .cb-notification .cb-notification-close {
+    display: inline-grid;
+    place-items: center;
     color: var(--cb-text-dim);
     flex: none;
     font-size: var(--cb-type-page);
     line-height: var(--cb-leading-20-px);
-    width: 22px;
-    height: 22px;
+    width: var(--cb-space-24);
+    height: var(--cb-space-24);
   }
   .cb-notification-actions {
     display: flex;
@@ -119,7 +121,9 @@
     overflow: auto;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    font: 11px / 1.6 var(--cb-mono);
+    font-family: var(--cb-mono);
+    font-size: var(--cb-type-caption);
+    line-height: var(--cb-leading-1_6);
   }
   .cb-notification-details span {
     display: block;
@@ -151,7 +155,10 @@
     border-radius: var(--cb-radius-6);
     background: var(--cb-accent-soft);
     color: var(--cb-accent);
-    font: 600 12px / 1 var(--cb-mono);
+    font-family: var(--cb-mono);
+    font-size: var(--cb-type-secondary);
+    font-weight: var(--cb-weight-semibold);
+    line-height: var(--cb-leading-1);
     font-variant-numeric: tabular-nums;
   }
   .cb-notification-percent > span {
@@ -185,10 +192,10 @@
     top: 6px;
     box-shadow: var(--cb-shadow-notification-ring);
   }
-  .cb-notification-history-panel {
-    position: fixed;
-    z-index: var(--z-popover);
+  .cb-popover-panel.cb-notification-history-panel {
     width: min(408px, calc(100vw - 32px));
+    max-width: calc(100vw - 24px);
+    max-height: min(590px, calc(100dvh - 76px));
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -198,7 +205,7 @@
     color: var(--cb-text);
     box-shadow: var(--cb-shadow-notification-light);
   }
-  .dark .cb-notification-history-panel {
+  .dark .cb-popover-panel.cb-notification-history-panel {
     box-shadow: var(--cb-shadow-notification-dark);
   }
   .cb-history-header {
@@ -242,9 +249,11 @@
     cursor: default;
   }
   .cb-notification-history-panel .cb-history-close {
+    display: inline-grid;
+    place-items: center;
     color: var(--cb-text-dim);
-    width: 26px;
-    height: 26px;
+    width: var(--cb-control-height-compact);
+    height: var(--cb-control-height-compact);
     font-size: var(--cb-type-compat-21);
     line-height: var(--cb-leading-1);
     flex: none;
@@ -279,7 +288,6 @@
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
-    scrollbar-width: thin;
     padding: 0 var(--cb-space-18);
   }
   .cb-history-row {
@@ -367,7 +375,8 @@
     margin-top: var(--cb-space-7);
   }
   .cb-history-actions button {
-    padding: var(--cb-space-2) 0;
+    min-height: var(--cb-space-24);
+    padding: var(--cb-space-2) var(--cb-space-4);
   }
   .cb-history-details {
     border-top: var(--cb-stroke-1) solid var(--cb-line);
@@ -380,12 +389,15 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     margin: 0 0 var(--cb-space-7);
-    font: 11px / 1.6 var(--cb-mono);
+    font-family: var(--cb-mono);
+    font-size: var(--cb-type-caption);
+    line-height: var(--cb-leading-1_6);
     color: var(--cb-text-dim);
   }
   .cb-history-details > button {
+    min-height: var(--cb-space-24);
     margin-right: var(--cb-space-10);
-    padding: var(--cb-space-3) 0;
+    padding: var(--cb-space-2) var(--cb-space-4);
   }
   .cb-history-details > span {
     display: block;
@@ -406,27 +418,11 @@
   }
   .cb-history-footer button {
     flex: none;
-    padding: var(--cb-space-2) 0;
+    min-height: var(--cb-space-24);
+    padding: var(--cb-space-2) var(--cb-space-4);
   }
-  .cb-history-empty {
-    text-align: center;
-    padding: var(--cb-space-38) var(--cb-space-12);
-    color: var(--cb-text-dim);
-  }
-  .cb-history-empty svg {
-    margin: 0 auto var(--cb-space-12);
-  }
-  .cb-history-empty h3 {
-    margin: 0;
-    color: var(--cb-text);
-    font-size: var(--cb-type-body);
-    font-weight: var(--cb-weight-medium);
-  }
-  .cb-history-empty p {
-    margin: var(--cb-space-7) auto 0;
+  .cb-history-empty .cb-empty-description {
     max-width: 230px;
-    font-size: var(--cb-type-secondary);
-    line-height: var(--cb-leading-20-px);
   }
   html.notification-window,
   html.notification-window body,

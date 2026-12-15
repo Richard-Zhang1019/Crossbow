@@ -1,13 +1,7 @@
 import { ButtonBase, Button } from "@/components/Button";
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { EmptyState } from "@/components/EmptyState";
+import PopoverPanel from "@/components/PopoverPanel";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { currentLang, initLang, translate, useT } from "@/i18n/i18n";
@@ -448,58 +442,8 @@ export function NotificationHistory() {
   const [filter, setFilter] = useState<"all" | "pending">("all");
   const [cleared, setCleared] = useState(0);
   const [clearing, setClearing] = useState(false);
-  const [position, setPosition] = useState({
-    top: 64,
-    right: 16,
-    maxHeight: 590,
-  });
   const undoTimer = useRef<number>();
-  const ref = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const close = () => {
-    setOpen(false);
-    trigger.current?.focus();
-  };
   useT();
-  useLayoutEffect(() => {
-    if (!open) return;
-    const place = () => {
-      const bounds = trigger.current?.getBoundingClientRect();
-      if (!bounds) return;
-      const top = bounds.bottom + 8;
-      setPosition({
-        top,
-        right: Math.max(16, window.innerWidth - bounds.right),
-        maxHeight: Math.max(120, Math.min(590, window.innerHeight - top - 12)),
-      });
-    };
-    place();
-    const observer = new ResizeObserver(place);
-    if (trigger.current) observer.observe(trigger.current);
-    window.addEventListener("resize", place);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", place);
-    };
-  }, [open]);
-  useEffect(() => {
-    if (!open) return;
-    const click = (event: MouseEvent) => {
-      if (!ref.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        close();
-      }
-    };
-    document.addEventListener("mousedown", click);
-    document.addEventListener("keydown", key);
-    return () => {
-      document.removeEventListener("mousedown", click);
-      document.removeEventListener("keydown", key);
-    };
-  }, [open]);
   useEffect(() => () => window.clearTimeout(undoTimer.current), []);
   const pending = history.filter(isPending).length;
   const unread = history.filter((n) => !n.readAt && n.kind !== "progress").length;
@@ -511,123 +455,133 @@ export function NotificationHistory() {
         Number(isPending(b)) - Number(isPending(a)) ||
         (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt),
     );
+  const triggerAriaLabel = `${text("history")}${unread ? ` · ${unread} ${text("unread")}` : ""}`;
   return (
-    <div ref={ref} className="cb-notification-history">
-      <Button
-        context="toolbar"
-        iconOnly
-        ref={trigger}
-        className="cb-notification-trigger"
-        aria-label={`${text("history")}${unread ? ` · ${unread} ${text("unread")}` : ""}`}
-        title={text("history")}
-        aria-expanded={open}
-        aria-controls={open ? "notification-history-panel" : undefined}
-        onClick={() => setOpen(!open)}
+    <div className="cb-notification-history">
+      <PopoverPanel
+        open={open}
+        onOpenChange={setOpen}
+        label={text("history")}
+        triggerAriaLabel={triggerAriaLabel}
+        panelId="notification-history-panel"
+        className="cb-notification-history-panel"
+        trigger={
+          <Button
+            context="toolbar"
+            iconOnly
+            className="cb-notification-trigger"
+            aria-label={triggerAriaLabel}
+            title={text("history")}
+          >
+            <Icon name="bell" size={18} />
+            {unread > 0 && <span className="cb-notification-unread-dot" aria-hidden="true" />}
+          </Button>
+        }
       >
-        <Icon name="bell" size={18} />
-        {unread > 0 && <span className="cb-notification-unread-dot" aria-hidden="true" />}
-      </Button>
-      {open && (
-        <section
-          id="notification-history-panel"
-          className="cb-notification-history-panel"
-          style={position}
-          aria-label={text("history")}
-        >
-          <header className="cb-history-header">
-            <div>
-              <h2>{text("history")}</h2>
-              <p>
-                {pending ? `${pending} ${text("pending")}` : text("noPending")}
-                {unread > 0 && ` · ${unread} ${text("unread")}`}
-              </p>
-            </div>
-            <ButtonBase className="cb-history-close" aria-label={text("close")} onClick={close}>
-              ×
-            </ButtonBase>
-          </header>
-          <div className="cb-history-toolbar">
-            <div className="cb-history-filters" aria-label={text("history")}>
-              <ButtonBase aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
-                {text("all")}
-              </ButtonBase>
-              <ButtonBase aria-pressed={filter === "pending"} onClick={() => setFilter("pending")}>
-                {text("pending")}
-                {pending > 0 && <span>{pending}</span>}
-              </ButtonBase>
-            </div>
-            <ButtonBase
-              disabled={!unread}
-              onClick={() =>
-                void invoke("notification_mark_read", { id: null }).catch(console.error)
-              }
-            >
-              {text("markRead")}
-            </ButtonBase>
-          </div>
-          <div className="cb-history-list">
-            {!rows.length ? (
-              <div className="cb-history-empty">
-                <Icon name="bell" size={26} />
-                <h3>{text(filter === "pending" ? "noPending" : "empty")}</h3>
-                <p>{text("emptyHint")}</p>
+        {(close) => (
+          <>
+            <header className="cb-history-header">
+              <div>
+                <h2>{text("history")}</h2>
+                <p>
+                  {pending ? `${pending} ${text("pending")}` : text("noPending")}
+                  {unread > 0 && ` · ${unread} ${text("unread")}`}
+                </p>
               </div>
-            ) : (
-              rows.map((notice) => (
-                <HistoryRow key={notice.id} notice={notice} onAction={() => setOpen(false)} />
-              ))
-            )}
-          </div>
-          <footer className="cb-history-footer">
-            {cleared ? (
-              <>
-                <span role="status">{text("cleared", { n: cleared })}</span>
-                <ButtonBase
-                  disabled={clearing}
-                  onClick={async () => {
-                    setClearing(true);
-                    try {
-                      await invoke("notification_restore_completed");
-                      setCleared(0);
-                      window.clearTimeout(undoTimer.current);
-                    } catch (error) {
-                      // 用户动作失败必须可见（#562-3）
-                      notify.error(error, "notification-history");
-                    } finally {
-                      setClearing(false);
-                    }
-                  }}
-                >
-                  {text("undo")}
+              <ButtonBase className="cb-history-close" aria-label={text("close")} onClick={close}>
+                ×
+              </ButtonBase>
+            </header>
+            <div className="cb-history-toolbar">
+              <div className="cb-history-filters" aria-label={text("history")}>
+                <ButtonBase aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
+                  {text("all")}
                 </ButtonBase>
-              </>
-            ) : (
-              <>
-                <span>{text("session")}</span>
                 <ButtonBase
-                  disabled={clearing || !completed || filter === "pending"}
-                  onClick={async () => {
-                    setClearing(true);
-                    try {
-                      const count = await invoke<number>("notification_clear_completed");
-                      setCleared(count);
-                      window.clearTimeout(undoTimer.current);
-                      undoTimer.current = window.setTimeout(() => setCleared(0), 10000);
-                    } catch (error) {
-                      // 用户动作失败必须可见（#562-4）
-                      notify.error(error, "notification-history");
-                    } finally {
-                      setClearing(false);
-                    }
-                  }}
+                  aria-pressed={filter === "pending"}
+                  onClick={() => setFilter("pending")}
                 >
-                  {text("clear")}
+                  {text("pending")}
+                  {pending > 0 && <span>{pending}</span>}
                 </ButtonBase>
-              </>
-            )}
-          </footer>
-        </section>
-      )}
+              </div>
+              <ButtonBase
+                disabled={!unread}
+                onClick={() =>
+                  void invoke("notification_mark_read", { id: null }).catch(console.error)
+                }
+              >
+                {text("markRead")}
+              </ButtonBase>
+            </div>
+            <div className="cb-history-list">
+              {!rows.length ? (
+                <EmptyState
+                  variant="compact"
+                  headingLevel={3}
+                  icon="bell"
+                  iconSize={26}
+                  className="cb-history-empty"
+                  title={text(filter === "pending" ? "noPending" : "empty")}
+                  description={text("emptyHint")}
+                />
+              ) : (
+                rows.map((notice) => (
+                  <HistoryRow key={notice.id} notice={notice} onAction={close} />
+                ))
+              )}
+            </div>
+            <footer className="cb-history-footer">
+              {cleared ? (
+                <>
+                  <span role="status">{text("cleared", { n: cleared })}</span>
+                  <ButtonBase
+                    disabled={clearing}
+                    onClick={async () => {
+                      setClearing(true);
+                      try {
+                        await invoke("notification_restore_completed");
+                        setCleared(0);
+                        window.clearTimeout(undoTimer.current);
+                      } catch (error) {
+                        // 用户动作失败必须可见（#562-3）
+                        notify.error(error, "notification-history");
+                      } finally {
+                        setClearing(false);
+                      }
+                    }}
+                  >
+                    {text("undo")}
+                  </ButtonBase>
+                </>
+              ) : (
+                <>
+                  <span>{text("session")}</span>
+                  <ButtonBase
+                    disabled={clearing || !completed || filter === "pending"}
+                    onClick={async () => {
+                      setClearing(true);
+                      try {
+                        const count = await invoke<number>("notification_clear_completed");
+                        setCleared(count);
+                        window.clearTimeout(undoTimer.current);
+                        undoTimer.current = window.setTimeout(() => setCleared(0), 10000);
+                      } catch (error) {
+                        // 用户动作失败必须可见（#562-4）
+                        notify.error(error, "notification-history");
+                      } finally {
+                        setClearing(false);
+                      }
+                    }}
+                  >
+                    {text("clear")}
+                  </ButtonBase>
+                </>
+              )}
+            </footer>
+          </>
+        )}
+      </PopoverPanel>
     </div>
   );
 }

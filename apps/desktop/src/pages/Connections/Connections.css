@@ -1,5 +1,14 @@
 /* Connection toolbar and chain pill belong to the connections page. */
 @layer components {
+  .cb-connection-title {
+    margin: 0 var(--cb-space-4) 0 0;
+    flex: none;
+    font-size: var(--cb-type-page);
+    font-weight: var(--cb-weight-semibold);
+    line-height: var(--cb-line-title);
+    letter-spacing: var(--cb-tracking-7);
+    color: var(--cb-text);
+  }
   .cb-connection-search {
     flex: 0 1 280px;
     max-width: 280px;
@@ -29,6 +38,43 @@
     flex: 0 1 144px;
     min-width: 112px;
   }
+  .cb-connection-row-trigger {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--cb-radius-4);
+    background: transparent;
+    color: var(--cb-text);
+    font: inherit;
+    text-align: left;
+  }
+  .cb-connection-row,
+  .cb-app-row {
+    border-bottom: var(--cb-stroke-1) solid var(--cb-line);
+  }
+  .cb-conn-process {
+    display: flex;
+    align-items: center;
+    gap: var(--cb-space-6);
+  }
+  .cb-app-process {
+    display: flex;
+    align-items: center;
+    gap: var(--cb-space-control);
+  }
+  .cb-process-avatar {
+    display: grid;
+    flex: none;
+    place-items: center;
+    border-radius: var(--cb-radius-circle);
+    font-weight: var(--cb-weight-semibold);
+  }
+  .cb-connection-net {
+    color: var(--cb-faint);
+    margin-right: var(--cb-space-6);
+  }
   .cb-conn-chain-pill {
     display: inline-flex;
     align-items: center;
@@ -37,8 +83,8 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-    padding: var(--cb-space-2) var(--cb-space-8);
-    border-radius: var(--cb-radius-pill-999);
+    padding: var(--cb-space-2) var(--cb-space-control);
+    border-radius: var(--cb-radius-pill);
     border: var(--cb-stroke-1) solid var(--cb-accent-line);
     background: var(--cb-accent-soft);
     color: var(--cb-accent);

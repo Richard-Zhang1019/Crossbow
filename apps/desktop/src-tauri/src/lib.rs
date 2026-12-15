@@ -261,11 +261,22 @@ pub(crate) mod service_client;
 pub(crate) mod traffic_stats;
 pub(crate) mod update_check;
 pub(crate) mod workflow;
+fn window_chrome_rgb(dark: bool) -> (u8, u8, u8) {
+    if dark {
+        (18, 19, 23)
+    } else {
+        (238, 240, 245)
+    }
+}
+
+fn window_chrome_color(dark: bool) -> tauri::utils::config::Color {
+    let (r, g, b) = window_chrome_rgb(dark);
+    tauri::utils::config::Color(r, g, b, 255)
+}
+
 /// Match the AppKit window border to the application's theme.
 #[cfg(target_os = "macos")]
 fn apply_macos_window_appearance(win: &tauri::WebviewWindow, theme: &str) {
-    let _ = win.set_background_color(Some(tauri::utils::config::Color(10, 12, 16, 255)));
-
     use objc2_app_kit::{
         NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
         NSView,
@@ -297,15 +308,15 @@ fn apply_macos_window_appearance(win: &tauri::WebviewWindow, theme: &str) {
                 ns_window.setAppearance(None);
             }
             // #527：WKWebView 首帧前是系统白底（轻量待机重建时体感为白屏卡死）。
-            // 给 WKWebView 的 under-page 垫主题底色：首帧前显示主题色，index.html
-            // 内联启动骨架首绘后自然接管。取值对齐前端 tokens.css 的 --cb-bg
-            // （亮 #ffffff / 暗 #1a1c21），保证与骨架、真实页面同色无跳变。
+            // 给 WKWebView 的 under-page 垫 Frame Studio 窗口底色：首帧前显示主题色，
+            // index.html 内联启动骨架首绘后自然接管。取值对齐 tokens.css 的 --cb-chrome
+            // （亮 #eef0f5 / 暗 #121317），保证与原生窗口底色及骨架背景同色无跳变。
             let dark = match theme {
                 "dark" => true,
                 "light" => false,
                 _ => win.theme().ok() == Some(tauri::Theme::Dark),
             };
-            let (r, g, b) = if dark { (26, 28, 33) } else { (255, 255, 255) };
+            let (r, g, b) = window_chrome_rgb(dark);
             let under_page = objc2_app_kit::NSColor::colorWithSRGBRed_green_blue_alpha(
                 f64::from(r) / 255.0,
                 f64::from(g) / 255.0,
@@ -353,8 +364,7 @@ fn apply_window_appearance(win: &tauri::WebviewWindow, theme: &str) {
     };
     #[cfg(windows)]
     crate::platform::windows_appearance::apply(win, dark);
-    let (r, g, b) = if dark { (10, 12, 16) } else { (246, 247, 249) };
-    let _ = win.set_background_color(Some(tauri::utils::config::Color(r, g, b, 255)));
+    let _ = win.set_background_color(Some(window_chrome_color(dark)));
 }
 
 /// 活动订阅里 proxy-groups 的声明顺序（代理页排序与托盘主组探测共用）。
@@ -1242,9 +1252,7 @@ pub fn run() {
                     let dark = *theme == tauri::Theme::Dark;
                     if let Some(main) = window.app_handle().get_webview_window("main") {
                         crate::platform::windows_appearance::apply(&main, dark);
-                        let (r, g, b) = if dark { (10, 12, 16) } else { (246, 247, 249) };
-                        let _ = main
-                            .set_background_color(Some(tauri::utils::config::Color(r, g, b, 255)));
+                        let _ = main.set_background_color(Some(window_chrome_color(dark)));
                     }
                 }
             }
@@ -1498,6 +1506,12 @@ mod tests {
     ) -> StartupPlan {
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
         resolve_startup_plan(&args, ui, has_deeplink, system_proxy_supported)
+    }
+
+    #[test]
+    fn window_chrome_rgb_matches_frame_studio_palette() {
+        assert_eq!(window_chrome_rgb(true), (18, 19, 23));
+        assert_eq!(window_chrome_rgb(false), (238, 240, 245));
     }
 
     #[test]

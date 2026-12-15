@@ -9,12 +9,12 @@ fn color(r: u8, g: u8, b: u8) -> u32 {
 pub fn apply(window: &tauri::WebviewWindow, dark: bool) {
     let Ok(hwnd) = window.hwnd() else { return };
     let palette = if dark {
-        [color(10, 12, 16), color(232, 234, 240), color(31, 36, 44)]
+        [color(18, 19, 23), color(233, 235, 241), color(52, 56, 64)]
     } else {
         [
-            color(246, 247, 249),
-            color(26, 29, 35),
-            color(216, 220, 228),
+            color(238, 240, 245),
+            color(36, 43, 55),
+            color(205, 210, 223),
         ]
     };
     for (attribute, value) in [DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_BORDER_COLOR]
@@ -37,6 +37,6 @@ pub fn apply(window: &tauri::WebviewWindow, dark: bool) {
 mod tests {
     #[test]
     fn colorref_uses_windows_bgr_byte_order() {
-        assert_eq!(super::color(10, 12, 16), 0x00100c0a);
+        assert_eq!(super::color(18, 19, 23), 0x00171312);
     }
 }

@@ -57,6 +57,7 @@ export function UpdateEntry({ onOpen }: { onOpen: () => void }) {
   return (
     <Button
       context="toolbar"
+      tone="accent"
       className="cb-update-entry"
       onClick={onOpen}
       aria-label={label}

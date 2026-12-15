@@ -9,12 +9,6 @@
     box-shadow: none;
   }
 
-  /* Keep update feedback in the toolbar, at the same height as its neighbours. */
-  .cb-global-tools .cb-update-entry {
-    --button-line: var(--cb-accent-line);
-    --button-ink: var(--cb-text);
-    --button-hover: var(--cb-accent-soft);
-  }
   .cb-update-icon {
     display: grid;
     place-items: center;
@@ -47,7 +41,7 @@
   }
   @media (max-width: 1000px) {
     .cb-global-tools .cb-update-entry {
-      width: var(--button-height);
+      width: var(--cb-control-height-toolbar);
       padding-inline: 0;
     }
     .cb-update-entry .cb-update-meta {
@@ -83,7 +77,7 @@
     transition: stroke-dasharray var(--cb-duration-200) ease;
   }
   .cb-progress-ring.is-indeterminate svg {
-    animation: cb-progress-ring-spin 1.2s linear infinite;
+    animation: cb-progress-ring-spin var(--cb-duration-1200) linear infinite;
   }
   @media (prefers-reduced-motion: reduce) {
     .cb-progress-ring.is-indeterminate svg {
@@ -199,13 +193,13 @@
   .cb-toggle {
     width: 40px;
     height: 22px;
-    border-radius: var(--cb-radius-pill-99);
+    border-radius: var(--cb-radius-pill);
     position: relative;
     cursor: pointer;
     border: none;
     background: var(--cb-surface-2);
     box-shadow: var(--cb-shadow-selection);
-    transition: background 0.15s;
+    transition: background var(--cb-duration-150);
   }
   .cb-toggle::after {
     content: "";
@@ -218,8 +212,8 @@
     background: var(--cb-text-dim);
     box-shadow: var(--cb-shadow-switch);
     transition:
-      left 0.15s,
-      background 0.15s;
+      left var(--cb-duration-150),
+      background var(--cb-duration-150);
   }
 
   .cb-toggle.on::after {
@@ -236,7 +230,7 @@
     background-color: color-mix(in srgb, var(--cb-text) 16%, transparent);
     background-clip: content-box;
     border: var(--cb-stroke-2) solid transparent;
-    border-radius: var(--cb-radius-pill-99);
+    border-radius: var(--cb-radius-pill);
   }
   ::-webkit-scrollbar-thumb:hover {
     background-color: color-mix(in srgb, var(--cb-text) 28%, transparent);
@@ -301,7 +295,7 @@
   }
   .cb-backup-menu-item:focus-visible {
     outline: var(--cb-stroke-2) solid var(--cb-accent);
-    outline-offset: -2px;
+    outline-offset: calc(-1 * var(--cb-stroke-2));
   }
   .cb-backup-menu-item:disabled {
     opacity: var(--cb-opacity-0_5);

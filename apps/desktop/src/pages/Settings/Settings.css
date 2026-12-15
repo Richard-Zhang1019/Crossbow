@@ -20,6 +20,14 @@
   .cb-settings-group + .cb-settings-group {
     margin-top: var(--cb-space-20);
   }
+  .cb-settings-group-title {
+    margin: 0;
+    padding: 0 0 var(--cb-space-control);
+    font-size: var(--cb-type-secondary);
+    font-weight: var(--cb-weight-medium);
+    color: var(--cb-text-dim);
+    flex: none;
+  }
   .cb-port-editor {
     flex: 0 1 auto;
   }
@@ -59,5 +67,17 @@
   }
   .cb-dns-actions .cb-setting-hint {
     color: var(--cb-text-dim);
+  }
+  .cb-update-settings-actions {
+    display: flex;
+    max-width: 240px;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: var(--cb-space-6);
+  }
+  .cb-update-settings-buttons {
+    display: flex;
+    align-items: center;
+    gap: var(--cb-space-control);
   }
 }

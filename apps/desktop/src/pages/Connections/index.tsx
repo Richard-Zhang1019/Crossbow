@@ -14,6 +14,7 @@ import {
   type ProcessAgg,
 } from "@/lib/workflow";
 import type { TKey } from "@/i18n/i18n";
+import { EmptyState } from "@/components/EmptyState";
 import { ButtonBase, Button } from "@/components/Button";
 import PopoverPanel from "@/components/PopoverPanel";
 import NodeName from "@/components/NodeName";
@@ -152,8 +153,10 @@ export default function ConnectionsPage() {
 
   return (
     <div className="cb-connections-page">
-      <div className="cb-connection-toolbar">
+      <header className="cb-connection-toolbar">
+        <h1 className="cb-connection-title">{t("conn.title")}</h1>
         <SegmentedControl
+          size="compact"
           label={t("conn.title")}
           value={view}
           onChange={setView}
@@ -173,6 +176,7 @@ export default function ConnectionsPage() {
           {`${snapshot.truncated ? t("conn.rowCountTruncated", { n: snapshot.truncated, shown: rows.length }) : t("conn.rowCount", { n: rows.length })} · ↑${fmtBytes(snapshot.upload_total)} ↓${fmtBytes(snapshot.download_total)} · ${t("conn.mem")} ${fmtBytes(snapshot.memory)}`}
         </span>
         <Select
+          size="compact"
           label={t("conn.sort")}
           value={sort}
           onChange={setSort}
@@ -184,7 +188,7 @@ export default function ConnectionsPage() {
         <Button aria-pressed={paused} onClick={togglePause}>
           {paused ? t("conn.paused") : t("conn.pause")}
         </Button>
-      </div>
+      </header>
 
       <div className="cb-card cb-connection-table">
         {view === "list" ? (
@@ -208,7 +212,10 @@ export default function ConnectionsPage() {
               </div>
             }
             empty={
-              <Empty text={snapshot.rows.length === 0 ? t("conn.empty") : t("conn.noMatch")} />
+              <EmptyState
+                variant="compact"
+                description={snapshot.rows.length === 0 ? t("conn.empty") : t("conn.noMatch")}
+              />
             }
             render={(row: ConnRow) => (
               <Row
@@ -240,7 +247,10 @@ export default function ConnectionsPage() {
               </div>
             }
             empty={
-              <Empty text={snapshot.rows.length === 0 ? t("conn.empty") : t("conn.noMatch")} />
+              <EmptyState
+                variant="compact"
+                description={snapshot.rows.length === 0 ? t("conn.empty") : t("conn.noMatch")}
+              />
             }
             render={(app: ProcessAgg) => (
               <AppRow
@@ -346,16 +356,7 @@ export default function ConnectionsPage() {
   );
 }
 
-function Empty({ text }: { text: string }) {
-  return (
-    <div
-      className="flex items-center justify-center cb-legacy-text-xs"
-      style={{ minHeight: 160, color: "var(--cb-text-dim)" }}
-    >
-      {text}
-    </div>
-  );
-}
+/* Empty state moved to shared EmptyState component. */
 
 function Row({
   row,
@@ -372,35 +373,28 @@ function Row({
   return (
     <div
       className="cb-table-row cb-selectable cb-mono cb-connection-row"
-      role="button"
-      tabIndex={0}
-      aria-label={`${t("conn.details")} ${row.host}`}
       onClick={(e) => {
         if (!(e.target as Element).closest("button") && !window.getSelection()?.toString())
           onInspect();
       }}
-      onKeyDown={(e) => {
-        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-          e.preventDefault();
-          onInspect();
-        }
-      }}
       style={{
         height: ROW_H,
         gridTemplateColumns: CONNECTION_COLUMNS,
-        borderBottom: "1px solid var(--cb-line)",
         fontSize: "var(--cb-type-body)",
         color: "var(--cb-text-dim)",
       }}
     >
-      <span className="truncate" title={row.host} style={{ color: "var(--cb-text)" }}>
-        {row.network && (
-          <span style={{ color: "var(--cb-faint)", marginRight: "var(--cb-space-6)" }}>
-            {row.network.toUpperCase()}
-          </span>
-        )}
+      <ButtonBase
+        className="cb-connection-row-trigger truncate"
+        title={row.host}
+        aria-label={`${t("conn.details")} ${row.host}`}
+        onClick={() => {
+          if (!window.getSelection()?.toString()) onInspect();
+        }}
+      >
+        {row.network && <span className="cb-connection-net">{row.network.toUpperCase()}</span>}
         {row.host}
-      </span>
+      </ButtonBase>
       <span className="truncate" title={row.rule}>
         {row.rule}
       </span>
@@ -409,7 +403,7 @@ function Row({
           <NodeName name={row.chains} />
         </span>
       </span>
-      <span className="flex items-center gap-1.5 truncate">
+      <span className="cb-conn-process truncate">
         <ProcessAvatar name={row.process} size={14} />
         {row.process}
       </span>
@@ -463,14 +457,13 @@ function AppRow({ agg, onInspect }: { agg: ProcessAgg; onInspect: () => void }) 
     <ButtonBase
       onClick={onInspect}
       title={t("conn.inspectHint")}
-      className="cb-table-row w-full text-left"
+      className="cb-table-row cb-app-row w-full text-left"
       style={{
         height: 44,
         gridTemplateColumns: PROCESS_COLUMNS,
-        borderBottom: "1px solid var(--cb-line)",
       }}
     >
-      <span className="flex items-center gap-2 truncate">
+      <span className="cb-app-process truncate">
         <ProcessAvatar name={agg.process} size={22} />
         <span
           className="cb-selectable truncate text-[var(--cb-type-secondary)]"
@@ -522,7 +515,7 @@ export function ProcessAvatar({ name, size = 14 }: { name: string; size?: number
   const [bg, fg] = AVATAR_COLORS[hash % AVATAR_COLORS.length];
   return (
     <span
-      className="grid flex-none place-items-center rounded-full font-[var(--cb-weight-semibold)]"
+      className="cb-process-avatar"
       style={{
         width: size,
         height: size,

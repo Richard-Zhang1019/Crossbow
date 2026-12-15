@@ -44,6 +44,7 @@ export const IconAction = forwardRef<HTMLButtonElement, Props>(function IconActi
           <Button
             {...props}
             ref={ref}
+            variant={presentation === "inline" ? "inline" : "ghost"}
             size={size}
             iconOnly
             disabled={disabled}

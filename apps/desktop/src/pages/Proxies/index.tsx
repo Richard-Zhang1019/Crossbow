@@ -19,7 +19,8 @@ import {
   type NodeView,
 } from "@/services/ipc";
 import { lookup, useT } from "@/i18n/i18n";
-import { PageHead } from "@/pages/Home";
+import { EmptyState } from "@/components/EmptyState";
+import { PageHead } from "@/components/PageHead";
 import SiteConnectivity from "@/components/SiteConnectivity";
 import { Icon } from "@/components/Icon";
 import Modal from "@/components/Modal";
@@ -441,45 +442,50 @@ export default function ProxiesPage() {
         <CustomGroups onClose={() => setManageGroups(false)} onChanged={() => void load()} />
       )}
       {phase !== "ready" || groups.length === 0 ? (
-        <div className="cb-empty" role="status" aria-busy={phase === "loading"}>
-          <Icon name="bolt" size={24} />
-          <h2>{t(`proxies.state.${phase === "ready" ? "noGroups" : phase}`)}</h2>
-          <p>{t(`proxies.hint.${phase === "ready" ? "noGroups" : phase}`)}</p>
-          {phase === "noConfig" && (
-            <Button onClick={() => navigateTo({ page: "profiles", control: "cb-import-profile" })}>
-              {t("studio.importSource")}
-            </Button>
-          )}
-          {phase === "missingCore" && (
-            <Button onClick={() => navigateTo({ page: "home", control: "cb-first-connection" })}>
-              {t("setup.downloadAction")}
-            </Button>
-          )}
-          {phase === "stopped" && (
-            <Button
-              loading={starting}
-              disabled={starting}
-              onClick={async () => {
-                setStarting(true);
-                try {
-                  await notify.run(
-                    "nodes-start-core",
-                    t("home.core"),
-                    () => ipc.coreStart(),
-                    undefined,
-                    { feedback: "error-only", titleKey: "home.core" },
-                  );
-                } finally {
-                  setStarting(false);
-                  await load();
-                }
-              }}
-            >
-              {t("proxies.startCore")}
-            </Button>
-          )}
-          {phase === "error" && <Button onClick={() => void load()}>{t("home.retryState")}</Button>}
-        </div>
+        <EmptyState
+          role="status"
+          busy={phase === "loading"}
+          icon="bolt"
+          title={t(`proxies.state.${phase === "ready" ? "noGroups" : phase}`)}
+          description={t(`proxies.hint.${phase === "ready" ? "noGroups" : phase}`)}
+          action={
+            phase === "noConfig" ? (
+              <Button
+                onClick={() => navigateTo({ page: "profiles", control: "cb-import-profile" })}
+              >
+                {t("studio.importSource")}
+              </Button>
+            ) : phase === "missingCore" ? (
+              <Button onClick={() => navigateTo({ page: "home", control: "cb-first-connection" })}>
+                {t("setup.downloadAction")}
+              </Button>
+            ) : phase === "stopped" ? (
+              <Button
+                loading={starting}
+                disabled={starting}
+                onClick={async () => {
+                  setStarting(true);
+                  try {
+                    await notify.run(
+                      "nodes-start-core",
+                      t("home.core"),
+                      () => ipc.coreStart(),
+                      undefined,
+                      { feedback: "error-only", titleKey: "home.core" },
+                    );
+                  } finally {
+                    setStarting(false);
+                    await load();
+                  }
+                }}
+              >
+                {t("proxies.startCore")}
+              </Button>
+            ) : phase === "error" ? (
+              <Button onClick={() => void load()}>{t("home.retryState")}</Button>
+            ) : undefined
+          }
+        />
       ) : (
         <div className="cb-context-layout">
           <nav className="cb-context-nav" aria-label={t("studio.groups")}>
@@ -552,7 +558,11 @@ export default function ProxiesPage() {
                       );
                     })}
                     {activeGroupQuery && filteredGroups.length === 0 && (
-                      <p className="cb-group-empty">{t("proxies.noMatch")}</p>
+                      <EmptyState
+                        variant="inline"
+                        className="cb-group-empty"
+                        description={t("proxies.noMatch")}
+                      />
                     )}
                   </>
                 );
@@ -854,20 +864,25 @@ function GroupCard({
         </div>
       )}
       {visible.length === 0 ? (
-        <div className="cb-node-filter-empty" role="status">
-          <p>{t("proxies.noMatch")}</p>
-          <Button
-            size="small"
-            onClick={() => {
-              setQuery("");
-              setRegion("all");
-              setOnlyAlive(false);
-              setSortByLatency(false);
-            }}
-          >
-            {t("proxies.resetFilters")}
-          </Button>
-        </div>
+        <EmptyState
+          variant="compact"
+          role="status"
+          className="cb-node-filter-empty"
+          description={t("proxies.noMatch")}
+          action={
+            <Button
+              size="small"
+              onClick={() => {
+                setQuery("");
+                setRegion("all");
+                setOnlyAlive(false);
+                setSortByLatency(false);
+              }}
+            >
+              {t("proxies.resetFilters")}
+            </Button>
+          }
+        />
       ) : (
         <div className="cb-node-results">
           <div className="cb-node-grid" role="group" aria-label={nodeNameText(group.name)}>
@@ -893,34 +908,32 @@ function GroupCard({
               return (
                 <div
                   key={n.name}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    if (selecting === null) onSelect(n.name);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-                      e.preventDefault();
-                      if (selecting === null) onSelect(n.name);
-                    }
-                  }}
-                  aria-disabled={selecting !== null}
-                  aria-pressed={sel}
                   data-selected={sel || undefined}
+                  data-disabled={selecting !== null || undefined}
                   className={`cb-node-card ${selecting === `${group.name}:${n.name}` ? "is-busy" : ""}`}
-                  title={[
-                    group.kind === "URLTest" ? t("proxies.pinHint") : n.kind,
-                    testDetails,
-                  ].join("\n")}
                 >
                   {sel && (
                     <span className="cb-node-selected" aria-hidden="true">
                       <Icon name="check" size={16} strokeWidth={2} />
                     </span>
                   )}
-                  <div className="cb-node-title" title={nodeNameText(n.name)}>
-                    <NodeName name={n.name} />
-                  </div>
+                  <ButtonBase
+                    className="cb-node-card-select"
+                    disabled={selecting !== null}
+                    aria-pressed={sel}
+                    onClick={() => {
+                      if (selecting === null) onSelect(n.name);
+                    }}
+                    title={[
+                      nodeNameText(n.name),
+                      group.kind === "URLTest" ? t("proxies.pinHint") : n.kind,
+                      testDetails,
+                    ].join("\n")}
+                  >
+                    <span className="cb-node-title">
+                      <NodeName name={n.name} />
+                    </span>
+                  </ButtonBase>
                   <div className="cb-node-bottom">
                     <span className="cb-node-kind" title={n.kind}>
                       {friendlyKind(n.kind, t)}
@@ -949,6 +962,8 @@ function GroupCard({
                       </span>
                     </span>
                     <Button
+                      variant="inline"
+                      tone="muted"
                       iconOnly
                       size="small"
                       className="cb-node-test"

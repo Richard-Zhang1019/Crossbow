@@ -62,13 +62,14 @@
     min-height: 0;
     overflow: auto;
     overscroll-behavior: contain;
-    padding: var(--cb-space-20) var(--cb-space-24);
+    scrollbar-gutter: stable;
+    padding: var(--cb-space-20) var(--cb-space-panel);
     overflow-wrap: anywhere;
   }
-  .cb-modal-body label {
+  .cb-modal-body > label {
     display: block;
     font-size: var(--cb-type-body);
-    margin: var(--cb-space-18) 0 var(--cb-space-8);
+    margin: var(--cb-space-18) 0 var(--cb-space-control);
   }
   .cb-modal-body > :first-child,
   .cb-modal-body > form > :first-child {

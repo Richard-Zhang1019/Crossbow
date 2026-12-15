@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/Button";
-import { ControlRow } from "@/components/Controls";
+import { ControlRow, Textarea } from "@/components/Controls";
 import { useT } from "@/i18n/i18n";
 import { notify } from "@/notifications/service";
 import { ipc } from "@/services/ipc";
@@ -101,9 +101,9 @@ export function ProxyBypass({
     <div className="cb-proxy-bypass">
       <ControlRow label={t("settings.bypass.title")} hint={t("settings.bypass.hint")} />
       <div className="cb-proxy-bypass-body">
-        <textarea
+        <Textarea
           id={inputId}
-          className="cb-input cb-proxy-bypass-input cb-selectable"
+          className="cb-proxy-bypass-input"
           rows={3}
           spellCheck={false}
           aria-label={t("settings.bypass.title")}

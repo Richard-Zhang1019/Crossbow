@@ -96,7 +96,6 @@
   --cb-opacity-0_55: 0.55;
   --cb-shadow-focus: 0 0 0 2px color-mix(in srgb, var(--cb-accent) 14%, transparent);
   --cb-space-8: 8px;
-  --cb-radius-pill-99: 99px;
   --cb-radius-circle: 50%;
   --cb-space-20: 20px;
   --cb-leading-18-px: 18px;
@@ -128,9 +127,6 @@
   --cb-shadow-menu-soft: 0 5px 18px #00000014;
   --cb-leading-16-px: 16px;
   --cb-leading-14-px: 14px;
-  --cb-space-50: 50px;
-  --cb-type-compat-18: 18px;
-  --cb-space-neg-12: -12px;
   --cb-duration-180: 180ms;
   --cb-space-1: 1px;
   --cb-leading-1_5: 1.5;
@@ -146,11 +142,8 @@
   --cb-leading-1: 1;
   --cb-leading-19-px: 19px;
   --cb-space-38: 38px;
-  --cb-type-compat-22: 22px;
   --cb-leading-32-px: 32px;
-  --cb-type-compat-23: 23px;
   --cb-leading-1_3: 1.3;
-  --cb-shadow-focus-compact: 0 0 0 2px color-mix(in srgb, var(--cb-accent) 14%, transparent);
   --cb-space-28: 28px;
   --cb-weight-strong: 650;
   --cb-space-32: 32px;
@@ -164,10 +157,12 @@
   --cb-space-78: 78px;
   --cb-space-13: 13px;
   --cb-radius-2: 2px;
+  --cb-type-compat-18: 18px;
   --cb-type-compat-30: 30px;
-  --cb-font-ui: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  --cb-font-ui:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Helvetica Neue", sans-serif;
   --cb-duration-200: 200ms;
-  --cb-tracking-2: 0.12em;
+  --cb-duration-1200: 1200ms;
   --cb-tracking-3: 0.1em;
   --cb-tracking-4: -0.01em;
   --cb-shadow-status-ok: 0 0 6px color-mix(in srgb, var(--cb-ok) 55%, transparent);
@@ -175,34 +170,24 @@
   --cb-shadow-selection: inset 0 0 0 1px var(--cb-line-strong);
   --cb-shadow-switch: 0 1px 3px rgba(0, 0, 0, 0.4);
   --cb-switch-thumb: #fff;
-  --cb-shadow-legacy-popup: 0 8px 24px rgba(0, 0, 0, 0.45);
-  --cb-tracking-5: 0.08em;
   --cb-radius-4: 4px;
-  --cb-radius-pill-999: 999px;
   --cb-menu-icon-hover: var(--cb-floating, #fff);
   --cb-type-compat-11_5: 11.5px;
   --cb-leading-1_45: 1.45;
-  --cb-font-ui-windows: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
   --cb-space-40: 40px;
   --cb-tracking-6: -0.5px;
   --cb-tracking-7: -0.6px;
   --cb-editor-bg-dark: #1c1e24;
   --cb-editor-active-dark: #393e48;
   --cb-leading-10-px: 10px;
-  --cb-shadow-card-soft: 0 4px 16px #00000014;
-  --cb-leading-30-px: 30px;
-  --cb-leading-27-px: 27px;
   --cb-leading-24-px: 24px;
-  --cb-opacity-0_22: 0.22;
   --cb-duration-3400: 3400ms;
-  --cb-status-bg-dark: #202329;
   --cb-leading-21-px: 21px;
   --cb-space-64: 64px;
   --cb-duration-0_01: 0.01ms;
   --cb-leading-28-px: 28px;
   --cb-opacity-0_35: 0.35;
   --cb-leading-17-px: 17px;
-  --cb-shadow-focus-subtle: 0 0 0 2px color-mix(in srgb, var(--cb-accent) 12%, transparent);
   --cb-leading-26-px: 26px;
   --cb-shadow-priority: inset 2px 0 var(--cb-warn);
   --cb-leading-1_65: 1.65;
@@ -219,6 +204,15 @@
   --cb-radius-card: var(--cb-radius-10);
   --cb-radius-panel: var(--cb-radius-12);
   --cb-radius-modal: var(--cb-radius-16);
+  --cb-radius-pill: 999px;
+  --cb-page-pad-y: clamp(var(--cb-space-12), 2.1vh, var(--cb-space-24));
+  --cb-page-pad-x: clamp(var(--cb-space-18), 2.3vw, var(--cb-space-32));
+  /* 概览页保留 #732 的连续过渡，避免 740/741px 的 14px 阶跃。 */
+  --cb-home-page-pad-y: clamp(
+    var(--cb-space-14),
+    calc(var(--cb-space-14) + (100vh - 740px) * 0.045),
+    var(--cb-space-24)
+  );
   --cb-control-height: 32px;
   --cb-control-height-compact: 28px;
   --cb-control-height-toolbar: 34px;
@@ -248,7 +242,6 @@
   --cb-avatar-4-fg: #a82c36;
   --cb-avatar-5-bg: rgba(14, 116, 144, 0.12);
   --cb-avatar-5-fg: #0d667d;
-  --cb-type-compat-10_5: 10.5px;
 }
 :root.dark {
   --cb-avatar-0-bg: rgba(122, 162, 255, 0.16);
@@ -267,7 +260,11 @@
 
 :root {
   --cb-node-region-scale: 0.85em;
-  --cb-sans: -apple-system, sans-serif;
+}
+@media (max-height: 740px) {
+  :root {
+    --cb-page-pad-y: var(--cb-space-14);
+  }
 }
 
 :root {

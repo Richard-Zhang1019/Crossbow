@@ -1,4 +1,6 @@
 import SegmentedControl from "@/components/SegmentedControl";
+import { EmptyState } from "@/components/EmptyState";
+import { PageHead } from "@/components/PageHead";
 import { Button, ButtonBase } from "@/components/Button";
 import { Icon } from "@/components/Icon";
 import Modal from "@/components/Modal";
@@ -36,7 +38,11 @@ function Ranking({
       </header>
       <div className="cb-stats-ranking-list">
         {!rows.length ? (
-          <p className="cb-stats-empty-list">{t("stats.noData")}</p>
+          <EmptyState
+            variant="inline"
+            className="cb-stats-empty-list"
+            description={t("stats.noData")}
+          />
         ) : (
           rows.map((row) => {
             const bytes = row.up + row.down;
@@ -200,11 +206,7 @@ export default function StatsPage() {
   const range = RANGES.find((r) => r.days === days)!;
   return (
     <div className="cb-stats-page" aria-busy={loading}>
-      <header className="cb-stats-heading">
-        <div>
-          <h1>{t("stats.title")}</h1>
-          <p>{t("stats.localHint")}</p>
-        </div>
+      <PageHead className="cb-stats-heading" title={t("stats.title")} meta={t("stats.localHint")}>
         <div className="cb-stats-controls">
           <SegmentedControl
             label={t("stats.range")}
@@ -251,7 +253,7 @@ export default function StatsPage() {
             </Button>
           </div>
         </div>
-      </header>
+      </PageHead>
       {confirmClear && (
         <Modal
           open
@@ -289,15 +291,20 @@ export default function StatsPage() {
         </div>
       )}
       {!report ? (
-        <div className="cb-stats-empty" role="status">
-          {t(loading ? "stats.loading" : failed ? "stats.loadFailed" : "stats.empty")}
-        </div>
+        <EmptyState
+          className="cb-stats-empty"
+          role="status"
+          description={t(loading ? "stats.loading" : failed ? "stats.loadFailed" : "stats.empty")}
+        />
       ) : total === 0 ? (
-        <div className="cb-stats-empty" role="status">
-          <Icon name="activity" size={24} />
-          <h2>{t("stats.emptyTitle")}</h2>
-          <p>{t("stats.empty")}</p>
-        </div>
+        <EmptyState
+          className="cb-stats-empty"
+          role="status"
+          icon="activity"
+          iconSize={24}
+          title={t("stats.emptyTitle")}
+          description={t("stats.empty")}
+        />
       ) : (
         <>
           <section className="cb-stats-overview">

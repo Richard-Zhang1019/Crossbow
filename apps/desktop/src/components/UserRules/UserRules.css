@@ -2,6 +2,9 @@
   .cb-user-row {
     grid-template-columns: minmax(170px, 1.5fr) minmax(110px, 1fr) 260px;
   }
+  .cb-th.cb-user-row > :last-child {
+    text-align: right;
+  }
   .cb-user-row .cb-process-identity {
     overflow-wrap: anywhere;
   }

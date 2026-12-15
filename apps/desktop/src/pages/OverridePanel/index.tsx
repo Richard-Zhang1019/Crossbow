@@ -1,6 +1,7 @@
 import { IconAction } from "@/components/IconAction";
 import Modal from "@/components/Modal";
 import SegmentedControl from "@/components/SegmentedControl";
+import { EmptyState } from "@/components/EmptyState";
 import { Input, Switch } from "@/components/Controls";
 import { Button, ButtonBase } from "@/components/Button";
 import FitItems from "@/components/FitItems";
@@ -278,16 +279,17 @@ export default function OverridePanel({
         </Modal>
       )}
       {loadError && overrides.length === 0 ? (
-        <div className="cb-empty">
-          <p role="status">{t("ov.loadFailed")}</p>
-          <Button size="small" onClick={() => void refresh()}>
-            {t("ov.retry")}
-          </Button>
-        </div>
+        <EmptyState
+          role="status"
+          description={t("ov.loadFailed")}
+          action={
+            <Button size="small" onClick={() => void refresh()}>
+              {t("ov.retry")}
+            </Button>
+          }
+        />
       ) : overrides.length === 0 ? (
-        <div className="cb-empty">
-          <p>{t("ov.empty")}</p>
-        </div>
+        <EmptyState description={t("ov.empty")} />
       ) : (
         <div className="cb-context-layout">
           <nav className="cb-context-nav" aria-label={t("ov.title")}>
@@ -318,7 +320,7 @@ export default function OverridePanel({
                     setDraft(null);
                   }}
                 >
-                  <span>{override.name}</span>
+                  <span className="cb-profile-item-name">{override.name}</span>
                   <small>
                     {override.kind === "script" ? t("ov.kindScript") : t("ov.kindMerge")}
                   </small>
@@ -333,6 +335,7 @@ export default function OverridePanel({
                   {renamingId === selected.id ? (
                     <Input
                       autoFocus
+                      aria-label={t("profiles.rename")}
                       value={nameDraft}
                       onChange={(e) => setNameDraft(e.target.value)}
                       onBlur={() => {
@@ -351,7 +354,6 @@ export default function OverridePanel({
                           e.currentTarget.blur();
                         }
                       }}
-                      className="cb-input"
                     />
                   ) : (
                     <h2 title={selected.name}>{selected.name}</h2>

@@ -1,4 +1,22 @@
 @layer components {
+  .cb-site-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cb-space-12);
+    margin-bottom: var(--cb-space-12);
+  }
+  .cb-site-title {
+    margin: 0;
+    font-size: var(--cb-type-body);
+    font-weight: var(--cb-weight-semibold);
+  }
+  .cb-site-hint {
+    margin: var(--cb-space-4) 0 0;
+    font-size: var(--cb-type-caption);
+    color: var(--cb-text-dim);
+  }
   /* Keep text away from both edges of every hover target, including the first. */
   .cb-site-section .cb-site-grid > .cb-site-card {
     padding-inline: var(--cb-space-14);
@@ -7,5 +25,20 @@
     display: flex;
     gap: var(--cb-space-6);
     align-items: center;
+  }
+  .cb-site-status {
+    display: flex;
+    align-items: center;
+    gap: var(--cb-space-6);
+    margin-top: var(--cb-space-control);
+    font-size: var(--cb-type-caption);
+  }
+  .cb-site-latency {
+    margin-left: auto;
+  }
+  .cb-site-scope {
+    margin: var(--cb-space-12) 0 0;
+    font-size: var(--cb-type-compat-10);
+    color: var(--cb-faint);
   }
 }

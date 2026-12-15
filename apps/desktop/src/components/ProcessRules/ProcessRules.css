@@ -27,6 +27,8 @@
   }
   .cb-process-table.cb-card {
     overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
     min-height: 0;
     background: transparent;
   }
@@ -77,31 +79,8 @@
   }
   .cb-process-actions {
     display: flex;
-    gap: var(--cb-space-8);
+    gap: var(--cb-space-control);
     justify-content: flex-end;
-  }
-  .cb-process-empty {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: var(--cb-space-12);
-    padding: var(--cb-space-48) var(--cb-space-24);
-    border: var(--cb-stroke-1) solid var(--cb-line);
-    border-radius: var(--cb-radius-12);
-    color: var(--cb-text-dim);
-    text-align: center;
-  }
-  .cb-process-empty h3,
-  .cb-process-empty p {
-    margin: 0;
-  }
-  .cb-process-empty h3 {
-    color: var(--cb-text);
-    font-size: var(--cb-type-body);
-  }
-  .cb-process-empty p {
-    max-width: 390px;
-    line-height: var(--cb-leading-1_7);
   }
   .cb-process-footnote {
     flex: none;
@@ -115,11 +94,18 @@
     flex-direction: column;
     gap: var(--cb-space-20);
   }
-  .cb-process-form label {
+  .cb-process-form label,
+  .cb-process-field > label {
     display: flex;
     flex-direction: column;
-    gap: var(--cb-space-8);
+    gap: var(--cb-space-control);
+    margin: 0;
     font-weight: var(--cb-weight-medium);
+  }
+  .cb-process-field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cb-space-control);
   }
   .cb-process-form .cb-input,
   .cb-process-form .cb-select {

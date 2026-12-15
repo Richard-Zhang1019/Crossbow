@@ -7,28 +7,36 @@ export default function PopoverPanel({
   trigger,
   children,
   onOpen,
+  open: controlledOpen,
+  onOpenChange,
+  panelId,
+  triggerAriaLabel,
   className = "",
 }: {
   label: string;
   trigger: ReactElement;
   children: (close: () => void) => ReactNode;
   onOpen?: () => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  panelId?: string;
+  triggerAriaLabel?: string;
   className?: string;
 }) {
-  const [open, setOpen] = useState(false),
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false),
     [instant, setInstant] = useState(false);
+  const open = controlledOpen ?? uncontrolledOpen;
+  const setOpen = (next: boolean) => {
+    if (controlledOpen === undefined) setUncontrolledOpen(next);
+    onOpenChange?.(next);
+    if (next) onOpen?.();
+  };
+  const existingLabel = (trigger.props as { "aria-label"?: string })["aria-label"];
   return (
-    <Popover.Root
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (next) onOpen?.();
-      }}
-      modal={false}
-    >
+    <Popover.Root open={open} onOpenChange={setOpen} modal={false}>
       <Popover.Trigger
         render={trigger}
-        aria-label={label}
+        aria-label={triggerAriaLabel ?? existingLabel ?? label}
         onKeyDown={() => setInstant(true)}
         onPointerDown={() => setInstant(false)}
       />
@@ -41,6 +49,7 @@ export default function PopoverPanel({
           className="cb-popover-positioner"
         >
           <Popover.Popup
+            id={panelId}
             aria-label={label}
             className={`cb-popover-panel ${className}`}
             data-instant={instant || undefined}

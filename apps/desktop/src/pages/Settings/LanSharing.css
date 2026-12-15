@@ -14,11 +14,12 @@
 
   .cb-lan-access {
     display: grid;
-    gap: var(--cb-space-8);
+    gap: var(--cb-space-control);
     max-inline-size: 540px;
-    margin-block-end: var(--cb-space-16);
+    margin-inline: var(--cb-space-section);
+    margin-block-end: var(--cb-space-section);
     padding-inline-start: var(--cb-space-14);
-    border-inline-start: 1px solid var(--cb-line);
+    border-inline-start: var(--cb-stroke-1) solid var(--cb-line);
     color: var(--cb-text-dim);
     font-size: var(--cb-type-secondary);
     line-height: var(--cb-leading-1_5);

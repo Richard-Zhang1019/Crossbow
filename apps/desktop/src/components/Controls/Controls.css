@@ -1,10 +1,10 @@
 @layer components {
   .cb-input.cb-text-input {
-    height: 32px;
-    min-height: 32px;
+    height: var(--cb-control-height);
+    min-height: var(--cb-control-height);
     padding: 0 var(--cb-space-10);
     border: var(--cb-stroke-1) solid var(--cb-line-strong);
-    border-radius: var(--cb-radius-7);
+    border-radius: var(--cb-radius-control);
     color: var(--cb-text);
     background: var(--cb-bg);
     font: inherit;
@@ -13,7 +13,23 @@
       border-color var(--cb-duration-130) ease,
       box-shadow var(--cb-duration-130) ease;
   }
-  .cb-input.cb-text-input:focus-visible {
+  .cb-input.cb-textarea {
+    width: 100%;
+    padding: var(--cb-space-control) var(--cb-space-10);
+    border: var(--cb-stroke-1) solid var(--cb-line-strong);
+    border-radius: var(--cb-radius-control);
+    color: var(--cb-text);
+    background: var(--cb-bg);
+    font: inherit;
+    font-size: var(--cb-type-secondary);
+    line-height: var(--cb-leading-1_5);
+    resize: vertical;
+    transition:
+      border-color var(--cb-duration-130) ease,
+      box-shadow var(--cb-duration-130) ease;
+  }
+  .cb-input.cb-text-input:focus-visible,
+  .cb-input.cb-textarea:focus-visible {
     outline: 0;
     border-color: var(--cb-accent);
     box-shadow: var(--cb-shadow-focus);
@@ -21,11 +37,11 @@
   .cb-input-shell {
     display: flex;
     align-items: center;
-    gap: var(--cb-space-8);
-    height: 32px;
+    gap: var(--cb-space-control);
+    height: var(--cb-control-height);
     padding: 0 var(--cb-space-10);
     border: var(--cb-stroke-1) solid var(--cb-line-strong);
-    border-radius: var(--cb-radius-7);
+    border-radius: var(--cb-radius-control);
     background: var(--cb-bg);
     color: var(--cb-text-dim);
     min-width: 0;
@@ -58,7 +74,8 @@
     font-size: var(--cb-type-secondary);
   }
   .cb-input-shell input::placeholder,
-  .cb-input.cb-text-input::placeholder {
+  .cb-input.cb-text-input::placeholder,
+  .cb-input.cb-textarea::placeholder {
     color: var(--cb-text-dim);
   }
   .cb-switch.cb-toggle {
@@ -69,7 +86,7 @@
     padding: 0;
     position: relative;
     border: var(--cb-stroke-1) solid var(--cb-line-strong);
-    border-radius: var(--cb-radius-pill-99);
+    border-radius: var(--cb-radius-pill);
     background: color-mix(in srgb, var(--cb-text-dim) 10%, var(--cb-bg));
     box-shadow: none;
     outline: none;
@@ -149,6 +166,7 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .cb-input.cb-text-input,
+    .cb-input.cb-textarea,
     .cb-input-shell,
     .cb-switch.cb-toggle,
     .cb-switch.cb-toggle::after {
@@ -162,6 +180,7 @@
   }
   @media (hover: hover) {
     .cb-input.cb-text-input:hover:not(:focus),
+    .cb-input.cb-textarea:hover:not(:focus),
     .cb-input-shell:hover:not(:focus-within) {
       border-color: var(--cb-accent-line);
     }
@@ -184,6 +203,7 @@
   }
   @media (forced-colors: active) {
     .cb-input.cb-text-input:focus-visible,
+    .cb-input.cb-textarea:focus-visible,
     .cb-input-shell:focus-within {
       outline: var(--cb-stroke-2) solid Highlight;
       outline-offset: var(--cb-stroke-1);

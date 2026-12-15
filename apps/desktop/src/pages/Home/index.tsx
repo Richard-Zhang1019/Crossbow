@@ -1076,25 +1076,7 @@ export default function HomePage({
   );
 }
 
-export function PageHead({
-  title,
-  meta,
-  children,
-}: {
-  title: string;
-  meta?: string;
-  children?: React.ReactNode;
-}) {
-  return (
-    <header className="cb-page-head">
-      <div className="cb-page-heading">
-        <h1>{title}</h1>
-        {meta && <p>{meta}</p>}
-      </div>
-      {children && <div className="cb-page-actions">{children}</div>}
-    </header>
-  );
-}
+export { PageHead } from "@/components/PageHead";
 
 function RateValue({ bytes }: { bytes: number }) {
   const [value, unit] = fmtBytes(bytes).split(" ");
