@@ -96,4 +96,47 @@
     background: color-mix(in srgb, var(--cb-ok) 12%, var(--cb-bg));
     color: var(--cb-ok);
   }
+
+  /* 连接行操作菜单（#588 ⋯ 触发下拉，PopoverPanel portal） */
+  .cb-row-actions-trigger {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border: var(--cb-stroke-1) solid var(--cb-line-strong);
+    border-radius: var(--cb-radius-8);
+    color: var(--cb-text-dim);
+    font-size: var(--cb-type-compat-14);
+    letter-spacing: var(--cb-tracking-8);
+  }
+  .cb-row-actions-trigger:hover {
+    background: var(--cb-surface-2);
+    color: var(--cb-text);
+  }
+  .cb-row-menu {
+    display: flex;
+    flex-direction: column;
+    min-width: 128px;
+    gap: var(--cb-space-2);
+  }
+  .cb-row-menu-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: var(--cb-space-7) var(--cb-space-12);
+    border-radius: var(--cb-radius-8);
+    font-size: var(--cb-type-secondary);
+    color: var(--cb-text);
+  }
+  .cb-row-menu-item:hover {
+    background: var(--cb-surface-2);
+  }
+  .cb-row-menu-item-danger {
+    color: var(--cb-bad);
+  }
+  /* 行操作菜单面板收紧：默认 cb-popover-panel 固定 320px 是帮助文案用的 */
+  .cb-popover-panel.cb-row-menu-panel {
+    width: auto;
+    min-width: 128px;
+  }
 }
