@@ -480,19 +480,11 @@ pub(crate) fn commit_config_change_locked(
     state
         .core()
         .log_decision(&format!("config change: {plan:?}"));
-    let old_content = before
-        .active_profile
-        .as_deref()
-        .and_then(|id| before.profile(id));
-    let new_content = after
-        .active_profile
-        .as_deref()
-        .and_then(|id| after.profile(id));
-    let verify_outbound = live.mihomo
-        && after.engine.engine == crossbow_core::Engine::Mihomo
-        && (before.dns != after.dns
-            || before.active_profile != after.active_profile
-            || old_content.map(|p| &p.content) != new_content.map(|p| &p.content));
+    let verify_outbound = should_verify_outbound(live.mihomo, &before, after);
+    let warn_switched_outbound = should_warn_switched_outbound(live.mihomo, &before, after);
+    let switched_profile_id = after.active_profile.clone();
+    let profile_changed = before.active_profile != after.active_profile;
+    let engine_changed = before.engine.engine != after.engine.engine;
     let mut transaction = ConfigChange {
         state,
         before,
@@ -515,16 +507,36 @@ pub(crate) fn commit_config_change_locked(
     };
     // Rollback may have changed the actual proxy state, even when it failed.
     let _ = state.app.emit("sysproxy://status", state.sysproxy.status());
-    if result.is_ok() && running {
-        // A successful reload does not produce a CoreManager Running callback.
-        // Invalidate the old group's cache before fetching the new group order.
-        state
-            .node_menu
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .invalidate_config();
-        #[cfg(target_os = "macos")]
-        refresh_tray_nodes(&state.app, false);
+    if result.is_ok() {
+        if running {
+            // A successful reload does not produce a CoreManager Running callback.
+            // Invalidate the old group's cache before fetching the new group order.
+            state
+                .node_menu
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .invalidate_config();
+            #[cfg(target_os = "macos")]
+            refresh_tray_nodes(&state.app, false);
+        }
+        if warn_switched_outbound && running {
+            let probe_gen =
+                PROFILE_SWITCH_PROBE_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            notifications::resolve(&state.app, PROFILE_SWITCH_OUTBOUND_SOURCE);
+            let expected_rev = state
+                .node_delay_revision
+                .load(std::sync::atomic::Ordering::SeqCst);
+            let expected_pid = state.core().pid();
+            spawn_profile_switch_outbound_check(
+                state.app.clone(),
+                switched_profile_id,
+                probe_gen,
+                expected_rev,
+                expected_pid,
+            );
+        } else if profile_changed || engine_changed || verify_outbound {
+            clear_profile_switch_outbound_notice(&state.app);
+        }
     }
     let _ = state.app.emit("core://status", state.core().status());
     sync_tray_traffic(&state.app);
@@ -933,6 +945,7 @@ pub fn profile_group_order_str(content: &str) -> Vec<String> {
 pub(crate) fn select_proxy_inner(state: &AppState, group: &str, name: &str) -> Result<(), String> {
     let _op = state.proxy_op.lock().unwrap_or_else(|e| e.into_inner());
     controller_client(state)?.select_proxy(group, name)?;
+    clear_profile_switch_outbound_notice(&state.app);
     let _ = state.app.emit("proxy://selection-changed", ());
     Ok(())
 }
@@ -1026,6 +1039,160 @@ pub(crate) struct EngineView {
 // 同步命令会在主线程执行直接卡死整个 UI（实测 hang 1.07s 报告）。
 
 // ---------- 深链接 ----------
+
+const PROFILE_SWITCH_OUTBOUND_SOURCE: &str = "profile-switch-outbound";
+static PROFILE_SWITCH_PROBE_GEN: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn clear_profile_switch_outbound_notice(app: &AppHandle) {
+    PROFILE_SWITCH_PROBE_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    notifications::resolve(app, PROFILE_SWITCH_OUTBOUND_SOURCE);
+}
+
+fn profile_switch_probe_is_current(
+    expected_gen: u64,
+    current_gen: u64,
+    session_current: bool,
+    expected_rev: u64,
+    current_rev: u64,
+    expected_profile: &Option<String>,
+    current_profile: &Option<String>,
+) -> bool {
+    expected_gen == current_gen
+        && session_current
+        && expected_rev == current_rev
+        && expected_profile == current_profile
+}
+
+/// #451 的出口连通性回滚门控仅用于「同配置内容更新 / DNS 变更」，
+/// 用户主动切换 `active_profile` 时不因新配置默认出口不可达而阻断并回滚（#836）。
+pub(crate) fn should_verify_outbound(
+    live_mihomo: bool,
+    before: &crossbow_core::StoreSchema,
+    after: &crossbow_core::StoreSchema,
+) -> bool {
+    if !live_mihomo || after.engine.engine != crossbow_core::Engine::Mihomo {
+        return false;
+    }
+    if before.active_profile != after.active_profile {
+        return false;
+    }
+    if before.dns != after.dns {
+        return true;
+    }
+    let old_content = before
+        .active_profile
+        .as_deref()
+        .and_then(|id| before.profile(id))
+        .map(|p| p.content.as_str());
+    let new_content = after
+        .active_profile
+        .as_deref()
+        .and_then(|id| after.profile(id))
+        .map(|p| p.content.as_str());
+    old_content != new_content
+}
+
+/// 切换配置成功后若在运行 mihomo，后台异步复核默认出口并发非阻断告警（#836）。
+pub(crate) fn should_warn_switched_outbound(
+    live_mihomo: bool,
+    before: &crossbow_core::StoreSchema,
+    after: &crossbow_core::StoreSchema,
+) -> bool {
+    live_mihomo
+        && after.engine.engine == crossbow_core::Engine::Mihomo
+        && before.active_profile != after.active_profile
+        && after.active_profile.is_some()
+}
+
+fn format_outbound_unreachable_details(
+    outcome: &crate::engine::api::OutboundProbeOutcome,
+) -> String {
+    let mut route_parts = Vec::new();
+    if let Some(group) = &outcome.target_group {
+        route_parts.push(group.as_str());
+    }
+    if let Some(auto) = &outcome.auto_group {
+        if outcome.target_group.as_deref() != Some(auto.as_str()) {
+            route_parts.push(auto.as_str());
+        }
+    }
+    if let Some(node) = &outcome.node {
+        if route_parts.last().copied() != Some(node.as_str()) {
+            route_parts.push(node.as_str());
+        }
+    }
+    let route = if route_parts.is_empty() {
+        "unknown".to_string()
+    } else {
+        route_parts.join(" -> ")
+    };
+    match outcome.last_error.as_deref() {
+        Some(reason) if !reason.is_empty() => format!("{route} ({reason})"),
+        _ => route,
+    }
+}
+
+fn spawn_profile_switch_outbound_check(
+    app: AppHandle,
+    expected_profile: Option<String>,
+    probe_gen: u64,
+    expected_rev: u64,
+    expected_pid: Option<u32>,
+) {
+    std::thread::spawn(move || {
+        let Some(state) = app.try_state::<AppState>() else {
+            return;
+        };
+        let still_current = |state: &AppState| -> bool {
+            let current_profile = state
+                .store
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .data()
+                .active_profile
+                .clone();
+            profile_switch_probe_is_current(
+                probe_gen,
+                PROFILE_SWITCH_PROBE_GEN.load(std::sync::atomic::Ordering::SeqCst),
+                state.node_delay_session_current(expected_pid),
+                expected_rev,
+                state
+                    .node_delay_revision
+                    .load(std::sync::atomic::Ordering::SeqCst),
+                &expected_profile,
+                &current_profile,
+            )
+        };
+        if !still_current(&state) {
+            return;
+        }
+        let Ok(client) = controller_client(&state) else {
+            return;
+        };
+        let outcome = client.probe_config_outbound_detailed(CONFIG_OUTBOUND_PROBE_TARGETS);
+        if !still_current(&state) {
+            return;
+        }
+        match outcome.reachable {
+            Some(true) => notifications::resolve(&app, PROFILE_SWITCH_OUTBOUND_SOURCE),
+            Some(false) => {
+                let mut notice = notifications::Notice::new(
+                    notifications::Kind::Warning,
+                    "profile.outboundUnreachable",
+                    PROFILE_SWITCH_OUTBOUND_SOURCE,
+                );
+                notice.details = format_outbound_unreachable_details(&outcome);
+                notice.actions = vec![
+                    notifications::Action::Nodes,
+                    notifications::Action::Diagnostics,
+                ];
+                notifications::publish(&app, notice);
+            }
+            None => {}
+        }
+    });
+}
 
 #[cfg(test)]
 mod restart_window_tests {
@@ -1144,6 +1311,100 @@ mod restart_window_tests {
         assert!(rt.allow_lan);
         assert_eq!(rt.controller_port, 9090);
         assert!(!rt.native_ipv6);
+    }
+    #[test]
+    fn profile_switch_skips_blocking_outbound_rollback_but_triggers_warning_check() {
+        let before = crossbow_core::StoreSchema {
+            active_profile: Some("p1".into()),
+            profiles: vec![
+                crossbow_core::Profile {
+                    id: "p1".into(),
+                    name: "P1".into(),
+                    kind: crossbow_core::ProfileKind::Local,
+                    url: None,
+                    content: "proxies: []".into(),
+                    update_interval_min: 0,
+                    override_ids: vec![],
+                    last_updated: None,
+                    traffic: None,
+                    last_update: None,
+                },
+                crossbow_core::Profile {
+                    id: "p2".into(),
+                    name: "P2".into(),
+                    kind: crossbow_core::ProfileKind::Local,
+                    url: None,
+                    content: "proxies: []".into(),
+                    update_interval_min: 0,
+                    override_ids: vec![],
+                    last_updated: None,
+                    traffic: None,
+                    last_update: None,
+                },
+            ],
+            ..crossbow_core::StoreSchema::default()
+        };
+
+        let mut switched = before.clone();
+        switched.active_profile = Some("p2".into());
+        assert!(!should_verify_outbound(true, &before, &switched));
+        assert!(should_warn_switched_outbound(true, &before, &switched));
+        assert!(!should_warn_switched_outbound(false, &before, &switched));
+
+        // Same-profile DNS or content updates still keep #451 rollback verification.
+        let mut dns_changed = before.clone();
+        dns_changed.dns.mode = crossbow_core::dns_settings::DnsMode::Custom;
+        assert!(should_verify_outbound(true, &before, &dns_changed));
+        assert!(!should_warn_switched_outbound(true, &before, &dns_changed));
+
+        let mut content_changed = before.clone();
+        content_changed.profiles[0].content = "proxies: [{name: A}]".into();
+        assert!(should_verify_outbound(true, &before, &content_changed));
+        assert!(!should_warn_switched_outbound(
+            true,
+            &before,
+            &content_changed
+        ));
+    }
+
+    #[test]
+    fn outbound_unreachable_details_include_chain_and_error() {
+        let outcome = crate::engine::api::OutboundProbeOutcome {
+            reachable: Some(false),
+            target_group: Some("PROXY".into()),
+            auto_group: Some("AUTO".into()),
+            node: Some("JP-01".into()),
+            last_error: Some("HTTP 504".into()),
+        };
+        let details = format_outbound_unreachable_details(&outcome);
+        assert_eq!(details, "PROXY -> AUTO -> JP-01 (HTTP 504)");
+
+        let direct_leaf = crate::engine::api::OutboundProbeOutcome {
+            reachable: Some(false),
+            target_group: Some("JP-01".into()),
+            auto_group: None,
+            node: Some("JP-01".into()),
+            last_error: Some("HTTP 503".into()),
+        };
+        assert_eq!(
+            format_outbound_unreachable_details(&direct_leaf),
+            "JP-01 (HTTP 503)"
+        );
+    }
+
+    #[test]
+    fn profile_switch_probe_guard_rejects_stale_generation_revision_session_or_profile() {
+        let p2 = Some("p2".to_string());
+        let p1 = Some("p1".to_string());
+        assert!(profile_switch_probe_is_current(5, 5, true, 9, 9, &p2, &p2));
+        assert!(!profile_switch_probe_is_current(5, 6, true, 9, 9, &p2, &p2));
+        assert!(!profile_switch_probe_is_current(
+            5, 5, false, 9, 9, &p2, &p2
+        ));
+        assert!(!profile_switch_probe_is_current(
+            5, 5, true, 9, 10, &p2, &p2
+        ));
+        assert!(!profile_switch_probe_is_current(5, 5, true, 9, 9, &p2, &p1));
     }
 
     #[test]
