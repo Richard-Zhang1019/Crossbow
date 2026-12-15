@@ -425,8 +425,6 @@ fn verified_updated_core(_pid: u32, _expected: &Path, _work_dir: &Path) -> bool 
     false
 }
 
-#[derive(serde::Deserialize)]
-
 #[cfg(target_os = "macos")]
 pub(crate) fn process_matches_binary(pid: u32, expected: &Path) -> Option<bool> {
     use std::ffi::CStr;

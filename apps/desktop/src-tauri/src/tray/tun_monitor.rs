@@ -1,15 +1,17 @@
 //! TUN 健康探测、自愈与网络恢复监控。
 
-use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager};
 
+use super::{
+    probe_tun_targets, refresh_tray, sysproxy_recovery_failure_notice, SYS_PROXY_RECOVERY_SOURCE,
+    TUN_PROBE_TARGETS,
+};
 use crate::app_state::AppState;
 use crate::engine::manager::CoreStatus;
 use crate::engine::timing;
-use crate::network::sysproxy::{check_external_proxy_for_tun, ExternalProxyNotice};
-use crate::{notifications, trf};
+use crate::notifications;
 
 #[cfg(any(target_os = "macos", windows))]
 const TUN_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -36,15 +38,15 @@ const BASELINE_TARGETS: [&str; 2] = [
 #[cfg(target_os = "macos")]
 const BASELINE_REPORT_INTERVAL: Duration = Duration::from_secs(10 * 60);
 #[cfg(target_os = "macos")]
-const BASELINE_NOTICE_SOURCE: &str = "tray-baseline";
+pub(super) const BASELINE_NOTICE_SOURCE: &str = "tray-baseline";
 
 #[cfg(target_os = "macos")]
-fn all_nodes_timed_out(total: usize, timeouts: usize) -> bool {
+pub(super) fn all_nodes_timed_out(total: usize, timeouts: usize) -> bool {
     total != 0 && timeouts == total
 }
 
 #[cfg(target_os = "macos")]
-fn baseline_verdict(reachable: Option<bool>) -> (&'static str, notifications::Kind) {
+pub(super) fn baseline_verdict(reachable: Option<bool>) -> (&'static str, notifications::Kind) {
     match reachable {
         Some(false) => ("tray.baselineUnreachable", notifications::Kind::Warning),
         Some(true) => ("tray.baselineReachable", notifications::Kind::Info),
@@ -53,7 +55,7 @@ fn baseline_verdict(reachable: Option<bool>) -> (&'static str, notifications::Ki
 }
 
 #[cfg(target_os = "macos")]
-fn baseline_probe_one(agent: &ureq::Agent, url: &str) -> bool {
+pub(super) fn baseline_probe_one(agent: &ureq::Agent, url: &str) -> bool {
     // Any authenticated HTTPS response establishes reachability of this
     // endpoint. A redirect doesn't require probing an unrelated destination.
     matches!(
@@ -63,7 +65,7 @@ fn baseline_probe_one(agent: &ureq::Agent, url: &str) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn report_speed_test_baseline(handle: &AppHandle, generation: u64, core_pid: u32) {
+pub(super) fn report_speed_test_baseline(handle: &AppHandle, generation: u64, core_pid: u32) {
     use std::sync::Mutex;
     use std::time::Instant;
     static LAST_REPORT: Mutex<Option<Instant>> = Mutex::new(None);
@@ -180,7 +182,7 @@ fn pid_label(pid: Option<u32>) -> String {
 /// TUN 探测错误的粗分类（#663）：日志不只要记录失败，还要能区分超时、
 /// 连接被拒与 DNS 失败。保持纯函数，便于单测。
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-fn probe_failure_class(error: &str) -> &'static str {
+pub(super) fn probe_failure_class(error: &str) -> &'static str {
     let lower = error.to_ascii_lowercase();
     if lower.contains("timed out") || lower.contains("timeout") {
         "timeout"
@@ -265,7 +267,7 @@ fn classify_tun_failure(
 }
 
 #[cfg(target_os = "macos")]
-fn node_unstable_notice() -> notifications::Notice {
+pub(super) fn node_unstable_notice() -> notifications::Notice {
     let mut notice = notifications::Notice::new(
         notifications::Kind::Warning,
         "tun.nodeUnstable",
@@ -280,7 +282,7 @@ fn node_unstable_notice() -> notifications::Notice {
 }
 
 #[cfg(any(target_os = "macos", windows))]
-fn tun_restart_notice(core_unresponsive: bool) -> notifications::Notice {
+pub(super) fn tun_restart_notice(core_unresponsive: bool) -> notifications::Notice {
     let code = if cfg!(windows) {
         let _ = core_unresponsive;
         "tun.wedgeRecovered"

@@ -1529,11 +1529,14 @@ mod proc;
 #[allow(unused_imports)]
 use proc::*;
 #[cfg(target_os = "macos")]
+#[allow(unused_imports)]
 pub(crate) use proc::{
     escape_applescript_string, privileged_shell_script, process_matches_binary, shell_quote,
 };
+#[allow(unused_imports)]
 pub(crate) use proc::{is_crossbow_gui_path, pid_is_alive, pid_is_crossbow_gui};
 
+#[derive(serde::Deserialize)]
 struct CoreDescriptor {
     port: u16,
     secret: String,

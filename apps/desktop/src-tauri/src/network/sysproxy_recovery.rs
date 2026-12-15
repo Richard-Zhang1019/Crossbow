@@ -1,7 +1,6 @@
 //! 系统代理诊断、部分状态自愈与 journal 持久化恢复。
 
 use std::collections::BTreeMap;
-use std::sync::atomic::Ordering;
 
 use super::*;
 

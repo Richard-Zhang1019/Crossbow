@@ -1,6 +1,6 @@
 // 托盘接线与页面通道（#423 Stage B 从 lib.rs 提取）。
 #[cfg_attr(not(any(target_os = "macos", test)), allow(unused_imports))]
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -9,17 +9,21 @@ use crate::app_state::AppState;
 use crate::engine::flow::controller_client;
 use crate::engine::manager::CoreStatus;
 use crate::engine::timing;
-use crate::{notifications, trf};
+use crate::{notifications, platform, profile_group_order, tr, update_check};
 
 #[path = "tun_monitor.rs"]
 mod tun_monitor;
+#[allow(unused_imports)]
+use tun_monitor::*;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
+#[allow(unused_imports)]
 pub(crate) use tun_monitor::probe_tun_network;
+#[allow(unused_imports)]
 pub(crate) use tun_monitor::{reestablish_tun_if_enabled, spawn_tun_health_monitor};
 
 /// 系统代理端口恢复重试间隔（等待端口释放）。
 const SYS_PROXY_RETRY_WAIT: std::time::Duration = std::time::Duration::from_millis(200);
-const SYS_PROXY_RECOVERY_SOURCE: &str = "sysproxy-core-recovery";
+pub(super) const SYS_PROXY_RECOVERY_SOURCE: &str = "sysproxy-core-recovery";
 /// 日志清扫器：尚无应用状态时的空转等待。
 const LOGS_SWEEP_IDLE_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
 /// 日志清扫器：常规清扫周期。
@@ -66,7 +70,7 @@ fn delay_test_current(state: &AppState, generation: u64, pid: Option<u32>) -> bo
             .accepts_results(generation)
 }
 
-fn sysproxy_recovery_failure_notice(error: String) -> notifications::Notice {
+pub(super) fn sysproxy_recovery_failure_notice(error: String) -> notifications::Notice {
     let mut notice = notifications::Notice::new(
         notifications::Kind::Error,
         "sysproxy.restoreFailed",
@@ -434,14 +438,14 @@ pub(crate) fn spawn_logs_sweeper(app: &AppHandle) {
 /// 达时再回退海外 204 目标（兼容屏蔽国内 HTTP 的海外网络）。严格要求
 /// HTTP 204，防止 captive portal 或中间页返回 200/302 造成假绿。
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-const TUN_PROBE_TARGETS: [&str; 3] = [
+pub(super) const TUN_PROBE_TARGETS: [&str; 3] = [
     "http://connect.rom.miui.com/generate_204",
     "http://wifi.vivo.com.cn/generate_204",
     "https://cp.cloudflare.com/generate_204",
 ];
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-fn probe_tun_targets(agent: &ureq::Agent, targets: &[&str]) -> Result<(), String> {
+pub(super) fn probe_tun_targets(agent: &ureq::Agent, targets: &[&str]) -> Result<(), String> {
     let mut last_error = String::new();
     for url in targets {
         match agent.head(url).call() {
