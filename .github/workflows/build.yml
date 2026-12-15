@@ -210,10 +210,14 @@ jobs:
       - run: cargo test --locked -p crossbow-service
       - run: cargo test --locked --lib -p crossbow-desktop
       - name: Biome check (desktop + site sources)
+        if: needs.changes.outputs.frontend == 'true'
         run: pnpm exec biome ci .
       - name: Astro check (site)
+        if: needs.changes.outputs.frontend == 'true'
         run: pnpm --filter @crossbow/site exec astro check
-      - run: node scripts/ci/run_node_tests.mjs
+      - name: Frontend node tests
+        if: needs.changes.outputs.frontend == 'true'
+        run: node scripts/ci/run_node_tests.mjs
       - name: Build frontend for scenarios
         if: needs.changes.outputs.frontend == 'true'
         working-directory: apps/desktop
@@ -305,11 +309,13 @@ jobs:
           # runner 自带 ShellCheck；工作流 run 脚本不得残留 SC2016/SC2086。
           "$(go env GOPATH)/bin/actionlint"
 
+  # Release-only fallback: normal PR/main runs verify Windows core/service in
+  # the Windows build job (see below), so they do not need a second runner.
   core-test:
     name: core test (windows-2022)
     runs-on: windows-2022
     needs: [changes]
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true' && inputs.skip_build == true
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -324,10 +330,9 @@ jobs:
       - run: cargo test --locked -p crossbow-core
       - run: cargo test --locked -p crossbow-service
 
-  # Release calls build.yml with skip_build=true, so the macOS build job is
-  # skipped. Keep its macOS core/service checks available for that path only;
-  # normal PR/main runs fold them into the macOS build job (one fewer macOS
-  # runner queued per run).
+  # Release-only fallback: normal PR/main runs fold these checks into the
+  # macOS build job (one fewer macOS runner queued per run); skip_build skips
+  # that build job, so keep the checks here for release validation.
   core-test-macos:
     name: core test (macos-15)
     if: needs.changes.outputs.rust == 'true' && inputs.skip_build == true
@@ -357,7 +362,7 @@ jobs:
           - os: windows-2022
             target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
-    needs: [changes, pipeline-check, core-test]
+    needs: [changes, pipeline-check]
     # 发版链路传 skip_build=true：签名构建（release-windows/release-macos）
     # 本身是更强的验证，无签名验证构建纯重复（#540）。
     if: needs.changes.outputs.rust == 'true' && inputs.skip_build != true
@@ -409,6 +414,14 @@ jobs:
 
       - name: Core/service clippy and tests (macOS)
         if: matrix.os == 'macos-15'
+        run: |
+          cargo clippy --locked -p crossbow-core -- -D warnings
+          cargo clippy --locked -p crossbow-service --all-targets -- -D warnings
+          cargo test --locked -p crossbow-core
+          cargo test --locked -p crossbow-service
+
+      - name: Core/service clippy and tests (Windows)
+        if: matrix.os == 'windows-2022'
         run: |
           cargo clippy --locked -p crossbow-core -- -D warnings
           cargo clippy --locked -p crossbow-service --all-targets -- -D warnings
