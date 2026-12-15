@@ -733,7 +733,7 @@ function ProfileCard({
             {editing ? (
               <Input
                 autoFocus
-                className="cb-input cb-selectable"
+                aria-label={t("profiles.rename")}
                 value={nameDraft}
                 onChange={(e) => setNameDraft(e.target.value)}
                 onBlur={() => {

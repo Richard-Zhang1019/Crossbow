@@ -335,6 +335,7 @@ export default function OverridePanel({
                   {renamingId === selected.id ? (
                     <Input
                       autoFocus
+                      aria-label={t("profiles.rename")}
                       value={nameDraft}
                       onChange={(e) => setNameDraft(e.target.value)}
                       onBlur={() => {
@@ -353,7 +354,6 @@ export default function OverridePanel({
                           e.currentTarget.blur();
                         }
                       }}
-                      className="cb-input"
                     />
                   ) : (
                     <h2 title={selected.name}>{selected.name}</h2>

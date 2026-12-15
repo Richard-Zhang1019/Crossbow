@@ -171,6 +171,7 @@
   /* State and action have independent, always understandable locations (#647). */
   .cb-node-card .cb-node-test {
     position: relative;
+    z-index: var(--z-content);
     margin-left: var(--cb-space-2);
     /* 每卡测速入口降噪：去边框盒，常时弱化；悬停浮出，测试中转强调色 */
     --button-bg: transparent;
@@ -421,11 +422,38 @@
     background: var(--cb-accent-soft);
   }
   /* Hover only neutral cards: a selected card keeps its accent border in both themes. */
-  .cb-node-toolbar-page .cb-node-card:not([aria-disabled="true"]):not([data-selected]):hover {
+  .cb-node-toolbar-page .cb-node-card:not([data-disabled]):not([data-selected]):hover {
     border-color: var(--cb-line-strong);
+  }
+  .cb-node-toolbar-page .cb-node-card[data-disabled] {
+    cursor: not-allowed;
+  }
+  .cb-node-toolbar-page .cb-node-card:has(.cb-node-card-select:focus-visible) {
+    outline: var(--cb-stroke-2) solid var(--cb-accent);
+    outline-offset: var(--cb-stroke-3);
   }
   .cb-node-toolbar-page .cb-node-card.is-busy {
     opacity: var(--cb-opacity-0_55);
+  }
+  .cb-node-toolbar-page .cb-node-card-select {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+  }
+  .cb-node-toolbar-page .cb-node-card-select::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+  }
+  .cb-node-toolbar-page .cb-node-card-select:focus-visible {
+    outline: none;
   }
   .cb-node-toolbar-page .cb-node-title {
     pointer-events: none;
@@ -542,14 +570,12 @@
       margin-top: var(--cb-space-4);
     }
   }
-  .cb-node-filter-empty {
-    align-content: center;
-  }
   .cb-node-selected {
     position: absolute;
     top: var(--cb-space-10);
     right: var(--cb-space-12);
     color: var(--cb-accent);
+    pointer-events: none;
   }
   .cb-node-toolbar-page .cb-node-title {
     display: flex;

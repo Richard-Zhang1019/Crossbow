@@ -38,6 +38,22 @@
     flex: 0 1 144px;
     min-width: 112px;
   }
+  .cb-connection-row-trigger {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--cb-radius-4);
+    background: transparent;
+    color: var(--cb-text);
+    font: inherit;
+    text-align: left;
+  }
+  .cb-connection-net {
+    color: var(--cb-faint);
+    margin-right: var(--cb-space-6);
+  }
   .cb-conn-chain-pill {
     display: inline-flex;
     align-items: center;

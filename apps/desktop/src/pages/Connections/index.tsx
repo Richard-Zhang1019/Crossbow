@@ -373,18 +373,9 @@ function Row({
   return (
     <div
       className="cb-table-row cb-selectable cb-mono cb-connection-row"
-      role="button"
-      tabIndex={0}
-      aria-label={`${t("conn.details")} ${row.host}`}
       onClick={(e) => {
         if (!(e.target as Element).closest("button") && !window.getSelection()?.toString())
           onInspect();
-      }}
-      onKeyDown={(e) => {
-        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-          e.preventDefault();
-          onInspect();
-        }
       }}
       style={{
         height: ROW_H,
@@ -394,14 +385,17 @@ function Row({
         color: "var(--cb-text-dim)",
       }}
     >
-      <span className="truncate" title={row.host} style={{ color: "var(--cb-text)" }}>
-        {row.network && (
-          <span style={{ color: "var(--cb-faint)", marginRight: "var(--cb-space-6)" }}>
-            {row.network.toUpperCase()}
-          </span>
-        )}
+      <ButtonBase
+        className="cb-connection-row-trigger truncate"
+        title={row.host}
+        aria-label={`${t("conn.details")} ${row.host}`}
+        onClick={() => {
+          if (!window.getSelection()?.toString()) onInspect();
+        }}
+      >
+        {row.network && <span className="cb-connection-net">{row.network.toUpperCase()}</span>}
         {row.host}
-      </span>
+      </ButtonBase>
       <span className="truncate" title={row.rule}>
         {row.rule}
       </span>

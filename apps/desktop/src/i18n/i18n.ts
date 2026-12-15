@@ -1821,7 +1821,14 @@ const listeners = new Set<() => void>();
 
 export { asLang, isLang } from "@/lib/lang";
 
+function syncDocumentLang(l: Lang) {
+  if (typeof document !== "undefined") {
+    document.documentElement.lang = l === "zh" ? "zh-CN" : "en";
+  }
+}
+
 export function setLang(l: Lang) {
+  syncDocumentLang(l);
   if (l === lang) return;
   lang = l;
   listeners.forEach((f) => f());
@@ -1861,6 +1868,7 @@ let initialized = false;
 export function initLang() {
   if (initialized) return;
   initialized = true;
+  syncDocumentLang(lang);
   ipc
     .getUiSettings()
     .then((u) => setLang(asLang(u.lang)))

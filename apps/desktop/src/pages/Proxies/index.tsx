@@ -908,34 +908,32 @@ function GroupCard({
               return (
                 <div
                   key={n.name}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    if (selecting === null) onSelect(n.name);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-                      e.preventDefault();
-                      if (selecting === null) onSelect(n.name);
-                    }
-                  }}
-                  aria-disabled={selecting !== null}
-                  aria-pressed={sel}
                   data-selected={sel || undefined}
+                  data-disabled={selecting !== null || undefined}
                   className={`cb-node-card ${selecting === `${group.name}:${n.name}` ? "is-busy" : ""}`}
-                  title={[
-                    group.kind === "URLTest" ? t("proxies.pinHint") : n.kind,
-                    testDetails,
-                  ].join("\n")}
                 >
                   {sel && (
                     <span className="cb-node-selected" aria-hidden="true">
                       <Icon name="check" size={16} strokeWidth={2} />
                     </span>
                   )}
-                  <div className="cb-node-title" title={nodeNameText(n.name)}>
-                    <NodeName name={n.name} />
-                  </div>
+                  <ButtonBase
+                    className="cb-node-card-select"
+                    disabled={selecting !== null}
+                    aria-pressed={sel}
+                    onClick={() => {
+                      if (selecting === null) onSelect(n.name);
+                    }}
+                    title={[
+                      nodeNameText(n.name),
+                      group.kind === "URLTest" ? t("proxies.pinHint") : n.kind,
+                      testDetails,
+                    ].join("\n")}
+                  >
+                    <span className="cb-node-title">
+                      <NodeName name={n.name} />
+                    </span>
+                  </ButtonBase>
                   <div className="cb-node-bottom">
                     <span className="cb-node-kind" title={n.kind}>
                       {friendlyKind(n.kind, t)}

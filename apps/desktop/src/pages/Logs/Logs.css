@@ -88,7 +88,7 @@
     padding-right: var(--cb-space-48);
     background: var(--cb-bg);
     border-bottom: var(--cb-stroke-1) solid var(--cb-line-strong);
-    font-family: var(--cb-sans, -apple-system, sans-serif);
+    font-family: var(--cb-font-ui);
     font-size: var(--cb-type-secondary);
     font-weight: var(--cb-weight-regular);
     color: var(--cb-faint);

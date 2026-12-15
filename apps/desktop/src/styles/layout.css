@@ -1032,10 +1032,6 @@
     .cb-rate-card {
       padding-block: var(--cb-space-8);
     }
-    .cb-home-card-title .cb-help-button {
-      width: 20px;
-      height: 20px;
-    }
     .cb-takeover-row {
       min-height: 36px;
     }
@@ -1564,7 +1560,7 @@
     justify-content: flex-end;
     align-items: center;
     gap: var(--cb-space-10);
-    min-height: 24px;
+    min-height: var(--cb-control-height-compact);
     margin-top: auto;
     font-size: var(--cb-type-caption);
     color: var(--cb-text-dim);
@@ -1573,8 +1569,8 @@
   .cb-fit-pager button {
     display: grid;
     place-items: center;
-    width: 26px;
-    height: 24px;
+    width: var(--cb-control-height-compact);
+    height: var(--cb-control-height-compact);
     border-radius: var(--cb-radius-5);
     font-size: var(--cb-type-section);
     border: var(--cb-stroke-1) solid var(--cb-line);
@@ -2584,12 +2580,17 @@
     padding: var(--cb-space-14) var(--cb-space-16) var(--cb-space-16);
   }
   .cb-fault-probe-grid {
-    display: grid;
-    grid-template-columns: minmax(120px, 150px) minmax(0, 1fr) minmax(0, 1fr);
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    table-layout: fixed;
     border: var(--cb-stroke-1) solid var(--cb-line);
     border-radius: var(--cb-radius-10);
     overflow: hidden;
     margin: 0 0 var(--cb-space-10);
+  }
+  .cb-fault-col-layer {
+    width: 150px;
   }
   .cb-fault-grid-h {
     padding: var(--cb-space-7) var(--cb-space-14);
@@ -2597,14 +2598,14 @@
     color: var(--cb-faint);
     font-size: var(--cb-type-caption);
     font-weight: var(--cb-weight-semibold);
+    text-align: left;
   }
   .cb-fault-grid-c {
     padding: var(--cb-space-8) var(--cb-space-14);
     font-size: var(--cb-type-secondary);
     border-top: var(--cb-stroke-1) solid var(--cb-line);
-    display: flex;
-    align-items: center;
-    min-width: 0;
+    vertical-align: middle;
+    text-align: left;
   }
   .cb-fault-grid-c + .cb-fault-grid-c {
     border-left: var(--cb-stroke-1) solid var(--cb-line);
@@ -3019,8 +3020,8 @@
     }
   }
   @media (max-width: 720px) {
-    .cb-fault-probe-grid {
-      grid-template-columns: minmax(96px, 110px) minmax(0, 1fr) minmax(0, 1fr);
+    .cb-fault-col-layer {
+      width: 110px;
     }
     .cb-fault-grid-h,
     .cb-fault-grid-c {

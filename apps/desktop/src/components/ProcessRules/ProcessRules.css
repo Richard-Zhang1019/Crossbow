@@ -94,12 +94,18 @@
     flex-direction: column;
     gap: var(--cb-space-20);
   }
-  .cb-process-form label {
+  .cb-process-form label,
+  .cb-process-field > label {
     display: flex;
     flex-direction: column;
     gap: var(--cb-space-control);
     margin: 0;
     font-weight: var(--cb-weight-medium);
+  }
+  .cb-process-field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cb-space-control);
   }
   .cb-process-form .cb-input,
   .cb-process-form .cb-select {

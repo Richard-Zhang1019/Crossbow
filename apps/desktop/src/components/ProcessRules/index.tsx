@@ -153,53 +153,55 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
               <span role="columnheader">{t("pr.actions")}</span>
             </div>
           </div>
-          {status.rules.map((rule) => {
-            const unavailable = !status.targets.includes(rule.target);
-            return (
-              <div
-                key={rule.id}
-                className="cb-table-row cb-selectable cb-mono cb-process-row"
-                role="row"
-              >
-                <div className="cb-process-identity" role="cell">
-                  <span title={rule.process}>{rule.process}</span>
+          <div role="rowgroup">
+            {status.rules.map((rule) => {
+              const unavailable = !status.targets.includes(rule.target);
+              return (
+                <div
+                  key={rule.id}
+                  className="cb-table-row cb-selectable cb-mono cb-process-row"
+                  role="row"
+                >
+                  <div className="cb-process-identity" role="cell">
+                    <span title={rule.process}>{rule.process}</span>
+                  </div>
+                  <div className="cb-process-route" role="cell">
+                    <span className="cb-process-destination" title={rule.target}>
+                      {policy(rule.target)}
+                    </span>
+                    {unavailable && (
+                      <span className="cb-process-unavailable">{t("pr.unavailable")}</span>
+                    )}
+                  </div>
+                  <div className="cb-process-actions" role="cell">
+                    <IconAction
+                      icon="edit"
+                      label={t("pr.edit")}
+                      size="small"
+                      disabled={busy !== null}
+                      onClick={() => {
+                        setProcessInvalid(false);
+                        setEditing({
+                          id: rule.id,
+                          process: rule.process,
+                          target: rule.target,
+                        });
+                      }}
+                    />
+                    <Button
+                      size="small"
+                      tone="danger"
+                      loading={busy === rule.id}
+                      disabled={busy !== null}
+                      onClick={() => void remove(rule.id)}
+                    >
+                      {t("pr.remove")}
+                    </Button>
+                  </div>
                 </div>
-                <div className="cb-process-route" role="cell">
-                  <span className="cb-process-destination" title={rule.target}>
-                    {policy(rule.target)}
-                  </span>
-                  {unavailable && (
-                    <span className="cb-process-unavailable">{t("pr.unavailable")}</span>
-                  )}
-                </div>
-                <div className="cb-process-actions" role="cell">
-                  <IconAction
-                    icon="edit"
-                    label={t("pr.edit")}
-                    size="small"
-                    disabled={busy !== null}
-                    onClick={() => {
-                      setProcessInvalid(false);
-                      setEditing({
-                        id: rule.id,
-                        process: rule.process,
-                        target: rule.target,
-                      });
-                    }}
-                  />
-                  <Button
-                    size="small"
-                    tone="danger"
-                    loading={busy === rule.id}
-                    disabled={busy !== null}
-                    onClick={() => void remove(rule.id)}
-                  >
-                    {t("pr.remove")}
-                  </Button>
-                </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       )}
       <p className="cb-process-footnote">{t("pr.footnote")}</p>

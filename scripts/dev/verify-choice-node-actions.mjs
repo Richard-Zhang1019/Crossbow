@@ -36,8 +36,10 @@ try{
   assert(await card.locator('.cb-node-test').isDisabled());await card.locator('.cb-node-selected').waitFor({state:'visible'});await shot('testing');
   await p.evaluate(()=>window.__cb.choice.release());await p.waitForFunction(()=>document.querySelector('.cb-node-test')?.getAttribute('aria-busy')!=='true');
   assert.equal(await p.evaluate(()=>window.__cb.calls.select_proxy||0),0,'pointer test must not select the node');await card.locator('.cb-node-selected').waitFor({state:'visible'});
-  const next=p.locator('.cb-node-card').nth(1);await next.focus();await p.keyboard.press('Enter');await p.waitForFunction(()=>window.__cb.calls.select_proxy===1);await next.locator('.cb-node-selected').waitFor({state:'visible'});
-  assert.equal(await next.getAttribute('aria-pressed'),'true');
+  const next=p.locator('.cb-node-card').nth(1),nextSelect=next.locator('.cb-node-card-select');await nextSelect.focus();await p.keyboard.press('Enter');await p.waitForFunction(()=>window.__cb.calls.select_proxy===1);await next.locator('.cb-node-selected').waitFor({state:'visible'});
+  assert.equal(await nextSelect.getAttribute('aria-pressed'),'true');
+  assert.equal(await next.getAttribute('role'),null,'node card must not nest interactive buttons inside role=button');
+  assert.equal(await card.locator('.cb-node-test').evaluate(el=>Boolean(el.parentElement?.closest('button,[role="button"]'))),false,'node test button must not be nested inside another button');
  }
  await p.evaluate(()=>{window.__cb.emit('ui://theme','dark');window.__cb.emit('ui://lang','en');});await p.setViewportSize({width:880,height:560});await p.getByRole('radiogroup',{name:'Reachable only',exact:true}).waitFor();await p.getByRole('radio',{name:'Online',exact:true}).waitFor();await p.mouse.move(0,0);await shot('small-dark-en');
  if(!before){
