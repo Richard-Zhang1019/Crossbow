@@ -18,7 +18,7 @@ Crossbow 分发、依赖或引用的第三方组件及其许可。各组件版�
 
 ## iOS（开发中，不随桌面安装包分发）
 
-- `apps/ios` 的 PacketTunnel 扩展**静态链接** `sing-box/libbox`（GPL-3.0-or-later，固定版本 1.14.4）。许可证与来源说明随 App 保存在 `apps/ios/Crossbow/Resources/sing-box-LICENSE.txt` 与 `THIRD-PARTY-NOTICES.txt`。
+- `apps/ios` 的 PacketTunnel 扩展**静态链接** `sing-box/libbox`（GPL-3.0-or-later，固定版本以 `apps/ios/TunnelCore/go.mod` 为准）。许可证与来源说明随 App 保存在 `apps/ios/Crossbow/Resources/sing-box-LICENSE.txt` 与 `THIRD-PARTY-NOTICES.txt`。
 - 对应源码、构建脚本和固定依赖记录见 `apps/ios/TunnelCore/go.mod`、`go.sum` 与 `scripts/ios/build-core.sh`。
 
 ## 说明

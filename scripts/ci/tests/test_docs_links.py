@@ -8,13 +8,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 LINK = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 FENCE = re.compile(r"```.*?```", re.S)
+INLINE_CODE = re.compile(r"`[^`\n]+`")
 
 
 def broken_links(root: Path) -> list[str]:
     errors = []
     paths = sorted(list(root.glob("README*.md")) + list((root / "docs").rglob("*.md")))
     for path in paths:
-        text = FENCE.sub("", path.read_text(encoding="utf-8"))
+        text = INLINE_CODE.sub("", FENCE.sub("", path.read_text(encoding="utf-8")))
         for match in LINK.finditer(text):
             target = match.group(1).strip().strip("<>").split()[0]
             if target.startswith(("http://", "https://", "#", "mailto:", "/")):
@@ -37,7 +38,10 @@ class DocsLinksTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "docs").mkdir()
-            (root / "README.md").write_text("[missing](docs/nope.md)\n", encoding="utf-8")
+            (root / "README.md").write_text(
+                "[missing](docs/nope.md)\n`[ignored](docs/inline.md)`\n```md\n[ignored](docs/fence.md)\n```\n",
+                encoding="utf-8",
+            )
             self.assertEqual(broken_links(root), ["README.md: docs/nope.md"])
 
 
