@@ -419,6 +419,11 @@ mod proxies;
 #[path = "singbox_convert_rules.rs"]
 mod rules;
 
+pub use rules::{
+    extract_managed_srs_rule_sets, localize_srs_rule_sets, srs_mirror_urls, srs_relative_path,
+    ManagedSrsRuleSet, SrsMirror, SRS_MIRRORS,
+};
+
 #[cfg(test)]
 #[path = "singbox_convert_tests.rs"]
 mod tests;

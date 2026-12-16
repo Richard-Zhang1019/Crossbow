@@ -945,7 +945,29 @@ impl CoreManager {
             controller_secret: secret.clone(),
             ..engine_rt.clone()
         };
-        let final_config = apply_runtime(base_config, &rt)?;
+        let mut final_config = apply_runtime(base_config, &rt)?;
+        let ensure_geo = self
+            .shared
+            .opts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .ensure_geo_files;
+        if ensure_geo && rt.engine == crossbow_core::Engine::SingBox {
+            final_config = match crate::engine::srs::prepare_singbox_rule_sets(
+                &self.shared.work_dir,
+                &final_config,
+            ) {
+                Ok(localized) => localized,
+                Err(error) => {
+                    let msg = crate::trf!(
+                        "sing-box 规则集准备失败：{error}",
+                        "Failed to prepare sing-box rule-sets: {error}"
+                    );
+                    self.shared.notify(CoreStatus::Crashed(msg.clone()));
+                    return Err(msg.into());
+                }
+            };
+        }
         // 配置随启动链缓存：崩溃自动重启也重写文件，杜绝旧内核配新配置
         *self
             .shared
@@ -1386,7 +1408,9 @@ fn spawn_and_watch(shared: Arc<Shared>, previous: Option<u32>) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    if opts.ensure_geo_files {
+    if opts.ensure_geo_files
+        && !crate::engine::download::is_core_bin(&shared.binary_path, "sing-box")
+    {
         let exclude = shared
             .inner
             .lock()

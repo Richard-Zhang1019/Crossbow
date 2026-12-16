@@ -1609,3 +1609,96 @@ fn real_singbox_validates_converted_and_native_configs() {
         );
     }
 }
+
+#[test]
+fn srs_mirror_urls_provide_ordered_fallback_chain_with_official_upstream() {
+    assert_eq!(SRS_MIRRORS.len(), 3);
+    assert!(!SRS_MIRRORS[0].is_official);
+    assert!(!SRS_MIRRORS[1].is_official);
+    assert!(SRS_MIRRORS[2].is_official);
+
+    let sources = srs_mirror_urls("geoip-cn").unwrap().unwrap();
+    assert_eq!(sources.len(), 3);
+    assert!(sources[0].1.contains("gh-proxy.com") && sources[0].1.ends_with("/geo/geoip/cn.srs"));
+    assert!(
+        sources[1].1.contains("cdn.jsdelivr.net") && sources[1].1.ends_with("/geo/geoip/cn.srs")
+    );
+    assert!(
+        sources[2].1.contains("raw.githubusercontent.com")
+            && sources[2].1.ends_with("/geo/geoip/cn.srs")
+    );
+    assert!(sources[2].0.is_official);
+}
+
+#[test]
+fn extract_and_localize_managed_srs_rule_sets_preserve_custom_entries() {
+    let out = convert_to_singbox(SAMPLE, 7897, false, None).unwrap();
+    let mut doc: Value = serde_json::from_str(&out).unwrap();
+    // 混入自定义第三方远程规则集、local 规则集和 inline 规则集，验证只接管 Crossbow 托管条目
+    doc["route"]["rule_set"].as_array_mut().unwrap().extend([
+        json!({
+            "tag": "custom-remote",
+            "type": "remote",
+            "format": "binary",
+            "url": "https://example.test/custom.srs",
+            "update_interval": "1d"
+        }),
+        json!({
+            "tag": "geoip-custom-url",
+            "type": "remote",
+            "format": "binary",
+            "url": "https://evil.example.test/geo/geoip/cn.srs"
+        }),
+        json!({
+            "tag": "already-local",
+            "type": "local",
+            "format": "binary",
+            "path": "/tmp/already.srs"
+        }),
+        json!({
+            "tag": "inline-set",
+            "type": "inline",
+            "rules": [{"domain": ["example.test"]}]
+        }),
+    ]);
+    let mixed = serde_json::to_string(&doc).unwrap();
+
+    let managed = extract_managed_srs_rule_sets(&mixed).unwrap();
+    assert_eq!(managed.len(), 1);
+    assert_eq!(managed[0].tag, "geoip-cn");
+    assert_eq!(managed[0].relative_path, "geo/geoip/cn.srs");
+    assert_eq!(managed[0].sources.len(), 3);
+
+    let mut local_paths = std::collections::BTreeMap::new();
+    local_paths.insert(
+        "geoip-cn".to_string(),
+        "/var/lib/crossbow/rule-sets/geoip-cn.srs".to_string(),
+    );
+    let localized = localize_srs_rule_sets(&mixed, &local_paths).unwrap();
+    let v: Value = serde_json::from_str(&localized).unwrap();
+    let sets = v["route"]["rule_set"].as_array().unwrap();
+
+    let geoip = sets.iter().find(|s| s["tag"] == "geoip-cn").unwrap();
+    assert_eq!(geoip["type"], "local");
+    assert_eq!(geoip["format"], "binary");
+    assert_eq!(geoip["path"], "/var/lib/crossbow/rule-sets/geoip-cn.srs");
+    assert!(geoip.get("url").is_none());
+    assert!(geoip.get("update_interval").is_none());
+    assert!(geoip.get("download_detour").is_none());
+
+    // 未托管条目保持原样
+    let custom = sets.iter().find(|s| s["tag"] == "custom-remote").unwrap();
+    assert_eq!(custom["type"], "remote");
+    assert_eq!(custom["url"], "https://example.test/custom.srs");
+
+    let evil = sets
+        .iter()
+        .find(|s| s["tag"] == "geoip-custom-url")
+        .unwrap();
+    assert_eq!(evil["type"], "remote");
+    assert_eq!(evil["url"], "https://evil.example.test/geo/geoip/cn.srs");
+
+    let already = sets.iter().find(|s| s["tag"] == "already-local").unwrap();
+    assert_eq!(already["type"], "local");
+    assert_eq!(already["path"], "/tmp/already.srs");
+}
