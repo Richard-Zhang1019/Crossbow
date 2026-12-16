@@ -34,7 +34,7 @@ export default {
   "home.25": "。iOS 正在真机开发验证中，尚未公开分发。",
   "home.usageStatsQuestion": "匿名使用统计会收集什么？",
   "home.usageStatsAnswer":
-    "支持使用统计的桌面版本默认开启此功能，只上报日期、系统平台、应用版本和每天更换的随机标识。随机标识只用于当天去重。上报不包含订阅链接、代理节点、访问记录、账号信息或硬件标识，统计数据库不保存 IP 地址。你可以随时在「设置 → 应用与更新 → 匿名使用统计」关闭。",
+    "支持使用统计的桌面版本默认开启此功能，只上报日期、系统平台、应用版本和每天更换的随机标识。随机标识只用于当天去重。上报不包含订阅链接、代理节点、访问记录、账号信息或硬件标识，统计数据库不保存 IP 地址。你可以随时在「设置 → 常规 → 匿名使用统计」关闭。",
   "home.ctaDownload": "下载 Crossbow",
   "home.ctaDownloadMac": "下载 macOS 版",
   "home.ctaDownloadWin": "下载 Windows 版",
@@ -216,7 +216,7 @@ export default {
   "guide.113": "站点测试要看测试上下文",
   "guide.114":
     "节点页的站点连通性测试保留时间与出口。切换链路后应重新测试；HTTP 限制响应表示目标作出响应但限制访问，不等于连接失败，也不代表浏览器一定走代理。",
-  "guide.115": "macOS / Windows 在「设置 → 应用与更新」检查版本。Linux 实验版需手动下载新归档。",
+  "guide.115": "macOS / Windows 在「设置 → 日志与更新」检查版本。Linux 实验版需手动下载新归档。",
   "guide.116": "手动检查后再确认下载",
   "guide.117":
     "「检查更新」只检查版本；发现新版后点击「下载」，完成后按提示重启安装。即使开启自动下载，手动检查仍会等待下载确认。",
@@ -527,7 +527,7 @@ export default {
   "home2.simCasePort": "端口 7897 冲突",
   "home2.simCaseProxy": "代理被外部清除",
   "home2.simCaseOverride": "覆写脚本异常",
-  "home2.simOkResult": "7 项检查全部通过 · mihomo v1.19.32 监听 127.0.0.1:7897，出口延迟 64 ms。",
+  "home2.simOkResult": "7 项检查全部通过 · mihomo 监听 127.0.0.1:7897，出口延迟 64 ms。",
   "home2.simPortResult":
     "第 4 步「混合端口监听」阻断（后续 3 项自动跳过）→ 启动前提示占用进程，提供一键「重启内核」。",
   "home2.simProxyResult":
