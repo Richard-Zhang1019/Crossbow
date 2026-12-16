@@ -6,7 +6,7 @@ Linux 能力由 Rust 返回，首页、设置与托盘据此禁用未支持入�
 
 ## 本机开发与构建
 
-依赖 Node.js 20+、pnpm、Rust stable、GTK 3、WebKitGTK 4.1、AppIndicator 和常规 C 构建工具。
+依赖 Node.js 22+、pnpm、Rust stable、GTK 3、WebKitGTK 4.1、AppIndicator 和常规 C 构建工具。
 本次使用 CachyOS x86_64、niri/Wayland，GTK 3.24.52、WebKitGTK 2.54.2。
 
 ```sh

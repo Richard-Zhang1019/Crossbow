@@ -64,10 +64,10 @@ Crossbow 使用 **Tauri 2**、**React** 与 **Rust** 构建，支持 **mihomo** 
 | 平台 | 安装包 | 说明 |
 |---|---|---|
 | macOS Apple Silicon | [下载 DMG](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.0/Crossbow_0.16.0_aarch64.dmg) | 拖入「应用程序」后启动；Developer ID 签名与公证 |
-| Windows x64 | [下载安装程序](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.0/Crossbow_0.16.0_x64-setup.exe) | 安装后启动；尚无 Windows 代码签名，请核对官方来源及校验文件 |
+| Windows x64 | [下载安装程序](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.0/Crossbow_0.16.0_x64-setup.exe) | 安装后启动；可选 Authenticode 签名（取决于发布证书配置），未签名时请核对官方来源及校验文件 |
 | Linux x86_64（实验性） | [下载 tar.gz](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.0/Crossbow_0.16.0_linux_x86_64.tar.gz) | 解压后以普通用户运行 `run.sh`；依赖及 TUN 安装见包内 `README.txt` |
 
-> 正式安装包与更新说明均以 [GitHub Releases](https://github.com/Richard-Zhang1019/Crossbow/releases/latest) 为准（附 `SHA256SUMS` 校验文件）。应用内可在「设置 → 软件更新」检查并安装更新（`main` 分支可能包含尚未发布的改动；第三方许可见 [THIRD-PARTY-NOTICES](docs/THIRD-PARTY-NOTICES.md)）。
+> 正式安装包与更新说明均以 [GitHub Releases](https://github.com/Richard-Zhang1019/Crossbow/releases/latest) 为准（附 `SHA256SUMS` 校验文件）。应用内可在「设置 → 日志与更新 → 软件更新」检查并安装更新（`main` 分支可能包含尚未发布的改动；第三方许可见 [THIRD-PARTY-NOTICES](docs/THIRD-PARTY-NOTICES.md)）。
 
 ### 快速开始
 
@@ -83,7 +83,7 @@ Crossbow 使用 **Tauri 2**、**React** 与 **Rust** 构建，支持 **mihomo** 
 
 ## 开发
 
-依赖 **Node.js 20+**、**pnpm** 与 **Rust stable**（macOS 本地构建还需 Xcode Command Line Tools）。
+依赖 **Node.js 22+**、**pnpm** 与 **Rust stable**（macOS 本地构建还需 Xcode Command Line Tools）。
 
 ```bash
 pnpm install
@@ -117,7 +117,7 @@ docs                  架构设计、验证规范、发版与恢复说明
 
 支持使用统计的桌面版本默认开启此功能。Crossbow 仅上报日期、系统平台、应用版本和每天更换的随机标识。随机标识只用于当天去重，无法用于跨天追踪同一安装。
 
-上报不包含订阅链接、代理节点、访问记录、账号信息或硬件标识。统计数据库不保存 IP 地址。你可以随时在「设置 → 应用与更新 → 匿名使用统计」关闭。
+上报不包含订阅链接、代理节点、访问记录、账号信息或硬件标识。统计数据库不保存 IP 地址。你可以随时在「设置 → 常规 → 匿名使用统计」关闭。
 
 ## 感谢所有贡献者
 
@@ -127,4 +127,4 @@ docs                  架构设计、验证规范、发版与恢复说明
 
 ## 许可
 
-项目采用 [MIT](LICENSE) 许可证。`mihomo` 与 `sing-box` 作为独立内核进程运行（sidecar 外部进程调用，不链接），分别遵循其自身许可。
+项目采用 [MIT](LICENSE) 许可证。桌面端的 `mihomo` 与 `sing-box` 作为独立内核进程运行（sidecar 外部进程调用，不链接），分别遵循其自身许可；开发中的 iOS 应用静态链接 sing-box/libbox（GPL-3.0-or-later），详见 [iOS 声明](apps/ios/Crossbow/Resources/THIRD-PARTY-NOTICES.txt)。

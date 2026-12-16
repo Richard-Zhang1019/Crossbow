@@ -37,7 +37,7 @@ export default {
   "home.25": ". iOS is being tested on physical devices and is not publicly distributed yet.",
   "home.usageStatsQuestion": "What does anonymous usage reporting collect?",
   "home.usageStatsAnswer":
-    "On desktop versions that support usage statistics, reporting is on by default. It sends only the date, platform, app version, and a random ID that changes daily to prevent double counting. Reports contain no subscription URLs, proxy nodes, browsing history, account details, or hardware identifiers. The metrics database does not store IP addresses. Turn reporting off at any time in Settings → Application & updates → Anonymous usage statistics.",
+    "On desktop versions that support usage statistics, reporting is on by default. It sends only the date, platform, app version, and a random ID that changes daily to prevent double counting. Reports contain no subscription URLs, proxy nodes, browsing history, account details, or hardware identifiers. The metrics database does not store IP addresses. Turn reporting off at any time in Settings → General → Anonymous usage statistics.",
   "home.ctaDownload": "Download Crossbow",
   "home.ctaDownloadMac": "Download for macOS",
   "home.ctaDownloadWin": "Download for Windows",
@@ -233,7 +233,7 @@ export default {
   "guide.114":
     "Site connectivity tests in Nodes retain the time and outbound. Retest after changing paths. An HTTP restriction means the target responded but limited access; it differs from a connection failure and does not prove the browser uses the proxy.",
   "guide.115":
-    "On macOS and Windows, check the version in Settings → App & updates. The Linux preview requires a new archive downloaded manually.",
+    "On macOS and Windows, check the version in Settings → Logs & updates. The Linux preview requires a new archive downloaded manually.",
   "guide.116": "Confirm a download after a manual check",
   "guide.117":
     "Check for updates only checks the version. Choose Download when a new version is found, then follow the restart prompt to install. Manual checks wait for confirmation even when automatic downloads are enabled.",
@@ -589,8 +589,7 @@ export default {
   "home2.simCasePort": "Port 7897 conflict",
   "home2.simCaseProxy": "Proxy cleared externally",
   "home2.simCaseOverride": "Override script error",
-  "home2.simOkResult":
-    "All 7 checks passed · mihomo v1.19.32 listening on 127.0.0.1:7897, outbound 64 ms.",
+  "home2.simOkResult": "All 7 checks passed · mihomo listening on 127.0.0.1:7897, outbound 64 ms.",
   "home2.simPortResult":
     "Blocked at step 4 (Mixed port listening); remaining 3 steps skipped → reports conflict with one-click Restart core.",
   "home2.simProxyResult":

@@ -41,6 +41,6 @@ test('website sources contain no hardcoded Crossbow app version literals',()=>{
  });
  for(const file of walk(srcRoot)){
   const text=readFileSync(file,'utf8');
-  assert.equal(/\bv0\.\d+(?:\.\d+)?\b/.test(text),false,`hardcoded Crossbow version in ${path.relative(srcRoot,file)}`);
+  assert.equal(/\bv0\.\d+(?:\.\d+)?\b|\b(?:mihomo|sing-box)\s+v?\d+(?:\.\d+)+/.test(text),false,`hardcoded app or kernel version in ${path.relative(srcRoot,file)}`);
  }
 });

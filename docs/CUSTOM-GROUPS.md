@@ -36,4 +36,4 @@
 - 命令/事务：`apps/desktop/src-tauri/src/commands/custom_groups.rs`，共享配置变更锁、持久化及失败恢复流程。
 - UI：`apps/desktop/src/components/CustomGroups`，复用 Dialog、Button、Input、Select 多选和 Notification。
 - 生产页面模拟：`node scripts/dev/verify-custom-groups.mjs`。
-- 双内核受控验证与截图/源稿见 [v01 设计与验收档案](designs/2026-11-22-custom-groups/v01/SPEC.md)。模拟 IPC 不等于 Tauri 实机验收；未替用户切换系统代理或 TUN。
+- 双内核受控验证与截图/源稿的原 v01 设计与验收档案已随 #688 的设计目录精简移除。模拟 IPC 不等于 Tauri 实机验收；未替用户切换系统代理或 TUN。
