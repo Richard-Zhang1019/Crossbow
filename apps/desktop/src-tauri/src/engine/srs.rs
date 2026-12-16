@@ -10,7 +10,7 @@
 //!    - 固定 SHA-256 清单（内置表 + `work_dir/rule-sets/checksums.json`，命中时严格 fail-closed）
 //!    - 跨源摘要交叉验证：无固定清单时，若首个命中为第三方镜像，自动向独立源复核 SHA-256；
 //!      若与官方源冲突则以官方源为准，若两第三方镜像冲突且官方源不可达则 fail-closed 拒绝；
-//!      仅在其余独立源均不可达的受限网络下，降级接受通过格式与 zlib 校验的单镜像并落审计日志。
+//!      只有单一镜像可达时不再做「仅格式校验」降级（需 checksums.json 固定 SHA-256 才可加载）。
 //! 3. **本地缓存防篡改与离线兜底**：
 //!    - 每次复用缓存前重新计算本地 `.srs` 的 SHA-256 并与 `cache-index.json` 核对；
 //!    - TTL 24 小时内直接复用，过期刷新全部失败时可安全回退到已校验的旧缓存。
@@ -18,7 +18,7 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crossbow_core::singbox_convert::{
     extract_managed_srs_rule_sets, localize_srs_rule_sets, ManagedSrsRuleSet, SrsMirror,
@@ -35,7 +35,12 @@ pub const MAX_SRS_FILE_BYTES: u64 = 16 * 1024 * 1024;
 pub const MAX_SRS_UNCOMPRESSED_BYTES: u64 = 64 * 1024 * 1024;
 /// 本地缓存刷新周期（24 小时，与原 `update_interval: "24h"` 对齐）。
 pub const SRS_CACHE_TTL_SECS: u64 = 24 * 60 * 60;
-const SRS_HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+/// 单次 HTTP 请求超时（总预算还会被 SRS_PREPARE_DEADLINE 截断）。
+const SRS_HTTP_TIMEOUT: Duration = Duration::from_secs(15);
+/// 单次启动为全部受管规则集下载预留的总时长，避免离线时按镜像数 × 规则集数无限拉长 Starting。
+const SRS_PREPARE_DEADLINE: Duration = Duration::from_secs(45);
+/// 刷新失败后 5 分钟内优先复用已校验旧缓存，避免离线时每次启动都再等一轮超时。
+const SRS_REFRESH_BACKOFF_SECS: u64 = 5 * 60;
 const RULE_SETS_DIR: &str = "rule-sets";
 const CACHE_INDEX_FILE: &str = "cache-index.json";
 const PINNED_CHECKSUMS_FILE: &str = "checksums.json";
@@ -52,6 +57,7 @@ pub enum VerificationKind {
     PinnedSha256,
     OfficialUpstream,
     CrossMirrorConsensus,
+    /// 旧版本缓存记录的兼容值；当前策略不再产生（单源可达必须配合固定 SHA-256）。
     SingleMirrorFormatOnly,
 }
 
@@ -63,6 +69,9 @@ struct CacheRecord {
     source: String,
     verification: VerificationKind,
     updated_at: u64,
+    /// 最近一次尝试刷新（成功或失败）的时间；旧索引缺字段时按 0 处理。
+    #[serde(default)]
+    last_attempt_at: u64,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -279,8 +288,8 @@ fn verify_cached_file(
     Some(actual)
 }
 
-fn download_srs_http(url: &str) -> Result<Vec<u8>, String> {
-    let agent = ureq::AgentBuilder::new().timeout(SRS_HTTP_TIMEOUT).build();
+fn download_srs_http(url: &str, timeout: Duration) -> Result<Vec<u8>, String> {
+    let agent = ureq::AgentBuilder::new().timeout(timeout).build();
     let resp = agent.get(url).call().map_err(|e| e.to_string())?;
     if resp.status() >= 400 {
         return Err(format!("HTTP {}", resp.status()));
@@ -307,6 +316,15 @@ fn download_srs_http(url: &str) -> Result<Vec<u8>, String> {
         ));
     }
     Ok(buf)
+}
+
+/// 用剩余启动预算截断单次请求超时：整个 prepare 最多等待 SRS_PREPARE_DEADLINE。
+fn download_srs_http_until(url: &str, deadline: Instant) -> Result<Vec<u8>, String> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err("SRS download deadline exceeded".into());
+    }
+    download_srs_http(url, remaining.min(SRS_HTTP_TIMEOUT))
 }
 
 /// 多镜像回退 + 分层完整性校验的核心状态机（纯函数注入 fetcher，便于单测全覆盖）。
@@ -426,19 +444,19 @@ pub(crate) fn fetch_and_verify_with(
         ));
     }
 
-    if let Some((mirror, bytes, sha256)) = first_candidate {
+    if let Some((mirror, _, sha256)) = first_candidate {
         log(&format!(
-            "SRS {} downloaded from single reachable mirror {} (sha256={sha256}); cross-source verification unavailable: {}",
+            "SRS {} only one source was reachable ({}; sha256={sha256}); refusing format-only acceptance without a pinned checksum: {}",
             rule_set.tag,
             mirror.name,
             errors.join("; ")
         ));
-        return Ok(VerifiedSrs {
-            bytes,
-            sha256,
-            source_name: mirror.name.to_string(),
-            verification: VerificationKind::SingleMirrorFormatOnly,
-        });
+        return Err(crate::trf!(
+            "{} 只有单一镜像可达，缺少固定 SHA-256 清单，已拒绝仅凭格式校验加载：{}",
+            "{} only one mirror was reachable; refusing format-only acceptance without a pinned SHA-256 manifest: {}",
+            rule_set.tag,
+            errors.join("; ")
+        ));
     }
 
     Err(crate::trf!(
@@ -453,7 +471,10 @@ pub(crate) fn fetch_and_verify_with(
 /// 通过多镜像预下载 + 完整性校验缓存到 `work_dir/rule-sets/<tag>.srs`，
 /// 并将配置中的对应条目改写为 `type: "local"`。
 pub fn prepare_singbox_rule_sets(work_dir: &Path, singbox_json: &str) -> Result<String, String> {
-    prepare_singbox_rule_sets_with(work_dir, singbox_json, now_epoch_secs(), download_srs_http)
+    let deadline = Instant::now() + SRS_PREPARE_DEADLINE;
+    prepare_singbox_rule_sets_with(work_dir, singbox_json, now_epoch_secs(), |url| {
+        download_srs_http_until(url, deadline)
+    })
 }
 
 pub(crate) fn prepare_singbox_rule_sets_with(
@@ -486,11 +507,14 @@ pub(crate) fn prepare_singbox_rule_sets_with(
         }
         let dest = rule_sets_dir.join(format!("{}.srs", rule_set.tag));
         let expected_sha = pinned.get(&rule_set.relative_path).map(String::as_str);
-        let existing_record = index.entries.get(&rule_set.tag);
-        let cached_sha = verify_cached_file(&dest, existing_record, expected_sha);
+        let existing_record = index.entries.get(&rule_set.tag).cloned();
+        let cached_sha = verify_cached_file(&dest, existing_record.as_ref(), expected_sha);
 
-        if let (Some(_), Some(record)) = (&cached_sha, existing_record) {
-            if now_secs.saturating_sub(record.updated_at) < SRS_CACHE_TTL_SECS {
+        if let (Some(_), Some(record)) = (&cached_sha, existing_record.as_ref()) {
+            let fresh = now_secs.saturating_sub(record.updated_at) < SRS_CACHE_TTL_SECS;
+            let backing_off = record.last_attempt_at != 0
+                && now_secs.saturating_sub(record.last_attempt_at) < SRS_REFRESH_BACKOFF_SECS;
+            if fresh || backing_off {
                 localized_paths.insert(rule_set.tag.clone(), dest.display().to_string());
                 continue;
             }
@@ -511,6 +535,7 @@ pub(crate) fn prepare_singbox_rule_sets_with(
                         source: verified.source_name,
                         verification: verified.verification,
                         updated_at: now_secs,
+                        last_attempt_at: now_secs,
                     },
                 );
                 index_dirty = true;
@@ -525,6 +550,10 @@ pub(crate) fn prepare_singbox_rule_sets_with(
                             rule_set.tag
                         ),
                     );
+                    if let Some(record) = index.entries.get_mut(&rule_set.tag) {
+                        record.last_attempt_at = now_secs;
+                        index_dirty = true;
+                    }
                     localized_paths.insert(rule_set.tag.clone(), dest.display().to_string());
                 } else {
                     return Err(err);
@@ -594,6 +623,50 @@ rules:
         assert!(validate_srs_bytes(&make_valid_srs(2, &[0x00])).is_err());
         // 过短
         assert!(validate_srs_bytes(b"SRS\x02").is_err());
+    }
+
+    #[test]
+    fn real_singbox_v5_fixture_passes_validation() {
+        let fixture = include_bytes!("../../tests/fixtures/srs-v5.srs");
+        assert_eq!(fixture[3], 5);
+        validate_srs_bytes(fixture).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires CROSSBOW_SINGBOX_BIN (sing-box v1.14.2)"]
+    fn real_singbox_check_accepts_localized_v5_fixture() {
+        use std::process::Command;
+
+        let binary = std::env::var("CROSSBOW_SINGBOX_BIN").expect("set CROSSBOW_SINGBOX_BIN");
+        let dir = tempfile::tempdir().unwrap();
+        let srs_path = dir.path().join("srs-v5.srs");
+        std::fs::write(&srs_path, include_bytes!("../../tests/fixtures/srs-v5.srs")).unwrap();
+        let doc = serde_json::json!({
+            "log": {"level": "error"},
+            "outbounds": [{"type": "direct", "tag": "direct"}],
+            "route": {
+                "rule_set": [{
+                    "type": "local",
+                    "tag": "srs-v5",
+                    "format": "binary",
+                    "path": srs_path,
+                }],
+                "rules": [{"rule_set": "srs-v5", "action": "route", "outbound": "direct"}],
+                "final": "direct",
+            }
+        });
+        let config_path = dir.path().join("config.json");
+        std::fs::write(&config_path, serde_json::to_vec(&doc).unwrap()).unwrap();
+        let out = Command::new(&binary)
+            .args(["check", "-c"])
+            .arg(&config_path)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "sing-box check failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 
     #[test]
@@ -704,31 +777,40 @@ rules:
     }
 
     #[test]
-    fn single_reachable_mirror_succeeds_with_format_validation_and_audit_log() {
+    fn single_reachable_mirror_without_pinned_checksum_is_rejected() {
         let cfg = sample_converted_config();
         let managed = extract_managed_srs_rule_sets(&cfg).unwrap();
         let geoip = &managed[0];
         let good = make_valid_srs(2, &[0x01, 0x00, 0xff, 0x00]);
 
+        let mut fetcher = |url: &str| {
+            if url.contains("gh-proxy.com") {
+                Ok(good.clone())
+            } else {
+                Err("connection reset".into())
+            }
+        };
         let mut logs = Vec::new();
-        let verified = fetch_and_verify_with(
-            geoip,
-            None,
-            |url| {
-                if url.contains("gh-proxy.com") {
-                    Ok(good.clone())
-                } else {
-                    Err("connection reset".into())
-                }
-            },
-            |l| logs.push(l.to_string()),
-        )
-        .unwrap();
-        assert_eq!(
-            verified.verification,
-            VerificationKind::SingleMirrorFormatOnly
+        let err = fetch_and_verify_with(geoip, None, &mut fetcher, |l| logs.push(l.to_string()))
+            .unwrap_err();
+        assert!(
+            err.contains("单一镜像") || err.contains("only one mirror"),
+            "{err}"
         );
-        assert!(logs.iter().any(|l| l.contains("single reachable mirror")));
+        assert!(logs.iter().any(|l| l.contains("only one source")));
+
+        // 固定 SHA-256 清单命中时，单源命中仍可加载。
+        let verified =
+            fetch_and_verify_with(geoip, Some(&sha256_hex_bytes(&good)), &mut fetcher, |_| {})
+                .unwrap();
+        assert_eq!(verified.verification, VerificationKind::PinnedSha256);
+    }
+
+    #[test]
+    fn past_prepare_deadline_rejects_without_attempting_network() {
+        let deadline = Instant::now() - Duration::from_secs(1);
+        let err = download_srs_http_until("https://127.0.0.1:1/unused.srs", deadline).unwrap_err();
+        assert!(err.contains("deadline"), "{err}");
     }
 
     #[test]
@@ -793,6 +875,24 @@ rules:
             Err("offline".into())
         })
         .unwrap();
+
+        // 刷新失败后的 backoff 内不再反复等待网络；超过后允许再试（仍失败则复用旧缓存）。
+        let mut backoff_calls = 0usize;
+        prepare_singbox_rule_sets_with(dir.path(), &cfg, 1_000 + SRS_CACHE_TTL_SECS + 20, |_| {
+            backoff_calls += 1;
+            Err("must not re-fetch inside backoff".into())
+        })
+        .unwrap();
+        assert_eq!(backoff_calls, 0);
+
+        let retry_now = 1_000 + SRS_CACHE_TTL_SECS + 10 + SRS_REFRESH_BACKOFF_SECS + 1;
+        let mut retry_calls = 0usize;
+        prepare_singbox_rule_sets_with(dir.path(), &cfg, retry_now, |_| {
+            retry_calls += 1;
+            Err("offline".into())
+        })
+        .unwrap();
+        assert!(retry_calls > 0);
     }
 
     #[test]
