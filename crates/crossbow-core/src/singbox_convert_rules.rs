@@ -25,11 +25,68 @@ fn is_valid_geosite_payload(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'!' | b'@'))
 }
 
-/// 规则集 tag → sing-box remote 规则集定义；geoip-*/geosite-* 映射到
-/// meta-rules-dat 的 sing 分支，其余 tag 保持 local（不代下载）。
-/// 说明：第三方镜像回退与 `.srs` 完整性校验跟踪在 Issue #766。
-pub(super) fn srs_def(tag: &str, detour: &str) -> Result<Value, ConvertError> {
-    let rel = if let Some(c) = tag.strip_prefix("geoip-") {
+/// MetaCubeX/meta-rules-dat `sing` 分支的受控多镜像源定义（与桌面端 `GEO_FILES` 顺序对齐）：
+/// 1. `gh-proxy.com`（CN 网络优先代理镜像）
+/// 2. `cdn.jsdelivr.net`（独立公共 CDN 备源）
+/// 3. `raw.githubusercontent.com`（GitHub 官方直连源）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SrsMirror {
+    pub name: &'static str,
+    pub is_official: bool,
+    proxy_host: Option<&'static str>,
+    origin_host: &'static str,
+    path_prefix: &'static str,
+}
+
+impl SrsMirror {
+    pub fn url_for(&self, relative_path: &str) -> String {
+        let origin = format!(
+            "https://{}/{}/{relative_path}",
+            self.origin_host, self.path_prefix
+        );
+        match self.proxy_host {
+            Some(proxy) => format!("https://{proxy}/{origin}"),
+            None => origin,
+        }
+    }
+}
+
+pub const SRS_MIRRORS: &[SrsMirror] = &[
+    SrsMirror {
+        name: "gh-proxy",
+        is_official: false,
+        proxy_host: Some("gh-proxy.com"),
+        origin_host: "raw.githubusercontent.com",
+        path_prefix: "MetaCubeX/meta-rules-dat/sing",
+    },
+    SrsMirror {
+        name: "jsdelivr",
+        is_official: false,
+        proxy_host: None,
+        origin_host: "cdn.jsdelivr.net",
+        path_prefix: "gh/MetaCubeX/meta-rules-dat@sing",
+    },
+    SrsMirror {
+        name: "github-raw",
+        is_official: true,
+        proxy_host: None,
+        origin_host: "raw.githubusercontent.com",
+        path_prefix: "MetaCubeX/meta-rules-dat/sing",
+    },
+];
+
+/// 受控的 `geoip-*` / `geosite-*` 二进制规则集元数据（供桌面端多镜像预下载与完整性校验使用）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManagedSrsRuleSet {
+    pub tag: String,
+    pub relative_path: String,
+    pub sources: Vec<(SrsMirror, String)>,
+}
+
+/// 将 `geoip-*` / `geosite-*` 规则集 tag 映射为 `meta-rules-dat@sing` 相对路径，
+/// 并强制执行白名单字符与长度校验；其余 tag 返回 `Ok(None)`。
+pub fn srs_relative_path(tag: &str) -> Result<Option<String>, ConvertError> {
+    if let Some(c) = tag.strip_prefix("geoip-") {
         if !is_valid_geoip_payload(c) {
             return Err(ConvertError::Parse(
                 tr(
@@ -39,7 +96,7 @@ pub(super) fn srs_def(tag: &str, detour: &str) -> Result<Value, ConvertError> {
                 .into(),
             ));
         }
-        Some(format!("geo/geoip/{c}.srs"))
+        Ok(Some(format!("geo/geoip/{c}.srs")))
     } else if let Some(n) = tag.strip_prefix("geosite-") {
         if !is_valid_geosite_payload(n) {
             return Err(ConvertError::Parse(
@@ -50,11 +107,139 @@ pub(super) fn srs_def(tag: &str, detour: &str) -> Result<Value, ConvertError> {
                 .into(),
             ));
         }
-        Some(format!("geo/geosite/{n}.srs"))
+        Ok(Some(format!("geo/geosite/{n}.srs")))
     } else {
-        None
+        Ok(None)
+    }
+}
+
+/// 为合法的 `geoip-*` / `geosite-*` tag 生成受控多镜像下载 URL 列表。
+pub fn srs_mirror_urls(tag: &str) -> Result<Option<Vec<(SrsMirror, String)>>, ConvertError> {
+    let Some(rel) = srs_relative_path(tag)? else {
+        return Ok(None);
     };
-    let Some(rel) = rel else {
+    Ok(Some(
+        SRS_MIRRORS
+            .iter()
+            .copied()
+            .map(|mirror| (mirror, mirror.url_for(&rel)))
+            .collect(),
+    ))
+}
+
+fn is_managed_srs_url(url: &str, relative_path: &str) -> bool {
+    SRS_MIRRORS
+        .iter()
+        .any(|mirror| url == mirror.url_for(relative_path))
+}
+
+/// 从 sing-box JSON 配置中提取由 Crossbow 管理的 `geoip-*` / `geosite-*` 远程二进制规则集。
+/// 仅匹配 URL 严格属于 `SRS_MIRRORS` 集合的条目，不触碰用户原生配置里的自定义远程规则集。
+pub fn extract_managed_srs_rule_sets(singbox_json: &str) -> Result<Vec<ManagedSrsRuleSet>, String> {
+    let doc: Value = serde_json::from_str(singbox_json).map_err(|e| {
+        crate::trf!(
+            "sing-box 配置非法 JSON: {e}",
+            "Invalid sing-box config JSON: {e}"
+        )
+    })?;
+    let Some(defs) = doc
+        .get("route")
+        .and_then(|route| route.get("rule_set"))
+        .and_then(Value::as_array)
+    else {
+        return Ok(Vec::new());
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for def in defs {
+        if def.get("type").and_then(Value::as_str) != Some("remote")
+            || def.get("format").and_then(Value::as_str) != Some("binary")
+        {
+            continue;
+        }
+        let Some(tag) = def.get("tag").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(url) = def.get("url").and_then(Value::as_str) else {
+            continue;
+        };
+        let Ok(Some(relative_path)) = srs_relative_path(tag) else {
+            continue;
+        };
+        if !is_managed_srs_url(url, &relative_path) || !seen.insert(tag.to_string()) {
+            continue;
+        }
+        let sources = SRS_MIRRORS
+            .iter()
+            .copied()
+            .map(|mirror| (mirror, mirror.url_for(&relative_path)))
+            .collect();
+        out.push(ManagedSrsRuleSet {
+            tag: tag.to_string(),
+            relative_path,
+            sources,
+        });
+    }
+    Ok(out)
+}
+
+/// 将已通过本地预下载与完整性校验的受控规则集改写为 `type: "local"`，
+/// 移除远程拉取字段（`url` / `update_interval` / `download_detour`）。
+pub fn localize_srs_rule_sets(
+    singbox_json: &str,
+    localized_paths: &BTreeMap<String, String>,
+) -> Result<String, String> {
+    if localized_paths.is_empty() {
+        return Ok(singbox_json.to_string());
+    }
+    let mut doc: Value = serde_json::from_str(singbox_json).map_err(|e| {
+        crate::trf!(
+            "sing-box 配置非法 JSON: {e}",
+            "Invalid sing-box config JSON: {e}"
+        )
+    })?;
+    if let Some(defs) = doc
+        .get_mut("route")
+        .and_then(|route| route.get_mut("rule_set"))
+        .and_then(Value::as_array_mut)
+    {
+        for def in defs.iter_mut() {
+            if def.get("type").and_then(Value::as_str) != Some("remote")
+                || def.get("format").and_then(Value::as_str) != Some("binary")
+            {
+                continue;
+            }
+            let Some(tag) = def.get("tag").and_then(Value::as_str).map(String::from) else {
+                continue;
+            };
+            let Some(url) = def.get("url").and_then(Value::as_str) else {
+                continue;
+            };
+            let Ok(Some(relative_path)) = srs_relative_path(&tag) else {
+                continue;
+            };
+            if !is_managed_srs_url(url, &relative_path) {
+                continue;
+            }
+            if let Some(local_path) = localized_paths.get(&tag) {
+                *def = json!({
+                    "type": "local",
+                    "tag": tag,
+                    "format": "binary",
+                    "path": local_path,
+                });
+            }
+        }
+    }
+    serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())
+}
+
+/// 规则集 tag → sing-box 规则集定义；`geoip-*`/`geosite-*` 映射到
+/// `meta-rules-dat` 的 `sing` 分支，其余 tag 保持 local（不代下载）。
+/// 桌面端启动 `sing-box` 前会通过 `extract_managed_srs_rule_sets` 执行受控
+/// 多镜像预下载与完整性校验，再用 `localize_srs_rule_sets` 改写为 `type: "local"`（#766）。
+pub(super) fn srs_def(tag: &str, detour: &str) -> Result<Value, ConvertError> {
+    let Some(rel) = srs_relative_path(tag)? else {
         return Ok(
             json!({"type": "local", "tag": tag, "format": "binary", "path": format!("{tag}.srs")}),
         );
@@ -63,7 +248,7 @@ pub(super) fn srs_def(tag: &str, detour: &str) -> Result<Value, ConvertError> {
         "type": "remote",
         "tag": tag,
         "format": "binary",
-        "url": format!("https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/{rel}"),
+        "url": SRS_MIRRORS[0].url_for(&rel),
         "update_interval": "24h"
     });
     if detour != "DIRECT" {

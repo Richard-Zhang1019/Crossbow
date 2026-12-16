@@ -1646,6 +1646,89 @@ fn real_core_crash_restart_rewrites_config() {
     assert_eq!(mgr.status(), CoreStatus::Stopped);
 }
 
+/// 启动链集成：ensure_geo_files 的 sing-box 启动会先把受管 SRS 本地化，
+/// 写进 config.yaml 的是 `type: local`，不是远程 URL。
+#[cfg(unix)]
+#[test]
+fn start_attempt_localizes_singbox_rule_sets_before_writing_config() {
+    use flate2::write::ZlibEncoder;
+    use flate2::Compression;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn make_valid_srs(version: u8, payload: &[u8]) -> Vec<u8> {
+        let mut out = vec![b'S', b'R', b'S', version];
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::best());
+        encoder.write_all(payload).unwrap();
+        out.extend_from_slice(&encoder.finish().unwrap());
+        out
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let base = r#"
+proxies:
+  - name: HK-01
+    type: ss
+    server: 127.0.0.1
+    port: 8388
+    cipher: aes-128-gcm
+    password: pw
+rules:
+  - GEOIP,CN,DIRECT
+  - GEOSITE,cn,DIRECT
+  - MATCH,HK-01
+"#;
+    let cfg = crossbow_core::convert_to_singbox(base, 7897, false, None).unwrap();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let good_ip = make_valid_srs(2, &[0x01, 0x00, 0xff, 0x00]);
+    let good_site = make_valid_srs(2, &[0x02, 0x00, 0xff, 0x00]);
+    crate::engine::srs::prepare_singbox_rule_sets_with(dir.path(), &cfg, now, |url| {
+        if url.ends_with("/geo/geoip/cn.srs") {
+            Ok(good_ip.clone())
+        } else {
+            Ok(good_site.clone())
+        }
+    })
+    .unwrap();
+
+    let mgr = CoreManager::new(PathBuf::from("/bin/sleep"), dir.path().to_path_buf());
+    mgr.set_options(CoreOptions {
+        readiness_timeout_secs: 1,
+        ensure_geo_files: true,
+        ..CoreOptions::default()
+    });
+    let mut sleeper = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+    let pid = sleeper.id();
+    let seen: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let seen_by_spawner = seen.clone();
+    let spawner: CoreSpawner = Box::new(move |config_path, _| {
+        *seen_by_spawner.lock().unwrap() = Some(std::fs::read_to_string(config_path).unwrap());
+        Ok(pid)
+    });
+    let rt = RuntimeConfig {
+        engine: crossbow_core::Engine::SingBox,
+        mixed_port: free_port().unwrap(),
+        ..RuntimeConfig::default()
+    };
+    mgr.start_attempt(&cfg, &rt, Some(spawner)).unwrap();
+    let written = seen.lock().unwrap().clone().unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&written).unwrap();
+    let defs = doc["route"]["rule_set"].as_array().unwrap();
+    assert_eq!(defs.len(), 2);
+    for def in defs {
+        assert_eq!(def["type"], "local");
+        let path = def["path"].as_str().unwrap();
+        assert!(path.contains("rule-sets"), "{path}");
+        assert!(Path::new(path).exists(), "{path}");
+        assert!(def.get("url").is_none());
+    }
+    drop(mgr);
+    let _ = sleeper.kill();
+    let _ = sleeper.wait();
+}
+
 /// 收养场景：无 Child 只有 external_pid，stop() 应能收走外部内核。
 #[cfg(unix)] // Uses /bin/sleep and the Unix external-pid lifecycle.
 #[test]

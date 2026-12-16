@@ -6,4 +6,5 @@ pub mod download;
 pub(crate) mod flow;
 pub mod manager;
 pub mod restart;
+pub mod srs;
 pub mod timing;
