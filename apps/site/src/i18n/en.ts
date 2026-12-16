@@ -589,8 +589,7 @@ export default {
   "home2.simCasePort": "Port 7897 conflict",
   "home2.simCaseProxy": "Proxy cleared externally",
   "home2.simCaseOverride": "Override script error",
-  "home2.simOkResult":
-    "All 7 checks passed · mihomo listening on 127.0.0.1:7897, outbound 64 ms.",
+  "home2.simOkResult": "All 7 checks passed · mihomo listening on 127.0.0.1:7897, outbound 64 ms.",
   "home2.simPortResult":
     "Blocked at step 4 (Mixed port listening); remaining 3 steps skipped → reports conflict with one-click Restart core.",
   "home2.simProxyResult":
