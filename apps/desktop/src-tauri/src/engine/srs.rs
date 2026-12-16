@@ -5,7 +5,7 @@
 //!    预下载规则集并注入 `type: "local"`，消除 sing-box 启动期对单一第三方代理的强依赖。
 //! 2. **分层完整性校验**：
 //!    - 大小上下限（防截断与 DoS 响应）
-//!    - SRS 二进制头部（`b"SRS"` + 版本 `1..=4`）+ zlib 完整解压与 Adler-32 校验 +
+//!    - SRS 二进制头部（`b"SRS"` + 版本 `1..=5`；sing-box v1.14.2 的 RuleSetVersionCurrent）+ zlib 完整解压与 Adler-32 校验 +
 //!      首部 uvarint `rule_count >= 1`（防 HTML 错误页、半截残片与压缩炸弹）
 //!    - 固定 SHA-256 清单（内置表 + `work_dir/rule-sets/checksums.json`，命中时严格 fail-closed）
 //!    - 跨源摘要交叉验证：无固定清单时，若首个命中为第三方镜像，自动向独立源复核 SHA-256；
@@ -80,7 +80,7 @@ pub(crate) struct VerifiedSrs {
 
 /// 校验 `.srs` 二进制格式完整性：
 /// - 体积界限（`6..=MAX_SRS_FILE_BYTES`）
-/// - 3 字节魔数 `b"SRS"` + 1 字节协议版本（`1..=4`）
+/// - 3 字节魔数 `b"SRS"` + 1 字节协议版本（`1..=5`；sing-box v1.14.2 的 RuleSetVersionCurrent）
 /// - 完整 zlib 解压（含 Adler-32 校验）与解压体积上限
 /// - 解压流首部合法 uvarint `rule_count >= 1`
 pub fn validate_srs_bytes(bytes: &[u8]) -> Result<(), String> {
@@ -106,7 +106,7 @@ pub fn validate_srs_bytes(bytes: &[u8]) -> Result<(), String> {
         .into());
     }
     let version = bytes[3];
-    if !(1..=4).contains(&version) {
+    if !(1..=5).contains(&version) {
         return Err(crate::trf!(
             "不支持的 SRS 格式版本：{version}",
             "Unsupported SRS format version: {version}"
@@ -574,8 +574,8 @@ rules:
     }
 
     #[test]
-    fn validate_srs_bytes_accepts_valid_v1_to_v4_and_rejects_corrupt_inputs() {
-        for version in 1..=4 {
+    fn validate_srs_bytes_accepts_valid_v1_to_v5_and_rejects_corrupt_inputs() {
+        for version in 1..=5 {
             let valid = make_valid_srs(version, &[0x01, 0x00, 0xff, 0x00]);
             validate_srs_bytes(&valid).unwrap_or_else(|e| panic!("v{version} failed: {e}"));
         }
