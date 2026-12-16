@@ -1,10 +1,10 @@
 import ProfileSwitcher from "@/components/ProfileSwitcher";
 import { UpdateEntry } from "@/components/UpdateEntry";
 import { parseNavigation, type NavigationTarget } from "@/lib/workflow";
-import { subscriptionCleanup, subscribeAll, unsubscribe } from "@/lib/unlisten";
+import { subscriptionCleanup, subscribeAll } from "@/lib/unlisten";
 import { ButtonBase } from "@/components/Button";
 import { Icon } from "@/components/Icon";
-import { notify, resolveRestartHints } from "@/notifications/service";
+import { notify } from "@/notifications/service";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import HomePage, { coreTextShort } from "@/pages/Home";
 import ProxiesPage from "@/pages/Proxies";
@@ -29,7 +29,8 @@ export function dragWindow(e: React.MouseEvent) {
       .catch(() => {});
   }
 }
-import { ipc, type UiSettings, type PlatformCapabilities, type CoreStatus } from "@/services/ipc";
+import { ipc, type UiSettings, type PlatformCapabilities } from "@/services/ipc";
+import { useDesktopState } from "@/state/DesktopStateProvider";
 import {
   NotificationHistory,
   useNotificationNavigation,
@@ -93,11 +94,11 @@ export default function App() {
     initialPageFromLocation() === "settings" ? "app" : "general",
   );
   const [configTab, setConfigTab] = useState<"sources" | "rules" | "overrides">("sources");
-  const [profileName, setProfileName] = useState("");
+  const { coreStatus, profiles, activeProfileId, engineConfig } = useDesktopState();
+  const profileName = profiles.find((p) => p.id === activeProfileId)?.name ?? "";
+  const mixedPort = engineConfig?.mixed_port ?? null;
   const [appVersion, setAppVersion] = useState("");
-  const [coreStatus, setCoreStatus] = useState<CoreStatus | null>(null);
   const [coreLabel, setCoreLabel] = useState<string>("");
-  const [mixedPort, setMixedPort] = useState<number | null>(null);
   const [capabilities, setCapabilities] = useState<PlatformCapabilities | null>(null);
   const diagnosisRevision = useRef(0);
   const [diagnosisListeners, setDiagnosisListeners] = useState<Promise<void> | null>(null);
@@ -144,19 +145,6 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    let receivedStatus = false;
-    const un = ipc.onCoreStatus((status) => {
-      receivedStatus = true;
-      // 内核从重启窗口恢复：把「内核重启中」提示统一标记为已恢复（#666）。
-      if (status.state === "Running") void resolveRestartHints();
-      if (active) setCoreStatus(status);
-    });
-    void un
-      .then(() => ipc.coreStatus())
-      .then((status) => {
-        if (active && !receivedStatus) setCoreStatus(status);
-      })
-      .catch(() => {});
     void ipc
       .appVersion()
       .then((value) => {
@@ -165,63 +153,26 @@ export default function App() {
       .catch(() => {});
     return () => {
       active = false;
-      unsubscribe(un);
     };
   }, []);
 
   useEffect(() => {
-    let alive = true,
-      revision = 0;
-    const refresh = async () => {
-      const current = ++revision;
-      try {
-        const [rows, id] = await Promise.all([ipc.listProfiles(), ipc.activeProfileId()]);
-        if (alive && current === revision)
-          setProfileName(rows.find((p) => p.id === id)?.name ?? "");
-      } catch {
-        /* The switcher exposes its own read failure and retry. */
-      }
-    };
-    void refresh();
-    // 页头配置名只在挂载和后端事件时刷新，不随页面切换重订、重读（#753）。
-    // 切换配置的唯一来源是后端事件（页面内的切换器与托盘菜单都走 set_active_profile）：
-    // 这里只转发 DOM 事件，由下面的监听读一次，Home 等既有监听者各自刷新。
-    const cleanupBackend = subscriptionCleanup(
-      ipc.onProfileSwitched(() => {
-        if (alive) window.dispatchEvent(new CustomEvent("cb:profile-switched"));
-      }),
-    );
-    // 重命名等只改配置列表、不切换配置的改动，同样要反映到页头名称。
-    const cleanupUpdated = subscriptionCleanup(ipc.onProfileUpdated(() => void refresh()));
-    window.addEventListener("cb:profile-switched", refresh);
-    return () => {
-      alive = false;
-      window.removeEventListener("cb:profile-switched", refresh);
-      cleanupBackend();
-      cleanupUpdated();
-    };
-  }, []);
-
-  const refreshCoreLabel = () => {
+    if (!engineConfig) return;
+    let active = true;
     ipc
-      .getEngineConfig()
-      .then((e) => {
-        setMixedPort(e.mixed_port ?? null);
-        return ipc.coreBinaryInfoFor(e.engine).then((info) => {
-          void notify.resolve("app-engine-read");
-          setCoreLabel(
-            `${e.engine === "singbox" ? "sing-box" : "mihomo"} ${shortVersion(info?.version)}`,
-          );
-        });
+      .coreBinaryInfoFor(engineConfig.engine)
+      .then((info) => {
+        if (!active) return;
+        void notify.resolve("app-engine-read");
+        setCoreLabel(
+          `${engineConfig.engine === "singbox" ? "sing-box" : "mihomo"} ${shortVersion(info?.version)}`,
+        );
       })
       .catch((error) => notify.error(error, "app-engine-read"));
-  };
-
-  useEffect(() => {
-    // 窗口底部的内核标识：跟随持久化引擎与其二进制版本；引擎切换时重取
-    refreshCoreLabel();
-    return subscriptionCleanup(ipc.onEngineChanged(refreshCoreLabel));
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [engineConfig]);
 
   // 托盘「发现新版本」等入口跳转设置页
   useEffect(() => {

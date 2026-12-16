@@ -218,6 +218,39 @@ class UnwrapGuardTest(unittest.TestCase):
             self.assertTrue(check_unwraps.is_excluded_test_module(base / "threading.rs", excluded))
             self.assertFalse(check_unwraps.is_excluded_test_module(base / "prod.rs", excluded))
 
+    def test_external_cfg_test_module_path_attr_is_excluded(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            (base / "engine").mkdir()
+            (base / "engine" / "manager.rs").write_text(
+                '#[cfg(test)]\n#[path = "nested/manager_tests.rs"]\nmod tests;\n',
+                encoding="utf-8",
+            )
+            (base / "engine" / "nested").mkdir()
+            (base / "engine" / "nested" / "manager_tests.rs").write_text(
+                "fn f() { x.unwrap(); }", encoding="utf-8"
+            )
+            (base / "engine" / "prod.rs").write_text("fn f() { x.unwrap(); }", encoding="utf-8")
+            excluded = check_unwraps.external_test_modules(base)
+            self.assertTrue(
+                check_unwraps.is_excluded_test_module(
+                    base / "engine" / "nested" / "manager_tests.rs", excluded
+                )
+            )
+            self.assertFalse(
+                check_unwraps.is_excluded_test_module(base / "engine" / "prod.rs", excluded)
+            )
+
+    def test_commented_external_test_module_is_not_excluded(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            (base / "lib.rs").write_text(
+                '// #[cfg(test)] #[path = "prod.rs"] mod tests;\n', encoding="utf-8"
+            )
+            (base / "prod.rs").write_text("fn f() { x.unwrap(); }", encoding="utf-8")
+            excluded = check_unwraps.external_test_modules(base)
+            self.assertFalse(check_unwraps.is_excluded_test_module(base / "prod.rs", excluded))
+
     def test_ignores_test_code_and_literals(self):
         source = """
             /* outer /* .unwrap() */ comment */

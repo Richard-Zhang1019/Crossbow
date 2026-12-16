@@ -1,5 +1,4 @@
 use std::ffi::{c_void, OsStr, OsString};
-use std::io::Read;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -395,17 +394,7 @@ fn read_limited(path: &Path, max: u64) -> Result<Vec<u8>, String> {
         return Err("source must be a regular file".into());
     }
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
-        return Err("source must be a regular file".into());
-    }
-    let mut bytes = Vec::new();
-    file.take(max + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > max {
-        return Err("file too large".into());
-    }
-    Ok(bytes)
+    crossbow_service::read_limited_file(file, max)
 }
 
 struct Managed {

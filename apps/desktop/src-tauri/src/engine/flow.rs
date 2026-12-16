@@ -961,15 +961,11 @@ pub(crate) fn controller_answers(state: &AppState) -> bool {
     let Some((port, secret)) = state.core().controller() else {
         return false;
     };
-    ureq::AgentBuilder::new()
-        .try_proxy_from_env(false)
-        .redirects(0)
-        .timeout(std::time::Duration::from_millis(800))
-        .build()
-        .get(&format!("http://127.0.0.1:{port}/version"))
-        .set("Authorization", &format!("Bearer {secret}"))
-        .call()
-        .is_ok_and(|response| response.status() == 200)
+    crate::engine::api::probe_controller_version(
+        port,
+        &secret,
+        std::time::Duration::from_millis(800),
+    )
 }
 
 /// 节点操作先执行；只有控制接口不可达（内核正在启动或重启）才等待就绪

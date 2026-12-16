@@ -1,0 +1,678 @@
+@layer components {
+  /* #488：系统代理故障取证卡（诊断页，观察模式）。 */
+  .cb-fault-evidence {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cb-space-6);
+    margin-bottom: var(--cb-space-14);
+    padding: var(--cb-space-12) var(--cb-space-14);
+  }
+  .cb-fault-state {
+    font-size: var(--cb-type-caption);
+    color: var(--cb-text-dim);
+  }
+  .cb-fault-state.ongoing {
+    color: var(--cb-accent);
+    font-weight: var(--cb-weight-semibold);
+  }
+  .cb-fault-time,
+  .cb-fault-observed {
+    margin: 0;
+    font-size: var(--cb-type-caption);
+    color: var(--cb-text-dim);
+    overflow-wrap: anywhere;
+  }
+
+  /* ============================================================
+   诊断页改版：列表是唯一滚动区，状态带/故障条/页头固定。
+   高度链：.cb-paper（frame 网格 1fr，有确定高度）→ 页内容 → 页根 → 列表。
+   :has 不支持时（旧 WebKit）整链失效，退化为旧的整页滚动。
+   ============================================================ */
+  .cb-paper:has(> .cb-page-content.cb-view-diagnostics) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .cb-paper:has(> .cb-page-content.cb-view-diagnostics) > .cb-workspace-bar {
+    flex: none;
+  }
+  .cb-page-content.cb-view-diagnostics {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0;
+    max-width: none;
+  }
+  .cb-diagnostics-page {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: var(--cb-page-pad-y) 0 0;
+  }
+
+  /* #633: the page header owns actions; content grows only inside one scroll viewport. */
+  .cb-diagnostics-page > .cb-page-head {
+    flex-wrap: nowrap;
+    align-items: flex-start;
+    padding-inline: var(--cb-page-pad-x);
+  }
+  .cb-diagnostics-page .cb-page-heading {
+    flex: 1;
+  }
+  .cb-diag-band-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--cb-space-8);
+    flex: none;
+  }
+  .cb-diag-section-title {
+    font-size: var(--cb-type-body);
+    font-weight: var(--cb-weight-semibold);
+    margin: 0;
+  }
+  .cb-diag-current {
+    padding: var(--cb-space-4) 0 var(--cb-space-20);
+  }
+  .cb-diag-idle {
+    margin-top: var(--cb-space-12);
+    padding: var(--cb-space-18) var(--cb-space-20);
+    border: var(--cb-stroke-1) solid var(--cb-line);
+    border-radius: var(--cb-radius-10);
+  }
+  .cb-diag-idle h3 {
+    display: flex;
+    align-items: center;
+    gap: var(--cb-space-8);
+    font-size: var(--cb-type-section);
+    font-weight: var(--cb-weight-medium);
+  }
+  .cb-diag-idle h3 svg {
+    color: var(--cb-text-dim);
+    flex: none;
+  }
+  .cb-diag-idle p {
+    margin-top: var(--cb-space-8);
+    color: var(--cb-text-dim);
+    font-size: var(--cb-type-secondary);
+    line-height: var(--cb-leading-1_65);
+  }
+  .cb-diag-tools {
+    border-top: var(--cb-stroke-1) solid var(--cb-line);
+    padding-top: var(--cb-space-18);
+  }
+  .cb-diag-tools-head {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: var(--cb-space-6) var(--cb-space-16);
+    margin-bottom: var(--cb-space-12);
+  }
+  .cb-diag-tools-head p {
+    color: var(--cb-text-dim);
+    font-size: var(--cb-type-caption);
+  }
+  .cb-diag-summary {
+    display: flex;
+    align-items: center;
+    gap: var(--cb-space-12);
+    margin: var(--cb-space-12) 0;
+    padding: var(--cb-space-12) var(--cb-space-16);
+    border-radius: var(--cb-radius-10);
+    background: var(--cb-surface);
+  }
+  .cb-diag-summary h2 {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--cb-space-6) var(--cb-space-8);
+    font-size: var(--cb-type-section);
+    font-weight: var(--cb-weight-semibold);
+  }
+  .cb-diag-summary p {
+    font-size: var(--cb-type-secondary);
+    line-height: var(--cb-leading-18-px);
+    color: var(--cb-text-dim);
+    margin-top: var(--cb-space-4);
+  }
+  .cb-diag-band-text {
+    min-width: 0;
+    flex: 1;
+    overflow-wrap: anywhere;
+  }
+  .cb-diag-band-chip {
+    padding: var(--cb-space-1) var(--cb-space-9);
+    border-radius: var(--cb-radius-pill);
+    background: var(--cb-accent-soft);
+    color: var(--cb-accent);
+    font-size: var(--cb-type-caption);
+    font-weight: var(--cb-weight-semibold);
+  }
+
+  /* 故障取证：默认折叠为一行摘要条，展开为探针网格 */
+  .cb-fault-evidence {
+    flex: none;
+    margin: 0 0 var(--cb-space-10);
+    padding: 0;
+    gap: 0;
+    overflow: hidden;
+  }
+  .cb-fault-evidence-toggle {
+    display: flex;
+    align-items: center;
+    gap: var(--cb-space-10);
+    width: 100%;
+    padding: var(--cb-space-11) var(--cb-space-16);
+    border: 0;
+    border-radius: inherit;
+    background: none;
+    color: var(--cb-text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .cb-fault-evidence-toggle:focus-visible {
+    outline: var(--cb-stroke-2) solid var(--cb-accent);
+    outline-offset: calc(-1 * var(--cb-stroke-2));
+  }
+  .cb-diag-disclosure-text {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cb-space-4);
+    min-width: 0;
+    flex: 1;
+  }
+  .cb-diag-disclosure-title {
+    font-size: var(--cb-type-body);
+    font-weight: var(--cb-weight-semibold);
+  }
+  .cb-fault-chev {
+    display: inline-flex;
+    color: var(--cb-text-dim);
+    transition: transform var(--cb-duration-160) ease;
+    flex: none;
+  }
+  .cb-fault-evidence.open .cb-fault-chev {
+    transform: rotate(90deg);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .cb-fault-chev {
+      transition: none;
+    }
+  }
+  .cb-fault-evidence-sum {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: var(--cb-type-caption);
+    color: var(--cb-text-dim);
+  }
+  .cb-fault-state {
+    margin-left: auto;
+    flex: none;
+    padding: var(--cb-space-2) var(--cb-space-10);
+    border-radius: var(--cb-radius-pill);
+    font-size: var(--cb-type-caption);
+    color: var(--cb-text-dim);
+    background: var(--cb-surface-2);
+  }
+  .cb-fault-state.ongoing {
+    color: var(--cb-accent);
+    background: var(--cb-accent-soft);
+    font-weight: var(--cb-weight-semibold);
+  }
+  .cb-fault-detail {
+    border-top: var(--cb-stroke-1) solid var(--cb-line);
+    padding: var(--cb-space-14) var(--cb-space-16) var(--cb-space-16);
+  }
+  .cb-fault-probe-grid {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    table-layout: fixed;
+    border: var(--cb-stroke-1) solid var(--cb-line);
+    border-radius: var(--cb-radius-10);
+    overflow: hidden;
+    margin: 0 0 var(--cb-space-10);
+  }
+  .cb-fault-col-layer {
+    width: 150px;
+  }
+  .cb-fault-grid-h {
+    padding: var(--cb-space-7) var(--cb-space-14);
+    background: var(--cb-surface-2);
+    color: var(--cb-faint);
+    font-size: var(--cb-type-caption);
+    font-weight: var(--cb-weight-semibold);
+    text-align: left;
+  }
+  .cb-fault-grid-c {
+    padding: var(--cb-space-8) var(--cb-space-14);
+    font-size: var(--cb-type-secondary);
+    border-top: var(--cb-stroke-1) solid var(--cb-line);
+    vertical-align: middle;
+    text-align: left;
+  }
+  .cb-fault-grid-c + .cb-fault-grid-c {
+    border-left: var(--cb-stroke-1) solid var(--cb-line);
+  }
+  .cb-fault-layer-name {
+    font-weight: var(--cb-weight-medium);
+  }
+  .cb-fault-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cb-space-6);
+    padding: var(--cb-space-2) var(--cb-space-10);
+    border-radius: var(--cb-radius-pill);
+    font-size: var(--cb-type-caption);
+    width: fit-content;
+  }
+  .cb-fault-pill::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: var(--cb-radius-circle);
+    background: currentColor;
+    flex: none;
+  }
+  .cb-fault-pill.ok {
+    color: var(--cb-ok);
+    background: color-mix(in srgb, var(--cb-ok) 10%, var(--cb-bg));
+  }
+  .cb-fault-pill.bad {
+    color: var(--cb-bad);
+    background: color-mix(in srgb, var(--cb-bad) 12%, var(--cb-bg));
+  }
+  .cb-fault-na {
+    color: var(--cb-faint);
+    font-size: var(--cb-type-secondary);
+  }
+  .cb-fault-ifchips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--cb-space-8);
+    margin-top: var(--cb-space-8);
+  }
+  .cb-fault-ifchip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cb-space-7);
+    max-width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    padding: var(--cb-space-4) var(--cb-space-11);
+    border: var(--cb-stroke-1) solid var(--cb-line);
+    border-radius: var(--cb-radius-8);
+    background: var(--cb-bg);
+    font-size: var(--cb-type-secondary);
+  }
+  .cb-fault-ifchip code {
+    font-family: var(--cb-mono);
+    font-size: var(--cb-type-caption);
+    color: var(--cb-text-dim);
+  }
+  .cb-fault-arrow {
+    color: var(--cb-faint);
+  }
+  .cb-fault-prev {
+    margin-top: var(--cb-space-12);
+    font-size: var(--cb-type-secondary);
+  }
+  .cb-fault-prev summary {
+    width: fit-content;
+    cursor: pointer;
+    color: var(--cb-text-dim);
+    padding-block: var(--cb-space-4);
+  }
+  .cb-fault-prev summary:hover {
+    color: var(--cb-text);
+  }
+  .cb-fault-prev .cb-fault-probe-grid {
+    margin-top: var(--cb-space-10);
+  }
+
+  /* Results, fault evidence and DNS share the scroll owner below. */
+  .cb-diag-results {
+    display: flex;
+    flex-direction: column;
+    overflow: visible;
+    max-height: none;
+    border-top: var(--cb-stroke-1) solid var(--cb-line);
+    padding-top: var(--cb-space-4);
+  }
+  .cb-diag-results > section {
+    flex: none;
+    border: 0;
+    border-bottom: var(--cb-stroke-1) solid var(--cb-line);
+    border-radius: 0;
+    background: transparent;
+    padding: var(--cb-space-13) 0 var(--cb-space-13) var(--cb-space-16);
+    position: relative;
+  }
+  .cb-diag-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0 calc(var(--cb-page-pad-x) - var(--cb-space-9)) var(--cb-page-pad-y)
+      var(--cb-page-pad-x);
+    scrollbar-gutter: stable;
+  }
+  .cb-diag-scroll:focus-visible {
+    outline: var(--cb-stroke-2) solid var(--cb-accent);
+    outline-offset: calc(-1 * var(--cb-stroke-2));
+  }
+  /* 首个失败项在列表内升级，替代独立的优先处理大卡 */
+  .cb-diagnostic-step.first-failed {
+    background: color-mix(in srgb, var(--cb-warn) 5%, transparent);
+  }
+  .cb-diagnostic-step.first-failed::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 10px;
+    bottom: 10px;
+    width: 2.5px;
+    border-radius: var(--cb-radius-2);
+    background: var(--cb-warn);
+  }
+  .cb-prio-tag {
+    padding: var(--cb-space-1) var(--cb-space-8);
+    border-radius: var(--cb-radius-pill);
+    background: color-mix(in srgb, var(--cb-warn) 12%, transparent);
+    color: var(--cb-warn);
+    font-size: var(--cb-type-caption);
+    font-weight: var(--cb-weight-semibold);
+    flex: none;
+  }
+  .cb-check-state-fail,
+  .cb-diagnostic-step > .cb-check-state-fail {
+    color: var(--cb-bad);
+    font-weight: var(--cb-weight-semibold);
+  }
+  /* Auxiliary disclosures flow naturally within the diagnostics scroll viewport. */
+  .cb-dnsprobe-check {
+    flex: none;
+    margin: 0 0 var(--cb-space-10);
+    padding: 0;
+    gap: 0;
+    overflow: hidden;
+  }
+  .cb-dnsprobe-check-toggle {
+    display: flex;
+    align-items: center;
+    gap: var(--cb-space-10);
+    width: 100%;
+    padding: var(--cb-space-11) var(--cb-space-16);
+    border: 0;
+    border-radius: inherit;
+    background: none;
+    color: var(--cb-text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .cb-dnsprobe-check-toggle:focus-visible {
+    outline: var(--cb-stroke-2) solid var(--cb-accent);
+    outline-offset: calc(-1 * var(--cb-stroke-2));
+  }
+  .cb-dnsprobe-check.open .cb-fault-chev {
+    transform: rotate(90deg);
+  }
+  .cb-dnsprobe-check-sum {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: var(--cb-type-caption);
+    color: var(--cb-text-dim);
+  }
+  .cb-dnsprobe-tone {
+    margin-left: auto;
+    flex: 0 1 auto;
+    max-width: 34%;
+    overflow-wrap: anywhere;
+    padding: var(--cb-space-2) var(--cb-space-10);
+    border-radius: var(--cb-radius-pill);
+    font-size: var(--cb-type-caption);
+    color: var(--cb-text-dim);
+    background: var(--cb-surface-2);
+  }
+  .cb-dnsprobe-tone[data-state="ok"] {
+    color: var(--cb-ok);
+    background: color-mix(in srgb, var(--cb-ok) 10%, var(--cb-bg));
+  }
+  .cb-dnsprobe-tone[data-state="bad"] {
+    color: var(--cb-bad);
+    background: color-mix(in srgb, var(--cb-bad) 12%, var(--cb-bg));
+  }
+  .cb-dnsprobe-tone[data-state="warn"] {
+    color: var(--cb-warn);
+    background: color-mix(in srgb, var(--cb-warn) 12%, var(--cb-bg));
+  }
+  .cb-dnsprobe-check-body {
+    border-top: var(--cb-stroke-1) solid var(--cb-line);
+    padding: var(--cb-space-14) var(--cb-space-16) var(--cb-space-16);
+    /* 卡片与检查列表共用外层滚动区，这里不再自建内滚（避免嵌套滚动条挡住表单标签）。 */
+  }
+  .cb-dnsprobe-form {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--cb-space-12);
+    flex-wrap: wrap;
+  }
+  .cb-dnsprobe-field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cb-space-4);
+    flex: 1 1 220px;
+    min-width: 180px;
+    font-size: var(--cb-type-caption);
+    color: var(--cb-text-dim);
+  }
+  .cb-dnsprobe-type {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cb-space-4);
+    font-size: var(--cb-type-caption);
+    color: var(--cb-text-dim);
+  }
+  .cb-dnsprobe-type .cb-segments {
+    width: auto;
+  }
+  .cb-dnsprobe-hint {
+    margin-top: var(--cb-space-10);
+    font-size: var(--cb-type-caption);
+    color: var(--cb-faint);
+  }
+  .cb-dnsprobe-result {
+    margin-top: var(--cb-space-12);
+  }
+  .cb-dnsprobe-verdict {
+    font-size: var(--cb-type-body);
+    font-weight: var(--cb-weight-semibold);
+  }
+  .cb-dnsprobe-verdict[data-state="ok"] {
+    color: var(--cb-ok);
+  }
+  .cb-dnsprobe-verdict[data-state="bad"] {
+    color: var(--cb-bad);
+  }
+  .cb-dnsprobe-verdict[data-state="warn"] {
+    color: var(--cb-warn);
+  }
+  .cb-dnsprobe-verdict-hint {
+    margin-top: var(--cb-space-2);
+    font-size: var(--cb-type-caption);
+    line-height: var(--cb-leading-17-px);
+    color: var(--cb-text-dim);
+  }
+  .cb-dnsprobe-paths {
+    margin-top: var(--cb-space-10);
+    border: var(--cb-stroke-1) solid var(--cb-line);
+    border-radius: var(--cb-radius-10);
+    overflow: hidden;
+  }
+  .cb-dnsprobe-path-row {
+    padding: var(--cb-space-9) var(--cb-space-12);
+  }
+  .cb-dnsprobe-path-row + .cb-dnsprobe-path-row {
+    border-top: var(--cb-stroke-1) solid var(--cb-line);
+  }
+  .cb-dnsprobe-path-head {
+    display: flex;
+    align-items: center;
+    gap: var(--cb-space-8);
+  }
+  .cb-dnsprobe-path-name {
+    font-size: var(--cb-type-secondary);
+    font-weight: var(--cb-weight-medium);
+  }
+  .cb-dnsprobe-ms {
+    margin-left: auto;
+    font-size: var(--cb-type-caption);
+    color: var(--cb-text-dim);
+  }
+  .cb-dnsprobe-pill {
+    padding: var(--cb-space-1) var(--cb-space-8);
+    border-radius: var(--cb-radius-pill);
+    font-size: var(--cb-type-caption);
+    background: var(--cb-surface-2);
+    color: var(--cb-text-dim);
+  }
+  .cb-dnsprobe-pill[data-state="ok"] {
+    color: var(--cb-ok);
+    background: color-mix(in srgb, var(--cb-ok) 10%, var(--cb-bg));
+  }
+  .cb-dnsprobe-pill[data-state="bad"] {
+    color: var(--cb-bad);
+    background: color-mix(in srgb, var(--cb-bad) 12%, var(--cb-bg));
+  }
+  .cb-dnsprobe-answers {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--cb-space-8);
+    margin-top: var(--cb-space-4);
+    font-size: var(--cb-type-secondary);
+    overflow-wrap: anywhere;
+  }
+  .cb-dnsprobe-ttl {
+    font-size: var(--cb-type-caption);
+    color: var(--cb-faint);
+  }
+  .cb-dnsprobe-note {
+    margin-top: var(--cb-space-4);
+    font-size: var(--cb-type-caption);
+    color: var(--cb-text-dim);
+    overflow-wrap: anywhere;
+  }
+  .cb-dnsprobe-context {
+    margin-top: var(--cb-space-8);
+    font-size: var(--cb-type-caption);
+    color: var(--cb-text-dim);
+    overflow-wrap: anywhere;
+  }
+  .cb-dnsprobe-warn {
+    margin-top: var(--cb-space-6);
+    font-size: var(--cb-type-caption);
+    color: var(--cb-warn);
+    overflow-wrap: anywhere;
+  }
+  .cb-dnsprobe-unknown {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--cb-space-6);
+    margin-top: var(--cb-space-10);
+  }
+  .cb-dnsprobe-unknown-label {
+    font-size: var(--cb-type-caption);
+    color: var(--cb-text-dim);
+  }
+  .cb-dnsprobe-unknown-chip {
+    padding: var(--cb-space-1) var(--cb-space-8);
+    border: var(--cb-stroke-1) solid var(--cb-line);
+    border-radius: var(--cb-radius-pill);
+    font-size: var(--cb-type-caption);
+    color: var(--cb-faint);
+  }
+  .cb-dnsprobe-unknown-hint {
+    flex-basis: 100%;
+    font-size: var(--cb-type-caption);
+    color: var(--cb-faint);
+  }
+  .cb-dnsprobe-actions {
+    display: flex;
+    gap: var(--cb-space-8);
+    margin-top: var(--cb-space-12);
+  }
+  .cb-dnsprobe-history {
+    list-style: none;
+    margin: var(--cb-space-10) 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--cb-space-2);
+  }
+  .cb-dnsprobe-history-item {
+    display: flex;
+    align-items: center;
+    gap: var(--cb-space-10);
+    width: 100%;
+    padding: var(--cb-space-6) var(--cb-space-10);
+    border: 0;
+    border-radius: var(--cb-radius-8);
+    background: none;
+    color: var(--cb-text-dim);
+    font: inherit;
+    font-size: var(--cb-type-caption);
+    text-align: left;
+    cursor: pointer;
+  }
+  .cb-dnsprobe-history-item:hover,
+  .cb-dnsprobe-history-item.current {
+    background: var(--cb-surface-2);
+    color: var(--cb-text);
+  }
+  .cb-dnsprobe-history-item:focus-visible {
+    outline: var(--cb-stroke-2) solid var(--cb-accent);
+    outline-offset: calc(-1 * var(--cb-stroke-2));
+  }
+  .cb-dnsprobe-history-verdict {
+    margin-left: auto;
+    flex: none;
+  }
+  .cb-dnsprobe-history-verdict[data-state="ok"] {
+    color: var(--cb-ok);
+  }
+  .cb-dnsprobe-history-verdict[data-state="bad"] {
+    color: var(--cb-bad);
+  }
+  .cb-dnsprobe-history-verdict[data-state="warn"] {
+    color: var(--cb-warn);
+  }
+  @media (max-height: 620px) {
+    .cb-diag-summary {
+      margin-top: var(--cb-space-10);
+      padding: var(--cb-space-8) var(--cb-space-12);
+    }
+    .cb-fault-evidence-toggle {
+      padding: var(--cb-space-8) var(--cb-space-12);
+    }
+    .cb-fault-detail {
+      padding: var(--cb-space-10) var(--cb-space-12) var(--cb-space-12);
+    }
+    .cb-diag-results > section {
+      padding: var(--cb-space-5) 0 var(--cb-space-5) var(--cb-space-16);
+    }
+  }
+  @media (max-width: 720px) {
+    .cb-fault-col-layer {
+      width: 110px;
+    }
+    .cb-fault-grid-h,
+    .cb-fault-grid-c {
+      padding-inline: var(--cb-space-10);
+    }
+  }
+}

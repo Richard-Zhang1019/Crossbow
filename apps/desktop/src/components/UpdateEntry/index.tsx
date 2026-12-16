@@ -1,37 +1,13 @@
-import { useEffect, useState } from "react";
 import { Button } from "@/components/Button";
 import { ProgressRing } from "@/components/ProgressRing";
 import { Icon } from "@/components/Icon";
 import { useT } from "@/i18n/i18n";
-import { ipc, type UpdateState } from "@/services/ipc";
+import { useDesktopState } from "@/state/DesktopStateProvider";
 
 /** The toolbar stays subscribed across pages. Updates are applied from Settings. */
 export function UpdateEntry({ onOpen }: { onOpen: () => void }) {
   const t = useT();
-  const [update, setUpdate] = useState<UpdateState | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    let receivedEvent = false;
-    const unlisten = ipc.onUpdateState((state) => {
-      if (!active) return;
-      receivedEvent = true;
-      setUpdate(state);
-    });
-    void unlisten
-      .then(() => ipc.updateStateGet())
-      .then((state) => {
-        if (active && !receivedEvent) setUpdate(state);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-      void unlisten.then(
-        (off) => off(),
-        () => {},
-      );
-    };
-  }, []);
+  const { updateState: update } = useDesktopState();
 
   if (!update) return null;
   const download = update.downloaded ? null : update.progress;

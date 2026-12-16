@@ -17,6 +17,20 @@ const BENCHMARK_URL_REVIEW: &str = "https://cp.cloudflare.com/generate_204";
 const BENCHMARK_URL_HTTPS: &str = "https://www.gstatic.com/generate_204";
 pub(crate) const NODE_DELAY_REQUEST_BUDGET: Duration = Duration::from_secs(7);
 
+/// 轻量探测 Clash API `/version` 是否返回 200（禁用代理与重定向）。
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+pub(crate) fn probe_controller_version(port: u16, secret: &str, timeout: Duration) -> bool {
+    ureq::AgentBuilder::new()
+        .try_proxy_from_env(false)
+        .redirects(0)
+        .timeout(timeout)
+        .build()
+        .get(&format!("http://127.0.0.1:{port}/version"))
+        .set("Authorization", &format!("Bearer {secret}"))
+        .call()
+        .is_ok_and(|response| response.status() == 200)
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct NodeView {
     pub name: String,
