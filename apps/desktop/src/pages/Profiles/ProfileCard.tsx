@@ -6,13 +6,7 @@ import type { Profile, ProfileStatus } from "@/services/ipc";
 import Select from "@/components/Select";
 import { useT } from "@/i18n/i18n";
 import { useClipboardFeedback } from "@/hooks/useClipboardFeedback";
-
-function fmtBytesLocal(n: number): string {
-  if (n <= 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  const i = Math.min(Math.floor(Math.log(n) / Math.log(1024)), units.length - 1);
-  return `${(n / 1024 ** i).toFixed(1)} ${units[i]}`;
-}
+import { fmtBytes } from "@/lib/format";
 
 export function fmtTime(
   ts: number | null | undefined,
@@ -156,8 +150,8 @@ export function ProfileCard({
                   </div>
                   <p>
                     {t("profiles.quotaUsage", {
-                      used: fmtBytesLocal(used),
-                      total: fmtBytesLocal(traffic.total),
+                      used: fmtBytes(used),
+                      total: fmtBytes(traffic.total),
                     })}
                   </p>
                   <span

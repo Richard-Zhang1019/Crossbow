@@ -1,7 +1,7 @@
 import { useState, type CSSProperties } from "react";
 import { ButtonBase } from "@/components/Button";
 import { nextSegmentIndex } from "@/lib/segmentNavigation";
-import "@/components/ChoiceChip/Choices.css";
+import "./SegmentedControl.css";
 export default function SegmentedControl<T extends string>({
   label,
   value,

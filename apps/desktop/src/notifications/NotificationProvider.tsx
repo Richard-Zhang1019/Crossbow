@@ -170,12 +170,10 @@ function StatusIcon({ kind }: { kind: Notification["kind"] }) {
 }
 function NotificationCard({
   notice,
-  history = false,
   inert = false,
   leaving = false,
 }: {
   notice: Notification;
-  history?: boolean;
   inert?: boolean;
   leaving?: boolean;
 }) {
@@ -184,22 +182,21 @@ function NotificationCard({
   const hover = useRef(false);
   const focused = useRef(false);
   const pause = () => {
-    if (!history && !inert)
+    if (!inert)
       void invoke("notification_pause", {
         id: notice.id,
         paused: hover.current || focused.current || expanded,
       }).catch(console.error);
   };
-  useEffect(pause, [expanded, history]);
+  useEffect(pause, [expanded]);
   useEffect(
     () => () => {
-      if (!history)
-        void invoke("notification_pause", {
-          id: notice.id,
-          paused: false,
-        }).catch(console.error);
+      void invoke("notification_pause", {
+        id: notice.id,
+        paused: false,
+      }).catch(console.error);
     },
-    [notice.id, history],
+    [notice.id],
   );
   // 标题与正文的推导统一在 presentation.ts，浮层卡片与历史行共用一套规则。
   const title = noticeTitle(notice, text, translate);
@@ -219,7 +216,7 @@ function NotificationCard({
         : "");
   return (
     <article
-      className={`cb-notification ${notice.kind} ${history ? "history" : ""} ${leaving ? "cb-notification-leaving" : ""}`}
+      className={`cb-notification ${notice.kind} ${leaving ? "cb-notification-leaving" : ""}`}
       aria-hidden={inert || undefined}
       onMouseEnter={() => {
         hover.current = true;
@@ -247,7 +244,7 @@ function NotificationCard({
       )}
       <div className="cb-notification-body">
         <div
-          role={history || inert ? undefined : notice.kind === "error" ? "alert" : "status"}
+          role={inert ? undefined : notice.kind === "error" ? "alert" : "status"}
           aria-atomic="true"
         >
           <div className="cb-notification-heading">
@@ -309,26 +306,14 @@ function NotificationCard({
           <span>%</span>
         </span>
       )}
-      {!history && (
-        <ButtonBase
-          className="cb-notification-close"
-          aria-label={text("close")}
-          tabIndex={inert ? -1 : undefined}
-          onClick={() =>
-            void invoke("notification_dismiss", { id: notice.id }).catch(console.error)
-          }
-        >
-          ×
-        </ButtonBase>
-      )}
-      {history && (
-        <time>
-          {new Date(notice.createdAt).toLocaleTimeString(
-            currentLang() === "en" ? "en-US" : "zh-CN",
-            { hour: "2-digit", minute: "2-digit" },
-          )}
-        </time>
-      )}
+      <ButtonBase
+        className="cb-notification-close"
+        aria-label={text("close")}
+        tabIndex={inert ? -1 : undefined}
+        onClick={() => void invoke("notification_dismiss", { id: notice.id }).catch(console.error)}
+      >
+        ×
+      </ButtonBase>
     </article>
   );
 }

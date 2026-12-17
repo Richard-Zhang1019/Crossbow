@@ -125,13 +125,6 @@ impl CoreKind {
             CoreKind::SingBox => SINGBOX_SOURCES,
         }
     }
-    #[allow(dead_code)]
-    fn version(self) -> &'static str {
-        match self {
-            CoreKind::Mihomo => CORE_VERSION,
-            CoreKind::SingBox => SINGBOX_VERSION,
-        }
-    }
     /// GitHub release 下载路径：`<tag>/<asset>`（#464：两类内核都需要
     /// 显式版本段——mihomo 缺 `v<tag>/` 时官方源与镜像均返回 404）。
     fn url_path(self) -> Result<String, String> {
@@ -146,15 +139,6 @@ impl CoreKind {
                 SINGBOX_VERSION.trim_start_matches('v'),
                 singbox_asset_name()?
             )),
-        }
-    }
-
-    /// sing-box 发行包是 tar.gz 且带目录前缀：sing-box-<v>-<os>-<arch>/
-    #[allow(dead_code)]
-    fn asset_kind(self) -> &'static str {
-        match self {
-            CoreKind::Mihomo => "gz",
-            CoreKind::SingBox => "targz",
         }
     }
 }

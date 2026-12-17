@@ -414,7 +414,7 @@ export default function LogsPage() {
             n: LEVELS.filter((level) => enabled[level]).length,
           })}
           value={LEVELS.filter((level) => enabled[level])}
-          options={LEVELS.map((level) => ({ value: level, label: level }))}
+          options={LEVELS.map((level) => ({ value: level, label: t(`logs.level.${level}`) }))}
           onChange={(selected) =>
             setEnabled({
               debug: selected.includes("debug"),

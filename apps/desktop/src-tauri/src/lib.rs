@@ -510,12 +510,12 @@ fn confirm_deep_link_import(state: &AppState, origin: &str) -> bool {
     let (title, hint) = if zh {
         (
             "Crossbow 导入确认",
-            "是否从上方来源导入订阅？此操作可能改变流量走向。请在 60 秒内确认。\n可在「设置 → 应用与更新」关闭此确认。",
+            "是否从上方来源导入订阅？此操作可能改变流量走向。请在 60 秒内确认。\n可在「设置 → 常规 → 系统」关闭「深链导入确认」。",
         )
     } else {
         (
             "Crossbow import confirmation",
-            "Import a subscription from the source above? This may change how your traffic is routed. Confirm within 60 seconds.\nYou can turn this off in Settings → Application & updates.",
+            "Import a subscription from the source above? This may change how your traffic is routed. Confirm within 60 seconds.\nYou can turn this off in Settings → General → System → Deep-link import confirmation.",
         )
     };
     let description = format!("{origin}\n\n{hint}");
@@ -926,8 +926,6 @@ pub fn run() {
                     .save()
                     .map_err(|e| std::io::Error::other(e.to_string()))?;
             }
-            let update_settings_init = store.data().update.clone();
-
             // 主窗口使用与应用界面一致的系统外观，避免浅色窗口描边。
             if let Some(win) = app.get_webview_window("main") {
                 apply_window_appearance(&win, &store.data().ui.theme);
@@ -1051,7 +1049,6 @@ pub fn run() {
                 activity_reporting: activity_reporting::Reporter::open(&data_dir),
                 data_dir: data_dir.clone(),
                 app: app.handle().clone(),
-                update: Mutex::new(update_settings_init),
                 node_menu: Mutex::new(crate::tray::state::TrayState::default()),
                 traffic_history: Mutex::new(std::collections::VecDeque::new()),
                 traffic_stats: traffic_stats::TrafficStats::open(&data_dir),
@@ -1312,9 +1309,7 @@ pub fn run() {
             update_profile,
             set_profile_interval,
             rename_profile,
-            set_flag_emoji,
             open_feedback_page,
-            set_unified_delay,
             create_override,
             update_override,
             remove_override,

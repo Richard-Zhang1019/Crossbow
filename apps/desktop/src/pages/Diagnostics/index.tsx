@@ -39,6 +39,11 @@ function faultTime(atMs: number) {
   return new Date(atMs).toLocaleString(currentLang() === "en" ? "en-US" : "zh-CN");
 }
 
+/** Locale-appropriate list separator; avoids full-width Chinese punctuation in English UI. */
+function localizedSeparator(zh: string, en: string) {
+  return currentLang() === "en" ? en : zh;
+}
+
 function FaultState({ fault }: { fault: FaultEvidence }) {
   const t = useT();
   const state = faultEvidenceState(fault);
@@ -143,15 +148,18 @@ function FaultSamples({ fault }: { fault: FaultEvidence }) {
       </table>
       {fault.recovery && (
         <p className="cb-fault-time">
-          {t("fault.recoveryProbe")}：{layerText(fault.recovery.proxyHttps)} ·{" "}
-          {faultTime(fault.recovery.atMs)}
+          {t("fault.recoveryProbe")}
+          {localizedSeparator("：", ": ")}
+          {layerText(fault.recovery.proxyHttps)} · {faultTime(fault.recovery.atMs)}
         </p>
       )}
       {fault.legacy && (
         <p className="cb-fault-time">
           {fault.resolvedAtMs != null && !fault.recovery && (
             <>
-              {t("fault.resolvedAt")}：{faultTime(fault.resolvedAtMs)} ·{" "}
+              {t("fault.resolvedAt")}
+              {localizedSeparator("：", ": ")}
+              {faultTime(fault.resolvedAtMs)} ·{" "}
             </>
           )}
           {t("fault.legacyNote")}
@@ -171,14 +179,18 @@ function ObservedList({ observed }: { observed: string[] }) {
   if (!groups) {
     return (
       <p className="cb-fault-observed cb-selectable">
-        {t("fault.observed")}：{observed.join("；")}
+        {t("fault.observed")}
+        {localizedSeparator("：", ": ")}
+        {observed.join(localizedSeparator("；", ", "))}
       </p>
     );
   }
   return (
     <div className="cb-fault-observed">
       <p className="cb-fault-time">
-        {t("fault.observed")}：{t("fault.observedAll", { n: observed.length })}
+        {t("fault.observed")}
+        {localizedSeparator("：", ": ")}
+        {t("fault.observedAll", { n: observed.length })}
       </p>
       <div className="cb-fault-ifchips">
         {groups.map((group) => (

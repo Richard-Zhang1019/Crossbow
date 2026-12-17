@@ -29,6 +29,7 @@ import { delayClass, GroupCard, INFO_NAME, nodeTestKey } from "./GroupCard";
 type NodeTest = {
   id: string | null;
   cancelled: boolean;
+  ended: boolean;
   pending: Set<string>;
   previous: Map<string, number | null>;
 };
@@ -75,7 +76,10 @@ export default function ProxiesPage() {
     const task = activeTest.current;
     if (!task || task.cancelled) return;
     task.cancelled = true;
-    if (task.id) void ipc.endNodeDelayTest(task.id).catch(() => {});
+    if (task.id && !task.ended) {
+      task.ended = true;
+      void ipc.endNodeDelayTest(task.id).catch(() => {});
+    }
   }, []);
 
   const updateSnapshot = useCallback(
@@ -203,7 +207,13 @@ export default function ProxiesPage() {
         .find((group) => group.name === name)
         ?.nodes.map((node) => [node.name, node.delay_ms] as const),
     );
-    const task: NodeTest = { id: null, cancelled: false, pending: new Set(nodeNames), previous };
+    const task: NodeTest = {
+      id: null,
+      cancelled: false,
+      ended: false,
+      pending: new Set(nodeNames),
+      previous,
+    };
     activeTest.current = task;
     setTesting(name);
     setTestingNodes(new Set(nodeNames.map((node) => nodeTestKey(name, node))));
@@ -276,7 +286,10 @@ export default function ProxiesPage() {
     } catch (error) {
       if (current()) notify.error(error, "proxies-test");
     } finally {
-      if (task.id) await ipc.endNodeDelayTest(task.id).catch(() => {});
+      if (task.id && !task.ended) {
+        task.ended = true;
+        await ipc.endNodeDelayTest(task.id).catch(() => {});
+      }
       if (activeTest.current === task) {
         activeTest.current = null;
         setTesting(null);
