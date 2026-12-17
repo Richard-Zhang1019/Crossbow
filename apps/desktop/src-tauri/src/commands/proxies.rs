@@ -233,25 +233,6 @@ pub(crate) async fn test_node_delay_structured(
 }
 
 #[tauri::command]
-pub(crate) async fn test_group_delay(
-    app: AppHandle,
-    group: String,
-) -> Result<BTreeMap<String, u64>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        test_group_delay_blocking(&app.state::<AppState>(), group)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-fn test_group_delay_blocking(
-    state: &AppState,
-    group: String,
-) -> Result<BTreeMap<String, u64>, String> {
-    controller_client(state)?.test_group_delay(&group)
-}
-
-#[tauri::command]
 pub(crate) async fn reset_proxy_selection(app: AppHandle, group: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();

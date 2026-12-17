@@ -191,12 +191,13 @@ function NotificationCard({
   useEffect(pause, [expanded]);
   useEffect(
     () => () => {
-      void invoke("notification_pause", {
-        id: notice.id,
-        paused: false,
-      }).catch(console.error);
+      if (!inert)
+        void invoke("notification_pause", {
+          id: notice.id,
+          paused: false,
+        }).catch(console.error);
     },
-    [notice.id],
+    [notice.id, inert],
   );
   // 标题与正文的推导统一在 presentation.ts，浮层卡片与历史行共用一套规则。
   const title = noticeTitle(notice, text, translate);

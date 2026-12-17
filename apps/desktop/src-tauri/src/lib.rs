@@ -8,7 +8,6 @@
 // meaningful on the primary macOS target while allowing platform stubs elsewhere.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -1400,7 +1399,6 @@ pub fn run() {
             proxies_snapshot,
             select_proxy,
             reset_proxy_selection,
-            test_group_delay,
             test_node_delay_structured,
             begin_node_delay_test,
             end_node_delay_test,
