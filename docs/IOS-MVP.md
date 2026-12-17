@@ -4,7 +4,7 @@
 
 本阶段用户确认：已有付费个人 Apple Developer Program 账号；先在自己的 iPhone 上测试，再进入 TestFlight。测试设备为用户提供的 iPhone 17 标准版 / iOS 27.0.1，并要求为后续 iPhone duo 留出适配空间。本文不预设尚未确认的未来设备尺寸、折叠方式或 SDK 能力。
 
-[可点击界面草图](ios-preview.html) 使用全部模拟数据，不安装 VPN、不请求网络、不读取订阅。用浏览器打开即可。草图表示信息结构和状态流转；最终使用原生 SwiftUI 组件、安全区、字体与系统材质，不照搬浏览器模拟的手机边框。
+[可点击界面草图](designs/2026-10-26-ios-preview/v01/prototype.html) 使用全部模拟数据，不安装 VPN、不请求网络、不读取订阅。用浏览器打开即可。草图表示信息结构和状态流转；最终使用原生 SwiftUI 组件、安全区、字体与系统材质，不照搬浏览器模拟的手机边框。
 
 本文细化并调整 `DESIGN.md` / `ROADMAP.md` 中旧 M2 草案：云同步延期；扩展内不引入完整 Rust/JS 运行时；首版不宣称兼容所有 Clash 配置。桌面功能及分发流程不变。
 
@@ -13,7 +13,7 @@
 | 项目 | 仓库现状 | 需要补齐 |
 |---|---|---|
 | `apps/ios` | SwiftUI 最小三 Tab 验证 App、工程生成/构建和签名检查脚本 | M3 完整四 Tab 与日用界面 |
-| PacketTunnel | 固定 libbox 1.14.4、网络/DNS/路由设置、真实系统状态；真机直连与 Hy2 访问通过 | 资源基线、异常恢复及后续节点控制通道 |
+| PacketTunnel | 固定 libbox（版本以 go.mod 为准）、网络/DNS/路由设置、真实系统状态；真机直连与 Hy2 访问通过 | 资源基线、异常恢复及后续节点控制通道 |
 | Rust 共享层 | 订阅、模型、存储、覆写、Clash→sing-box 转换 | UniFFI 包装、iOS 编译、移动运行时配置与兼容诊断 |
 | 配置转换 | 默认输出桌面 mixed inbound，包含桌面可用规则 | 独立的移动配置适配；不套用桌面自动路由参数 |
 | 工程权限 | 主 App 与扩展均有明确 ID、App Group、NE 权限和嵌入关系；开发签名与 profile 检查通过 | M5 归档与分发签名 |
@@ -100,7 +100,7 @@ flowchart TB
 
 选型为原生 SwiftUI + NetworkExtension + sing-box/libbox；复用共享业务逻辑，不复用桌面的 sidecar 进程。参照 SagerNet 官方 Apple 客户端的隧道与平台接口，但不能直接复制其名称、签名、配置 ID 或发行包。
 
-桌面转换器仍为 `SINGBOX_VERSION = 1.14.2`；移动端当前锁定 libbox **1.14.4**、SagerNet gomobile/gobind **0.1.12**，通过 `scripts/ios/build-core.sh` 从源码生成设备/模拟器 XCFramework，具体依赖见 go.mod/go.sum。首轮 Hy2 测试仅复用了转换器的单节点字段，并由移动端实际版本校验快照后真机验收；不代表所有订阅兼容。M2 接入共享转换时仍须验证完整移动配置与参数组合。
+桌面转换器仍为 `SINGBOX_VERSION = 1.14.2`；移动端当前锁定 libbox **1.14.8**、SagerNet gomobile/gobind **0.1.13**，通过 `scripts/ios/build-core.sh` 从源码生成设备/模拟器 XCFramework，具体依赖见 go.mod/go.sum。首轮 Hy2 测试仅复用了转换器的单节点字段，并由移动端实际版本校验快照后真机验收（当时为 1.14.4；1.14.8 依赖升级后尚未复验真机）；不代表所有订阅兼容。M2 接入共享转换时仍须验证完整移动配置与参数组合。
 
 | 范围 | 首版策略 |
 |---|---|

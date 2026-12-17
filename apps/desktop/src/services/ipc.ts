@@ -332,17 +332,6 @@ export interface OutboundInfo {
   chain: string[];
 }
 
-/** Windows 的 WebView2 不渲染地区旗标 emoji（退化为两字母代码 JP/HK）。
- *  显示层剥掉名称开头的旗标序列与其后分隔符；API 调用仍用原始名称。 */
-export const IS_WINDOWS = navigator.userAgent.includes("Windows");
-const LEADING_FLAG_RE = /^(?:\p{Regional_Indicator}{2})+\s*[|｜]?\s*/u;
-
-export function displayNodeName(name: string): string {
-  if (!IS_WINDOWS) return name;
-  const stripped = name.replace(LEADING_FLAG_RE, "").trim();
-  return stripped || name;
-}
-
 export interface NodeDelayOutcome {
   class: "ok" | "timeout" | "controller" | "failed" | "cancelled" | "skipped";
   delayMs: number | null;
@@ -602,10 +591,8 @@ export const ipc = {
   setTrafficStatsPaused: (paused: boolean) => invoke<void>("traffic_stats_set_paused", { paused }),
   clearTrafficStats: () => invoke<void>("traffic_stats_clear"),
   trafficStats: (days: number) => invoke<TrafficStatsReport>("traffic_stats", { days }),
-  proxiesSnapshot: () => invoke<GroupView[]>("proxies_snapshot"),
   selectProxy: (group: string, name: string) => invoke<void>("select_proxy", { group, name }),
   resetProxySelection: (group: string) => invoke<void>("reset_proxy_selection", { group }),
-  testGroupDelay: (group: string) => invoke<Record<string, number>>("test_group_delay", { group }),
   proxiesTestSnapshot: () =>
     invoke<{ context: NodeDelayContext; groups: GroupView[] } | null>("proxies_test_snapshot"),
   beginNodeDelayTest: (context: NodeDelayContext, nodeCount: number) =>

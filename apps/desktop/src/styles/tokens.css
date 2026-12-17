@@ -24,10 +24,8 @@
   --cb-floating: #fff;
   --cb-overlay: rgba(30, 36, 48, 0.2);
   --cb-mono: "SF Mono", ui-monospace, Menlo, monospace;
-  /* #429 z-index 刻度：值与历史层叠序一致（1<10<40<90<100<110），主题无关 */
+  /* #429 z-index 刻度：值与历史层叠序一致（1<90<100<110），主题无关 */
   --z-content: 1;
-  --z-raised: 10;
-  --z-overlay: 40;
   --z-modal: 90;
   --z-notification: 100;
   --z-popover: 110;
@@ -117,7 +115,6 @@
   --cb-duration-150: 150ms;
   --cb-space-48: 48px;
   --cb-radius-12: 12px;
-  --cb-leading-1_7: 1.7;
   --cb-space-5: 5px;
   --cb-space-44: 44px;
   --cb-space-15: 15px;
@@ -183,7 +180,6 @@
   --cb-leading-24-px: 24px;
   --cb-duration-3400: 3400ms;
   --cb-leading-21-px: 21px;
-  --cb-space-64: 64px;
   --cb-duration-0_01: 0.01ms;
   --cb-leading-28-px: 28px;
   --cb-opacity-0_35: 0.35;
@@ -198,10 +194,8 @@
 :root {
   --cb-type-control: var(--cb-type-secondary);
   --cb-line-body: var(--cb-leading-20-px);
-  --cb-line-caption: var(--cb-leading-16-px);
   --cb-line-title: var(--cb-leading-28-px);
   --cb-radius-control: var(--cb-radius-7);
-  --cb-radius-card: var(--cb-radius-10);
   --cb-radius-panel: var(--cb-radius-12);
   --cb-radius-modal: var(--cb-radius-16);
   --cb-radius-pill: 999px;
@@ -216,9 +210,6 @@
   --cb-control-height: 32px;
   --cb-control-height-compact: 28px;
   --cb-control-height-toolbar: 34px;
-  --cb-icon-size: 16px;
-  --cb-icon-size-small: 12px;
-  --cb-icon-size-flow: 32px;
   --cb-space-control: var(--cb-space-8);
   --cb-space-section: var(--cb-space-16);
   --cb-space-panel: var(--cb-space-24);

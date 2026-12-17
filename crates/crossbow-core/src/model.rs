@@ -258,13 +258,13 @@ pub struct StoreSchema {
     /// v2：界面设置（主题/语言）。
     #[serde(default)]
     pub ui: UiSettings,
-    /// v3：日志本地保存设置。
+    /// v2：日志本地保存设置。
     #[serde(default)]
     pub logs: LogSettings,
-    /// v3：应用更新设置。
+    /// v2：应用更新设置。
     #[serde(default)]
     pub update: UpdateSettings,
-    /// v3：按进程分流规则（#570）。渲染时前插到订阅规则之前；目标策略
+    /// v2：按进程分流规则（#570）。渲染时前插到订阅规则之前；目标策略
     /// 失效（订阅更新后组名消失）的规则在渲染时防御性丢弃。
     #[serde(default)]
     pub process_rules: Vec<ProcessRule>,
@@ -275,7 +275,7 @@ pub struct StoreSchema {
     /// Application-managed rule subscriptions and last-good local cache (#571).
     #[serde(default)]
     pub rule_sets: Vec<crate::rule_sets::RuleSet>,
-    /// v3：DNS 配置（#598）。沿用订阅为默认，零行为变更；自定义模式在
+    /// v2：DNS 配置（#598）。沿用订阅为默认，零行为变更；自定义模式在
     /// 渲染层注入用户上游（用户设置 > 覆写 > 订阅 > TUN 运行时注入）。
     #[serde(default)]
     pub dns: crate::dns_settings::DnsSettings,

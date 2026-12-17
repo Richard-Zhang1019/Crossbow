@@ -79,8 +79,8 @@ jobs:
       # 护栏/测试终检，跳过无签名双平台构建（#540，发版 -12 分钟）。
       skip_build: true
 
-  # Windows：NSIS 安装包 + 更新器签名（无代码签名证书，SmartScreen
-    # 策略见 #82；升级渠道 #79）
+  # Windows：NSIS 安装包 + 更新器签名（可选 Authenticode，未配证书时
+    # 为未签名包，SmartScreen 策略见 #82；升级渠道 #79）
   release-windows:
     needs: [preflight, checks]
     permissions:

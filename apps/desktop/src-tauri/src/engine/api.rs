@@ -3,7 +3,6 @@
 //! REST：模式切换、代理组快照、节点选择、组/单节点延迟测速。
 //! WS：traffic/logs/connections 在 ws_bridge（Rust 侧节流聚合）。
 
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -462,32 +461,6 @@ impl Controller {
             .call()
             .map_err(|e| format!("restore automatic selection: {e}"))?;
         Ok(())
-    }
-
-    /// 组测速：mihomo 内部并发探测组内全部节点，返回 {节点: 延迟ms}（失败者缺席）。
-    pub fn test_group_delay(&self, group: &str) -> Result<BTreeMap<String, u64>, String> {
-        let path = format!(
-            "{}?url={}&timeout=5000",
-            build_path(&["/group", group, "delay"]),
-            BENCHMARK_URL
-        );
-        let resp = Self::req_on(Self::slow_agent(), self.port, &self.secret, "GET", &path)
-            .call()
-            .map_err(|e| format!("group delay {group}: {e}"))?;
-        if resp.status() >= 400 {
-            return Err(format!("group delay {group}: HTTP {}", resp.status()));
-        }
-        let text = resp.into_string().map_err(|e| e.to_string())?;
-        let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-        let mut out = BTreeMap::new();
-        if let Some(obj) = v.as_object() {
-            for (k, d) in obj {
-                if let Some(ms) = d.as_u64().filter(|delay| *delay > 0) {
-                    out.insert(k.clone(), ms);
-                }
-            }
-        }
-        Ok(out)
     }
 
     /// 控制器版本信息（就绪/诊断用）。

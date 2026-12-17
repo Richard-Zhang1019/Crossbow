@@ -48,7 +48,7 @@ struct ConnectionView: View {
                         StudioRow(title: tunnel.profileName ?? "选择配置", symbol: "doc", subtitle: tunnel.profileName == nil ? "从本地文件导入" : "sing-box JSON", chevron: true)
                     }.buttonStyle(.plain)
                     Divider().overlay(Studio.line)
-                    StudioRow(title: "内核", value: "sing-box 1.14.4")
+                    StudioRow(title: "内核", value: "sing-box \(CoreVersion.singBox)")
                 }
             }
             VStack(alignment: .leading, spacing: 10) {
@@ -151,7 +151,7 @@ struct TunnelDiagnosticsView: View {
                 StudioCard {
                     StudioRow(title: "Crossbow", value: version)
                     Divider().overlay(Studio.line)
-                    StudioRow(title: "sing-box", value: "1.14.4")
+                    StudioRow(title: "sing-box", value: CoreVersion.singBox)
                     Divider().overlay(Studio.line)
                     Button { licenses = true } label: { StudioRow(title: "开源许可", chevron: true) }.buttonStyle(.plain)
                 }

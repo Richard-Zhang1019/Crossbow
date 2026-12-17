@@ -42,8 +42,6 @@ pub struct AppState {
     pub(crate) node_menu: Mutex<crate::tray::state::TrayState>,
     /// 应用句柄：换核/重装后给新 CoreManager 重挂状态回调用。
     pub(crate) app: AppHandle,
-    /// 更新设置（#28：自动检查/自动下载）。
-    pub(crate) update: Mutex<crossbow_core::model::UpdateSettings>,
     /// 速率历史环形缓冲（#181）：托盘通道每秒喂入，与页面存亡无关；
     /// 首页挂载时一次取回预填「最近 120 秒」图表。
     pub(crate) traffic_history: Mutex<std::collections::VecDeque<TrafficSample>>,

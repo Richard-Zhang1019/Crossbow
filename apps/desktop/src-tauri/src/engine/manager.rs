@@ -608,7 +608,6 @@ impl CoreManager {
     }
 
     /// 当前控制器 (port, secret)；S3 的 traffic/logs WS 订阅会用到。
-    #[allow(dead_code)]
     pub fn controller(&self) -> Option<(u16, String)> {
         self.shared
             .inner
@@ -681,7 +680,6 @@ impl CoreManager {
     }
 
     /// 当前内核 PID，包括收养或服务托管的进程。
-    #[allow(dead_code)]
     pub fn pid(&self) -> Option<u32> {
         let inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.child.as_ref().map(|c| c.id()).or(inner.external_pid)

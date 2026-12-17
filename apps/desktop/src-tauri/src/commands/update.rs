@@ -19,8 +19,6 @@ fn set_update_auto_download_blocking(state: &AppState, enabled: bool) -> Result<
             Ok(())
         })?;
     }
-    let mut u = state.update.lock().unwrap_or_else(|e| e.into_inner());
-    u.auto_download = enabled;
     Ok(())
 }
 
@@ -41,8 +39,6 @@ fn set_update_auto_check_blocking(state: &AppState, enabled: bool) -> Result<(),
             Ok(())
         })?;
     }
-    let mut u = state.update.lock().unwrap_or_else(|e| e.into_inner());
-    u.auto_check = enabled;
     Ok(())
 }
 

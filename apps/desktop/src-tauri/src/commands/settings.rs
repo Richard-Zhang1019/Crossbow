@@ -354,72 +354,6 @@ pub(crate) fn get_ui_settings(state: State<AppState>) -> UiSettings {
 pub(crate) fn platform_capabilities() -> platform::Capabilities {
     platform::capabilities()
 }
-#[tauri::command]
-pub(crate) async fn set_flag_emoji(app: AppHandle, enabled: bool) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        set_flag_emoji_blocking(&app.state::<AppState>(), enabled)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-fn set_flag_emoji_blocking(state: &AppState, enabled: bool) -> Result<(), String> {
-    let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    store.transaction(|data| {
-        data.engine.flag_emoji = enabled;
-        Ok(())
-    })?;
-    Ok(())
-}
-
-#[tauri::command]
-pub(crate) async fn set_unified_delay(app: AppHandle, enabled: bool) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        set_unified_delay_blocking(&app.state::<AppState>(), enabled)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-fn set_unified_delay_blocking(state: &AppState, enabled: bool) -> Result<(), String> {
-    let op = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
-    state.exit.ensure_open()?;
-    let (current, engine) = {
-        let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        (
-            store.data().engine.unified_delay,
-            store.data().engine.engine,
-        )
-    };
-    if current == enabled {
-        return Ok(());
-    }
-    if engine == crossbow_core::Engine::Mihomo {
-        commit_config_change_locked(
-            state,
-            &op,
-            |data| {
-                data.engine.unified_delay = enabled;
-                Ok(())
-            },
-            false,
-        )
-    } else {
-        let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        persist_unified_delay(&mut store, enabled)
-    }
-}
-
-fn persist_unified_delay(store: &mut Store, enabled: bool) -> Result<(), String> {
-    if store.data().engine.unified_delay == enabled {
-        return Ok(());
-    }
-    store.transaction(|data| {
-        data.engine.unified_delay = enabled;
-        Ok(())
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -629,25 +563,6 @@ mod tests {
         assert!(!autostart_arg_migrated(directory.path()));
         mark_autostart_arg_migrated(directory.path());
         assert!(autostart_arg_migrated(directory.path()));
-    }
-
-    #[test]
-    fn failed_unified_delay_save_preserves_previous_setting() {
-        let directory = tempfile::tempdir().unwrap();
-        let mut store = Store::open(directory.path()).unwrap();
-        store.save().unwrap();
-        let _inject =
-            crossbow_core::secure_write::inject_path_at(&directory.path().join("store.json"), 2);
-
-        assert!(persist_unified_delay(&mut store, false).is_err());
-        assert!(store.data().engine.unified_delay);
-        assert!(
-            Store::open(directory.path())
-                .unwrap()
-                .data()
-                .engine
-                .unified_delay
-        );
     }
 }
 

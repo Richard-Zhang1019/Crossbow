@@ -507,15 +507,6 @@
     line-height: var(--cb-leading-18-px);
     color: var(--cb-text-dim);
   }
-  .cb-mode-control .cb-seg {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .cb-mode-control .cb-seg button {
-    min-width: 0;
-    padding: var(--cb-space-4);
-    min-height: calc(30px + var(--extra) * 4 / 240); /* 30 → 34 */
-  }
   /* 速率卡吃掉右栏余量，且在所有高度保持同一形态（字号不随高度变）。余量按权重分配：
    3 份给数字下方的留白（标题与数字始终成组），4 份给三行统计区，入口行始终贴底。与左栏 .cb-home-main 同高对齐。 */
   .cb-rate-card {
@@ -711,10 +702,6 @@
     .cb-takeover-row p,
     .cb-mode-control > p {
       display: none;
-    }
-    .cb-mode-control .cb-seg button {
-      min-height: 26px;
-      font-size: var(--cb-type-secondary);
     }
   }
   @container home-controls (max-height: 359px) {

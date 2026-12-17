@@ -1,23 +1,5 @@
 // English copy（key 与组件调用一一对应；新增文案时两个语言文件同步添加）
 export default {
-  "home.1": "Subscriptions",
-  "home.2":
-    "Import subscriptions in several ways, track usage, expiry, and update status. See node change counts after updates; failed updates keep the previous configuration.",
-  "home.3": "System proxy & TUN",
-  "home.4":
-    "Use the system proxy for everyday browsing, or TUN to capture more apps. Control both independently on macOS / Windows. The Linux preview uses manual proxies or an optional TUN service.",
-  "home.5": "Network diagnostics",
-  "home.6":
-    "Check the core, controller, configuration, port, system proxy, proxy connectivity, and DNS in dependency order. Find the first blocker before proceeding.",
-  "home.7": "JS overrides",
-  "home.8":
-    "Transform subscriptions with function main(config): filter nodes and rewrite rules. Validate on save, locate errors, and run in a sandbox without side effects.",
-  "home.9": "Lightweight mode",
-  "home.10":
-    "Close the window while the core and proxy keep running. Release interface memory and restore the current state when you reopen, with tray controls always available.",
-  "home.11": "Live monitoring",
-  "home.12":
-    "Traffic charts, per-process usage, individual connection controls, and filtered logs keep the current state in view.",
   "home.13": "Seeing a macOS security warning?",
   "home.14": "Make sure the package comes from ",
   "home.15":
@@ -38,65 +20,10 @@ export default {
   "home.usageStatsQuestion": "What does anonymous usage reporting collect?",
   "home.usageStatsAnswer":
     "On desktop versions that support usage statistics, reporting is on by default. It sends only the date, platform, app version, and a random ID that changes daily to prevent double counting. Reports contain no subscription URLs, proxy nodes, browsing history, account details, or hardware identifiers. The metrics database does not store IP addresses. Turn reporting off at any time in Settings → General → Anonymous usage statistics.",
-  "home.ctaDownload": "Download Crossbow",
-  "home.ctaDownloadMac": "Download for macOS",
-  "home.ctaDownloadWin": "Download for Windows",
-  "home.ctaQuickStart": "Quick Start",
   "home.ctaNote": "Open source (MIT) · macOS / Windows / Linux",
-  "home.faqMore": "More installation and troubleshooting help in the ",
   "home.faqMoreLink": "troubleshooting docs →",
-  "home.41": "See every connection clearly.",
-  "home.42":
-    "An open-source proxy client for macOS and Windows, with a community-built Linux preview. ",
-  "home.43": "Manage subscriptions and nodes. Understand every step of your connection.",
   "home.44": "A screenshot of the Crossbow desktop overview.",
-  "home.54": "A capable core. A simpler experience.",
-  "home.51": "Download Crossbow",
-  "home.52": "Open source. Bring your own nodes or configuration.",
-  "home.55": "Built around feedback from everyday use",
-  "home.56": "Two cores. Live menu bar traffic.",
-  "home.57":
-    "Switch between mihomo and sing-box with automatic configuration conversion and rule-set updates. On macOS, two-line menu bar rates stay a consistent width.",
-  "home.58": "Explore the features →",
-  "home.59": "The Linux preview is a community effort. Thanks to ",
-  "home.60": " for the adaptation and validation. ",
-  "home.61": "See the current support scope →",
-  "home.62": "Get started in three steps",
-  "home.63": "Download & install",
-  "home.64":
-    "On macOS, open the DMG and drag into Applications. On Windows, use the x64 installer. For the Linux preview, extract the archive and run. All packages come from GitHub Releases.",
-  "home.65": "Import a subscription",
-  "home.66":
-    "Paste a subscription URL or drag a .yaml configuration into the window. Set an update interval and check your traffic allowance and expiry.",
-  "home.67": "Connect",
-  "home.68":
-    "Choose a node. On macOS / Windows, enable the system proxy in Overview. On Linux, set the app proxy manually. Enable TUN after completing the platform-specific authorization or service setup.",
-  "home.69": "Follow the quick start →",
   "home.70": "Frequently asked questions",
-  "guide.1": "Get started",
-  "guide.2": "Quick start",
-  "guide.3": "Deep-link import",
-  "guide.4": "Choosing between the system proxy and TUN",
-  "guide.5": "Advanced configuration",
-  "guide.6": "Two proxy cores",
-  "guide.7": "JS overrides",
-  "guide.8": "Mixed port & bypass rules",
-  "guide.9": "Lightweight mode & tray",
-  "guide.10": "Subscription updates: see what changed",
-  "guide.11": "Restore a configuration snapshot",
-  "guide.12": "Where configuration & data live",
-  "guide.13": "Observability & troubleshooting",
-  "guide.14": "Live menu bar traffic",
-  "guide.15": "Notification center",
-  "guide.16": "Linux experiment support scope",
-  "guide.17": "Windows installation and the TUN service",
-  "guide.18": "Troubleshoot using connection evidence",
-  "guide.19": "In-app updates: check, download, install",
-  "guide.20": "Guide",
-  "guide.21": "From switching cores to writing overrides, find the next step for your setup.",
-  "guide.22": "Guide contents",
-  "guide.23": "Quick start: install → import → pick a node → take over → verify",
-  "guide.24": "Copy section link",
   "guide.25":
     "First time? Follow these five steps. Advanced topics (dual cores, JS overrides) come later in the guide and can wait.",
   "guide.26": "Install",
@@ -117,7 +44,6 @@ export default {
   "guide.37": "Verify",
   "guide.38":
     "Confirm the exit and rates on the overview, run a delay test on the Nodes page, then verify with a real browser visit. When something doesn't connect, open Diagnostics.",
-  "guide.39": "Two cores: mihomo ↔ sing-box",
   "guide.40":
     "Crossbow supports mihomo and sing-box. Before switching, check that the target core supports your subscription’s protocols and rules. Configuration formats are converted automatically, followed by a core restart.",
   "guide.41": "Download a core",
@@ -129,14 +55,9 @@ export default {
   "guide.45": "Before switching",
   "guide.46":
     "Check that the target core supports your node types. Both cover most common protocols; for less common ones, consider staying on mihomo. sing-box rule sets (geoip/geosite) are downloaded and updated daily.",
-  "guide.47": "JS overrides: make the configuration yours",
   "guide.48": "Configuration → Overrides → New override → JS script. Write ",
   "guide.49":
     " and return the transformed configuration. Scripts run in a sandbox without network or file access and are tested on save.",
-  "guide.50":
-    "Prerequisite: your subscription contains nodes whose names include 香港 (HK) or JP — otherwise the filtered list is empty.",
-  "guide.51":
-    "The sample rules reference an AUTO group that must exist in your subscription; if the name differs, adjust the rules or remove the reference — the dry run on save exposes dangling references.",
   "guide.52": "Copy code",
   "guide.53": "Copy",
   "guide.54": "Write & bind",
@@ -148,7 +69,6 @@ export default {
   "guide.58": "Recover from an error",
   "guide.59":
     "If an override prevents startup, safe mode temporarily disables all overrides and restarts the core. Fix and save the script to return to normal.",
-  "guide.60": "Deep-link import from any page",
   "guide.61":
     "Put a link like this on a web page. Users with Crossbow installed can open it to confirm an import:",
   "guide.62":
@@ -161,7 +81,6 @@ export default {
     "If another proxy app holds port 7897, startup reports the conflict. Choose an unused port in Settings.",
   "guide.66":
     "To share the proxy with devices on the same network, enable Allow LAN and use this computer’s LAN IP and mixed port. This listens on 0.0.0.0; enable it only on trusted networks and review the system firewall rules.",
-  "guide.67": "Linux preview: check the support scope first",
   "guide.68":
     "The community x86_64 archive is mainly tested on CachyOS + niri / Wayland. Thanks to ",
   "guide.69":
@@ -200,7 +119,6 @@ export default {
   "guide.93": ". These commands depend on a backup proxy that is still running.",
   "guide.94":
     "Enable Lightweight mode in Settings. Closing the window keeps the proxy and tray running while releasing interface memory. Click the tray icon to reopen. Use Quit in the tray menu to exit completely. A running core is handed off and adopted again on the next launch.",
-  "guide.95": "Track actionable problems in the notification center",
   "guide.96":
     "Click the bell to see recent notifications. Unread and unresolved are different states: marking everything as read does not fix a failure. Once it is fixed through Diagnostics or Settings, the original record shows recovery.",
   "guide.97":
@@ -248,11 +166,6 @@ export default {
     ": store.json (subscriptions, settings, and overrides, with five snapshots kept before saving), runtime/ (runtime state and logs), and binaries/ (core binaries). Data from",
   "guide.124":
     " data migrates automatically; backing up the new directory before an upgrade is a good idea.",
-  "guide.125": "Not installed yet?",
-  "guide.126":
-    "Free and open source, with macOS Apple Silicon, Windows x64, and experimental Linux x86_64 packages.",
-  "guide.127": "Download Crossbow",
-  "guide.128": "Design documents (DESIGN / MVP)",
   "features.1": "Support matrix",
   "features.2": "Platform support matrix",
   "features.3":
@@ -441,13 +354,8 @@ export default {
   "features.101": "Connection takeover",
   "features.102": "Observability & troubleshooting",
   "features.103": "Maintenance & recovery",
-  "features.140": "Features",
-  "features.141":
-    "From subscriptions and nodes to routing and monitoring. Understand what makes up each connection.",
-  "features.142": "Feature sections",
   "features.capabilities": "Capabilities and limits",
   "features.matrixHeading": "Platform capability matrix",
-  "features.107": "Copy section link",
   "features.108": "Capability",
   "features.109": "Community experiment",
   "features.110": "In development",
@@ -471,11 +379,6 @@ export default {
     "Update contents follow each platform's release notes. For Linux acceptance boundaries and setup steps see",
   "features.128": "Linux support scope",
   "features.129": ".",
-  "features.130": "Take your setup further",
-  "features.131": "Explore JS overrides, core switching, and deep-link imports.",
-  "features.132": "Read the guide →",
-  "features.133": "Suggest a feature on GitHub ↗",
-  "features.134": "Download & try it ↗",
   "download.1": "Download Crossbow",
   "download.2": "Past releases ↗",
   "download.3": "Platform support matrix ↗",
@@ -497,7 +400,6 @@ export default {
   "layout.12": "Download",
   "layout.13": "Menu",
   "layout.14": "Features",
-  "layout.15": "Documentation",
   "layout.16": "Past releases ↗",
   "layout.17": "Report an issue ↗",
   "layout.18": "Open source (MIT)",
@@ -531,28 +433,20 @@ export default {
   "card.3": "Signed with Developer ID and notarized. Drag into Applications to launch.",
   "card.4": "Download EXE",
   "card.5":
-    "No Windows code signing yet. Verify the official source and SHA256SUMS on the release page.",
+    "Windows signing is optional Authenticode. If the package is unsigned, verify the official source and SHA256SUMS on the release page.",
   "card.6": "x86_64 (community preview)",
   "card.7": "Download TAR.GZ",
   "card.8":
     "Some features have been verified on CachyOS / niri. Extract and run as a regular user; configure the proxy manually, and install the optional service for TUN.",
   "card.9": "In-app updates on macOS / Windows; manual downloads for the Linux preview",
-  "card.11": "Couldn't fetch release info",
   "card.15": "Recommended for your system",
   "card.16": "Release notes ↗",
 
-  "home2.heroTitle": "See every connection, clearly.",
-  "home2.heroLead":
-    "An open-source proxy client for macOS and Windows — showing every hop, dual-core status, and the first blocker when connections drop, with a community Linux preview.",
   "home2.ctaDownloadMac": "Download for macOS",
   "home2.ctaDownloadWin": "Download for Windows",
   "home2.ctaDownloadLinux": "Download Linux preview",
   "home2.ctaDownloadDefault": "Download Crossbow",
   "home2.ctaQuickStart": "Quick start →",
-  "home2.stageTabOverview": "Overview",
-  "home2.stageTabDiagnostics": "7-step diagnostics",
-  "home2.stageTabNodes": "Nodes & probes",
-  "home2.stageTabOverrides": "JS overrides",
   "home2.stageCapOverview":
     "Trace the path from this device through routing rules to your exit node, alongside live traffic and independent system proxy / TUN controls.",
   "home2.stageCapDiagnostics":
@@ -567,22 +461,6 @@ export default {
     "Crossbow Nodes page showing multi-protocol node delays and site reachability probe results.",
   "home2.stageAltOverrides":
     "Crossbow Overrides panel showing the JavaScript main(config) editor bound to a subscription.",
-  "home2.manifesto1": "A proxy should never be a black box.",
-  "home2.manifesto2":
-    "When traffic stops, you should see whether it failed at the core, port, system proxy, or DNS",
-  "home2.manifesto3": "— instead of restarting blindly.",
-  "home2.diagTitle": "Diagnose by dependency. Surface the first blocker.",
-  "home2.diagBody":
-    "Most clients only tell you something failed. Crossbow checks every layer in true dependency order, skips cascading noise, and highlights the first broken step with an actionable repair.",
-  "home2.diagPoint1Title": "Automatic fault evidence & recovery probes",
-  "home2.diagPoint1Desc":
-    "Captures layered proxy and direct baselines during faults, records recovery samples, and copies redacted summaries with zero credentials.",
-  "home2.diagPoint2Title": "System proxy journal & crash recovery",
-  "home2.diagPoint2Desc":
-    "Snapshots original network service settings before takeover and restores them on exit, crash, or force-quit — never leaving you offline.",
-  "home2.diagPoint3Title": "Pre-flight port & override protection",
-  "home2.diagPoint3Desc":
-    "Flags occupied mixed ports before startup and drops broken overrides into safe mode so the core stays reachable.",
   "home2.diagLink": "Read diagnostics & recovery details →",
   "home2.simLabel": "Simulate a real failure to inspect Crossbow's attribution:",
   "home2.simCaseOk": "Healthy path",
@@ -596,43 +474,12 @@ export default {
     "Blocked at step 5 (System proxy target) → detects external change and offers guided re-enable without silent overwrites.",
   "home2.simOverrideResult":
     "Blocked at step 3 (Config renders) → pinpoints the script line and enters safe mode with overrides temporarily disabled.",
-  "home2.darkTitle": "Switch between two cores. Control takeover cleanly.",
-  "home2.darkLead":
-    "Use mihomo for broad Clash compatibility or sing-box for modern protocols. Download inside the app, hot-restart on switch, and keep rule sets updated automatically.",
-  "home2.darkRow1Name": "Dual cores",
-  "home2.darkRow1Spec": "mihomo ↔ sing-box",
-  "home2.darkRow1Desc":
-    "In-app download (~20 MB with mirrors), automatic config format conversion, daily sing-box rule-set sync, and uninterrupted tray stats.",
-  "home2.darkRow2Name": "System proxy + TUN",
-  "home2.darkRow2Spec": "Independent · Run together",
-  "home2.darkRow2Desc":
-    "Toggle both independently on macOS and Windows. System proxy switches without admin prompts; TUN activates after one-time platform setup.",
-  "home2.darkRow3Name": "Live observability",
-  "home2.darkRow3Spec": "Per-process · Site probes",
-  "home2.darkRow3Desc":
-    "Per-process traffic rankings, single-connection kill switch, redacted log exports, and direct site reachability probes.",
   "home2.darkLink": "Inspect platform capability matrix →",
-  "home2.craftTitle": "Shape your config. Keep daily use quiet.",
-  "home2.craftLead":
-    "When you need control, write pure JS override chains tested in a sandbox. When you just want to work, close the window and let Crossbow run silently in the background.",
-  "home2.codeCopy": "Copy script",
-  "home2.codeCopied": "Copied",
-  "home2.codeCaption": "Dry-run on save · Zero network/disk side effects · Safe-mode fallback",
-  "home2.craft1Title": "Diff summaries on every subscription update",
-  "home2.craft1Desc":
-    "Import via URL, paste, file drop, or crossbow:// deep links. Updates count added, removed, and changed nodes while keeping 5 automatic pre-save snapshots.",
-  "home2.craft2Title": "Fixed-width macOS menu bar rates",
-  "home2.craft2Desc":
-    "Two-line upload/download speeds stay jitter-free in the menu bar; switch nodes and check delays straight from the tray.",
-  "home2.craft3Title": "Lightweight mode releases WebView memory",
-  "home2.craft3Desc":
-    "Close the window while the core and tray keep routing traffic; reopen anytime to seamlessly adopt the running core.",
   "home2.craftLink": "Explore all 16 feature sections →",
   "home2.startTitle": "From installer to verified traffic in three minutes",
   "home2.startStep1": "Install for your OS",
   "home2.startStep2": "Import subscription or .yaml",
   "home2.startStep3": "Pick a node & enable takeover",
-  "home2.startGuideLink": "Follow the quick-start guide →",
   "home2.dlPrimaryBadgeMac": "Recommended for your OS",
   "home2.dlPrimaryBadgeWin": "Recommended for your OS",
   "home2.dlPrimaryBadgeLinux": "Recommended for your OS",
@@ -646,7 +493,6 @@ export default {
   "home2.dlAllReleases": "All platforms & checksums →",
   "home2.faqLead":
     "Common questions on macOS notarization, protocols, TUN recovery, and telemetry boundaries.",
-  "home2.closeTagline": "Transparent routing, built in the open.",
 
   "home4.heroTitle": "See every connection clearly.",
   "home4.heroLead":

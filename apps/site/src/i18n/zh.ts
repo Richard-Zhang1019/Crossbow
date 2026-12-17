@@ -1,21 +1,5 @@
 // 中文文案（source of truth）（key 与组件调用一一对应；新增文案时两个语言文件同步添加）
 export default {
-  "home.1": "订阅管理",
-  "home.2": "多种方式导入订阅，查看流量、到期和更新状态；更新后显示节点变更摘要，失败保留旧配置。",
-  "home.3": "系统代理与 TUN",
-  "home.4":
-    "系统代理适合日常使用；TUN 可接管更多应用流量。macOS / Windows 上两者可同时开启、独立控制；Linux 实验版使用手动代理或另装服务开启 TUN。",
-  "home.5": "网络诊断向导",
-  "home.6":
-    "按依赖顺序检查内核、控制器、配置、端口、系统代理、代理连通与 DNS；优先定位第一个阻塞项。",
-  "home.7": "JS 覆写",
-  "home.8":
-    "用 function main(config) 改造订阅：过滤节点、改写规则。保存即校验，错误当场归因；沙箱执行无副作用。",
-  "home.9": "轻量模式",
-  "home.10":
-    "关闭窗口后保留内核与代理，释放界面内存。重新打开自动接管，状态无缝恢复；托盘一键切换。",
-  "home.11": "实时观测",
-  "home.12": "速率曲线、按进程聚合的流量排行、单连接断开、分级日志——运行状态尽收眼底。",
   "home.13": "安装或打开时遇到 macOS 安全提示？",
   "home.14": "请确认安装包来自",
   "home.15": "，重新下载后按系统提示打开；不要使用来源不明的安装包。",
@@ -35,63 +19,10 @@ export default {
   "home.usageStatsQuestion": "匿名使用统计会收集什么？",
   "home.usageStatsAnswer":
     "支持使用统计的桌面版本默认开启此功能，只上报日期、系统平台、应用版本和每天更换的随机标识。随机标识只用于当天去重。上报不包含订阅链接、代理节点、访问记录、账号信息或硬件标识，统计数据库不保存 IP 地址。你可以随时在「设置 → 常规 → 匿名使用统计」关闭。",
-  "home.ctaDownload": "下载 Crossbow",
-  "home.ctaDownloadMac": "下载 macOS 版",
-  "home.ctaDownloadWin": "下载 Windows 版",
-  "home.ctaQuickStart": "快速开始",
   "home.ctaNote": "开源（MIT）· macOS / Windows / Linux",
-  "home.faqMore": "更多安装与排障问题见",
   "home.faqMoreLink": "排障文档 →",
-  "home.41": "让连接，清晰可见。",
-  "home.42": "macOS / Windows 开源代理客户端，Linux 实验版由社区共建。",
-  "home.43": "管理订阅与节点，也看清每一步连接。",
   "home.44": "Crossbow 桌面端概览页界面截图。",
-  "home.54": "把复杂留给内核，把简单交给你",
-  "home.51": "下载 Crossbow",
-  "home.52": "开源客户端，自备节点或配置。",
-  "home.55": "每个特性都来自真实的日常使用反馈",
-  "home.56": "双内核引擎 + 菜单栏实时速率",
-  "home.57":
-    "mihomo ↔ sing-box 一键切换，配置自动转换、规则集自动更新；macOS 菜单栏双行速率，恒宽展示。",
-  "home.58": "查看功能详解 →",
-  "home.59": "Linux 实验版由社区共同推进，感谢",
-  "home.60": " 的适配与验证，",
-  "home.61": "了解当前支持范围 →",
-  "home.62": "三步上手",
-  "home.63": "下载并安装",
-  "home.64":
-    "macOS 下载 DMG 并拖入「应用程序」；Windows 下载 x64 安装程序；Linux 实验版解压后运行。安装包均来自 GitHub Releases。",
-  "home.65": "导入订阅",
-  "home.66": "粘贴订阅链接，或把 .yaml 配置文件拖进窗口。设置自动更新间隔，查看流量与到期信息。",
-  "home.67": "一键开启",
-  "home.68":
-    "选择节点，macOS / Windows 在概览开启系统代理；Linux 需手动设置应用代理。TUN 按平台完成授权或服务安装后开启。",
-  "home.69": "按步骤快速开始 →",
   "home.70": "常见问题",
-  "guide.1": "快速上手",
-  "guide.2": "快速开始",
-  "guide.3": "深链接导入",
-  "guide.4": "系统代理与 TUN 怎么选",
-  "guide.5": "高级配置",
-  "guide.6": "双内核引擎",
-  "guide.7": "JS 覆写",
-  "guide.8": "混合端口与绕过",
-  "guide.9": "轻量模式与托盘",
-  "guide.10": "订阅更新：知道更新了什么",
-  "guide.11": "从配置快照恢复",
-  "guide.12": "配置与数据的位置",
-  "guide.13": "观测与排障",
-  "guide.14": "菜单栏实时速率",
-  "guide.15": "通知中心",
-  "guide.16": "Linux 实验版支持范围",
-  "guide.17": "Windows 安装与 TUN 服务",
-  "guide.18": "连接不通时，按证据排查",
-  "guide.19": "应用内更新：检查、下载与安装",
-  "guide.20": "进阶指南",
-  "guide.21": "从内核切换到配置覆写，按场景找到下一步操作。",
-  "guide.22": "指南目录",
-  "guide.23": "快速开始：安装 → 导入 → 选节点 → 接管 → 验证",
-  "guide.24": "复制章节链接",
   "guide.25": "第一次使用按这五步走；双内核、JS 覆写等进阶内容都在后面的章节，可以先跳过。",
   "guide.26": "安装",
   "guide.27":
@@ -110,7 +41,6 @@ export default {
   "guide.37": "验证",
   "guide.38":
     "概览确认当前出口与速率，节点页跑一次延迟测试，再用浏览器实际访问目标网站。连接不通时打开「诊断」逐项排查。",
-  "guide.39": "双内核引擎：mihomo ↔ sing-box",
   "guide.40":
     "Crossbow 支持 mihomo 与 sing-box 两种内核。选择时请确认订阅中的节点协议与规则被目标内核支持。配置会按引擎自动转换格式，切换即热重启。",
   "guide.41": "下载内核",
@@ -122,12 +52,8 @@ export default {
   "guide.45": "注意",
   "guide.46":
     "切换前确认当前订阅的节点类型被目标内核支持（绝大多数常见协议两者都支持；个别小众协议建议留在 mihomo）。规则集（geoip/geosite）在 sing-box 下会自动下载并每日自更新。",
-  "guide.47": "JS 覆写：把订阅改成你想要的样子",
   "guide.48": "配置 → 覆写链 → 新建覆写 → 选择「JS 脚本」，编写",
   "guide.49": "， 返回改造后的配置。沙箱执行、无网络无文件副作用，保存时自动试运行。",
-  "guide.50": "前提：订阅中存在名字含「香港」或「JP」的节点，否则过滤后为空。",
-  "guide.51":
-    "示例规则引用的「自动选择」组需真实存在于订阅；若组名不同，请同步改写规则或删除该引用——保存时的试运行会当场暴露悬空引用。",
   "guide.52": "复制代码",
   "guide.53": "复制",
   "guide.54": "编写并绑定",
@@ -138,7 +64,6 @@ export default {
   "guide.58": "出错兜底",
   "guide.59":
     "覆写导致内核启动失败时会自动进入「安全模式」：全部覆写临时禁用并重启内核。修复脚本后保存即恢复正常。",
-  "guide.60": "深链接导入：从任意页面一键订阅",
   "guide.61": "网页上放一个这样的链接，已安装 Crossbow 的用户点击即弹出导入确认：",
   "guide.62":
     "url 参数需要 URL 编码。未安装的用户可回落到官网下载页——适合机场/自建服务者在文档里引用。",
@@ -150,7 +75,6 @@ export default {
     "提示：若 7897 被其他代理工具占用（常见于 Clash Verge 等），开启时会明确报错——换一个端口即可。",
   "guide.66":
     "需要给同一网络的设备提供代理时，可开启「允许局域网连接」，使用本机局域网 IP 与混合端口。该选项会监听 0.0.0.0，请仅在可信网络开启，并确认系统防火墙规则。",
-  "guide.67": "Linux 实验版：先确认支持范围",
   "guide.68": "社区已提供 x86_64 归档，主要在 CachyOS + niri / Wayland 验证。感谢",
   "guide.69": " 的适配与实机反馈。其他发行版和桌面环境尚未全面验收。",
   "guide.70": "解压，以普通用户运行",
@@ -185,7 +109,6 @@ export default {
   "guide.93": "；该命令依赖仍在运行的备用代理。",
   "guide.94":
     "设置 → 轻量模式开启后：点关闭窗口 = 代理照常、界面内存释放、托盘常驻。再点托盘图标即恢复窗口。 彻底退出请走托盘菜单「退出」。内核运行时关闭窗口，内核会以交接模式保留，重新打开自动接管。",
-  "guide.95": "用通知中心追踪需要处理的问题",
   "guide.96":
     "点击顶部铃铛查看最近通知。未读与待处理是不同状态：全部已读不会解决故障；进入诊断或设置完成修复后，原记录会显示已恢复。",
   "guide.97":
@@ -230,10 +153,6 @@ export default {
   "guide.123":
     "： store.json（订阅/设置/覆写，保存前自动快照保留 5 份）、runtime/（内核运行时与日志）、binaries/（内核本体）。 旧版",
   "guide.124": " 数据会自动迁移；升级前可备份新目录。",
-  "guide.125": "还没安装？",
-  "guide.126": "免费开源，提供 macOS Apple Silicon、Windows x64 安装包与 Linux x86_64 实验版。",
-  "guide.127": "下载 Crossbow",
-  "guide.128": "设计文档（DESIGN / MVP）",
   "features.1": "支持矩阵",
   "features.2": "平台支持矩阵",
   "features.3":
@@ -387,12 +306,8 @@ export default {
   "features.101": "连接接管",
   "features.102": "观测排障",
   "features.103": "维护恢复",
-  "features.140": "功能详解",
-  "features.141": "从订阅与节点，到接管与观测。了解每一步连接由什么组成。",
-  "features.142": "功能目录",
   "features.capabilities": "能力与边界",
   "features.matrixHeading": "各平台能力对照",
-  "features.107": "复制章节链接",
   "features.108": "能力",
   "features.109": "社区实验",
   "features.110": "开发验证中",
@@ -415,11 +330,6 @@ export default {
   "features.127": "更新内容以各平台发布说明为准；Linux 的验收边界与安装步骤见",
   "features.128": "Linux 支持范围",
   "features.129": "。",
-  "features.130": "还有更多进阶玩法",
-  "features.131": "JS 覆写、双引擎切换、深链接导入，继续探索。",
-  "features.132": "查看进阶指南 →",
-  "features.133": "功能建议欢迎提 Issue ↗",
-  "features.134": "下载体验 ↗",
   "download.1": "下载 Crossbow",
   "download.2": "历史版本 ↗",
   "download.3": "平台支持矩阵 ↗",
@@ -440,7 +350,6 @@ export default {
   "layout.12": "下载",
   "layout.13": "菜单",
   "layout.14": "功能详解",
-  "layout.15": "使用文档",
   "layout.16": "历史版本 ↗",
   "layout.17": "反馈问题 ↗",
   "layout.18": "MIT 开源",
@@ -472,28 +381,20 @@ export default {
   "card.2": "下载 DMG",
   "card.3": "Developer ID 签名与公证；拖入应用程序后启动。",
   "card.4": "下载 EXE",
-  "card.5": "尚无 Windows 代码签名；请核对官方来源及发布页中的 SHA256SUMS。",
+  "card.5": "Windows 支持可选的 Authenticode 签名；未签名时请核对官方来源及发布页中的 SHA256SUMS。",
   "card.6": "x86_64（社区实验版）",
   "card.7": "下载 TAR.GZ",
   "card.8":
     "已在 CachyOS / niri 环境验证部分功能。解压后以普通用户运行；代理需手动配置，TUN 需另装服务。",
   "card.9": "macOS / Windows 支持应用内更新；Linux 实验版手动下载",
-  "card.11": "版本信息获取失败",
   "card.15": "检测到你的系统",
   "card.16": "更新说明 ↗",
 
-  "home2.heroTitle": "让每一步连接，清晰可见。",
-  "home2.heroLead":
-    "开源的 macOS / Windows 桌面代理客户端——把连接路径、双内核状态与故障归因摊在明面上，Linux 实验版由社区共建。",
   "home2.ctaDownloadMac": "下载 macOS 版",
   "home2.ctaDownloadWin": "下载 Windows 版",
   "home2.ctaDownloadLinux": "下载 Linux 实验版",
   "home2.ctaDownloadDefault": "下载 Crossbow",
   "home2.ctaQuickStart": "快速开始 →",
-  "home2.stageTabOverview": "概览工作台",
-  "home2.stageTabDiagnostics": "7 步诊断",
-  "home2.stageTabNodes": "节点与质检",
-  "home2.stageTabOverrides": "JS 覆写沙盒",
   "home2.stageCapOverview":
     "连接路径一目了然：这台电脑 → 规则分流 → 出口节点，实时速率与系统代理 / TUN 独立开关同屏掌控。",
   "home2.stageCapDiagnostics":
@@ -506,21 +407,6 @@ export default {
     "Crossbow 网络诊断向导界面截图，展示按依赖链定位混合端口阻塞项与一键修复动作。",
   "home2.stageAltNodes": "Crossbow 节点页界面截图，展示多协议节点延迟与站点连通性探测结果。",
   "home2.stageAltOverrides": "Crossbow 覆写链界面截图，展示 JS 覆写脚本编辑器与订阅绑定开关。",
-  "home2.manifesto1": "代理不该是黑盒。",
-  "home2.manifesto2": "断网时，你应该一眼看出问题卡在内核、端口、系统代理还是 DNS",
-  "home2.manifesto3": "——而不是盲目重启。",
-  "home2.diagTitle": "按依赖链排障，先给第一个阻塞点",
-  "home2.diagBody":
-    "很多代理客户端只告诉你「连不上」。Crossbow 按真实依赖顺序逐层校验，跳过无意义的连带报错，并把最先卡住的那一层和可直接执行的修复动作摆到最前面。",
-  "home2.diagPoint1Title": "自动取证与恢复对照",
-  "home2.diagPoint1Desc":
-    "故障时自动跑代理与直连双层探针，恢复后再补采对照样本；诊断摘要一键脱敏复制，不含订阅与节点凭据。",
-  "home2.diagPoint2Title": "系统代理快照与崩溃自愈",
-  "home2.diagPoint2Desc":
-    "开启前对各网络服务原设置拍照存档，正常退出、崩溃甚至进程强杀都能全量还原，彻底告别退出后断网。",
-  "home2.diagPoint3Title": "端口冲突启动前拦截",
-  "home2.diagPoint3Desc":
-    "混合端口被占用或覆写脚本出错时立即明确归因，必要时自动进入安全模式保留可用网络。",
   "home2.diagLink": "查看诊断与守护详解 →",
   "home2.simLabel": "点选模拟典型故障，查看 Crossbow 的自动归因：",
   "home2.simCaseOk": "正常连通",
@@ -534,43 +420,12 @@ export default {
     "第 5 步「系统代理指向」阻断 → 识别为外部清除，给出明确重开引导，绝不静默覆盖原设置。",
   "home2.simOverrideResult":
     "第 3 步「配置可渲染」阻断 → 当场定位脚本报错行并自动切入安全模式（禁用覆写保活内核）。",
-  "home2.darkTitle": "双内核自由切换，接管方式独立可控",
-  "home2.darkLead":
-    "mihomo 生态兼容全面，sing-box 新协议跟进快。在设置里按需下载内核、一键热重启切换，配置格式与规则集自动同步。",
-  "home2.darkRow1Name": "双内核引擎",
-  "home2.darkRow1Spec": "mihomo ↔ sing-box",
-  "home2.darkRow1Desc":
-    "内置镜像下载（约 20 MB），切换自动转换配置并每日更新 sing-box 规则集，托盘速率与连接观测无缝衔接。",
-  "home2.darkRow2Name": "系统代理 + TUN",
-  "home2.darkRow2Spec": "独立开关 · 同开共存",
-  "home2.darkRow2Desc":
-    "macOS 与 Windows 上可同时开启、互不干扰；系统代理日常免授权切换，TUN 按平台完成一次授权或服务安装即用。",
-  "home2.darkRow3Name": "实时观测与质检",
-  "home2.darkRow3Spec": "进程聚合 · 站点连通探测",
-  "home2.darkRow3Desc":
-    "按进程归类流量、单连接一键断开、分级脱敏日志导出，以及常用站点连通性直测。",
   "home2.darkLink": "查看平台能力矩阵 →",
-  "home2.craftTitle": "订阅由你定义，日常不添噪音",
-  "home2.craftLead":
-    "需要深度定制时，用沙箱 JS 覆写链精准改写配置；日常放着不管时，界面轻巧退场、菜单栏安静报数。",
-  "home2.codeCopy": "复制脚本",
-  "home2.codeCopied": "已复制",
-  "home2.codeCaption": "保存即试运行 · 无网络/文件副作用 · 出错自动进入安全模式",
-  "home2.craft1Title": "订阅变更一目了然",
-  "home2.craft1Desc":
-    "支持 URL、粘贴、拖拽、本地文件与 crossbow:// 深链接导入；更新后统计新增、移除和变化节点，失败保留旧配置并保留最近 5 份自动快照。",
-  "home2.craft2Title": "macOS 菜单栏等宽实时速率",
-  "home2.craft2Desc":
-    "上行/下行双行显示、等宽数字不左右抖动；托盘直接切换节点与查看延迟，不必反复拉起主窗口。",
-  "home2.craft3Title": "轻量模式释放界面内存",
-  "home2.craft3Desc":
-    "关闭窗口后内核与托盘继续接管流量，WebView 内存完整释放；重新打开应用无缝接管当前运行状态。",
   "home2.craftLink": "探索全部 16 项功能详解 →",
   "home2.startTitle": "从下载到连通，只需要三分钟",
   "home2.startStep1": "下载对应平台安装包",
   "home2.startStep2": "粘贴订阅或拖入 .yaml",
   "home2.startStep3": "选定节点并开启接管",
-  "home2.startGuideLink": "查看分步快速开始 →",
   "home2.dlPrimaryBadgeMac": "当前系统推荐",
   "home2.dlPrimaryBadgeWin": "当前系统推荐",
   "home2.dlPrimaryBadgeLinux": "当前系统推荐",
@@ -582,7 +437,6 @@ export default {
   "home2.dlIosNote": "iOS 正在真机开发验证中，暂未公开分发。",
   "home2.dlAllReleases": "全部平台与校验 →",
   "home2.faqLead": "安装签名、协议支持、TUN 恢复与隐私边界的常见说明。",
-  "home2.closeTagline": "让代理回归透明可控。",
 
   "home4.heroTitle": "让连接，清晰可见。",
   "home4.heroLead": "开源的 macOS 与 Windows 桌面代理客户端——看清每一跳路径，断网直接定位原因。",

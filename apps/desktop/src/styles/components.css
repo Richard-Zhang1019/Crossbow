@@ -140,33 +140,6 @@
     background: color-mix(in srgb, var(--cb-text) 6%, transparent);
   }
 
-  /* 分段控件 */
-  .cb-seg {
-    display: flex;
-    gap: var(--cb-space-2);
-    padding: var(--cb-space-2);
-    background: var(--cb-surface-2);
-    border: var(--cb-stroke-1) solid var(--cb-line);
-    border-radius: var(--cb-radius-8);
-  }
-  .cb-seg button {
-    padding: var(--cb-space-4) var(--cb-space-12);
-    border-radius: var(--cb-radius-6);
-    font-size: var(--cb-type-caption);
-    color: var(--cb-text-dim);
-    border: none;
-    background: transparent;
-    cursor: pointer;
-  }
-  .cb-seg button.on {
-    color: var(--cb-text);
-    background: color-mix(in srgb, var(--cb-text) 6%, transparent);
-    box-shadow: var(--cb-shadow-selection);
-  }
-  .cb-seg button:hover:not(.on) {
-    color: var(--cb-text);
-  }
-
   /* 输入框 */
   .cb-input {
     background: var(--cb-surface-2);
@@ -182,11 +155,6 @@
   }
   .cb-input:focus {
     border-color: var(--cb-accent-line);
-  }
-
-  .cb-seg button:focus-visible {
-    outline: var(--cb-stroke-1) solid var(--cb-accent-line);
-    outline-offset: var(--cb-stroke-1);
   }
 
   /* pill 开关 */

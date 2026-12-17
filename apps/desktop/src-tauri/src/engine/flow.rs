@@ -878,7 +878,6 @@ pub(crate) fn core_install_inner(
             );
             notice.description = p.stage.clone();
             notifications::publish(&h, notice);
-            let _ = h.emit("core://install-progress", p);
         })?;
     // #466：下载只暂存二进制，不停当前内核、不替换管理器——启用动作
     // 交给 set_engine 的可回滚切换事务（needs_new_process + 运行时就绪

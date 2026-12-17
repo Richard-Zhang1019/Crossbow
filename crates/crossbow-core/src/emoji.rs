@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 
-use serde_yaml::{Mapping, Value};
+use serde_yaml::Value;
 
 /// 地区关键词 → 国旗。顺序即优先级，靠前的更具体。
 const REGIONS: &[(&str, &[&str], &str)] = &[
@@ -239,12 +239,6 @@ pub fn enrich_flags(config_yaml: &str) -> Result<String, serde_yaml::Error> {
 /// EngineConfig 的 flag_emoji 字段缺省值。
 pub fn default_flag_emoji() -> bool {
     true
-}
-
-/// 便于测试/复用的 Mapping 访问。
-#[allow(dead_code)]
-fn as_mapping(v: &Value) -> Option<&Mapping> {
-    v.as_mapping()
 }
 
 #[cfg(test)]

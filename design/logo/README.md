@@ -22,4 +22,4 @@
 
 在仓库根目录运行 `node scripts/generate-brand-icons.cjs`，然后 `node scripts/verify-brand-icons.cjs`。需要工作环境提供 `sharp`，并安装桌面 Tauri CLI；可用 `CROSSBOW_SHARP_MODULE` 指定已有 sharp 模块的绝对路径。浅色 / 独立图标墨色从 `current/mark.svg` 读取，生成器使用 #E7EAF2 导出应用内深色标志；桌面主题变量与此规范一致。脚本通过 Tauri 官方工具生成 ICO/ICNS，不手写容器。生成过程只更新明确列出的品牌资源，不改动签名、凭据或网络设置。
 
-历史渐变 v3 文件仍保留在本目录根部及旧子目录，供追溯；正式代码已改用 B1，不再从这些历史资源生成图标。V1/V2 提案和确认稿位于 `docs/designs/2026-10-28-logo/`。
+历史渐变 v3 文件仍保留在本目录根部及旧子目录，供追溯；正式代码已改用 B1，不再从这些历史资源生成图标。V1/V2 提案和确认稿的原设计档案已清理（历史见 Git）。
