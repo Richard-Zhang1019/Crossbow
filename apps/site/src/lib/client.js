@@ -161,23 +161,6 @@ function initHeader() {
       );
     };
   });
-  document.querySelectorAll("[data-copy-text]").forEach((button) => {
-    button.onclick = () => {
-      const payload = button.dataset.copyText ?? "";
-      if (!payload) return;
-      navigator.clipboard?.writeText(payload).then(
-        () => {
-          const previous = button.textContent;
-          button.textContent = button.dataset.copiedLabel || "✓";
-          setTimeout(() => {
-            button.textContent = previous;
-          }, 1500);
-        },
-        () => {},
-      );
-    };
-  });
-
   if (!desktopMenuMedia) {
     desktopMenuMedia = matchMedia("(min-width: 1001px)");
   }
@@ -264,42 +247,14 @@ function migrateLegacyHash() {
   if (sections.includes(id)) location.replace(`${el.dataset.root}/${id}${location.search}`);
 }
 
-/* Hero motion pause toggle. */
-let heroPaused = document.hidden;
-let heroRender = null;
-function initHero() {
-  const lane = document.querySelector("[data-packet]");
-  const button = document.querySelector("[data-pause]");
-  if (!lane || !button) return;
-  heroPaused = document.hidden;
-  heroRender = () => {
-    lane.style.animationPlayState = heroPaused ? "paused" : "running";
-    button.setAttribute("aria-pressed", String(heroPaused));
-    button.firstElementChild.textContent = heroPaused ? "▷" : "Ⅱ";
-    button.lastChild.textContent = heroPaused
-      ? (button.dataset.resumeText ?? " Resume motion")
-      : (button.dataset.pauseText ?? " Pause motion");
-  };
-  button.onclick = () => {
-    heroPaused = !heroPaused;
-    heroRender();
-  };
-  heroRender();
-}
-
 /* Homepage interactive stage, diagnostic simulator, manifesto reveal, and OS download workbench (#684). */
 let homeRevealObserver = null;
-let manifestoListener = null;
 let homeReleaseController = null;
 
 function initHomePage() {
   if (homeRevealObserver) {
     homeRevealObserver.disconnect();
     homeRevealObserver = null;
-  }
-  if (manifestoListener) {
-    window.removeEventListener("scroll", manifestoListener);
-    manifestoListener = null;
   }
   if (homeReleaseController) {
     homeReleaseController.abort();
@@ -309,7 +264,7 @@ function initHomePage() {
   const hero = document.querySelector("[data-home-hero]");
   if (!hero) return;
 
-  // 0. Subtle Swiss scroll-entrance choreography (always readable; transform + gentle opacity only)
+  // 1. Subtle Swiss scroll-entrance choreography (always readable; transform + gentle opacity only)
   const revealNodes = [...document.querySelectorAll("[data-reveal]")];
   if (
     revealNodes.length &&
@@ -343,7 +298,6 @@ function initHomePage() {
   if (stage) {
     const tabs = [...stage.querySelectorAll("[data-stage-tab]")];
     const panels = [...stage.querySelectorAll("[data-stage-panel]")];
-    const statusText = stage.querySelector("[data-stage-status-text]");
     const captionText = stage.querySelector("[data-stage-caption-text]");
     const activate = (id, focusTab = false) => {
       tabs.forEach((tab) => {
@@ -351,8 +305,6 @@ function initHomePage() {
         tab.setAttribute("aria-selected", String(active));
         tab.tabIndex = active ? 0 : -1;
         if (active) {
-          if (statusText && tab.dataset.stageStatus)
-            statusText.textContent = tab.dataset.stageStatus;
           if (captionText && tab.dataset.stageCaption)
             captionText.textContent = tab.dataset.stageCaption;
           if (focusTab) tab.focus();
@@ -438,30 +390,7 @@ function initHomePage() {
     });
   }
 
-  // 4. Scroll-linked manifesto phrase reveal (graceful if reduced motion)
-  const manifesto = document.querySelector("[data-home-manifesto]");
-  if (manifesto && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    const phrases = [...manifesto.querySelectorAll("[data-reveal-phrase]")];
-    const paintPhrases = () => {
-      const rect = manifesto.getBoundingClientRect();
-      const progress = Math.min(
-        1,
-        Math.max(0, (window.innerHeight * 0.82 - rect.top) / (window.innerHeight * 0.52)),
-      );
-      phrases.forEach((el, idx) => {
-        const threshold = idx * 0.28;
-        el.classList.toggle(
-          "is-lit",
-          progress >= threshold || rect.top <= window.innerHeight * 0.45,
-        );
-      });
-    };
-    paintPhrases();
-    manifestoListener = () => paintPhrases();
-    window.addEventListener("scroll", manifestoListener, { passive: true });
-  }
-
-  // 5. OS-adaptive Hero CTA + Asymmetric Download Workbench + silent GitHub release refresh
+  // 4. OS-adaptive Hero CTA + Asymmetric Download Workbench + silent GitHub release refresh
   const osKey = detectDesktopOs(navigator.userAgent, navigator.maxTouchPoints);
   const heroBtn = document.querySelector("[data-home-hero-dl]");
   const dlSection = document.querySelector("[data-home-download]");
@@ -580,7 +509,6 @@ function init() {
   initDocs();
   initDocsScroll();
   migrateLegacyHash();
-  initHero();
   syncThemePictures();
 }
 
@@ -619,12 +547,6 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     closePreferences();
     setMenu(false);
-  }
-});
-document.addEventListener("visibilitychange", () => {
-  if (heroRender) {
-    heroPaused = document.hidden;
-    heroRender();
   }
 });
 window.addEventListener("hashchange", migrateLegacyHash);
