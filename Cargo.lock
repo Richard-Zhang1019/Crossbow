@@ -907,7 +907,7 @@ version = "0.15.8"
 dependencies = [
  "block2",
  "chrono",
- "core-foundation 0.9.4",
+ "core-foundation 0.10.1",
  "crossbow-core",
  "crossbow-service",
  "dbus",
