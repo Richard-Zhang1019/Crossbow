@@ -1,0 +1,16 @@
+{
+  "topic": "ui-concept-dark",
+  "version": "v02",
+  "date": "2026-10-04",
+  "issue": 760,
+  "status": "archived-historical-proposal",
+  "summary": "深色仪表盘风 v02（refined dark）静态原型；同主题的细化迭代。",
+  "baselineCommit": "80ea277cf29d264036df086aa37dda8da7be1384",
+  "verification": "Chrome offline render, viewport 1440x900; prototype is historical, not implemented.",
+  "files": [
+    "SPEC.md",
+    "manifest.json",
+    "prototype.html",
+    "previews/desktop-1440x900.png"
+  ]
+}

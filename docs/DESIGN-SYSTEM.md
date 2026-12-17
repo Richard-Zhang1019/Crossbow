@@ -27,7 +27,7 @@
 
 字重：regular=400（正文）、medium=500（控件/列表标题）、emphasis=550（现有强调层）、semibold=600（分组/重要数据）、strong=650（少量既有强调）。选择性使用，不将整张表加粗。
 
-行高优先 `--cb-line-body`=20px、`--cb-line-caption`=16px、`--cb-line-title`=28px；长说明可使用基础比例 1.5/1.6。已有表格的固定行高/密度不要通过全局替换行高破坏。字距通常继承；特殊数字/品牌的 tracking 变量属于组件规范。
+行高优先 `--cb-line-body`=20px、`--cb-line-title`=28px；图注可用 `--cb-leading-16-px`；长说明可使用基础比例 1.5/1.6。已有表格的固定行高/密度不要通过全局替换行高破坏。字距通常继承；特殊数字/品牌的 tracking 变量属于组件规范。
 
 ### 兼容项不是新增字号表
 
@@ -67,7 +67,7 @@ hover 使用 surface-2 或组件自己的状态变量；pressed/selected/disable
 
 反馈常用 --cb-duration-feedback=140ms 与 --cb-ease-out；基础 duration 还保留既有场景时长。只 transition 有需要的属性，不用 transition:all；键盘不增加延迟，尊重 prefers-reduced-motion。转圈周期不是弹窗进出场时长，不混用。
 
-z-content=1、raised=10、overlay=40、modal=90、notification=100、popover=110，使用变量，不在业务页加9999。Modal 嵌套的计算层级是运行时算法，允许基于变量运算。Portal 不受任意父容器 overflow 裁切；Modal/Select/通知各司其职，详见 MODAL.md 与 NOTIFICATIONS.md。
+z-content=1、modal=90、notification=100、popover=110，使用变量，不在业务页加9999。Modal 嵌套的计算层级是运行时算法，允许基于变量运算。Portal 不受任意父容器 overflow 裁切；Modal/Select/通知各司其职，详见 MODAL.md 与 NOTIFICATIONS.md。
 
 ## 六、消费示例与边界
 
@@ -79,7 +79,7 @@ z-content=1、raised=10、overlay=40、modal=90、notification=100、popover=110
   line-height: var(--cb-line-body);
   color: var(--cb-text);
   border: var(--cb-stroke-1) solid var(--cb-line);
-  border-radius: var(--cb-radius-card);
+  border-radius: var(--cb-radius-panel);
 }
 .example-description { color: var(--cb-text-dim); font-size: var(--cb-type-secondary); }
 ```
