@@ -7,7 +7,7 @@ struct ConfigurationError: LocalizedError {
 }
 struct ConfigurationSnapshot: Codable {
     let schemaVersion: Int
-    let coreVersion: String
+    var coreVersion: String
     let revision: UUID
     let name: String
     let config: String
@@ -36,14 +36,14 @@ struct ConfigurationSnapshot: Codable {
         object["route"] = route
         let rendered = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
         self.schemaVersion = 1
-        self.coreVersion = "1.14.4"
+        self.coreVersion = CoreVersion.singBox
         self.revision = UUID()
         self.name = String(name.prefix(80))
         self.config = String(decoding: rendered, as: UTF8.self)
         self.digest = Self.hash(rendered)
     }
     func validate() throws {
-        guard schemaVersion == 1, coreVersion == "1.14.4", config.utf8.count <= 1_048_576,
+        guard schemaVersion == 1, coreVersion == CoreVersion.singBox, config.utf8.count <= 1_048_576,
               digest == Self.hash(Data(config.utf8)) else { throw ConfigurationError(message: "配置快照校验失败，请重新导入。") }
     }
     private static func hash(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
@@ -105,7 +105,11 @@ struct SharedFiles {
         }
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard size <= 2_097_152 else { throw ConfigurationError(message: "配置文件过大。") }
-        let value = try JSONDecoder().decode(ConfigurationSnapshot.self, from: Data(contentsOf: url))
+        var value = try JSONDecoder().decode(ConfigurationSnapshot.self, from: Data(contentsOf: url))
+        if CoreVersion.legacySnapshotVersions.contains(value.coreVersion) {
+            value.coreVersion = CoreVersion.singBox
+            try save(value)
+        }
         try value.validate(); return value
     }
     func record(code: String) {

@@ -10,8 +10,6 @@ import (
 	"sync"
 )
 
-const Version = "1.14.4"
-
 type Platform interface {
 	ApplyNetworkSettings(settings string) error
 	StartMonitor(listener InterfaceListener) error
@@ -27,16 +25,19 @@ type Engine struct {
 	platform *adapter
 }
 
-func NewEngine(platform Platform, directory string) (*Engine, error) {
+func NewEngine(platform Platform, directory, appVersion string) (*Engine, error) {
 	if platform == nil {
 		return nil, errors.New("missing platform")
+	}
+	if appVersion == "" {
+		appVersion = "unknown"
 	}
 	for _, d := range []string{directory, filepath.Join(directory, "work"), filepath.Join(directory, "temp")} {
 		if err := os.MkdirAll(d, 0700); err != nil {
 			return nil, err
 		}
 	}
-	if err := libbox.Setup(&libbox.SetupOptions{BasePath: directory, WorkingPath: filepath.Join(directory, "work"), TempPath: filepath.Join(directory, "temp"), LogMaxLines: 200, CrashReportSource: "CrossbowTunnel", AppVersion: "0.1.0", OomKillerEnabled: true}); err != nil {
+	if err := libbox.Setup(&libbox.SetupOptions{BasePath: directory, WorkingPath: filepath.Join(directory, "work"), TempPath: filepath.Join(directory, "temp"), LogMaxLines: 200, CrashReportSource: "CrossbowTunnel", AppVersion: appVersion, OomKillerEnabled: true}); err != nil {
 		return nil, err
 	}
 	a := &adapter{native: platform}

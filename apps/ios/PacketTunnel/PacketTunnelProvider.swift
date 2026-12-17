@@ -13,8 +13,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 let files = try SharedFiles.appGroup()
                 let snapshot = try files.load()
                 files.record(code: "STARTING")
+                let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
                 var error: NSError?
-                guard let engine = TunnelcoreNewEngine(platform, files.root.appendingPathComponent("core").path, &error) else {
+                guard let engine = TunnelcoreNewEngine(platform, files.root.appendingPathComponent("core").path, appVersion, &error) else {
                     throw error ?? failure("CORE_SETUP_FAILED")
                 }
                 self.engine = engine
