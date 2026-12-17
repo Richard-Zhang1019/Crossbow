@@ -23,7 +23,7 @@ Crossbow is built with **Tauri 2**, **React**, and **Rust**, supporting the **mi
   <img alt="Crossbow Overview workbench" src="./apps/site/public/app-overview-en-light.png" />
 </picture>
 
-**Current version:** [v0.15.8](https://github.com/Richard-Zhang1019/Crossbow/releases/tag/v0.15.8).
+**Current version:** [v0.16.1](https://github.com/Richard-Zhang1019/Crossbow/releases/tag/v0.16.1).
 
 Available as a signed & notarized macOS Apple Silicon DMG, a Windows x64 installer with a controlled TUN service, and an experimental Linux x86_64 archive.
 
@@ -63,11 +63,11 @@ Available as a signed & notarized macOS Apple Silicon DMG, a Windows x64 install
 
 | Platform | Package | Notes |
 |---|---|---|
-| macOS Apple Silicon | [Download DMG](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.15.8/Crossbow_0.15.8_aarch64.dmg) | Drag into Applications; Developer ID signed and notarized |
-| Windows x64 | [Download installer](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.15.8/Crossbow_0.15.8_x64-setup.exe) | No Windows code signing yet — verify the official source and checksums |
-| Linux x86_64 (experimental) | [Download tar.gz](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.15.8/Crossbow_0.15.8_linux_x86_64.tar.gz) | Extract and run `run.sh` as a regular user; dependencies and TUN setup in the bundled `README.txt` |
+| macOS Apple Silicon | [Download DMG](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.1/Crossbow_0.16.1_aarch64.dmg) | Drag into Applications; Developer ID signed and notarized |
+| Windows x64 | [Download installer](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.1/Crossbow_0.16.1_x64-setup.exe) | Optional Authenticode signing when release secrets are configured; otherwise unsigned — verify the official source and checksums |
+| Linux x86_64 (experimental) | [Download tar.gz](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.1/Crossbow_0.16.1_linux_x86_64.tar.gz) | Extract and run `run.sh` as a regular user; dependencies and TUN setup in the bundled `README.txt` |
 
-> All official binaries and release notes are published on [GitHub Releases](https://github.com/Richard-Zhang1019/Crossbow/releases/latest) with `SHA256SUMS`. You can check for updates inside the app under **Settings → Software update** (`main` may contain unreleased changes; third-party notices are in [THIRD-PARTY-NOTICES](docs/THIRD-PARTY-NOTICES.md)).
+> All official binaries and release notes are published on [GitHub Releases](https://github.com/Richard-Zhang1019/Crossbow/releases/latest) with `SHA256SUMS`. You can check for updates inside the app under **Settings → Logs & updates → Software update** (`main` may contain unreleased changes; third-party notices are in [THIRD-PARTY-NOTICES](docs/THIRD-PARTY-NOTICES.md)).
 
 ### Quick start
 
@@ -83,7 +83,7 @@ Available as a signed & notarized macOS Apple Silicon DMG, a Windows x64 install
 
 ## Development
 
-Requires **Node.js 20+**, **pnpm**, and **Rust stable** (local macOS builds also need Xcode Command Line Tools).
+Requires **Node.js 22+**, **pnpm**, and **Rust stable** (local macOS builds also need Xcode Command Line Tools).
 
 ```bash
 pnpm install
@@ -117,7 +117,7 @@ Architecture and maintainer docs: [DESIGN](docs/DESIGN.md) · [DESIGN-SYSTEM](do
 
 On desktop versions that support usage statistics, this feature is enabled by default. Crossbow sends only the date, platform, app version, and a random identifier that changes daily. The identifier is used only to deduplicate daily reports and cannot track an installation across days.
 
-Reports do not include subscription URLs, proxy nodes, browsing history, account details, or hardware identifiers. The metrics database does not store IP addresses. You can turn reporting off at any time in **Settings → Application & updates → Anonymous usage statistics**.
+Reports do not include subscription URLs, proxy nodes, browsing history, account details, or hardware identifiers. The metrics database does not store IP addresses. You can turn reporting off at any time in **Settings → General → Anonymous usage statistics**.
 
 ## Thanks to all contributors
 
@@ -127,4 +127,4 @@ Reports do not include subscription URLs, proxy nodes, browsing history, account
 
 ## License
 
-MIT — see [LICENSE](LICENSE). `mihomo` and `sing-box` run as separate sidecar processes (not linked) and remain under their own licenses.
+MIT — see [LICENSE](LICENSE). On desktop, `mihomo` and `sing-box` run as separate sidecar processes (not linked) and remain under their own licenses. The in-development iOS app statically links sing-box/libbox under GPL-3.0-or-later — see the [iOS notices](apps/ios/Crossbow/Resources/THIRD-PARTY-NOTICES.txt).

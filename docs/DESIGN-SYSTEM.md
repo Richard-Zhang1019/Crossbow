@@ -8,7 +8,7 @@
 
 1. 基础刻度：`--cb-space-8`、`--cb-leading-20-px` 等，保留现有精确值。修改基础刻度会影响全部使用位置，必须审计引用。
 2. 语义用途：`--cb-type-body`、`--cb-text-dim`、`--cb-space-panel` 等，新增设计优先选这一层。
-3. 组件：`--cb-control-height`、`--cb-radius-modal`；Button 的 `--button-*` 是共享组件内部状态钩子，不是页面重新设计按钮的入口。
+3. 组件：`--cb-control-height`、`--cb-radius-modal`；Button 的 `--button-*` 仅在组件内部 CSS 定义与消费，外部通过 `variant`（`secondary`/`primary`/`ghost`/`inline`）和 `tone`（`neutral`/`danger`/`accent`/`muted`）选择外观，不在业务页或旁路 CSS 覆写。
 
 本轮迁移桌面全部 27 份消费 CSS，并处理 JSX 内字号、字体工具类和进程头像色板。没有把网站和 SwiftUI 假装变成 CSS 消费方：它们应遵循相同语义，通过各自 token 适配层单独迁移。SVG 路径、真实国旗/品牌图片、图表数据、坐标、分页测量和断点不属于字体/颜色规范值。
 
@@ -27,7 +27,7 @@
 
 字重：regular=400（正文）、medium=500（控件/列表标题）、emphasis=550（现有强调层）、semibold=600（分组/重要数据）、strong=650（少量既有强调）。选择性使用，不将整张表加粗。
 
-行高优先 `--cb-line-body`=20px、`--cb-line-caption`=16px、`--cb-line-title`=28px；长说明可使用基础比例 1.5/1.6。已有表格的固定行高/密度不要通过全局替换行高破坏。字距通常继承；特殊数字/品牌的 tracking 变量属于组件规范。
+行高优先 `--cb-line-body`=20px、`--cb-line-title`=28px；图注可用 `--cb-leading-16-px`；长说明可使用基础比例 1.5/1.6。已有表格的固定行高/密度不要通过全局替换行高破坏。字距通常继承；特殊数字/品牌的 tracking 变量属于组件规范。
 
 ### 兼容项不是新增字号表
 
@@ -67,7 +67,7 @@ hover 使用 surface-2 或组件自己的状态变量；pressed/selected/disable
 
 反馈常用 --cb-duration-feedback=140ms 与 --cb-ease-out；基础 duration 还保留既有场景时长。只 transition 有需要的属性，不用 transition:all；键盘不增加延迟，尊重 prefers-reduced-motion。转圈周期不是弹窗进出场时长，不混用。
 
-z-content=1、raised=10、overlay=40、modal=90、notification=100、popover=110，使用变量，不在业务页加9999。Modal 嵌套的计算层级是运行时算法，允许基于变量运算。Portal 不受任意父容器 overflow 裁切；Modal/Select/通知各司其职，详见 MODAL.md 与 NOTIFICATIONS.md。
+z-content=1、modal=90、notification=100、popover=110，使用变量，不在业务页加9999。Modal 嵌套的计算层级是运行时算法，允许基于变量运算。Portal 不受任意父容器 overflow 裁切；Modal/Select/通知各司其职，详见 MODAL.md 与 NOTIFICATIONS.md。
 
 ## 六、消费示例与边界
 
@@ -79,18 +79,18 @@ z-content=1、raised=10、overlay=40、modal=90、notification=100、popover=110
   line-height: var(--cb-line-body);
   color: var(--cb-text);
   border: var(--cb-stroke-1) solid var(--cb-line);
-  border-radius: var(--cb-radius-card);
+  border-radius: var(--cb-radius-panel);
 }
 .example-description { color: var(--cb-text-dim); font-size: var(--cb-type-secondary); }
 ```
 
-允许保留零值、inherit/currentColor/transparent、百分比和布局函数；断点、容器几何、图表/SVG 坐标不强制变成无意义的“像素变量”。组件计算尺寸如头像字号使用 size 参数乘 token 比例。三个运行时 CSS 属性明确登记：--cb-modal-width（公开 width API）、--cb-flow-first-end/second-start（连接路径测量）。不允许以“动态”为名散落一套字号/色板。
+允许保留零值、inherit/currentColor/transparent、百分比和布局函数；断点、容器几何、图表/SVG 坐标不强制变成无意义的“像素变量”。组件计算尺寸如头像字号使用 size 参数乘 token 比例。公开运行时 CSS 属性明确登记：`--cb-modal-width`（Modal 公开 width API）。不允许以“动态”为名散落一套字号/色板。
 
 新增视觉值先确认有没有语义变量；确需新增时在 tokens.css 定义用途、主题与消费场景，并更新本规范。不要仅生成 --color-123 然后宣称设计已统一。
 
 ## 七、执行与验收
 
-`node scripts/dev/verify-design-tokens.mjs` 检查全部桌面 CSS/TSX 的字号、颜色、行高、字重、圆角、阴影、间距、时长硬编码及未定义变量，含拒绝样例。该工具复用 Vite 安装的 PostCSS 解析 CSS，不改锁文件；两个桌面 CI 场景入口均调用。
+`node scripts/dev/verify-design-tokens.mjs` 检查全部桌面 CSS/TSX 的字号、颜色、行高、字重、圆角、阴影、间距、`font:` 简写、秒/毫秒时长、逻辑/物理边框与负 `outline-offset`、跨文件 `--cb-*`/`--button-*` 声明、TSX 内联像素/Tailwind 间距与圆角工具类及未定义变量，含拒绝样例。该工具复用 Vite 安装的 PostCSS 解析 CSS，不改锁文件；两个桌面 CI 场景入口均调用。
 
 门禁不等于视觉验收：还应检查真实生产组件的默认/880×560、明暗主题、中英文、长文本、空数据、加载/错误、Tab/Esc/焦点及滚动；语义是否正确仍需评审，脚本无法判断“红色是否误标正常”。新属性或其他技术栈不自动受此门禁保护，应显式扩展。
 

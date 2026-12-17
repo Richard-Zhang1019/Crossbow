@@ -1,0 +1,135 @@
+/* Override list/editor geometry and the visible editor focus ring. */
+@layer components {
+  /* Reuse the configuration-source list item exactly; no extra accent stripe. */
+  .cb-override-title {
+    display: flex;
+    align-items: center;
+    gap: var(--cb-space-8);
+    min-width: 0;
+    flex: 1;
+  }
+  .cb-override-title h2 {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--cb-type-section);
+    font-weight: var(--cb-weight-semibold);
+  }
+  .cb-override-title input {
+    width: 160px;
+    max-width: 100%;
+  }
+  .cb-override-detail .cb-editor-tools {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cb-space-12);
+    min-height: 32px;
+  }
+  .cb-override-state-controls {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--cb-space-16);
+  }
+  .cb-override-state-controls label {
+    display: flex;
+    align-items: center;
+    gap: var(--cb-space-7);
+    color: var(--cb-text-dim);
+    font-size: var(--cb-type-secondary);
+    white-space: nowrap;
+  }
+  .cb-override-create-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cb-space-12);
+  }
+  .cb-override-create-form > label {
+    margin: 0;
+    font-size: var(--cb-type-secondary);
+  }
+  .cb-override-create-form > input {
+    width: 100%;
+  }
+  @media (max-width: 950px) {
+    .cb-override-state-controls {
+      gap: var(--cb-space-10);
+    }
+    .cb-override-state-controls label {
+      font-size: var(--cb-type-caption);
+      gap: var(--cb-space-5);
+    }
+  }
+
+  .cb-editor-tools {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex: none;
+    flex-wrap: wrap;
+    gap: var(--cb-space-16);
+    margin: 0;
+  }
+  .cb-editor {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    border: var(--cb-stroke-1) solid var(--cb-line);
+    border-radius: var(--cb-radius-10);
+    overflow: hidden;
+    background: var(--cb-surface);
+    transition:
+      border-color var(--cb-duration-130) ease,
+      box-shadow var(--cb-duration-130) ease;
+  }
+  .cb-editor-head {
+    display: flex;
+    justify-content: space-between;
+    flex: none;
+    gap: var(--cb-space-16);
+    padding: var(--cb-space-10) var(--cb-space-14);
+    border-bottom: var(--cb-stroke-1) solid var(--cb-line);
+    font-size: var(--cb-type-secondary);
+    color: var(--cb-text-dim);
+  }
+  .cb-editor textarea {
+    display: block;
+    flex: 1;
+    width: 100%;
+    min-height: 0;
+    resize: none;
+    padding: var(--cb-space-14);
+    border: 0;
+    outline: 0;
+    overflow: auto;
+    background: transparent;
+    color: var(--cb-text);
+    font-family: var(--cb-mono);
+    font-size: var(--cb-type-body);
+    line-height: var(--cb-leading-26-px);
+  }
+  /* A clipped textarea ring is invisible; the shell carries the keyboard focus. */
+  .cb-editor:focus-within {
+    border-color: var(--cb-accent);
+    box-shadow: var(--cb-shadow-focus);
+  }
+  .cb-editor textarea:focus-visible {
+    outline: 0;
+    box-shadow: none;
+    border-color: transparent;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .cb-editor {
+      transition: none;
+    }
+  }
+  @media (forced-colors: active) {
+    .cb-editor:focus-within {
+      outline: var(--cb-stroke-2) solid Highlight;
+      outline-offset: var(--cb-stroke-1);
+    }
+  }
+}

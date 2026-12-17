@@ -182,6 +182,30 @@ fn accumulate_capped(map: &mut HashMap<String, [u64; 2]>, key: &str, up: u64, do
     slot[1] = slot[1].saturating_add(down);
 }
 
+/// #600 启动侧容量归并：把超限条目归入「其他」。若桶本身已在合法稳态
+/// （常规键 ≤ `MAX_ENTRIES_PER_DAY` 且长度均 ≤ 512，「其他」单独占位不挤占
+/// 常规名额），直接返回 `false`，避免随机遍历 HashMap 把合法条目误挤进「其他」
+/// 并每次重启重写 4 MiB 文件。
+fn compact_buckets(map: &mut HashMap<String, [u64; 2]>) -> bool {
+    let non_other = map
+        .len()
+        .saturating_sub(usize::from(map.contains_key(OTHER_KEY)));
+    if non_other <= MAX_ENTRIES_PER_DAY && map.keys().all(|key| key.len() <= 512) {
+        return false;
+    }
+    let mut old = std::mem::take(map);
+    let existing_other = old.remove(OTHER_KEY);
+    for (key, [up, down]) in old {
+        accumulate_capped(map, &key, up, down);
+    }
+    if let Some([up, down]) = existing_other {
+        let slot = map.entry(OTHER_KEY.to_string()).or_insert([0, 0]);
+        slot[0] = slot[0].saturating_add(up);
+        slot[1] = slot[1].saturating_add(down);
+    }
+    true
+}
+
 /// 文件体积兜底：从最旧天开始丢桶直到序列化预算回到上限内。
 fn trim_file_budget(days: &mut BTreeMap<String, DayBuckets>) {
     while days.len() > 1 {
@@ -242,27 +266,28 @@ impl TrafficStats {
         } else {
             serde_json::from_slice::<StatsFile>(&bytes).unwrap_or_default()
         };
+        // 精确记录启动时真正发生的清理/迁移，健康文件保持干净：
+        // 否则每次启动都会把最大 4 MiB 的 JSON 在主线程同步重写一遍。
+        let basis_before = saved.basis.len();
         saved.basis.retain(|key, _| key.len() <= 128);
+        let mut dirty = oversized || saved.basis.len() != basis_before;
         if saved.basis.len() > 8192 {
             saved.basis.clear();
+            dirty = true;
         }
         for buckets in saved.days.values_mut() {
-            for map in [&mut buckets.domains, &mut buckets.nodes] {
-                let old = std::mem::take(map);
-                for (key, [up, down]) in old {
-                    accumulate_capped(map, &key, up, down);
-                }
-            }
+            dirty |= compact_buckets(&mut buckets.domains);
+            dirty |= compact_buckets(&mut buckets.nodes);
         }
         let previous_days = saved.days.len();
-        let cutoff = window_start(&local_today(), RETENTION_DAYS);
+        let today = local_today();
+        let cutoff = window_start(&today, RETENTION_DAYS);
         saved.days.retain(|day, _| {
             day >= &cutoff
-                && day <= &local_today()
+                && day <= &today
                 && chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok()
         });
-        let expired = saved.days.len() != previous_days;
-        let dirty = expired || !saved.days.is_empty();
+        dirty |= saved.days.len() != previous_days;
         let stats = Self {
             path,
             writer: Mutex::new(()),
@@ -530,15 +555,15 @@ impl TrafficStats {
             let mut day_down = 0u64;
             for (key, bytes) in &buckets.domains {
                 let entry = domains.entry(key.as_str()).or_insert([0, 0]);
-                entry[0] += bytes[0];
-                entry[1] += bytes[1];
-                day_up += bytes[0];
-                day_down += bytes[1];
+                entry[0] = entry[0].saturating_add(bytes[0]);
+                entry[1] = entry[1].saturating_add(bytes[1]);
+                day_up = day_up.saturating_add(bytes[0]);
+                day_down = day_down.saturating_add(bytes[1]);
             }
             for (key, bytes) in &buckets.nodes {
                 let entry = nodes.entry(key.as_str()).or_insert([0, 0]);
-                entry[0] += bytes[0];
-                entry[1] += bytes[1];
+                entry[0] = entry[0].saturating_add(bytes[0]);
+                entry[1] = entry[1].saturating_add(bytes[1]);
             }
             daily.push(TrafficStatRow {
                 key: day.clone(),
@@ -565,8 +590,8 @@ fn rank(map: HashMap<&str, [u64; 2]>) -> Vec<TrafficStatRow> {
         })
         .collect();
     rows.sort_by(|a, b| {
-        (b.up + b.down)
-            .cmp(&(a.up + a.down))
+        b.up.saturating_add(b.down)
+            .cmp(&a.up.saturating_add(a.down))
             .then_with(|| a.key.cmp(&b.key))
     });
     rows.truncate(TOPN);
@@ -637,6 +662,138 @@ mod tests {
             serde_json::from_slice(&fs::read(dir.path().join("traffic-stats.json")).unwrap())
                 .unwrap();
         assert!(saved.days.is_empty());
+    }
+
+    #[test]
+    fn saturated_aggregation_and_ranking_do_not_overflow() {
+        let (stats, _dir) = open_temp();
+        stats.apply_frame(
+            &[item("c1", u64::MAX, u64::MAX, "big.test", "HK")],
+            "2026-11-19",
+        );
+        stats.apply_frame(
+            &[item("c2", u64::MAX, u64::MAX, "big.test", "HK")],
+            "2026-11-20",
+        );
+        let report = stats.topn_with_today(2, "2026-11-20");
+        assert_eq!(report.domains[0].up, u64::MAX);
+        assert_eq!(report.domains[0].down, u64::MAX);
+        assert_eq!(report.nodes[0].up, u64::MAX);
+        assert_eq!(report.daily.len(), 2);
+    }
+
+    /// 健康文件启动时不得重写：原样字节保持不变，内存也不标记脏。
+    #[test]
+    fn clean_file_open_does_not_rewrite_or_mark_dirty() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("traffic-stats.json");
+        let today = local_today();
+        let raw = format!(
+            "{{\n  \"basis\": {{}},\n  \"days\": {{\"{today}\": {{\"domains\": {{\"a.com\": [1, 2]}}, \"nodes\": {{\"HK\": [3, 4]}}}}}},\n  \"paused\": false,\n  \"rebaseline\": false\n}}"
+        );
+        fs::write(&path, &raw).unwrap();
+
+        let stats = TrafficStats::open(dir.path());
+        assert!(!stats.inner.lock().unwrap().dirty, "健康文件不应标脏");
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            raw.as_bytes(),
+            "健康文件启动时不得回写"
+        );
+        assert_eq!(stats.topn(1).domains[0].up, 1);
+    }
+
+    #[test]
+    fn open_prunes_expired_days_and_persists_the_cleanup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("traffic-stats.json");
+        let today = local_today();
+        let expired = window_start(&today, 40);
+        let raw = format!(
+            "{{\"basis\":{{}},\"days\":{{\"{expired}\":{{\"domains\":{{\"old.test\":[1,0]}},\"nodes\":{{}}}},\"{today}\":{{\"domains\":{{\"a.test\":[2,0]}},\"nodes\":{{}}}}}},\"paused\":false,\"rebaseline\":false}}"
+        );
+        fs::write(&path, &raw).unwrap();
+
+        let stats = TrafficStats::open(dir.path());
+        let saved: StatsFile = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(!saved.days.contains_key(&expired), "过期天必须清理并落盘");
+        assert!(saved.days.contains_key(&today));
+        assert_eq!(stats.topn(30).domains[0].up, 2);
+    }
+
+    #[test]
+    fn open_compacts_oversized_day_buckets_and_persists() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("traffic-stats.json");
+        let today = local_today();
+        let mut domains = serde_json::Map::new();
+        for i in 0..=MAX_ENTRIES_PER_DAY {
+            domains.insert(format!("h{i}.test"), serde_json::json!([1, 0]));
+        }
+        let mut days = serde_json::Map::new();
+        days.insert(
+            today.clone(),
+            serde_json::json!({ "domains": domains, "nodes": {} }),
+        );
+        let raw = serde_json::json!({
+            "basis": {},
+            "days": days,
+            "paused": false,
+            "rebaseline": false,
+        })
+        .to_string();
+        fs::write(&path, &raw).unwrap();
+
+        let _stats = TrafficStats::open(dir.path());
+        let saved: StatsFile = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let buckets = saved.days.get(&today).unwrap();
+        assert!(
+            buckets.domains.len() <= MAX_ENTRIES_PER_DAY + 1,
+            "启动归并必须有界：{}",
+            buckets.domains.len()
+        );
+        assert!(buckets.domains.contains_key(OTHER_KEY), "溢出必须归入其他");
+        let total: u64 = buckets.domains.values().map(|bytes| bytes[0]).sum();
+        assert_eq!(total, MAX_ENTRIES_PER_DAY as u64 + 1);
+    }
+
+    /// 合法满桶（MAX_ENTRIES_PER_DAY 个常规键 + OTHER_KEY）多次冷启动重开
+    /// 必须保持干净，不得改写字节或丢弃常规条目。
+    #[test]
+    fn compacted_full_bucket_reopen_stays_clean_and_preserves_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("traffic-stats.json");
+        let today = local_today();
+        let mut domains = serde_json::Map::new();
+        for i in 0..MAX_ENTRIES_PER_DAY {
+            domains.insert(format!("d{i}.test"), serde_json::json!([1, 0]));
+        }
+        domains.insert(OTHER_KEY.to_string(), serde_json::json!([42, 0]));
+        let mut days = serde_json::Map::new();
+        days.insert(
+            today.clone(),
+            serde_json::json!({ "domains": domains, "nodes": {} }),
+        );
+        let raw = serde_json::json!({
+            "basis": {},
+            "days": days,
+            "paused": false,
+            "rebaseline": false,
+        })
+        .to_string();
+        fs::write(&path, &raw).unwrap();
+
+        for _ in 0..5 {
+            let stats = TrafficStats::open(dir.path());
+            let inner = stats.inner.lock().unwrap();
+            assert!(!inner.dirty, "合法满桶重开不得标脏");
+            assert_eq!(
+                inner.days.get(&today).unwrap().domains.len(),
+                MAX_ENTRIES_PER_DAY + 1
+            );
+            drop(inner);
+            assert_eq!(fs::read(&path).unwrap(), raw.as_bytes());
+        }
     }
 
     #[test]

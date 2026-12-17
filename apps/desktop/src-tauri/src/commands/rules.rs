@@ -22,12 +22,15 @@ pub(crate) struct ProcessRuleStatus {
 /// Resolve policy names from the effective configuration, including overrides
 /// and native sing-box outbound tags. A stale raw subscription is insufficient.
 fn group_targets(state: &crate::AppState) -> Vec<String> {
-    let content = {
+    let use_overrides = !state.safe_mode.load(std::sync::atomic::Ordering::Acquire);
+    let snapshot = {
         let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        crossbow_core::render_config(store.data())
-            .map(|r| r.config)
-            .unwrap_or_default()
+        store.data().clone()
     };
+    // 渲染可能执行外部覆写脚本：锁外进行，避免阻塞其他 store 读写。
+    let content = crossbow_core::render_config_with(&snapshot, use_overrides)
+        .map(|r| r.config)
+        .unwrap_or_default();
     let Ok(document) = serde_yaml::from_str::<serde_yaml::Value>(&content) else {
         return Vec::new();
     };
@@ -118,11 +121,13 @@ fn process_rule_set_blocking(
     if target.is_empty() || target.chars().any(|c| c == ',' || c.is_control()) {
         return Err("策略目标不能为空".into());
     }
+    let use_overrides = !state.safe_mode.load(std::sync::atomic::Ordering::Acquire);
     commit_config_change(state, |data| {
         // Validate against the same effective render used by the transaction;
         // the active subscription may have changed while the editor was open.
         if !matches!(target.as_str(), "DIRECT" | "REJECT") {
-            let rendered = crossbow_core::render_config(data).map_err(|e| e.to_string())?;
+            let rendered = crossbow_core::render_config_with(data, use_overrides)
+                .map_err(|e| e.to_string())?;
             let document: serde_yaml::Value =
                 serde_yaml::from_str(&rendered.config).map_err(|e| e.to_string())?;
             let groups = document.get("proxy-groups").and_then(|v| v.as_sequence());
@@ -193,15 +198,20 @@ pub(crate) async fn user_rules_get(app: AppHandle) -> Result<UserRuleStatus, Str
 }
 
 fn user_rules_get_blocking(state: &AppState) -> UserRuleStatus {
-    let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    let targets = crossbow_core::render_config(store.data())
+    let use_overrides = !state.safe_mode.load(std::sync::atomic::Ordering::Acquire);
+    let snapshot = {
+        let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        store.data().clone()
+    };
+    // 覆写渲染在锁外执行；overlaps/rules 都基于同一份快照。
+    let targets = crossbow_core::render_config_with(&snapshot, use_overrides)
         .ok()
         .and_then(|r| serde_yaml::from_str::<serde_json::Value>(&r.config).ok())
         .map(|d| crossbow_core::user_rules::targets(&d))
         .unwrap_or_else(|| vec!["DIRECT".into(), "REJECT".into()]);
     UserRuleStatus {
-        overlaps: crossbow_core::user_rules::overlaps(&store.data().user_rules, &targets),
-        rules: store.data().user_rules.clone(),
+        overlaps: crossbow_core::user_rules::overlaps(&snapshot.user_rules, &targets),
+        rules: snapshot.user_rules,
         targets,
     }
 }
@@ -225,8 +235,9 @@ fn user_rules_set_blocking(
     mut rules: Vec<crossbow_core::user_rules::UserRule>,
 ) -> Result<(), String> {
     crossbow_core::user_rules::validate(&mut rules)?;
+    let use_overrides = !state.safe_mode.load(std::sync::atomic::Ordering::Acquire);
     commit_config_change(state, |data| {
-        replace_user_rules(data, &expected, rules.clone())
+        replace_user_rules(data, &expected, rules.clone(), use_overrides)
     })
 }
 
@@ -234,11 +245,12 @@ fn replace_user_rules(
     data: &mut crossbow_core::StoreSchema,
     expected: &[crossbow_core::user_rules::UserRule],
     rules: Vec<crossbow_core::user_rules::UserRule>,
+    use_overrides: bool,
 ) -> Result<(), String> {
     if data.user_rules != expected {
         return Err("Rules changed; reload before saving / 规则已变化，请刷新后重试".into());
     }
-    let targets = crossbow_core::render_config(data)
+    let targets = crossbow_core::render_config_with(data, use_overrides)
         .ok()
         .and_then(|r| serde_yaml::from_str::<serde_json::Value>(&r.config).ok())
         .map(|d| crossbow_core::user_rules::targets(&d))
@@ -265,10 +277,10 @@ mod user_rule_tests {
             target: "missing".into(),
             enabled: true,
         };
-        assert!(super::replace_user_rules(&mut data, &[], vec![rule.clone()]).is_err());
+        assert!(super::replace_user_rules(&mut data, &[], vec![rule.clone()], true).is_err());
         assert!(data.user_rules.is_empty());
         data.user_rules = vec![rule];
-        assert!(super::replace_user_rules(&mut data, &[], vec![]).is_err());
+        assert!(super::replace_user_rules(&mut data, &[], vec![], true).is_err());
         assert_eq!(data.user_rules.len(), 1);
     }
 }

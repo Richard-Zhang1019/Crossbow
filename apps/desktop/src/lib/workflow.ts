@@ -20,7 +20,11 @@ export function sortConnections(rows: ConnRow[], sort: string) {
  * 这些行的 process 为空，没法用关键词匹配——所以用单独的开关表示；
  * 搜索框一旦有文字就只按文字过滤。
  */
-export function filterConnections(rows: ConnRow[], query: string, unknownProcessOnly: boolean): ConnRow[] {
+export function filterConnections(
+  rows: ConnRow[],
+  query: string,
+  unknownProcessOnly: boolean,
+): ConnRow[] {
   const q = query.trim().toLowerCase();
   const scoped = unknownProcessOnly && !q ? rows.filter((r) => !r.process.trim()) : rows;
   if (!q) return scoped;
@@ -54,11 +58,16 @@ export function aggregateByProcess(rows: ConnRow[], sort = "default"): ProcessAg
     map.set(key, cur);
   }
   const rank = (agg: ProcessAgg) =>
-    sort === "down" ? agg.down
-    : sort === "up" ? agg.up
-    : sort === "age" ? agg.maxElapsed ?? -1
-    : agg.down + agg.up;
-  return Array.from(map.values()).sort((a, b) => rank(b) - rank(a) || a.process.localeCompare(b.process));
+    sort === "down"
+      ? agg.down
+      : sort === "up"
+        ? agg.up
+        : sort === "age"
+          ? (agg.maxElapsed ?? -1)
+          : agg.down + agg.up;
+  return Array.from(map.values()).sort(
+    (a, b) => rank(b) - rank(a) || a.process.localeCompare(b.process),
+  );
 }
 
 export function connectionDetails(row: ConnRow) {
@@ -89,9 +98,16 @@ export function parseNavigation(raw: string): NavigationTarget | null {
   try {
     const v = raw.startsWith("{") ? JSON.parse(raw) : { page: raw };
     if (
-      !["home", "proxies", "profiles", "connections", "logs", "stats", "settings", "diagnostics"].includes(
-        v.page,
-      )
+      ![
+        "home",
+        "proxies",
+        "profiles",
+        "connections",
+        "logs",
+        "stats",
+        "settings",
+        "diagnostics",
+      ].includes(v.page)
     )
       return null;
     const settingSection: NavigationTarget["settingSection"] =

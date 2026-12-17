@@ -7,9 +7,12 @@ export function useClipboardFeedback<T>(errorSource: string) {
   const generation = useRef(0);
   const { schedule, cancel } = useTimeout();
 
-  useLayoutEffect(() => () => {
-    generation.current++;
-  }, []);
+  useLayoutEffect(
+    () => () => {
+      generation.current++;
+    },
+    [],
+  );
 
   const clear = () => {
     generation.current++;

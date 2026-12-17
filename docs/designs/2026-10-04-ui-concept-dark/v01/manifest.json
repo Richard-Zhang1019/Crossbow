@@ -1,0 +1,16 @@
+{
+  "topic": "ui-concept-dark",
+  "version": "v01",
+  "date": "2026-10-04",
+  "issue": 760,
+  "status": "archived-historical-proposal",
+  "summary": "早期深色仪表盘风 UI 概念稿：首页、代理、连接三页的静态 HTML 高保真原型。",
+  "baselineCommit": "e8c402e9bb5a9a0769354a6f74f64a791e5b066b",
+  "verification": "Chrome offline render, viewport 1440x900; prototype is historical, not implemented.",
+  "files": [
+    "SPEC.md",
+    "manifest.json",
+    "prototype.html",
+    "previews/desktop-1440x900.png"
+  ]
+}

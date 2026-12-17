@@ -8,7 +8,14 @@ import { useClipboardFeedback } from "@/hooks/useClipboardFeedback";
 import { notify } from "@/notifications/service";
 import { ipc } from "@/services/ipc";
 import { currentLang, useT } from "@/i18n/i18n";
-import { pathStateId, probeSummary, pushHistory, verdictId, verdictTone, type DnsHistoryEntry } from "./dnsReport";
+import {
+  pathStateId,
+  probeSummary,
+  pushHistory,
+  verdictId,
+  verdictTone,
+  type DnsHistoryEntry,
+} from "./dnsReport";
 
 function probeTime(atMs: number) {
   return new Date(atMs).toLocaleString(currentLang() === "en" ? "en-US" : "zh-CN");
@@ -20,9 +27,20 @@ function probeTime(atMs: number) {
  */
 export default function DnsCheck({ revision }: { revision: MutableRefObject<number> }) {
   const t = useT();
-  const request=useRef(0), pending=useRef(false);
-  useEffect(()=>()=>{++request.current;pending.current=false;},[]);
-  const cancel=()=>{++request.current;pending.current=false;setRunning(false);};
+  const request = useRef(0),
+    pending = useRef(false);
+  useEffect(
+    () => () => {
+      ++request.current;
+      pending.current = false;
+    },
+    [],
+  );
+  const cancel = () => {
+    ++request.current;
+    pending.current = false;
+    setRunning(false);
+  };
   const [open, setOpen] = useState(false);
   const [domain, setDomain] = useState("");
   const [recordType, setRecordType] = useState<"A" | "AAAA">("A");
@@ -37,21 +55,25 @@ export default function DnsCheck({ revision }: { revision: MutableRefObject<numb
   const run = async () => {
     const name = domain.trim();
     if (pending.current || !name) return;
-    const id=++request.current;pending.current=true;
+    const id = ++request.current;
+    pending.current = true;
     const startedRevision = revision.current;
     setRunning(true);
     try {
       const probe = await ipc.diagnoseDns(name, recordType);
-      if(id!==request.current || revision.current!==startedRevision)return;
-      setHistory(old => pushHistory(old, { probe, revision: startedRevision }));
+      if (id !== request.current || revision.current !== startedRevision) return;
+      setHistory((old) => pushHistory(old, { probe, revision: startedRevision }));
       setSelected(0);
       clearCopy();
       void notify.resolve("diagnostics-dns");
     } catch (failure) {
-      if(id!==request.current || revision.current!==startedRevision)return;
+      if (id !== request.current || revision.current !== startedRevision) return;
       notify.error(failure, "diagnostics-dns", "dnsprobe.failed");
     } finally {
-      if(id===request.current){pending.current=false;setRunning(false);}
+      if (id === request.current) {
+        pending.current = false;
+        setRunning(false);
+      }
     }
   };
 
@@ -61,32 +83,42 @@ export default function DnsCheck({ revision }: { revision: MutableRefObject<numb
     : t("dnsprobe.hint");
 
   return (
-    <section className={`cb-card cb-dnsprobe-check${open ? " open" : ""}`} aria-label={t("dnsprobe.title")}>
+    <section
+      className={`cb-card cb-dnsprobe-check${open ? " open" : ""}`}
+      aria-label={t("dnsprobe.title")}
+    >
       <ButtonBase
         className="cb-dnsprobe-check-toggle"
         aria-expanded={open}
         aria-controls="cb-dnsprobe-check-body"
-        onClick={() => setOpen(value => !value)}
+        onClick={() => setOpen((value) => !value)}
       >
-        <span className="cb-fault-chev" aria-hidden="true"><Icon name="chevron" size={15} strokeWidth={2} /></span>
+        <span className="cb-fault-chev" aria-hidden="true">
+          <Icon name="chevron" size={15} strokeWidth={2} />
+        </span>
         <span className="cb-diag-disclosure-text">
           <span className="cb-diag-disclosure-title">{t("dnsprobe.title")}</span>
           <span className="cb-dnsprobe-check-sum">{summary}</span>
         </span>
-        {shown && <span className="cb-dnsprobe-tone" data-state={verdictTone(shown.probe.verdict)}>
-          {t(`dnsprobe.verdict.${verdictId(shown.probe.verdict)}`)}
-        </span>}
+        {shown && (
+          <span className="cb-dnsprobe-tone" data-state={verdictTone(shown.probe.verdict)}>
+            {t(`dnsprobe.verdict.${verdictId(shown.probe.verdict)}`)}
+          </span>
+        )}
       </ButtonBase>
       <div className="cb-dnsprobe-check-body" id="cb-dnsprobe-check-body" hidden={!open}>
         <form
           className="cb-dnsprobe-form"
-          onSubmit={event => { event.preventDefault(); void run(); }}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void run();
+          }}
         >
           <label className="cb-dnsprobe-field">
             <span>{t("dnsprobe.domain")}</span>
             <Input
               value={domain}
-              onChange={event => setDomain(event.target.value)}
+              onChange={(event) => setDomain(event.target.value)}
               placeholder={t("dnsprobe.domainPlaceholder")}
               spellCheck={false}
               autoComplete="off"
@@ -97,9 +129,13 @@ export default function DnsCheck({ revision }: { revision: MutableRefObject<numb
           <div className="cb-dnsprobe-type">
             <span>{t("dnsprobe.type")}</span>
             <SegmentedControl
+              size="compact"
               label={t("dnsprobe.type")}
               value={recordType}
-              options={[{ value: "A", label: "A" }, { value: "AAAA", label: "AAAA" }]}
+              options={[
+                { value: "A", label: "A" },
+                { value: "AAAA", label: "AAAA" },
+              ]}
               onChange={setRecordType}
               disabled={running}
             />
@@ -107,7 +143,7 @@ export default function DnsCheck({ revision }: { revision: MutableRefObject<numb
           <Button type="submit" variant="primary" loading={running} disabled={!domain.trim()}>
             {running ? t("dnsprobe.running") : t("dnsprobe.run")}
           </Button>
-          {running&&<Button onClick={cancel}>{t("pr.cancel")}</Button>}
+          {running && <Button onClick={cancel}>{t("pr.cancel")}</Button>}
         </form>
         <p className="cb-dnsprobe-hint">{t("dnsprobe.privacy")}</p>
         {shown && (
@@ -119,25 +155,36 @@ export default function DnsCheck({ revision }: { revision: MutableRefObject<numb
               {t(`dnsprobe.verdictHint.${verdictId(shown.probe.verdict)}`)}
             </p>
             <div className="cb-dnsprobe-paths">
-              {([
-                ["system", t("dnsprobe.path.system"), shown.probe.system],
-                ["kernel", t("dnsprobe.path.kernel"), shown.probe.kernel],
-              ] as const).map(([key, label, path]) => {
+              {(
+                [
+                  ["system", t("dnsprobe.path.system"), shown.probe.system],
+                  ["kernel", t("dnsprobe.path.kernel"), shown.probe.kernel],
+                ] as const
+              ).map(([key, label, path]) => {
                 const state = pathStateId(path.state);
                 return (
                   <div className="cb-dnsprobe-path-row" key={key}>
                     <div className="cb-dnsprobe-path-head">
                       <span className="cb-dnsprobe-path-name">{label}</span>
-                      <span className="cb-dnsprobe-pill" data-state={state === "ok" ? "ok" : state === "unavailable" ? "na" : "bad"}>
+                      <span
+                        className="cb-dnsprobe-pill"
+                        data-state={state === "ok" ? "ok" : state === "unavailable" ? "na" : "bad"}
+                      >
                         {t(`dnsprobe.state.${state}`)}
                       </span>
                       <span className="cb-dnsprobe-ms">{t("dnsprobe.ms", { n: path.ms })}</span>
                     </div>
                     <div className="cb-dnsprobe-answers">
-                      {path.answers.length > 0
-                        ? <span className="cb-mono cb-selectable">{path.answers.join(", ")}</span>
-                        : <span className="cb-fault-na">—</span>}
-                      {path.ttl != null && <span className="cb-dnsprobe-ttl">{t("dnsprobe.ttl", { n: path.ttl })}</span>}
+                      {path.answers.length > 0 ? (
+                        <span className="cb-mono cb-selectable">{path.answers.join(", ")}</span>
+                      ) : (
+                        <span className="cb-fault-na">—</span>
+                      )}
+                      {path.ttl != null && (
+                        <span className="cb-dnsprobe-ttl">
+                          {t("dnsprobe.ttl", { n: path.ttl })}
+                        </span>
+                      )}
                     </div>
                     {path.note && <p className="cb-dnsprobe-note">{path.note}</p>}
                   </div>
@@ -149,26 +196,52 @@ export default function DnsCheck({ revision }: { revision: MutableRefObject<numb
                 engine: shown.probe.engine,
                 version: shown.probe.core_version ?? t("dnsprobe.versionUnknown"),
                 pid: shown.probe.core_pid ?? t("dnsprobe.pidUnknown"),
-                mode: t(`dnsprobe.mode.${shown.probe.dns_mode === "custom" ? "custom" : "inherit"}`),
+                mode: t(
+                  `dnsprobe.mode.${shown.probe.dns_mode === "custom" ? "custom" : "inherit"}`,
+                ),
                 time: probeTime(shown.probe.at_ms),
               })}
             </p>
-            <p className="cb-dnsprobe-context">{t("dnsprobe.profile")}: {shown.probe.profile_id ?? "—"} · {shown.probe.config_revision ?? "—"}</p>
-            {shown.probe.hosts_override && <p className="cb-dnsprobe-warn">{t("dnsprobe.hosts")}</p>}
+            <p className="cb-dnsprobe-context">
+              {t("dnsprobe.profile")}: {shown.probe.profile_id ?? "—"} ·{" "}
+              {shown.probe.config_revision ?? "—"}
+            </p>
+            {shown.probe.hosts_override && (
+              <p className="cb-dnsprobe-warn">{t("dnsprobe.hosts")}</p>
+            )}
             {stale && <p className="cb-dnsprobe-warn">{t("dnsprobe.stale")}</p>}
             <div className="cb-dnsprobe-unknown">
               <span className="cb-dnsprobe-unknown-label">{t("dnsprobe.unknown")}</span>
-              {shown.probe.unknown_fields.map(field => (
-                <span className="cb-dnsprobe-unknown-chip" key={field}>{t(`dnsprobe.unknown.${field}`)}</span>
+              {shown.probe.unknown_fields.map((field) => (
+                <span className="cb-dnsprobe-unknown-chip" key={field}>
+                  {t(`dnsprobe.unknown.${field}`)}
+                </span>
               ))}
               <span className="cb-dnsprobe-unknown-hint">{t("dnsprobe.unknownHint")}</span>
             </div>
             <div className="cb-dnsprobe-actions">
-              <IconAction icon="copy" success={copied === shown.probe.domain + shown.probe.at_ms}
-                label={t(copied === shown.probe.domain + shown.probe.at_ms ? "dnsprobe.copied" : "dnsprobe.copy")}
-                onClick={() => void copy(shown.probe.domain + shown.probe.at_ms, () => probeSummary(shown.probe))} />
+              <IconAction
+                icon="copy"
+                success={copied === shown.probe.domain + shown.probe.at_ms}
+                label={t(
+                  copied === shown.probe.domain + shown.probe.at_ms
+                    ? "dnsprobe.copied"
+                    : "dnsprobe.copy",
+                )}
+                onClick={() =>
+                  void copy(shown.probe.domain + shown.probe.at_ms, () => probeSummary(shown.probe))
+                }
+              />
               {history.length > 0 && (
-                <Button size="small" onClick={() => { cancel(); setHistory([]); setSelected(0); clearCopy(); }}>
+                <Button
+                  size="small"
+                  onClick={() => {
+                    cancel();
+                    setHistory([]);
+                    setSelected(0);
+                    clearCopy();
+                  }}
+                >
                   {t("dnsprobe.clear")}
                 </Button>
               )}
@@ -184,7 +257,10 @@ export default function DnsCheck({ revision }: { revision: MutableRefObject<numb
                     >
                       <span>{probeTime(entry.probe.at_ms)}</span>
                       <span className="cb-mono">{entry.probe.domain}</span>
-                      <span className="cb-dnsprobe-history-verdict" data-state={verdictTone(entry.probe.verdict)}>
+                      <span
+                        className="cb-dnsprobe-history-verdict"
+                        data-state={verdictTone(entry.probe.verdict)}
+                      >
                         {t(`dnsprobe.verdict.${verdictId(entry.probe.verdict)}`)}
                       </span>
                     </ButtonBase>

@@ -38,7 +38,15 @@ export default function FitItems<T>({
     update();
     return () => observer.disconnect();
   }, []);
-  const { columns, rows, count, pages } = fitGrid(size.width, size.height, items.length, minWidth, maxColumns, rowHeight, maxRows);
+  const { columns, rows, count, pages } = fitGrid(
+    size.width,
+    size.height,
+    items.length,
+    minWidth,
+    maxColumns,
+    rowHeight,
+    maxRows,
+  );
   // 窗口变小、每页条数变少时页码跟着回落；否则之后再变大时会跳回原来的页码。
   useEffect(() => {
     setPage((current) => Math.min(current, Math.max(0, pages - 1)));
@@ -46,11 +54,16 @@ export default function FitItems<T>({
   const active = Math.min(page, pages - 1);
   const pageItems = items.slice(active * count, (active + 1) * count);
   const visibleRows = Math.max(1, Math.ceil(pageItems.length / columns));
-  const height = maxRowHeight === undefined
-    ? rowHeight
-    : fitRowHeight(size.height, rowHeight, maxRowHeight, rows, pages, visibleRows);
+  const height =
+    maxRowHeight === undefined
+      ? rowHeight
+      : fitRowHeight(size.height, rowHeight, maxRowHeight, rows, pages, visibleRows);
   return (
-    <div ref={ref} className={`cb-fit-items ${maxRowHeight !== undefined ? "cb-fit-adaptive" : ""}`} aria-label={label}>
+    <div
+      ref={ref}
+      className={`cb-fit-items ${maxRowHeight !== undefined ? "cb-fit-adaptive" : ""}`}
+      aria-label={label}
+    >
       <div
         className="cb-fit-cells"
         style={{

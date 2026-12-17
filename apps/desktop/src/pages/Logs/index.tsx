@@ -1,8 +1,9 @@
 import { useClipboardFeedback } from "@/hooks/useClipboardFeedback";
-import {Icon} from "@/components/Icon";
+import { Icon } from "@/components/Icon";
 import Modal from "@/components/Modal";
 import Select from "@/components/Select";
-import {SearchField} from "@/components/Controls";
+import { SearchField } from "@/components/Controls";
+import { EmptyState } from "@/components/EmptyState";
 import { ButtonBase, Button } from "@/components/Button";
 import NodeName from "@/components/NodeName";
 import { notify } from "@/notifications/service";
@@ -77,12 +78,7 @@ function consumeSingBox(
   if (comp.startsWith("inbound/")) {
     const tag = tagOf(comp); // tun-in / mixed-in
     const e = entry();
-    e.type =
-      tag === "tun-in"
-        ? "TUN"
-        : tag === "mixed-in"
-          ? "MIXED"
-          : tag.toUpperCase();
+    e.type = tag === "tun-in" ? "TUN" : tag === "mixed-in" ? "MIXED" : tag.toUpperCase();
     const TO = "inbound connection to ";
     const FROM = "inbound connection from ";
     if (msg.startsWith(TO)) e.target = msg.slice(TO.length);
@@ -95,10 +91,7 @@ function consumeSingBox(
     entry().process = path.split("/").pop() ?? path;
     return true;
   }
-  if (
-    comp.startsWith("outbound/") &&
-    msg.startsWith("outbound connection to ")
-  ) {
+  if (comp.startsWith("outbound/") && msg.startsWith("outbound connection to ")) {
     const e = entry();
     e.outbound = tagOf(comp) || comp;
     e.target = msg.slice("outbound connection to ".length);
@@ -134,10 +127,12 @@ export default function LogsPage() {
   const pageActive = useRef(false);
   const statusGeneration = useRef(0);
   const pinned = useRef(true);
-  const [following,setFollowing]=useState(true);
-  const [exporting,setExporting]=useState(false);
-  const exportFlight=useRef(false);
-  const [exportPreview, setExportPreview] = useState<{ lines: string[]; text: string } | null>(null);
+  const [following, setFollowing] = useState(true);
+  const [exporting, setExporting] = useState(false);
+  const exportFlight = useRef(false);
+  const [exportPreview, setExportPreview] = useState<{ lines: string[]; text: string } | null>(
+    null,
+  );
   const { copied: copiedLine, copy } = useClipboardFeedback<LogEntry>("logs-copy");
   // Keep the reading target still while new logs continue to arrive in the buffer.
   const [readingLines, setReadingLines] = useState<LogEntry[] | null>(null);
@@ -148,9 +143,7 @@ export default function LogsPage() {
   // DOM 节点调回原屏幕位置——冻结期间新到的行就不会把可见内容整体顶走
   // （hover 抖动）。贴底进入的（atBottom）释放时直接追新底部，保持原
   // 跟随体验；锚点行已被裁出渲染尾窗时同样退回跟随。
-  const readingAnchor = useRef<
-    { el: Element; offset: number; atBottom: boolean } | null
-  >(null);
+  const readingAnchor = useRef<{ el: Element; offset: number; atBottom: boolean } | null>(null);
   const readingHadWindow = useRef(false);
   const holdReading = (kind: "pointer" | "focus", hold: boolean) => {
     const box = boxRef.current;
@@ -169,8 +162,7 @@ export default function LogsPage() {
           ? {
               el: top,
               offset: top.getBoundingClientRect().top - boxRect.top,
-              atBottom:
-                box.scrollHeight - box.scrollTop - box.clientHeight < 2,
+              atBottom: box.scrollHeight - box.scrollTop - box.clientHeight < 2,
             }
           : null;
     }
@@ -216,9 +208,7 @@ export default function LogsPage() {
     }
     setLines((prev) => {
       const next = [...prev, ...out];
-      return next.length > MAX_LINES
-        ? next.slice(next.length - MAX_LINES)
-        : next;
+      return next.length > MAX_LINES ? next.slice(next.length - MAX_LINES) : next;
     });
   }, []);
 
@@ -246,8 +236,7 @@ export default function LogsPage() {
     void uncore
       .then(() => ipc.coreStatus())
       .then((status) => {
-        if (active && !receivedCoreEvent)
-          setCoreRunning(status.state === "Running");
+        if (active && !receivedCoreEvent) setCoreRunning(status.state === "Running");
       })
       .catch(() => {});
     // Listen first, then join the cache snapshot and in-flight events by sequence.
@@ -258,33 +247,34 @@ export default function LogsPage() {
     // StrictMode runs setup → cleanup → setup in development. Waiting for the
     // listener avoids losing the first batch; the generation guard prevents a
     // stale setup from subscribing after the page has already been replaced.
-    const subscribe = Promise.all([unlisten, unstatus, uncore]).then(() => {
-      if (!active || subscriptionGeneration.current !== generation) return;
-      return ipc.subscribeLogs(subscriber).then((snapshot) => {
+    const subscribe = Promise.all([unlisten, unstatus, uncore])
+      .then(() => {
+        if (!active || subscriptionGeneration.current !== generation) return;
+        return ipc.subscribeLogs(subscriber).then((snapshot) => {
+          if (!active) return;
+          pendingRef.current.clear();
+          setLines([]);
+          consumeEntries(history.hydrate(snapshot));
+          if (snapshot.generation >= statusGeneration.current) {
+            statusGeneration.current = snapshot.generation;
+            setConnected(snapshot.connected);
+          }
+          setLoading(false);
+          void notify.resolve("logs-stream");
+        });
+      })
+      .catch((error) => {
         if (!active) return;
-        pendingRef.current.clear();
-        setLines([]);
-        consumeEntries(history.hydrate(snapshot));
-        if (snapshot.generation >= statusGeneration.current) {
-          statusGeneration.current = snapshot.generation;
-          setConnected(snapshot.connected);
-        }
+        consumeEntries(history.resume());
         setLoading(false);
-        void notify.resolve("logs-stream");
+        notify.error(error, "logs-stream");
       });
-    }).catch((error) => {
-      if (!active) return;
-      consumeEntries(history.resume());
-      setLoading(false);
-      notify.error(error, "logs-stream");
-    });
 
     return () => {
       active = false;
       pageActive.current = false;
       setConnected(false);
-      for (const pending of [unlisten, unstatus, uncore])
-        unsubscribe(pending);
+      for (const pending of [unlisten, unstatus, uncore]) unsubscribe(pending);
       // Delay unsubscription until any in-flight subscribe has settled. A
       // StrictMode remount advances the generation synchronously and keeps the
       // replacement subscription alive.
@@ -305,8 +295,13 @@ export default function LogsPage() {
     const history = historyRef.current;
     history.pause();
     setClearing(true);
-    const result = await notify.run("logs-clear", t("logs.clear"), () => ipc.clearLogs(), undefined,
-      { feedback: "error-only", titleKey: "logs.clear" });
+    const result = await notify.run(
+      "logs-clear",
+      t("logs.clear"),
+      () => ipc.clearLogs(),
+      undefined,
+      { feedback: "error-only", titleKey: "logs.clear" },
+    );
     if (!pageActive.current || historyRef.current !== history) return;
     if (result.ok) {
       pendingRef.current.clear();
@@ -333,8 +328,7 @@ export default function LogsPage() {
       readingAnchor.current = null;
       if (anchor && !anchor.atBottom && anchor.el.isConnected) {
         const boxRect = box.getBoundingClientRect();
-        const shift =
-          anchor.el.getBoundingClientRect().top - boxRect.top - anchor.offset;
+        const shift = anchor.el.getBoundingClientRect().top - boxRect.top - anchor.offset;
         if (Math.abs(shift) > 0.5) box.scrollTop += shift;
         return;
       }
@@ -375,17 +369,23 @@ export default function LogsPage() {
       setExporting(false);
     }
   };
-  const previewLogs = () => withLogExport(async () => {
-    const lines = filtered.map(line => `[${line.type}] ${line.payload}`);
-    setExportPreview({ lines, text: await ipc.redactLogLines(lines) });
-  });
-  const exportLogs = () => withLogExport(async () => {
-    if (exportPreview && await ipc.exportLogLines(exportPreview.lines)) {
-      setExportPreview(null);
-      notify.success("logs.exported", "logs-export");
-    }
-  });
-  const resume=()=>{pinned.current=true;setFollowing(true);if(boxRef.current)boxRef.current.scrollTop=boxRef.current.scrollHeight;};
+  const previewLogs = () =>
+    withLogExport(async () => {
+      const lines = filtered.map((line) => `[${line.type}] ${line.payload}`);
+      setExportPreview({ lines, text: await ipc.redactLogLines(lines) });
+    });
+  const exportLogs = () =>
+    withLogExport(async () => {
+      if (exportPreview && (await ipc.exportLogLines(exportPreview.lines))) {
+        setExportPreview(null);
+        notify.success("logs.exported", "logs-export");
+      }
+    });
+  const resume = () => {
+    pinned.current = true;
+    setFollowing(true);
+    if (boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight;
+  };
   const copyButton = (line: LogEntry) => {
     const isCopied = copiedLine === line;
     return (
@@ -403,50 +403,111 @@ export default function LogsPage() {
 
   return (
     <div className="cb-logs-page">
-      <div className="cb-log-toolbar cb-log-single-toolbar">
+      <header className="cb-log-toolbar cb-log-single-toolbar">
         <h1 className="cb-log-title">{t("logs.title")}</h1>
         <Select
           multiple
           size="compact"
           className="cb-log-level-select"
           label={t("logs.levels")}
-          selectionLabel={t("logs.selectedLevels", { n: LEVELS.filter(level => enabled[level]).length })}
-          value={LEVELS.filter(level => enabled[level])}
-          options={LEVELS.map(level => ({ value: level, label: level }))}
-          onChange={selected => setEnabled({
-            debug: selected.includes("debug"), info: selected.includes("info"),
-            warning: selected.includes("warning"), error: selected.includes("error"),
+          selectionLabel={t("logs.selectedLevels", {
+            n: LEVELS.filter((level) => enabled[level]).length,
           })}
+          value={LEVELS.filter((level) => enabled[level])}
+          options={LEVELS.map((level) => ({ value: level, label: t(`logs.level.${level}`) }))}
+          onChange={(selected) =>
+            setEnabled({
+              debug: selected.includes("debug"),
+              info: selected.includes("info"),
+              warning: selected.includes("warning"),
+              error: selected.includes("error"),
+            })
+          }
         />
-        <SearchField className="cb-log-search" id="cb-log-search" label={t("logs.keyword")} value={keyword} onChange={e=>setKeyword(e.target.value)} placeholder={t("logs.keyword")}/>
+        <SearchField
+          className="cb-log-search"
+          id="cb-log-search"
+          label={t("logs.keyword")}
+          value={keyword}
+          onChange={(e) => setKeyword(e.target.value)}
+          placeholder={t("logs.keyword")}
+        />
         <div className="cb-data-actions">
-          <Button title={!following?t("logs.followPaused"):undefined} onClick={()=>{if(following){pinned.current=false;setFollowing(false)}else resume()}}>{t(following?"logs.pauseFollow":"logs.follow")}</Button>
-          {!following&&<Button className="cb-log-bottom" iconOnly title={t("logs.bottom")} aria-label={t("logs.bottom")} onClick={resume}><Icon name="download"/></Button>}
-          <Button className="cb-log-export cb-log-secondary-action" aria-label={t("logs.export")} disabled={!filtered.length||exporting} loading={exporting} title={t("logs.exportHint",{n:filtered.length})} onClick={()=>void previewLogs()}><Icon name="download"/><span className="cb-log-action-label">{t("logs.export")}</span></Button>
-          <Button className="cb-log-clear cb-log-secondary-action" aria-label={t("logs.clear")} title={t("logs.clear")} onClick={clear} disabled={lines.length===0||loading} loading={clearing}><Icon name="trash"/><span className="cb-log-action-label">{t("logs.clear")}</span></Button>
+          <Button
+            title={!following ? t("logs.followPaused") : undefined}
+            onClick={() => {
+              if (following) {
+                pinned.current = false;
+                setFollowing(false);
+              } else resume();
+            }}
+          >
+            {t(following ? "logs.pauseFollow" : "logs.follow")}
+          </Button>
+          {!following && (
+            <Button
+              className="cb-log-bottom"
+              iconOnly
+              title={t("logs.bottom")}
+              aria-label={t("logs.bottom")}
+              onClick={resume}
+            >
+              <Icon name="download" />
+            </Button>
+          )}
+          <Button
+            className="cb-log-export cb-log-secondary-action"
+            aria-label={t("logs.export")}
+            disabled={!filtered.length || exporting}
+            loading={exporting}
+            title={t("logs.exportHint", { n: filtered.length })}
+            onClick={() => void previewLogs()}
+          >
+            <Icon name="download" />
+            <span className="cb-log-action-label">{t("logs.export")}</span>
+          </Button>
+          <Button
+            className="cb-log-clear cb-log-secondary-action"
+            aria-label={t("logs.clear")}
+            title={t("logs.clear")}
+            onClick={clear}
+            disabled={lines.length === 0 || loading}
+            loading={clearing}
+          >
+            <Icon name="trash" />
+            <span className="cb-log-action-label">{t("logs.clear")}</span>
+          </Button>
         </div>
-        <span className="sr-only" role="status">{!following?t("logs.followPaused"):""}</span>
-      </div>
+        <span className="sr-only" role="status">
+          {!following ? t("logs.followPaused") : ""}
+        </span>
+      </header>
       <div
         ref={boxRef}
-        onPointerEnter={event => { if (event.pointerType === "mouse") holdReading("pointer", true); }}
+        onPointerEnter={(event) => {
+          if (event.pointerType === "mouse") holdReading("pointer", true);
+        }}
         onPointerLeave={() => holdReading("pointer", false)}
         onFocusCapture={() => holdReading("focus", true)}
-        onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) holdReading("focus", false); }}
+        onBlurCapture={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) holdReading("focus", false);
+        }}
         onScroll={(e) => {
           const el = e.currentTarget;
-          const atBottom=el.scrollHeight-el.scrollTop-el.clientHeight<AT_BOTTOM_THRESHOLD_PX;
-          if(!atBottom){pinned.current=false;setFollowing(false);}
+          const atBottom =
+            el.scrollHeight - el.scrollTop - el.clientHeight < AT_BOTTOM_THRESHOLD_PX;
+          if (!atBottom) {
+            pinned.current = false;
+            setFollowing(false);
+          }
         }}
-        className="cb-card cb-log-scroll cb-selectable cb-mono text-[var(--cb-type-body)] leading-5"
+        className="cb-card cb-log-scroll cb-selectable cb-mono"
       >
         {shown.length === 0 ? (
-          <div
-            className="flex h-full flex-col items-center justify-center gap-3"
-            style={{ color: "var(--cb-text-dim)" }}
-          >
-            <span>
-              {loading
+          <EmptyState
+            variant="compact"
+            description={
+              loading
                 ? t("logs.loading")
                 : lines.length > 0
                   ? t("logs.filteredEmpty")
@@ -454,20 +515,20 @@ export default function LogsPage() {
                     ? t("logs.stopped")
                     : connected
                       ? t("logs.empty")
-                      : t("logs.connecting")}
-            </span>
-            {!loading && lines.length === 0 && (!coreRunning || !connected) && (
-              <Button
-                onClick={() =>
-                  window.dispatchEvent(
-                    new CustomEvent("cb:goto", { detail: "diagnostics" }),
-                  )
-                }
-              >
-                {t("nav.diagnostics")}
-              </Button>
-            )}
-          </div>
+                      : t("logs.connecting")
+            }
+            action={
+              !loading && lines.length === 0 && (!coreRunning || !connected) ? (
+                <Button
+                  onClick={() =>
+                    window.dispatchEvent(new CustomEvent("cb:goto", { detail: "diagnostics" }))
+                  }
+                >
+                  {t("nav.diagnostics")}
+                </Button>
+              ) : undefined
+            }
+          />
         ) : (
           <>
             <div className="cb-log-grid cb-log-head">
@@ -495,11 +556,7 @@ export default function LogsPage() {
               const rule = splitRule(parsed.rule);
               const direct = isDirect(parsed.outbound);
               const rowLevel: LogLevel =
-                level === "error"
-                  ? "error"
-                  : parsed.error
-                    ? "warning"
-                    : level;
+                level === "error" ? "error" : parsed.error ? "warning" : level;
               const tagKind =
                 rowLevel === "error"
                   ? "error"
@@ -521,27 +578,15 @@ export default function LogsPage() {
                   </span>
                   <span className="cb-log-process">
                     <span className="truncate">{parsed.process || "—"}</span>
-                    <span className="cb-log-source">
-                      {parsed.source || "—"}
-                    </span>
+                    <span className="cb-log-source">{parsed.source || "—"}</span>
                   </span>
-                  <span className="cb-log-target truncate">
-                    {parsed.target}
-                  </span>
+                  <span className="cb-log-target truncate">{parsed.target}</span>
                   <span className="cb-log-rule truncate">
                     {rule.type || "—"}
-                    {rule.detail && (
-                      <span className="cb-log-rule-detail">
-                        {" "}
-                        · {rule.detail}
-                      </span>
-                    )}
+                    {rule.detail && <span className="cb-log-rule-detail"> · {rule.detail}</span>}
                   </span>
                   <span>
-                    <span
-                      className="cb-log-outbound"
-                      data-direct={direct ? "true" : undefined}
-                    >
+                    <span className="cb-log-outbound" data-direct={direct ? "true" : undefined}>
                       <NodeName name={parsed.outbound} />
                     </span>
                   </span>
@@ -564,12 +609,21 @@ export default function LogsPage() {
         )}
       </div>
       {exportPreview && (
-        <Modal open footer={<div className="actions">
-            <Button variant="primary" loading={exporting} onClick={() => void exportLogs()}>{t("logs.export")}</Button>
-          </div>} closeDisabled={exporting} title={t("logs.export")} onCancel={() => setExportPreview(null)}>
+        <Modal
+          open
+          footer={
+            <div className="actions">
+              <Button variant="primary" loading={exporting} onClick={() => void exportLogs()}>
+                {t("logs.export")}
+              </Button>
+            </div>
+          }
+          closeDisabled={exporting}
+          title={t("logs.export")}
+          onCancel={() => setExportPreview(null)}
+        >
           <p>{t("logs.shareScope")}</p>
           <pre className="cb-share-preview cb-selectable cb-mono">{exportPreview.text}</pre>
-
         </Modal>
       )}
     </div>

@@ -18,25 +18,19 @@ Windows 发布流程支持可选的 Authenticode 签名（#82）；是否启用�
    （开机自启）——TUN 模式依赖它以管理员权限运行内核，安装一次即授权一次，
    日后开关 TUN 不再弹任何窗口。
 
-## 可选：信任签名证书（消除「未知发布者」安装警告）
+## 核对签名状态（可选）
 
-信任我们的公开证书后，安装器的 UAC 弹窗会显示 `Crossbow` 而非「未知发布者」。
-仓库内 `docs/crossbow-win-cert.cer` 即签名用公开证书（私钥不在仓库）。
-
-以管理员 PowerShell 执行：
-
-```powershell
-certutil -addstore -f Root crossbow-win-cert.cer
-```
-
-不需要时移除：
+Windows 发布流程支持可选的 Authenticode 签名（#82）；未配置签名证书时产物为未签名安装包，
+自签名证书未经本机信任时仍可能显示「未知发布者」或 SmartScreen 提示。
+可用 PowerShell 查看签名状态，再与官方 Release 资产及 SHA256SUMS 核对：
 
 ```powershell
-certutil -delstore Root Crossbow
+Get-AuthenticodeSignature .\Crossbow_x.y.z_x64-setup.exe | Format-List Status, SignerCertificate
 ```
 
-> 注意：信任根证书即信任该证书签发的一切内容。Crossbow 的签名私钥仅用于
-> 本项目发布物；若你对此有顾虑，跳过此步完全不影响使用（仅 UAC 显示差异）。
+仓库内 `docs/crossbow-win-cert.cer` 是历史自签名证书的公开部分，只用于比对指纹，
+**不要**用 `certutil -addstore -f Root` 把它加入系统根证书库：信任根证书等于信任
+它签发的一切内容。跳过核对签名不影响使用。
 
 ## 常见问题
 

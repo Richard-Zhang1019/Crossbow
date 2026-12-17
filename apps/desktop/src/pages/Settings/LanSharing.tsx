@@ -86,7 +86,12 @@ function LanAccess({ id, port }: { id: string; port: number }) {
       <p>{t("settings.lanSetup")}</p>
       <div className="cb-lan-address-heading" role="group" aria-label={t("settings.lanAddresses")}>
         <span>{t("settings.lanAddresses")}</span>
-        <IconAction icon="refresh" label={t("settings.lanRefresh")} loading={loading} onClick={refresh} />
+        <IconAction
+          icon="refresh"
+          label={t("settings.lanRefresh")}
+          loading={loading}
+          onClick={refresh}
+        />
       </div>
       {hasAddresses && (
         <ul className="cb-lan-addresses">
@@ -98,17 +103,18 @@ function LanAccess({ id, port }: { id: string; port: number }) {
               <li key={key}>
                 <div className="cb-lan-address">
                   <span className="cb-lan-endpoint cb-selectable">{endpoint}</span>
-                <IconAction icon="copy" success={justCopied}
-                  label={
-                    justCopied
-                      ? t("workflow.copied")
-                      : t("settings.lanCopyAddress", { address: endpoint })
-                  }
-                  onClick={() => void copy(key, () => endpoint)}
-                />
+                  <IconAction
+                    icon="copy"
+                    success={justCopied}
+                    label={
+                      justCopied
+                        ? t("workflow.copied")
+                        : t("settings.lanCopyAddress", { address: endpoint })
+                    }
+                    onClick={() => void copy(key, () => endpoint)}
+                  />
                   <span>{name}</span>
                 </div>
-
               </li>
             );
           })}

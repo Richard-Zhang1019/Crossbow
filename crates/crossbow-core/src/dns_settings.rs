@@ -176,20 +176,58 @@ pub(crate) fn parse_upstream(raw: &str) -> Result<Upstream, String> {
     })
 }
 
+fn is_ip_upstream(raw: &str) -> Result<bool, String> {
+    let parsed = parse_upstream(raw)?;
+    Ok(parsed.server.parse::<std::net::IpAddr>().is_ok())
+}
+
 /// Reject unsupported intent before any persistence, including stopped-core edits.
 pub fn validate_for_engine(settings: &DnsSettings, engine: crate::Engine) -> Result<(), String> {
     validate(settings)?;
-    if settings.mode == DnsMode::Custom
-        && engine == crate::Engine::Mihomo
-        && !settings.proxy_nameservers.is_empty()
-        && settings.direct_nameservers.is_empty()
-        && settings.bootstrap_nameservers.is_empty()
-    {
-        return Err(crate::i18n::tr(
-            "代理 DNS 需要直连或节点引导上游，避免循环依赖",
-            "Proxy DNS requires a direct or bootstrap upstream to avoid resolution loops",
-        )
-        .into());
+    if settings.mode == DnsMode::Custom && engine == crate::Engine::Mihomo {
+        if !settings.proxy_nameservers.is_empty()
+            && settings.direct_nameservers.is_empty()
+            && settings.bootstrap_nameservers.is_empty()
+        {
+            return Err(crate::i18n::tr(
+                "代理 DNS 需要直连或节点引导上游，避免循环依赖",
+                "Proxy DNS requires a direct or bootstrap upstream to avoid resolution loops",
+            )
+            .into());
+        }
+        let mut has_domain_upstream = false;
+        for raw in settings
+            .proxy_nameservers
+            .iter()
+            .chain(&settings.direct_nameservers)
+            .chain(&settings.bootstrap_nameservers)
+        {
+            if !is_ip_upstream(raw)? {
+                has_domain_upstream = true;
+                break;
+            }
+        }
+        if has_domain_upstream {
+            let bootstrap = if !settings.bootstrap_nameservers.is_empty() {
+                &settings.bootstrap_nameservers
+            } else {
+                &settings.direct_nameservers
+            };
+            let mut has_ip_bootstrap = false;
+            for raw in bootstrap {
+                if is_ip_upstream(raw)? {
+                    has_ip_bootstrap = true;
+                    break;
+                }
+            }
+            if !has_ip_bootstrap {
+                return Err(crate::i18n::tr(
+                    "mihomo 使用域名形式的 DoH/DoT 上游时，直连或引导上游中至少需要一条纯 IP 地址作为 default-nameserver，避免解析循环",
+                    "Mihomo custom DNS with domain-based DoH/DoT upstreams requires at least one IP-based direct or bootstrap upstream for default-nameserver to avoid resolution loops",
+                )
+                .into());
+            }
+        }
     }
     if settings.mode == DnsMode::Custom && engine == crate::Engine::SingBox {
         if !settings.bootstrap_nameservers.is_empty() {
@@ -262,7 +300,7 @@ pub fn apply_mihomo_dns_patch(config: String, dns: &DnsSettings) -> Result<Strin
     } else {
         &dns.proxy_nameservers
     };
-    let document: serde_yaml::Value = serde_yaml::from_str(&config).map_err(|_| {
+    let document: serde_yaml::Value = crate::yaml_util::parse_yaml(&config).map_err(|_| {
         crate::i18n::tr("DNS 配置语法无效", "Invalid DNS configuration syntax").to_string()
     })?;
     let target = document
@@ -317,16 +355,27 @@ pub fn apply_mihomo_dns_patch(config: String, dns: &DnsSettings) -> Result<Strin
             },
         ),
     );
-    if dns.bootstrap_nameservers.is_empty() && !dns.direct_nameservers.is_empty() {
+    let bootstrap = if !dns.bootstrap_nameservers.is_empty() {
+        &dns.bootstrap_nameservers
+    } else {
+        &dns.direct_nameservers
+    };
+    if !bootstrap.is_empty() {
         dns_map.insert(
             serde_yaml::Value::from("proxy-server-nameserver"),
-            via(&dns.direct_nameservers, "DIRECT"),
+            via(bootstrap, "DIRECT"),
         );
-    } else if !dns.bootstrap_nameservers.is_empty() {
-        dns_map.insert(
-            serde_yaml::Value::from("proxy-server-nameserver"),
-            via(&dns.bootstrap_nameservers, "DIRECT"),
-        );
+        let ip_bootstraps: Vec<String> = bootstrap
+            .iter()
+            .filter(|raw| is_ip_upstream(raw).unwrap_or(false))
+            .map(|raw| upstream_mihomo(raw))
+            .collect();
+        if !ip_bootstraps.is_empty() {
+            dns_map.insert(
+                serde_yaml::Value::from("default-nameserver"),
+                to_seq(&ip_bootstraps),
+            );
+        }
     }
     if !dns.direct_nameservers.is_empty() {
         dns_map.insert(

@@ -43,6 +43,8 @@ targets:
       path: .build/generated/Crossbow-Info.plist
       properties:
         CFBundleDisplayName: Crossbow
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
@@ -80,6 +82,8 @@ targets:
       path: .build/generated/PacketTunnel-Info.plist
       properties:
         CFBundleDisplayName: Crossbow Tunnel
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CrossbowAppGroup: "$(CROSSBOW_APP_GROUP)"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel

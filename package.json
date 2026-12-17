@@ -7,11 +7,13 @@
     "build": "pnpm --filter @crossbow/desktop build",
     "tauri": "pnpm --filter @crossbow/desktop tauri",
     "lint": "biome lint .",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
     "verify:desktop": "node scripts/dev/verify-scenarios.mjs"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.10",
-    "playwright-core": "^1.65.2",
+    "@biomejs/biome": "^2.6.11",
+    "playwright-core": "^1.66.0",
     "sharp": "^0.35.6"
   },
   "pnpm": {

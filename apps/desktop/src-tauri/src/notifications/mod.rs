@@ -509,14 +509,37 @@ fn now_ms() -> u64 {
 /// Sanitize before storage, display, history and clipboard. Subscription URLs
 /// may embed credentials in their paths, so only their origin is retained.
 pub fn redact(text: &str) -> String {
-    static PATTERNS: OnceLock<(Regex, Regex, Regex)> = OnceLock::new();
-    let (urls, bearer, keys) = PATTERNS.get_or_init(|| (
-        // #470：scheme 收敛为通配（hysteria2/tuic/ssr 等未列协议同样命中）
-        Regex::new(r#"(?i)[a-z][a-z0-9+.-]*://[^\s<>\"']+"#).unwrap(),
-        Regex::new(r#"(?i)bearer\s+[^\s,;"}]+"#).unwrap(),
-        Regex::new(r#"(?i)((?:token|secret|password|passwd|authorization|api[_-]?key)[\"']?\s*[:=]\s*)(?:\"[^\"]*\"|'[^']*'|[^\s,;&}]+)"#).unwrap(),
-    ));
-    let clean = urls.replace_all(text, |caps: &regex::Captures<'_>| {
+    struct RedactPatterns {
+        urls: Regex,
+        bearer: Regex,
+        auth_header: Regex,
+        cookie_header: Regex,
+        keys: Regex,
+    }
+    static PATTERNS: OnceLock<Option<RedactPatterns>> = OnceLock::new();
+    let patterns = PATTERNS.get_or_init(|| {
+        Some(RedactPatterns {
+            // #470：scheme 收敛为通配（hysteria2/tuic/ssr 等未列协议同样命中）
+            urls: Regex::new(r#"(?i)[a-z][a-z0-9+.-]*://[^\s<>\"']+"#).ok()?,
+            bearer: Regex::new(r#"(?i)bearer\s+[^\s,;"}]+"#).ok()?,
+            auth_header: Regex::new(
+                r#"(?im)((?:proxy[-_])?authorization["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\r\n}`]+)"#,
+            )
+            .ok()?,
+            cookie_header: Regex::new(
+                r#"(?im)((?:set[-_])?cookie["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\r\n}`]+)"#,
+            )
+            .ok()?,
+            keys: Regex::new(
+                r#"(?i)((?:token|secret|password|passwd|authorization|api[_-]?key|uuid|private[_-]?key)[\"']?\s*[:=]\s*)(?:\"[^\"]*\"|'[^']*'|[^\s,;&}]+)"#,
+            )
+            .ok()?,
+        })
+    });
+    let Some(p) = patterns.as_ref() else {
+        return "[redacted]".into();
+    };
+    let clean = p.urls.replace_all(text, |caps: &regex::Captures<'_>| {
         url::Url::parse(&caps[0])
             .ok()
             .and_then(|u| {
@@ -528,8 +551,11 @@ pub fn redact(text: &str) -> String {
             })
             .unwrap_or_else(|| "[redacted URL]".into())
     });
-    let clean = bearer.replace_all(&clean, "Bearer [redacted]");
-    keys.replace_all(&clean, "${1}[redacted]")
+    let clean = p.bearer.replace_all(&clean, "Bearer [redacted]");
+    let clean = p.auth_header.replace_all(&clean, "${1}[redacted]");
+    let clean = p.cookie_header.replace_all(&clean, "${1}[redacted]");
+    p.keys
+        .replace_all(&clean, "${1}[redacted]")
         .chars()
         .take(8000)
         .collect()
@@ -1338,6 +1364,65 @@ mod tests {
             output,
             "[redacted URL] [redacted URL] https://subscription.test/[redacted]"
         );
+    }
+
+    #[test]
+    fn redact_strips_two_part_auth_headers_cookies_uuid_and_private_keys() {
+        let input = concat!(
+            "Authorization: Basic dXNlcjpwYXNz\n",
+            "Proxy-Authorization: Digest username=\"alice\", response=\"deadbeef\"\n",
+            "Cookie: session=sess_secret_1; csrf=csrf_secret_2\n",
+            "Set-Cookie: sid=sid_secret_3; Path=/; HttpOnly\n",
+            "uuid=00000000-0000-4000-8000-000000000001\n",
+            "private-key=priv_dash_secret\n",
+            "{\"private_key\":\"priv_json_secret\",\"cookie\":\"json_cookie_secret\"}"
+        );
+        let output = redact(input);
+        for secret in [
+            "dXNlcjpwYXNz",
+            "deadbeef",
+            "sess_secret_1",
+            "csrf_secret_2",
+            "sid_secret_3",
+            "00000000-0000-4000-8000-000000000001",
+            "priv_dash_secret",
+            "priv_json_secret",
+            "json_cookie_secret",
+        ] {
+            assert!(!output.contains(secret), "leaked {secret}: {output}");
+        }
+        assert!(output.contains("Authorization: [redacted]"));
+        assert!(output.contains("Proxy-Authorization: [redacted]"));
+        assert!(output.contains("Cookie: [redacted]"));
+        assert!(output.contains("Set-Cookie: [redacted]"));
+        assert!(output.contains("uuid=[redacted]"));
+        assert!(output.contains("private-key=[redacted]"));
+        assert!(output.contains("\"private_key\":[redacted]"));
+    }
+
+    #[test]
+    fn redact_preserves_full_redaction_across_apostrophes_semicolons_and_escaped_quotes() {
+        let input = concat!(
+            "Cookie: note=it's; session=apostrophe_cookie_secret\n",
+            "Authorization: Custom a=1; sig=semicolon_auth_secret\n",
+            "Authorization: Digest realm='app', response=singlequote_auth_secret\n",
+            "{\"cookie\":\"a\\\"escaped_cookie_secret\",\"other\":\"keep_me\"}\n",
+            "{'cookie':'single_quoted_cookie_secret','other':'keep_single'}"
+        );
+        let output = redact(input);
+        for secret in [
+            "apostrophe_cookie_secret",
+            "semicolon_auth_secret",
+            "singlequote_auth_secret",
+            "escaped_cookie_secret",
+            "single_quoted_cookie_secret",
+        ] {
+            assert!(!output.contains(secret), "leaked {secret}: {output}");
+        }
+        assert!(output.contains("Cookie: [redacted]"));
+        assert!(output.contains("Authorization: [redacted]"));
+        assert!(output.contains("keep_me"));
+        assert!(output.contains("keep_single"));
     }
 
     #[test]

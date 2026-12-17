@@ -265,7 +265,7 @@ pub fn is_native_singbox_doc(doc: &Value) -> bool {
     doc.get("proxies").is_none() && doc["outbounds"].is_array()
 }
 pub fn is_native_singbox(config: &str) -> bool {
-    serde_yaml::from_str::<Value>(config).is_ok_and(|doc| is_native_singbox_doc(&doc))
+    crate::yaml_util::parse_yaml_as_json(config).is_ok_and(|doc| is_native_singbox_doc(&doc))
 }
 pub fn inject(config: &str, profile_id: &str, groups: &[Group]) -> Result<String, String> {
     inject_with_report(config, profile_id, groups).map(|report| report.config)
@@ -290,7 +290,7 @@ pub fn inject_native_singbox_with_report(
         });
     }
     validate(groups)?;
-    let mut doc: Value = serde_yaml::from_str(config)
+    let mut doc: Value = crate::yaml_util::parse_yaml_as_json(config)
         .map_err(|_| tr("来源配置无效", "Invalid source configuration"))?;
     if !doc.is_object()
         || !doc["outbounds"].is_array()
@@ -444,7 +444,7 @@ pub fn inject_with_report(
         });
     }
     validate(groups)?;
-    let mut doc: Value = serde_yaml::from_str(config)
+    let mut doc: Value = crate::yaml_util::parse_yaml_as_json(config)
         .map_err(|_| tr("来源配置无效", "Invalid source configuration"))?;
     let available = candidates(&doc)?;
     let available_set = available.iter().collect::<BTreeSet<_>>();
@@ -566,7 +566,7 @@ pub fn validate_effective_names_with_injected(
         return Ok(());
     }
     let doc: Value = serde_json::from_str(config)
-        .or_else(|_| serde_yaml::from_str(config))
+        .or_else(|_| crate::yaml_util::parse_yaml_as_json(config))
         .map_err(|_| tr("渲染后配置无效", "Invalid rendered source").to_string())?;
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     let native = is_native_singbox_doc(&doc);

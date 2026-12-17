@@ -3,7 +3,6 @@
 //! REST：模式切换、代理组快照、节点选择、组/单节点延迟测速。
 //! WS：traffic/logs/connections 在 ws_bridge（Rust 侧节流聚合）。
 
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -16,6 +15,20 @@ const BENCHMARK_URL: &str = "http://www.gstatic.com/generate_204";
 const BENCHMARK_URL_REVIEW: &str = "https://cp.cloudflare.com/generate_204";
 const BENCHMARK_URL_HTTPS: &str = "https://www.gstatic.com/generate_204";
 pub(crate) const NODE_DELAY_REQUEST_BUDGET: Duration = Duration::from_secs(7);
+
+/// 轻量探测 Clash API `/version` 是否返回 200（禁用代理与重定向）。
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+pub(crate) fn probe_controller_version(port: u16, secret: &str, timeout: Duration) -> bool {
+    ureq::AgentBuilder::new()
+        .try_proxy_from_env(false)
+        .redirects(0)
+        .timeout(timeout)
+        .build()
+        .get(&format!("http://127.0.0.1:{port}/version"))
+        .set("Authorization", &format!("Bearer {secret}"))
+        .call()
+        .is_ok_and(|response| response.status() == 200)
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct NodeView {
@@ -103,6 +116,15 @@ pub struct OutboundInfo {
     pub chain: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OutboundProbeOutcome {
+    pub reachable: Option<bool>,
+    pub target_group: Option<String>,
+    pub auto_group: Option<String>,
+    pub node: Option<String>,
+    pub last_error: Option<String>,
+}
+
 /// mihomo 的通用 history 混合所有测试 URL；复核值不能回流为主目标延迟。
 fn comparable_delay(node: &serde_json::Value) -> Option<u64> {
     let extra = node.get("extra");
@@ -124,19 +146,55 @@ fn comparable_delay(node: &serde_json::Value) -> Option<u64> {
 }
 
 impl Controller {
-    fn agent() -> ureq::Agent {
-        ureq::AgentBuilder::new()
-            .try_proxy_from_env(false)
-            .timeout(Duration::from_secs(5))
-            .build()
+    /// 共享 agent = 共享连接池（仅用于幂等无体 GET/DELETE）；每次请求新建 agent
+    /// 会为每个调用重新建连、反复握手。匹配测速 10 并发把每主机空闲连接上限调到 12。
+    fn agent() -> &'static ureq::Agent {
+        static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+        AGENT.get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .try_proxy_from_env(false)
+                .max_idle_connections_per_host(12)
+                .timeout(Duration::from_secs(5))
+                .build()
+        })
     }
 
     /// 测速用的长超时 agent（组测速可能到 5s+）。
-    fn slow_agent() -> ureq::Agent {
-        ureq::AgentBuilder::new()
-            .try_proxy_from_env(false)
-            .timeout(Duration::from_secs(30))
-            .build()
+    fn slow_agent() -> &'static ureq::Agent {
+        static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+        AGENT.get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .try_proxy_from_env(false)
+                .max_idle_connections_per_host(4)
+                .timeout(Duration::from_secs(30))
+                .build()
+        })
+    }
+
+    /// 单节点测速不跟随重定向：请求级 timeout 覆盖每个探测的剩余预算。
+    fn no_redirect_agent() -> &'static ureq::Agent {
+        static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+        AGENT.get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .try_proxy_from_env(false)
+                .redirects(0)
+                .max_idle_connections_per_host(12)
+                .timeout(Duration::from_secs(30))
+                .build()
+        })
+    }
+
+    /// 带非空 body 的 PATCH/PUT 写请求不被 ureq 2.12 视作可自动重试；禁用
+    /// 空闲池复用，避免命中半关闭/重启后陈旧连接导致切换偶发失败。
+    fn write_agent() -> &'static ureq::Agent {
+        static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+        AGENT.get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .try_proxy_from_env(false)
+                .max_idle_connections(0)
+                .timeout(Duration::from_secs(5))
+                .build()
+        })
     }
 
     fn req_on(
@@ -152,7 +210,12 @@ impl Controller {
     }
 
     fn req(&self, method: &str, path: &str) -> ureq::Request {
-        Self::req_on(&Self::agent(), self.port, &self.secret, method, path)
+        Self::req_on(Self::agent(), self.port, &self.secret, method, path)
+    }
+
+    fn write_req(&self, method: &str, path: &str) -> ureq::Request {
+        Self::req_on(Self::write_agent(), self.port, &self.secret, method, path)
+            .set("Connection", "close")
     }
 
     fn get_json(&self, path: &str) -> Result<serde_json::Value, String> {
@@ -197,6 +260,17 @@ impl Controller {
             .map(str::to_owned))
     }
 
+    /// 查询内核实时运行模式（GET /configs），统一转 ASCII 小写。
+    /// 未知取值（旧内核/异常响应）不作为有效模式返回，调用方回退 rule。
+    pub fn live_mode(&self) -> Result<Option<String>, String> {
+        let configs = self.get_json("/configs")?;
+        Ok(configs
+            .get("mode")
+            .and_then(|mode| mode.as_str())
+            .map(str::to_ascii_lowercase)
+            .filter(|mode| MODES.contains(&mode.as_str())))
+    }
+
     /// 切换运行模式（direct / rule / global）。运行时生效，不落盘。
     /// 热切换 TUN（PATCH /configs）：内核不重启，mihomo 运行时重建
     /// tun 栈。关 TUN 由此绕开「杀 root 内核 → 端口交接 → 重启探测」
@@ -209,7 +283,7 @@ impl Controller {
         }))
         .map_err(|e| e.to_string())?;
         let resp = self
-            .req("PATCH", "/configs")
+            .write_req("PATCH", "/configs")
             .send_bytes(&body)
             .map_err(|e| format!("patch tun: {e}"))?;
         if resp.status() < 300 {
@@ -230,12 +304,13 @@ impl Controller {
         }))
         .map_err(|e| e.to_string())?;
         let resp = Self::req_on(
-            &Self::reload_agent(),
+            Self::reload_agent(),
             self.port,
             &self.secret,
             "PUT",
             "/configs?force=true",
         )
+        .set("Connection", "close")
         .send_bytes(&body)
         .map_err(|e| format!("reload config: {e}"))?;
         if resp.status() < 300 {
@@ -245,11 +320,15 @@ impl Controller {
         }
     }
 
-    fn reload_agent() -> ureq::Agent {
-        ureq::AgentBuilder::new()
-            .try_proxy_from_env(false)
-            .timeout(Duration::from_secs(60))
-            .build()
+    fn reload_agent() -> &'static ureq::Agent {
+        static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+        AGENT.get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .try_proxy_from_env(false)
+                .max_idle_connections(0)
+                .timeout(Duration::from_secs(60))
+                .build()
+        })
     }
 
     pub fn patch_mode(&self, mode: &str) -> Result<(), String> {
@@ -259,7 +338,7 @@ impl Controller {
         let body =
             serde_json::to_vec(&serde_json::json!({ "mode": mode })).map_err(|e| e.to_string())?;
         let resp = self
-            .req("PATCH", "/configs")
+            .write_req("PATCH", "/configs")
             .send_bytes(&body)
             .map_err(|e| format!("patch mode: {e}"))?;
         if resp.status() < 300 {
@@ -357,7 +436,7 @@ impl Controller {
         let body =
             serde_json::to_vec(&serde_json::json!({ "name": name })).map_err(|e| e.to_string())?;
         let resp = self
-            .req("PUT", &path)
+            .write_req("PUT", &path)
             .send_bytes(&body)
             .map_err(|e| format!("select {group}: {e}"))?;
         if resp.status() < 300 {
@@ -382,33 +461,6 @@ impl Controller {
             .call()
             .map_err(|e| format!("restore automatic selection: {e}"))?;
         Ok(())
-    }
-
-    /// 组测速：mihomo 内部并发探测组内全部节点，返回 {节点: 延迟ms}（失败者缺席）。
-    pub fn test_group_delay(&self, group: &str) -> Result<BTreeMap<String, u64>, String> {
-        let path = format!(
-            "{}?url={}&timeout=5000",
-            build_path(&["/group", group, "delay"]),
-            BENCHMARK_URL
-        );
-        let agent = Self::slow_agent();
-        let resp = Self::req_on(&agent, self.port, &self.secret, "GET", &path)
-            .call()
-            .map_err(|e| format!("group delay {group}: {e}"))?;
-        if resp.status() >= 400 {
-            return Err(format!("group delay {group}: HTTP {}", resp.status()));
-        }
-        let text = resp.into_string().map_err(|e| e.to_string())?;
-        let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-        let mut out = BTreeMap::new();
-        if let Some(obj) = v.as_object() {
-            for (k, d) in obj {
-                if let Some(ms) = d.as_u64().filter(|delay| *delay > 0) {
-                    out.insert(k.clone(), ms);
-                }
-            }
-        }
-        Ok(out)
     }
 
     /// 控制器版本信息（就绪/诊断用）。
@@ -456,46 +508,69 @@ impl Controller {
     /// 规则的内核（sing-box clash api 不合成 MATCH）：读配置的 route.final。
     pub fn current_outbound(&self, final_fallback: Option<&str>) -> Result<OutboundInfo, String> {
         self.outbound_snapshot(final_fallback)
-            .map(|(outbound, _)| outbound)
+            .map(|(outbound, _, _)| outbound)
     }
 
     fn outbound_snapshot(
         &self,
         final_fallback: Option<&str>,
-    ) -> Result<(OutboundInfo, Option<String>), String> {
+    ) -> Result<(OutboundInfo, Option<String>, Option<String>), String> {
         let configs = self.get_json("/configs")?;
         let mode = configs
             .get("mode")
             .and_then(|m| m.as_str())
             .unwrap_or("rule")
-            .to_string();
+            .to_ascii_lowercase();
+        // Direct 模式没有规则/节点决策：出口恒为 DIRECT。提前返回也避免
+        // 在直连模式下白等 /proxies 或 /rules。
+        if mode == "direct" {
+            return Ok((
+                OutboundInfo {
+                    mode,
+                    node: "DIRECT".into(),
+                    delay_ms: None,
+                    chain: vec!["DIRECT".into()],
+                },
+                Some("Direct".into()),
+                None,
+            ));
+        }
         let proxies_v = self.get_json("/proxies")?;
         let all = proxies_v
             .get("proxies")
             .and_then(|p| p.as_object())
             .ok_or("malformed /proxies")?;
 
-        // 沿 now 链下钻到具体节点，附带其最新延迟。now 为空串（如测速未完成
-        // 的 urltest）时停在当前层，不能把链路截断成空名。
-        let resolve = |start: &str| -> (String, Option<u64>) {
+        // 沿 now 链下钻到具体节点，附带其最新延迟；同时记录路径上未手动固定的自动组（URLTest/Fallback）。
+        // now 为空串（如测速未完成的 urltest）时停在当前层，不能把链路截断成空名。
+        let resolve = |start: &str| -> (String, Option<u64>, Option<String>) {
             let mut cur = start.to_string();
+            let mut auto_group = None;
             for _ in 0..6 {
                 let Some(node) = all.get(&cur) else { break };
+                let kind = node.get("type").and_then(|t| t.as_str()).unwrap_or("");
+                let fixed = node
+                    .get("fixed")
+                    .and_then(|n| n.as_str())
+                    .filter(|n| !n.is_empty());
+                if matches!(kind, "URLTest" | "Fallback") && fixed.is_none() {
+                    auto_group = Some(cur.clone());
+                }
                 match node.get("now").and_then(|n| n.as_str()) {
                     Some(next) if !next.is_empty() => cur = next.to_string(),
                     Some(_) => break,
                     None => {
                         let delay = comparable_delay(node);
-                        return (cur, delay);
+                        return (cur, delay, auto_group);
                     }
                 }
             }
-            (cur, None)
+            (cur, None, auto_group)
         };
 
-        let (node, delay_ms, chain) = if mode == "global" {
-            let (n, d) = resolve("GLOBAL");
-            (n, d, vec!["GLOBAL".to_string()])
+        let (node, delay_ms, chain, auto_group) = if mode == "global" {
+            let (n, d, ag) = resolve("GLOBAL");
+            (n, d, vec!["GLOBAL".to_string()], ag)
         } else {
             let rules = self.get_json("/rules")?;
             let match_target = rules
@@ -516,10 +591,10 @@ impl Controller {
                 .or_else(|| final_fallback.map(String::from))
                 .unwrap_or_else(|| "DIRECT".to_string());
             if target == "DIRECT" || target == "REJECT" {
-                (target.clone(), None, vec![target])
+                (target.clone(), None, vec![target], None)
             } else {
-                let (n, d) = resolve(&target);
-                (n, d, vec![target])
+                let (n, d, ag) = resolve(&target);
+                (n, d, vec![target], ag)
             }
         };
         let kind = all.get(&node).and_then(|proxy| {
@@ -537,29 +612,69 @@ impl Controller {
                 chain,
             },
             kind,
+            auto_group,
         ))
     }
 
     /// `None` means the controller did not identify a testable proxy or could
     /// not complete the test. Only two explicit outbound failures mean offline.
     pub(crate) fn probe_config_outbound(&self, targets: [&str; 2]) -> Option<bool> {
+        self.probe_config_outbound_detailed(targets).reachable
+    }
+
+    pub(crate) fn probe_config_outbound_detailed(
+        &self,
+        targets: [&str; 2],
+    ) -> OutboundProbeOutcome {
         let first = self.probe_config_outbound_once(targets[0]);
-        if first != Some(false) {
+        if first.reachable != Some(false) {
             return first;
         }
-        // Resolve again so an automatic group's new selection gets a chance.
+        // mihomo 的 url-test/fallback 组默认 lazy: true，单测叶子节点不会触发组内其他成员测速；
+        // 首轮失败且经过未固定自动组时，先触发一次组测速，再复测解析后的新出口。
+        if let Some(group) = first.auto_group.as_deref() {
+            self.trigger_group_delay(group, targets[1]);
+        }
         self.probe_config_outbound_once(targets[1])
     }
 
-    fn probe_config_outbound_once(&self, target: &str) -> Option<bool> {
-        let (outbound, kind) = self.outbound_snapshot(None).ok()?;
+    fn trigger_group_delay(&self, group: &str, target: &str) {
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("url", target)
+            .append_pair("timeout", "3000")
+            .finish();
+        let path = format!("{}?{query}", build_path(&["/group", group, "delay"]));
+        let _ = Self::req_on(Self::slow_agent(), self.port, &self.secret, "GET", &path)
+            .timeout(Duration::from_secs(6))
+            .call();
+    }
+
+    fn probe_config_outbound_once(&self, target: &str) -> OutboundProbeOutcome {
+        let Ok((outbound, kind, auto_group)) = self.outbound_snapshot(None) else {
+            return OutboundProbeOutcome {
+                reachable: None,
+                target_group: None,
+                auto_group: None,
+                node: None,
+                last_error: None,
+            };
+        };
+        let target_group = outbound.chain.first().cloned();
         if !matches!(outbound.mode.as_str(), "rule" | "global")
-            || matches!(
-                kind.as_deref()?,
-                "Direct" | "Reject" | "RejectDrop" | "Compatible" | "Pass" | "Dns" | "DNS"
-            )
+            || kind.as_deref().is_none_or(|k| {
+                matches!(
+                    k,
+                    "Direct" | "Reject" | "RejectDrop" | "Compatible" | "Pass" | "Dns" | "DNS"
+                )
+            })
         {
-            return None;
+            return OutboundProbeOutcome {
+                reachable: None,
+                target_group,
+                auto_group,
+                node: Some(outbound.node),
+                last_error: None,
+            };
         }
         // A request to the mixed port can hit a DIRECT rule for the probe host.
         // Ask mihomo to issue an HTTPS request through the selected node itself.
@@ -571,24 +686,38 @@ impl Controller {
             "{}?{query}",
             build_path(&["/proxies", &outbound.node, "delay"])
         );
-        match self.req("GET", &path).call() {
+        let (reachable, last_error) = match self.req("GET", &path).call() {
             Ok(response) => {
-                let body: serde_json::Value =
-                    serde_json::from_reader(response.into_reader()).ok()?;
-                body["delay"]
-                    .as_u64()
+                let body: Option<serde_json::Value> =
+                    serde_json::from_reader(response.into_reader()).ok();
+                let ok = body
+                    .and_then(|v| v["delay"].as_u64())
                     .filter(|delay| *delay > 0)
-                    .map(|_| true)
+                    .map(|_| true);
+                (ok, None)
             }
-            Err(ureq::Error::Status(503 | 504, _)) => Some(false),
-            Err(_) => None,
+            Err(ureq::Error::Status(status @ (503 | 504), _)) => {
+                (Some(false), Some(format!("HTTP {status}")))
+            }
+            Err(ureq::Error::Status(status, _)) => (None, Some(format!("HTTP {status}"))),
+            Err(ureq::Error::Transport(transport)) => {
+                (None, Some(format!("{:?}", transport.kind())))
+            }
+        };
+        OutboundProbeOutcome {
+            reachable,
+            target_group,
+            auto_group,
+            node: Some(outbound.node),
+            last_error,
         }
     }
 
     /// 断开单条连接。
     pub fn close_connection(&self, id: &str) -> Result<(), String> {
+        let path = connection_delete_path(id)?;
         let resp = self
-            .req("DELETE", &format!("/connections/{id}"))
+            .req("DELETE", &path)
             .call()
             .map_err(|e| format!("close connection: {e}"))?;
         if resp.status() < 300 {
@@ -628,14 +757,17 @@ impl Controller {
             "{}?url={url}&timeout=5000",
             build_path(&["/proxies", node, "delay"])
         );
-        let agent = ureq::AgentBuilder::new()
-            .try_proxy_from_env(false)
-            .redirects(0)
-            .timeout(timeout)
-            .build();
-        let resp = Self::req_on(&agent, self.port, &self.secret, "GET", &path)
-            .call()
-            .map_err(|error| NodeDelayError::from_request(node, error))?;
+        // 复用共享连接池；请求级 timeout 覆盖 agent 默认值。
+        let resp = Self::req_on(
+            Self::no_redirect_agent(),
+            self.port,
+            &self.secret,
+            "GET",
+            &path,
+        )
+        .timeout(timeout)
+        .call()
+        .map_err(|error| NodeDelayError::from_request(node, error))?;
         if resp.status() != 200 {
             return Err(NodeDelayError::Controller(format!(
                 "node delay {node}: HTTP {}",
@@ -727,6 +859,21 @@ impl Controller {
 pub(crate) fn dns_query_path(name: &str, record_type: &str) -> String {
     let encoded: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
     format!("/dns/query?name={encoded}&type={record_type}")
+}
+
+/// 校验并编码 `/connections/{id}` 单段路径，防止空 ID、路径穿越及查询/片段注入。
+fn connection_delete_path(id: &str) -> Result<String, String> {
+    if id.is_empty()
+        || id.len() > 256
+        || id == "."
+        || id.contains("..")
+        || id
+            .bytes()
+            .any(|b| b <= 0x20 || b == 0x7f || matches!(b, b'/' | b'\\' | b'?' | b'#' | b'%'))
+    {
+        return Err("invalid connection id".into());
+    }
+    Ok(build_path(&["/connections", id]))
 }
 
 /// 拼接并编码路径段（组名常含中文/空格/emoji）。
@@ -1219,24 +1366,133 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn config_outbound_requires_two_definite_failures_and_resolves_again() {
+    fn live_mode_normalizes_case_and_rejects_unknown_values() {
+        for (raw, expected) in [
+            ("Direct", Some("direct")),
+            ("GLOBAL", Some("global")),
+            ("rule", Some("rule")),
+            ("tun", None),
+        ] {
+            let (c, server) = scripted_controller(vec![(
+                "GET",
+                "/configs".into(),
+                200,
+                format!(r#"{{"mode":"{raw}"}}"#),
+            )]);
+            assert_eq!(c.live_mode().unwrap().as_deref(), expected);
+            server.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn direct_mode_returns_without_querying_proxies_or_rules() {
+        for raw in ["direct", "Direct", "DIRECT"] {
+            let (c, server) = scripted_controller(vec![(
+                "GET",
+                "/configs".into(),
+                200,
+                format!(r#"{{"mode":"{raw}"}}"#),
+            )]);
+            let (info, kind, auto_group) = c.outbound_snapshot(None).unwrap();
+            assert_eq!(info.mode, "direct");
+            assert_eq!(info.node, "DIRECT");
+            assert_eq!(info.chain, vec!["DIRECT".to_string()]);
+            assert!(info.delay_ms.is_none());
+            assert_eq!(kind.as_deref(), Some("Direct"));
+            assert!(auto_group.is_none());
+            server.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn global_mode_is_normalized_and_resolves_the_global_selector() {
+        let (c, server) = scripted_controller(vec![
+            (
+                "GET",
+                "/configs".into(),
+                200,
+                r#"{"mode":"GLOBAL"}"#.into(),
+            ),
+            (
+                "GET",
+                "/proxies".into(),
+                200,
+                r#"{"proxies":{"GLOBAL":{"type":"Selector","all":["JP"],"now":"JP"},"JP":{"type":"Shadowsocks"}}}"#.into(),
+            ),
+        ]);
+        let info = c.current_outbound(None).unwrap();
+        assert_eq!(info.mode, "global");
+        assert_eq!(info.node, "JP");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn rule_mode_is_normalized_and_uses_the_match_target() {
+        let (c, server) = scripted_controller(vec![
+            ("GET", "/configs".into(), 200, r#"{"mode":"RULE"}"#.into()),
+            (
+                "GET",
+                "/proxies".into(),
+                200,
+                r#"{"proxies":{"AUTO":{"type":"URLTest","all":["JP"],"now":"JP"},"JP":{"type":"Shadowsocks"}}}"#.into(),
+            ),
+            (
+                "GET",
+                "/rules".into(),
+                200,
+                r#"{"rules":[{"type":"Match","proxy":"AUTO"}]}"#.into(),
+            ),
+        ]);
+        let info = c.current_outbound(None).unwrap();
+        assert_eq!(info.mode, "rule");
+        assert_eq!(info.node, "JP");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn config_outbound_requires_two_definite_failures_and_triggers_auto_group_refresh() {
         let targets = ["https://one.invalid/a", "https://two.invalid/b"];
+        let encode = |s: &str| s.replace(':', "%3A").replace('/', "%2F");
         for (second_status, expected) in [(200, Some(true)), (503, Some(false)), (404, None)] {
-            let mut requests = Vec::new();
-            for (node, target, status) in
-                [("JP", targets[0], 504), ("SG", targets[1], second_status)]
-            {
-                requests.extend([
-                    ("GET", "/configs".into(), 200, r#"{"mode":"rule"}"#.into()),
-                    ("GET", "/proxies".into(), 200, format!(r#"{{"proxies":{{"AUTO":{{"type":"URLTest","all":["JP","SG"],"now":"{node}"}},"{node}":{{"type":"Shadowsocks"}}}}}}"#)),
-                    ("GET", "/rules".into(), 200, r#"{"rules":[{"type":"Match","proxy":"AUTO"}]}"#.into()),
-                    ("GET", format!("/proxies/{node}/delay?url={}&timeout=3000", target.replace(':', "%3A").replace('/', "%2F")), status, r#"{"delay":37}"#.into()),
-                ]);
-            }
+            let requests = vec![
+                ("GET", "/configs".into(), 200, r#"{"mode":"rule"}"#.into()),
+                ("GET", "/proxies".into(), 200, r#"{"proxies":{"AUTO":{"type":"URLTest","all":["JP","SG"],"now":"JP"},"JP":{"type":"Shadowsocks"}}}"#.into()),
+                ("GET", "/rules".into(), 200, r#"{"rules":[{"type":"Match","proxy":"AUTO"}]}"#.into()),
+                ("GET", format!("/proxies/JP/delay?url={}&timeout=3000", encode(targets[0])), 504, r#"{"delay":37}"#.into()),
+                ("GET", format!("/group/AUTO/delay?url={}&timeout=3000", encode(targets[1])), 200, r#"{"SG":45}"#.into()),
+                ("GET", "/configs".into(), 200, r#"{"mode":"rule"}"#.into()),
+                ("GET", "/proxies".into(), 200, r#"{"proxies":{"AUTO":{"type":"URLTest","all":["JP","SG"],"now":"SG"},"SG":{"type":"Shadowsocks"}}}"#.into()),
+                ("GET", "/rules".into(), 200, r#"{"rules":[{"type":"Match","proxy":"AUTO"}]}"#.into()),
+                ("GET", format!("/proxies/SG/delay?url={}&timeout=3000", encode(targets[1])), second_status, r#"{"delay":37}"#.into()),
+            ];
             let (controller, server) = scripted_controller(requests);
             assert_eq!(controller.probe_config_outbound(targets), expected);
             server.join().unwrap();
         }
+    }
+
+    #[test]
+    fn config_outbound_skips_group_delay_for_selector_or_pinned_group() {
+        let targets = ["https://one.invalid/a", "https://two.invalid/b"];
+        let encode = |s: &str| s.replace(':', "%3A").replace('/', "%2F");
+        let requests = vec![
+            ("GET", "/configs".into(), 200, r#"{"mode":"rule"}"#.into()),
+            ("GET", "/proxies".into(), 200, r#"{"proxies":{"PROXY":{"type":"Selector","all":["AUTO"],"now":"AUTO"},"AUTO":{"type":"URLTest","all":["JP","SG"],"now":"JP","fixed":"JP"},"JP":{"type":"Shadowsocks"}}}"#.into()),
+            ("GET", "/rules".into(), 200, r#"{"rules":[{"type":"Match","proxy":"PROXY"}]}"#.into()),
+            ("GET", format!("/proxies/JP/delay?url={}&timeout=3000", encode(targets[0])), 504, "{}".into()),
+            ("GET", "/configs".into(), 200, r#"{"mode":"rule"}"#.into()),
+            ("GET", "/proxies".into(), 200, r#"{"proxies":{"PROXY":{"type":"Selector","all":["AUTO"],"now":"AUTO"},"AUTO":{"type":"URLTest","all":["JP","SG"],"now":"JP","fixed":"JP"},"JP":{"type":"Shadowsocks"}}}"#.into()),
+            ("GET", "/rules".into(), 200, r#"{"rules":[{"type":"Match","proxy":"PROXY"}]}"#.into()),
+            ("GET", format!("/proxies/JP/delay?url={}&timeout=3000", encode(targets[1])), 503, "{}".into()),
+        ];
+        let (controller, server) = scripted_controller(requests);
+        let outcome = controller.probe_config_outbound_detailed(targets);
+        assert_eq!(outcome.reachable, Some(false));
+        assert_eq!(outcome.target_group.as_deref(), Some("PROXY"));
+        assert_eq!(outcome.auto_group, None);
+        assert_eq!(outcome.node.as_deref(), Some("JP"));
+        assert_eq!(outcome.last_error.as_deref(), Some("HTTP 503"));
+        server.join().unwrap();
     }
 
     #[test]
@@ -1659,6 +1915,43 @@ pub(crate) mod tests {
         server.join().unwrap();
     }
 
+    #[test]
+    fn close_connection_validates_and_encodes_id() {
+        let id = "123e4567-e89b-12d3-a456-426614174000";
+        let (controller, server) = scripted_controller(vec![(
+            "DELETE",
+            format!("/connections/{id}"),
+            204,
+            String::new(),
+        )]);
+        controller.close_connection(id).unwrap();
+        server.join().unwrap();
+
+        let uncontacted = Controller {
+            port: 1,
+            secret: "synthetic".into(),
+        };
+        for invalid in [
+            "",
+            ".",
+            "..",
+            "../cache/fakeip/flush",
+            "a/b",
+            "a\\b",
+            "id?all=1",
+            "id#frag",
+            "..%2Fconfigs",
+            "id\r\n",
+            " id",
+        ] {
+            let err = uncontacted.close_connection(invalid).unwrap_err();
+            assert!(
+                err.contains("invalid connection id"),
+                "expected invalid connection id for {invalid:?}, got: {err}"
+            );
+        }
+    }
+
     /// #603：真实内核的 `/dns/query`。需要联网解析上游，默认跳过；
     /// `CROSSBOW_CORE_BIN=<mihomo> cargo test -- --ignored real_core_dns_query`。
     #[test]
@@ -1701,5 +1994,102 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(missing["Status"].as_i64(), Some(3));
         mgr.stop();
+    }
+
+    #[test]
+    fn write_requests_do_not_reuse_stale_keepalive_connections() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_server = stop.clone();
+
+        let read_req = |stream: &mut std::net::TcpStream| -> String {
+            let mut request = Vec::new();
+            let mut buf = [0_u8; 1024];
+            loop {
+                let n = stream.read(&mut buf).unwrap();
+                assert!(n > 0);
+                request.extend_from_slice(&buf[..n]);
+                if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&request[..end]).to_ascii_lowercase();
+                    let length = headers
+                        .lines()
+                        .find_map(|line| line.strip_prefix("content-length: "))
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .unwrap_or(0);
+                    if request.len() >= end + 4 + length {
+                        break;
+                    }
+                }
+            }
+            String::from_utf8(request).unwrap()
+        };
+
+        let server = std::thread::spawn(move || {
+            // 连接 1：GET /version 以 keep-alive 回复，随后保持挂起模拟池内半死旧连接。
+            let (mut pooled, _) = listener.accept().unwrap();
+            pooled.set_nonblocking(false).unwrap();
+            let req1 = read_req(&mut pooled);
+            assert!(req1.starts_with("GET /version "), "{req1}");
+            let body = r#"{"version":"1.0"}"#;
+            write!(
+                pooled,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            pooled.flush().unwrap();
+
+            let pooled_guard = std::thread::spawn(move || {
+                pooled
+                    .set_read_timeout(Some(Duration::from_millis(30)))
+                    .unwrap();
+                let mut probe = [0_u8; 64];
+                while !stop_server.load(Ordering::Acquire) {
+                    if let Ok(n) = pooled.read(&mut probe) {
+                        if n > 0 {
+                            panic!("write request illegally reused pooled GET keep-alive socket");
+                        }
+                        break;
+                    }
+                }
+            });
+
+            // 连接 2 & 3：PATCH /configs 与 PUT /configs?force=true 必须走新连接且带 Connection: close。
+            for expected_prefix in ["PATCH /configs ", "PUT /configs?force=true "] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.set_nonblocking(false).unwrap();
+                let req = read_req(&mut stream);
+                assert!(req.starts_with(expected_prefix), "{req}");
+                assert!(
+                    req.to_ascii_lowercase().contains("connection: close"),
+                    "{req}"
+                );
+                write!(
+                    stream,
+                    "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+            }
+            pooled_guard.join().unwrap();
+        });
+
+        let c = Controller {
+            port,
+            secret: "test-secret".into(),
+        };
+        assert_eq!(c.version().unwrap(), "1.0");
+        c.patch_mode("global").unwrap();
+        c.reload_config(std::path::Path::new("/tmp/test-config.yaml"))
+            .unwrap();
+        stop.store(true, Ordering::Release);
+        server.join().unwrap();
     }
 }

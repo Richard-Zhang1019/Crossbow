@@ -8,6 +8,27 @@ name: build
 on:
   push:
     branches: [main]
+    paths:
+      - 'crates/**'
+      - 'apps/service/**'
+      - 'apps/desktop/src-tauri/**'
+      - 'apps/desktop/src/**'
+      - 'apps/desktop/public/**'
+      - 'apps/desktop/index.html'
+      - 'apps/desktop/tauri.ci.conf.json'
+      - 'apps/desktop/package.json'
+      - 'apps/desktop/vite.config.ts'
+      - 'apps/desktop/tsconfig.json'
+      - 'scripts/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.cargo/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'biome.json'
+      - '.github/workflows/build.yml'
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -37,8 +58,9 @@ jobs:
       rust: ${{ steps.final.outputs.rust }}
       frontend: ${{ steps.final.outputs.frontend }}
     steps:
-      # 路径门控只作用于 PR：push 与 workflow_call（发版链路）始终全量运行，
-      # 由下面 final 步强制置 true，发版门禁不受影响。
+      # PR 的路径门控在 job 内按 paths-filter；push main 在 on.push.paths 触发层
+      # 过滤，docs-only 合并不会占用 macOS/Windows runner。workflow_call（发版）
+      # 始终全量运行，由下面 final 步强制置 true。
       - uses: actions/checkout@v7
         if: github.event_name == 'pull_request'
         with:
@@ -66,6 +88,7 @@ jobs:
               - 'apps/desktop/tsconfig.json'
               - 'scripts/dev/**'
               - 'package.json'
+              - 'biome.json'
               - '.github/workflows/build.yml'
               - 'pnpm-lock.yaml'
       - id: final
@@ -104,8 +127,8 @@ jobs:
       - name: Typecheck and build frontend
         working-directory: apps/desktop
         run: pnpm build
-      - name: Biome lint (desktop + site sources)
-        run: pnpm exec biome lint .
+      - name: Biome check (desktop + site sources)
+        run: pnpm exec biome ci .
       - name: Frontend node tests
         run: node scripts/ci/run_node_tests.mjs
       - name: Reproducible desktop scenarios
@@ -177,14 +200,8 @@ jobs:
           node-version: 22
           cache: pnpm
       - name: Install native dependencies
-        # apt 对镜像僵住无自愈（实测两次卡满 35 分钟 job 超时）——三轮重试
-        run: |
-          for attempt in 1 2 3; do
-            sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf && break
-            echo "apt attempt $attempt failed; retrying in 20s"
-            sleep 20
-            [ "$attempt" = 3 ] && exit 1
-          done
+        # 清理 runner 预装第三方源（避免外部源 403）并带重试安装 Ubuntu 官方依赖
+        run: bash scripts/ci/apt_install.sh libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf
       - run: python3 scripts/ci/download_sidecar.py x86_64-unknown-linux-gnu
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -194,11 +211,15 @@ jobs:
       - run: cargo test --locked -p crossbow-core
       - run: cargo test --locked -p crossbow-service
       - run: cargo test --locked --lib -p crossbow-desktop
-      - name: Biome lint (desktop + site sources)
-        run: pnpm exec biome lint .
+      - name: Biome check (desktop + site sources)
+        if: needs.changes.outputs.frontend == 'true'
+        run: pnpm exec biome ci .
       - name: Astro check (site)
+        if: needs.changes.outputs.frontend == 'true'
         run: pnpm --filter @crossbow/site exec astro check
-      - run: node scripts/ci/run_node_tests.mjs
+      - name: Frontend node tests
+        if: needs.changes.outputs.frontend == 'true'
+        run: node scripts/ci/run_node_tests.mjs
       - name: Build frontend for scenarios
         if: needs.changes.outputs.frontend == 'true'
         working-directory: apps/desktop
@@ -282,23 +303,21 @@ jobs:
       - run: python -m unittest discover -s scripts/tests -v
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.24"
+          go-version-file: apps/ios/TunnelCore/go.mod
           cache: false
       - name: Check workflows
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
-          # 启用 ShellCheck；SC2016/SC2086 为 release.yml 既有 info 级提示，暂豁免，后续清理。
-          "$(go env GOPATH)/bin/actionlint" -ignore 'SC2016' -ignore 'SC2086'
+          # runner 自带 ShellCheck；工作流 run 脚本不得残留 SC2016/SC2086。
+          "$(go env GOPATH)/bin/actionlint"
 
+  # Release-only fallback: normal PR/main runs verify Windows core/service in
+  # the Windows build job (see below), so they do not need a second runner.
   core-test:
-    name: core test (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, windows-2022]
-    runs-on: ${{ matrix.os }}
+    name: core test (windows-2022)
+    runs-on: windows-2022
     needs: [changes]
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true' && inputs.skip_build == true
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -306,8 +325,31 @@ jobs:
           ref: ${{ inputs.ref || github.ref }}
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo clippy --locked -p crossbow-core -- -D warnings
-      - name: Clippy (crossbow-service, all targets; cfg(macos/windows) code)
+      - name: Clippy (crossbow-core, Windows cfg)
+        run: cargo clippy --locked -p crossbow-core -- -D warnings
+      - name: Clippy (crossbow-service, all targets; cfg(windows) code)
+        run: cargo clippy --locked -p crossbow-service --all-targets -- -D warnings
+      - run: cargo test --locked -p crossbow-core
+      - run: cargo test --locked -p crossbow-service
+
+  # Release-only fallback: normal PR/main runs fold these checks into the
+  # macOS build job (one fewer macOS runner queued per run); skip_build skips
+  # that build job, so keep the checks here for release validation.
+  core-test-macos:
+    name: core test (macos-15)
+    if: needs.changes.outputs.rust == 'true' && inputs.skip_build == true
+    runs-on: macos-15
+    needs: [changes]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Clippy (crossbow-core, macOS cfg)
+        run: cargo clippy --locked -p crossbow-core -- -D warnings
+      - name: Clippy (crossbow-service, all targets; cfg(macos) code)
         run: cargo clippy --locked -p crossbow-service --all-targets -- -D warnings
       - run: cargo test --locked -p crossbow-core
       - run: cargo test --locked -p crossbow-service
@@ -322,7 +364,7 @@ jobs:
           - os: windows-2022
             target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
-    needs: [changes, pipeline-check, core-test]
+    needs: [changes, pipeline-check]
     # 发版链路传 skip_build=true：签名构建（release-windows/release-macos）
     # 本身是更强的验证，无签名验证构建纯重复（#540）。
     if: needs.changes.outputs.rust == 'true' && inputs.skip_build != true
@@ -335,6 +377,22 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Core/service clippy and tests (macOS)
+        if: matrix.os == 'macos-15'
+        run: |
+          cargo clippy --locked -p crossbow-core -- -D warnings
+          cargo clippy --locked -p crossbow-service --all-targets -- -D warnings
+          cargo test --locked -p crossbow-core
+          cargo test --locked -p crossbow-service
+
+      - name: Core/service clippy and tests (Windows)
+        if: matrix.os == 'windows-2022'
+        run: |
+          cargo clippy --locked -p crossbow-core -- -D warnings
+          cargo clippy --locked -p crossbow-service --all-targets -- -D warnings
+          cargo test --locked -p crossbow-core
+          cargo test --locked -p crossbow-service
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -372,9 +430,18 @@ jobs:
       - name: Desktop backend tests
         run: cargo test --locked --lib --manifest-path apps/desktop/src-tauri/Cargo.toml
 
+      - name: macOS AppKit tray menu test (main thread)
+        if: matrix.os == 'macos-15'
+        run: cargo test --locked --test macos_tray_menu --manifest-path apps/desktop/src-tauri/Cargo.toml
+
       - id: build
         name: Build (unsigned)
         run: python scripts/ci/build_desktop.py
+
+      - name: Smoke-test Windows Authenticode signing script
+        if: matrix.os == 'windows-2022'
+        shell: pwsh
+        run: ./scripts/ci/smoke_windows_sign.ps1
 
       - name: Smoke-test Windows service installation and upgrade
         if: matrix.os == 'windows-2022'

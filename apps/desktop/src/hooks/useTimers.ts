@@ -11,13 +11,16 @@ export function useTimeout() {
   }, []);
   useLayoutEffect(() => cancel, [cancel]);
 
-  const schedule = useCallback((fn: () => void, ms: number) => {
-    cancel();
-    handle.current = window.setTimeout(() => {
-      handle.current = undefined;
-      fn();
-    }, ms);
-  }, [cancel]);
+  const schedule = useCallback(
+    (fn: () => void, ms: number) => {
+      cancel();
+      handle.current = window.setTimeout(() => {
+        handle.current = undefined;
+        fn();
+      }, ms);
+    },
+    [cancel],
+  );
 
   return { schedule, cancel };
 }

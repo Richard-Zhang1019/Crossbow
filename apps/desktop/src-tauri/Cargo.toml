@@ -1,6 +1,6 @@
 [package]
 name = "crossbow-desktop"
-description = "Crossbow macOS shell (Tauri 2)"
+description = "Crossbow desktop app (Tauri 2)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -23,14 +23,14 @@ ureq = { version = "2", features = ["socks-proxy"] }
 regex = "1"
 os_info = { version = "3", default-features = false }
 socket2 = "0.6"
-if-addrs = "0.14"
+if-addrs = "0.16"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tungstenite = "0.30"
 tar = "0.4"
 serde_yaml = "0.9"
 flate2 = "1"
-rfd = { version = "0.15", default-features = false, features = ["gtk3"] }
+rfd = { version = "0.17", default-features = false, features = ["gtk3"] }
 url = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-deep-link = "2"
@@ -97,3 +97,9 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 crossbow-core = { path = "../../../crates/crossbow-core", features = ["test-io-inject"] }
+
+# AppKit 只能在进程主线程上创建/测量 NSMenu；标准 libtest 会为每个 `#[test]`
+# 另起线程，因此这套真实布局断言使用无 harness 的集成测试，让 main 留在主线程。
+[[test]]
+name = "macos_tray_menu"
+harness = false

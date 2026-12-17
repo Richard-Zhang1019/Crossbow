@@ -1,13 +1,15 @@
 import { IconAction } from "@/components/IconAction";
 import Modal from "@/components/Modal";
 import SegmentedControl from "@/components/SegmentedControl";
-import {Input, Switch} from "@/components/Controls";
+import { EmptyState } from "@/components/EmptyState";
+import { Input, Switch } from "@/components/Controls";
 import { Button, ButtonBase } from "@/components/Button";
 import FitItems from "@/components/FitItems";
 import { notify } from "@/notifications/service";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ipc, type OverrideDef, type OverrideKind, type Profile } from "@/services/ipc";
 import { useT } from "@/i18n/i18n";
+import "./OverridePanel.css";
 
 /** 覆写面板：列表 + 新建 + 编辑器 + 绑定当前订阅。 */
 export default function OverridePanel({
@@ -18,8 +20,8 @@ export default function OverridePanel({
   onChanged,
 }: {
   profiles: Profile[];
-  createOpen:boolean;
-  onCreateClose:()=>void;
+  createOpen: boolean;
+  onCreateClose: () => void;
   activeId: string | null;
   onChanged: () => void;
 }) {
@@ -200,8 +202,7 @@ export default function OverridePanel({
 
   const bound = (oid: string) => active?.override_ids.includes(oid) ?? false;
 
-  const selected =
-    overrides.find((override) => override.id === selectedId) ?? overrides[0];
+  const selected = overrides.find((override) => override.id === selectedId) ?? overrides[0];
   return (
     <section className="cb-overrides-workspace">
       {pendingSelectId && (
@@ -222,25 +223,73 @@ export default function OverridePanel({
           <p className="cb-control-note">{t("ov.discardBody")}</p>
         </Modal>
       )}
-      {createOpen && <Modal open footer={<div className="actions"><Button disabled={creating} onClick={onCreateClose}>{t("ov.cancel")}</Button><Button type="submit" form="cb-form-overridepanel" variant="primary" disabled={creating || busyAction !== null || !newName.trim()} loading={creating}>{t("ov.createAction")}</Button></div>} closeDisabled={creating} title={t("ov.create")} onCancel={()=>{if(!creating)onCreateClose()}}>
-        <form id="cb-form-overridepanel" className="cb-override-create-form" onSubmit={e=>{e.preventDefault();void create(newKind)}}>
-          <label htmlFor="new-override-name">{t("ov.namePlaceholder")}</label>
-          <Input id="new-override-name" autoFocus value={newName} disabled={creating} onChange={e=>setNewName(e.target.value)} placeholder={t("ov.namePlaceholder")}/>
-          <SegmentedControl label={t("ov.type")} value={newKind} onChange={setNewKind} disabled={creating} options={[{value:"script",label:t("ov.newScript")},{value:"merge",label:t("ov.newMerge")}]} />
-
-        </form>
-      </Modal>}
+      {createOpen && (
+        <Modal
+          open
+          footer={
+            <div className="actions">
+              <Button disabled={creating} onClick={onCreateClose}>
+                {t("ov.cancel")}
+              </Button>
+              <Button
+                type="submit"
+                form="cb-form-overridepanel"
+                variant="primary"
+                disabled={creating || busyAction !== null || !newName.trim()}
+                loading={creating}
+              >
+                {t("ov.createAction")}
+              </Button>
+            </div>
+          }
+          closeDisabled={creating}
+          title={t("ov.create")}
+          onCancel={() => {
+            if (!creating) onCreateClose();
+          }}
+        >
+          <form
+            id="cb-form-overridepanel"
+            className="cb-override-create-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void create(newKind);
+            }}
+          >
+            <label htmlFor="new-override-name">{t("ov.namePlaceholder")}</label>
+            <Input
+              id="new-override-name"
+              autoFocus
+              value={newName}
+              disabled={creating}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder={t("ov.namePlaceholder")}
+            />
+            <SegmentedControl
+              label={t("ov.type")}
+              value={newKind}
+              onChange={setNewKind}
+              disabled={creating}
+              options={[
+                { value: "script", label: t("ov.newScript") },
+                { value: "merge", label: t("ov.newMerge") },
+              ]}
+            />
+          </form>
+        </Modal>
+      )}
       {loadError && overrides.length === 0 ? (
-        <div className="cb-empty">
-          <p role="status">{t("ov.loadFailed")}</p>
-          <Button size="small" onClick={() => void refresh()}>
-            {t("ov.retry")}
-          </Button>
-        </div>
+        <EmptyState
+          role="status"
+          description={t("ov.loadFailed")}
+          action={
+            <Button size="small" onClick={() => void refresh()}>
+              {t("ov.retry")}
+            </Button>
+          }
+        />
       ) : overrides.length === 0 ? (
-        <div className="cb-empty">
-          <p>{t("ov.empty")}</p>
-        </div>
+        <EmptyState description={t("ov.empty")} />
       ) : (
         <div className="cb-context-layout">
           <nav className="cb-context-nav" aria-label={t("ov.title")}>
@@ -253,15 +302,17 @@ export default function OverridePanel({
                   key={override.id}
                   title={override.name}
                   className={`cb-profile-list-item ${selected?.id === override.id ? "active" : ""}`}
-                  aria-current={
-                    selected?.id === override.id ? "page" : undefined
-                  }
+                  aria-current={selected?.id === override.id ? "page" : undefined}
                   disabled={busyAction !== null}
                   onClick={() => {
                     if (mutationInFlight.current || override.id === selected?.id) return;
                     setRenamingId(null);
                     // 当前条目有未保存的改动时先确认，避免静默丢弃。
-                    if (draft !== null && draft !== selected?.content && override.id !== selectedId) {
+                    if (
+                      draft !== null &&
+                      draft !== selected?.content &&
+                      override.id !== selectedId
+                    ) {
                       setPendingSelectId(override.id);
                       return;
                     }
@@ -269,11 +320,9 @@ export default function OverridePanel({
                     setDraft(null);
                   }}
                 >
-                  <span>{override.name}</span>
+                  <span className="cb-profile-item-name">{override.name}</span>
                   <small>
-                    {override.kind === "script"
-                      ? t("ov.kindScript")
-                      : t("ov.kindMerge")}
+                    {override.kind === "script" ? t("ov.kindScript") : t("ov.kindMerge")}
                   </small>
                 </ButtonBase>
               )}
@@ -286,6 +335,7 @@ export default function OverridePanel({
                   {renamingId === selected.id ? (
                     <Input
                       autoFocus
+                      aria-label={t("profiles.rename")}
                       value={nameDraft}
                       onChange={(e) => setNameDraft(e.target.value)}
                       onBlur={() => {
@@ -304,30 +354,38 @@ export default function OverridePanel({
                           e.currentTarget.blur();
                         }
                       }}
-                      className="cb-input"
                     />
                   ) : (
                     <h2 title={selected.name}>{selected.name}</h2>
                   )}
-                  <IconAction icon="edit" label={t("profiles.rename")} size="small"
+                  <IconAction
+                    icon="edit"
+                    label={t("profiles.rename")}
+                    size="small"
                     disabled={busyAction !== null}
                     onClick={() => {
                       cancelRename.current = false;
                       setNameDraft(selected.name);
                       setRenamingId(selected.id);
                     }}
-                   />
-                </div>
-                <div className="cb-override-state-controls"><label>
-                  <span>{t("ov.enabled")}</span>
-                  <Switch size="compact" aria-label={t("ov.enabled")}
-                    checked={selected.enabled}
-                    disabled={busyAction !== null}
-                    onChange={(value) => void toggleEnabled(selected.id, value)}
                   />
-                </label>
-                  <label><span>{t("ov.bind")}</span>
-                    <Switch size="compact" aria-label={t("ov.bind")}
+                </div>
+                <div className="cb-override-state-controls">
+                  <label>
+                    <span>{t("ov.enabled")}</span>
+                    <Switch
+                      size="compact"
+                      aria-label={t("ov.enabled")}
+                      checked={selected.enabled}
+                      disabled={busyAction !== null}
+                      onChange={(value) => void toggleEnabled(selected.id, value)}
+                    />
+                  </label>
+                  <label>
+                    <span>{t("ov.bind")}</span>
+                    <Switch
+                      size="compact"
+                      aria-label={t("ov.bind")}
                       checked={activeId ? bound(selected.id) : false}
                       disabled={!activeId || busyAction !== null}
                       onChange={(value) => void toggleBind(selected.id, value)}
@@ -336,7 +394,9 @@ export default function OverridePanel({
                 </div>
               </div>
               <div className="cb-editor">
-                <div className="cb-editor-head"><span>{selected.kind === "script" ? "JavaScript" : "YAML"}</span></div>
+                <div className="cb-editor-head">
+                  <span>{selected.kind === "script" ? "JavaScript" : "YAML"}</span>
+                </div>
                 <textarea
                   aria-label={t("ov.edit")}
                   spellCheck={false}
@@ -350,10 +410,7 @@ export default function OverridePanel({
                 />
               </div>
               {selected.last_error && (
-                <p
-                  className="cb-control-note"
-                  style={{ color: "var(--cb-warn)" }}
-                >
+                <p className="cb-control-note" style={{ color: "var(--cb-warn)" }}>
                   {selected.last_error}
                 </p>
               )}
@@ -366,15 +423,11 @@ export default function OverridePanel({
                 >
                   {t("profiles.remove")}
                 </Button>
-                <Button variant="primary"
+                <Button
+                  variant="primary"
                   disabled={busyAction !== null}
                   loading={busyAction === `save:${selected.id}`}
-                  onClick={() =>
-                    save(
-                      selected.id,
-                      draft ?? selected.content,
-                    )
-                  }
+                  onClick={() => save(selected.id, draft ?? selected.content)}
                 >
                   {busyAction === `save:${selected.id}` ? "…" : t("ov.save")}
                 </Button>

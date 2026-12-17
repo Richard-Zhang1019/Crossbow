@@ -8,7 +8,6 @@ use crossbow_core::NodeChanges;
 use crossbow_core::Store;
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::io::Read;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 pub fn node_changes(before: &str, after: &str) -> Option<NodeChanges> {
@@ -147,6 +146,8 @@ fn recover_configuration(
     data.overrides = saved.overrides.clone();
     data.active_profile = saved.active_profile.clone();
     data.process_rules = saved.process_rules.clone();
+    data.custom_groups = saved.custom_groups.clone();
+    data.user_rules = saved.user_rules.clone();
     data.rule_sets = saved.rule_sets.clone();
 }
 #[derive(Default)]
@@ -159,6 +160,20 @@ struct PendingPackage {
     id: String,
     payload: ConfigPayload,
     target: [u8; 32],
+}
+
+/// 快照恢复与配置包导入共享 package_session 串行区：提交前先让等待确认的
+/// 预览失效，提交成功后才推进 generation 并清空失败重试。提交失败时保持
+/// generation 不变，避免把一次未生效的恢复当成新配置。
+fn restore_snapshot_with_session(
+    session: &mut PackageSession,
+    commit: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    session.pending = None;
+    commit()?;
+    session.generation = session.generation.wrapping_add(1);
+    crate::scheduler::clear_all_retries();
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -207,7 +222,10 @@ fn package_target(data: &crossbow_core::StoreSchema) -> Result<[u8; 32], String>
             &data.engine,
             &data.dns,
             &data.process_rules,
+            &data.custom_groups,
+            &data.user_rules,
             &rule_sets,
+            &data.custom_groups,
         ),
     )
     .map_err(|_| "pkg.errorCommit".to_owned())?;
@@ -215,29 +233,11 @@ fn package_target(data: &crossbow_core::StoreSchema) -> Result<[u8; 32], String>
 }
 
 fn read_config_package(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK);
-    }
-    let file = options.open(path).map_err(|_| "pkg.errorRead")?;
-    let metadata = file.metadata().map_err(|_| "pkg.errorRead")?;
-    if !metadata.is_file() {
-        return Err("pkg.errorRead".into());
-    }
-    if metadata.len() > MAX_PACKAGE_BYTES as u64 {
-        return Err("pkg.errorSize".into());
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_PACKAGE_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "pkg.errorRead")?;
-    if bytes.len() > MAX_PACKAGE_BYTES {
-        return Err("pkg.errorSize".into());
-    }
-    Ok(bytes)
+    use crate::platform::fs_perms::{read_bounded_regular_file, BoundedReadError};
+    read_bounded_regular_file(path, MAX_PACKAGE_BYTES).map_err(|err| match err {
+        BoundedReadError::TooLarge => "pkg.errorSize".into(),
+        BoundedReadError::Read => "pkg.errorRead".into(),
+    })
 }
 
 #[tauri::command]
@@ -329,6 +329,7 @@ pub async fn import_config_package(app: AppHandle, id: String) -> Result<(), Str
             .pending
             .take_if(|p| p.id == id)
             .ok_or("pkg.errorStale")?;
+        let use_overrides = !state.safe_mode.load(std::sync::atomic::Ordering::Acquire);
         let validation_error = std::cell::RefCell::new(None);
         // This lock also guards subscription refresh writes and their outcome
         // saves, so an old response cannot write over a just-restored profile.
@@ -348,8 +349,8 @@ pub async fn import_config_package(app: AppHandle, id: String) -> Result<(), Str
                 if changes_active && data.active_profile.is_some() {
                     // The normal transaction skips engine apply when stopped.
                     // Validate the chosen profile and its enabled overrides anyway.
-                    let rendered =
-                        crossbow_core::render_config(data).map_err(|_| "pkg.errorActive")?;
+                    let rendered = crossbow_core::render_config_with(data, use_overrides)
+                        .map_err(|_| "pkg.errorActive")?;
                     policies
                         .validate_targets(&rendered.config)
                         .map_err(|e| e.to_string())?;
@@ -357,6 +358,9 @@ pub async fn import_config_package(app: AppHandle, id: String) -> Result<(), Str
                         .map_err(|_| "pkg.errorActive")?;
                 }
                 if data.active_profile.is_none() {
+                    policies
+                        .validate_for_engine(data.engine.engine)
+                        .map_err(|e| e.to_string())?;
                     policies
                         .validate_targets("proxy-groups: []")
                         .map_err(|e| e.to_string())?;
@@ -401,13 +405,19 @@ pub async fn restore_config_snapshot(app: AppHandle, id: String) -> Result<(), S
             .unwrap_or_else(|e| e.into_inner())
             .snapshot_data(&id)
             .map_err(|e| e.to_string())?;
+        let mut session = state
+            .package_session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         // Configuration-only recovery: leave theme, ports, engine and takeover untouched.
         // commit_config_change validates, applies and rolls back runtime/disk failures.
-        crate::commit_config_change(&state, |data| {
-            recover_configuration(data, &saved);
-            Ok(())
+        restore_snapshot_with_session(&mut session, || {
+            crate::commit_config_change(&state, |data| {
+                recover_configuration(data, &saved);
+                Ok(())
+            })
         })?;
-        crate::scheduler::clear_all_retries();
+        drop(session);
         let _ = app.emit("profile://updated", "");
         // 快照也记录了当时的当前配置：恢复后若换了配置，页头名称与各页数据都要跟着切（#753）。
         let active = state
@@ -550,13 +560,17 @@ mod tests {
         assert!(node_changes("{}", after).is_none());
     }
     #[test]
-    fn recovery_keeps_engine_ui_and_takeover_preferences() {
+    fn recovery_keeps_engine_dns_ui_and_update_preferences() {
         let mut current = crossbow_core::StoreSchema::default();
         current.engine.mixed_port = 7898;
         current.engine.tun_enable = true;
         current.ui.theme = "dark".into();
+        current.dns.mode = crossbow_core::dns_settings::DnsMode::Custom;
+        current.update.auto_download = true;
         let mut saved = crossbow_core::StoreSchema::default();
         saved.engine.mixed_port = 9000;
+        saved.dns.mode = crossbow_core::dns_settings::DnsMode::Inherit;
+        saved.update.auto_download = false;
         saved.active_profile = Some("restored".into());
         saved.profiles.push(
             serde_json::from_str(r#"{"id":"restored","name":"Snapshot","kind":"local"}"#).unwrap(),
@@ -566,15 +580,74 @@ mod tests {
             process: "curl".into(),
             target: "DIRECT".into(),
         });
+        saved.custom_groups.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "restored-group",
+                "profile_id": "restored",
+                "name": "Group",
+                "kind": "select",
+                "membership": "explicit",
+                "members": ["node"],
+                "filter": "",
+                "url": "",
+                "interval": 0,
+                "tolerance": 0
+            }))
+            .unwrap(),
+        );
+        saved.user_rules.push(crossbow_core::user_rules::UserRule {
+            id: "restored-user-rule".into(),
+            kind: crossbow_core::user_rules::Kind::Domain,
+            value: "example.invalid".into(),
+            target: "DIRECT".into(),
+            enabled: true,
+        });
         saved.rule_sets.push(serde_json::from_value(serde_json::json!({"id":"restored-set","name":"Set","url":"https://example.invalid/rules","behavior":"domain","target":"DIRECT","enabled":true,"interval_secs":0,"payload":["example.invalid"],"updated_at":1})).unwrap());
         recover_configuration(&mut current, &saved);
         assert_eq!(current.process_rules[0].id, "restored-rule");
+        assert_eq!(current.custom_groups[0].id, "restored-group");
+        assert_eq!(current.user_rules[0].id, "restored-user-rule");
         assert_eq!(current.rule_sets[0].id, "restored-set");
         assert_eq!(current.active_profile.as_deref(), Some("restored"));
         assert_eq!(current.profiles.len(), 1);
         assert_eq!(current.engine.mixed_port, 7898);
         assert!(current.engine.tun_enable);
         assert_eq!(current.ui.theme, "dark");
+        assert_eq!(
+            current.dns.mode,
+            crossbow_core::dns_settings::DnsMode::Custom
+        );
+        assert!(current.update.auto_download);
+    }
+
+    #[test]
+    fn snapshot_restore_invalidates_preview_and_advances_generation_on_commit() {
+        let payload = ConfigPayload::parse(
+            br#"{"package_version":2,"schema_version":2,"payload":{"profiles":[{"id":"p","name":"P","kind":"local","content":"proxies: []\nrules: ['MATCH,DIRECT']"}],"overrides":[]}}"#,
+        )
+        .unwrap();
+        let pending = || PendingPackage {
+            id: "preview".into(),
+            payload: payload.clone(),
+            target: [0; 32],
+        };
+        let mut session = PackageSession {
+            pending: Some(pending()),
+            generation: 7,
+        };
+        restore_snapshot_with_session(&mut session, || Ok(())).unwrap();
+        assert!(session.pending.is_none());
+        assert_eq!(session.generation, 8);
+
+        let mut session = PackageSession {
+            pending: Some(pending()),
+            generation: 9,
+        };
+        let error = restore_snapshot_with_session(&mut session, || Err("commit failed".into()))
+            .unwrap_err();
+        assert_eq!(error, "commit failed");
+        assert!(session.pending.is_none());
+        assert_eq!(session.generation, 9, "failed restores must not advance");
     }
     #[test]
     fn exports_are_bounded_and_redacted() {
@@ -601,12 +674,54 @@ mod tests {
         target.dns.mode = crossbow_core::dns_settings::DnsMode::Custom;
         assert_ne!(package_target(&target).unwrap(), stamp);
         target.dns = crossbow_core::dns_settings::DnsSettings::default();
+        target
+            .custom_groups
+            .push(crossbow_core::custom_groups::Group {
+                id: "cg".into(),
+                profile_id: "p".into(),
+                name: "Media".into(),
+                kind: crossbow_core::custom_groups::Kind::Select,
+                membership: crossbow_core::custom_groups::Membership::Filter,
+                members: vec![],
+                filter: "HK".into(),
+                url: "https://www.gstatic.com/generate_204".into(),
+                interval: 300,
+                tolerance: 50,
+            });
+        assert_ne!(package_target(&target).unwrap(), stamp);
+        target.custom_groups.clear();
         target.ui.lang = "en".into();
         assert_eq!(package_target(&target).unwrap(), stamp);
         target.active_profile = Some("new-active".into());
         assert_ne!(package_target(&target).unwrap(), stamp);
         target.active_profile = None;
         target.engine.mixed_port += 1;
+        assert_ne!(package_target(&target).unwrap(), stamp);
+        target.engine.mixed_port -= 1;
+        target.custom_groups.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "group",
+                "profile_id": "p",
+                "name": "Group",
+                "kind": "select",
+                "membership": "explicit",
+                "members": ["node"],
+                "filter": "",
+                "url": "",
+                "interval": 0,
+                "tolerance": 0
+            }))
+            .unwrap(),
+        );
+        assert_ne!(package_target(&target).unwrap(), stamp);
+        target.custom_groups.clear();
+        target.user_rules.push(crossbow_core::user_rules::UserRule {
+            id: "user-rule".into(),
+            kind: crossbow_core::user_rules::Kind::Domain,
+            value: "example.invalid".into(),
+            target: "DIRECT".into(),
+            enabled: true,
+        });
         assert_ne!(package_target(&target).unwrap(), stamp);
     }
 

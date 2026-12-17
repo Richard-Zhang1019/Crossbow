@@ -1,10 +1,10 @@
 import ProfileSwitcher from "@/components/ProfileSwitcher";
 import { UpdateEntry } from "@/components/UpdateEntry";
 import { parseNavigation, type NavigationTarget } from "@/lib/workflow";
-import { subscriptionCleanup, subscribeAll, unsubscribe } from "@/lib/unlisten";
+import { subscriptionCleanup, subscribeAll } from "@/lib/unlisten";
 import { ButtonBase } from "@/components/Button";
 import { Icon } from "@/components/Icon";
-import { notify, resolveRestartHints } from "@/notifications/service";
+import { notify } from "@/notifications/service";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import HomePage, { coreTextShort } from "@/pages/Home";
 import ProxiesPage from "@/pages/Proxies";
@@ -24,10 +24,13 @@ export function dragWindow(e: React.MouseEvent) {
   if (e.button === 0) {
     e.preventDefault();
     // 拖动被取消/失败无补救动作，静默（#562-8）
-    getCurrentWindow().startDragging().catch(() => {});
+    getCurrentWindow()
+      .startDragging()
+      .catch(() => {});
   }
 }
-import { ipc, type UiSettings, type PlatformCapabilities, type CoreStatus } from "@/services/ipc";
+import { ipc, type UiSettings, type PlatformCapabilities } from "@/services/ipc";
+import { useDesktopState } from "@/state/DesktopStateProvider";
 import {
   NotificationHistory,
   useNotificationNavigation,
@@ -85,17 +88,17 @@ export default function App() {
   const t = useT();
   const isWindows = navigator.userAgent.includes("Windows");
   const isMacos = navigator.userAgent.includes("Macintosh");
-  const [destination,setDestination]=useState<NavigationTarget|null>(null);
+  const [destination, setDestination] = useState<NavigationTarget | null>(null);
   const [page, setPage] = useState<PageId>(initialPageFromLocation);
   const [settingSection, setSettingSection] = useState<"general" | "network" | "app">(() =>
     initialPageFromLocation() === "settings" ? "app" : "general",
   );
   const [configTab, setConfigTab] = useState<"sources" | "rules" | "overrides">("sources");
-  const [profileName, setProfileName] = useState("");
+  const { coreStatus, profiles, activeProfileId, engineConfig } = useDesktopState();
+  const profileName = profiles.find((p) => p.id === activeProfileId)?.name ?? "";
+  const mixedPort = engineConfig?.mixed_port ?? null;
   const [appVersion, setAppVersion] = useState("");
-  const [coreStatus, setCoreStatus] = useState<CoreStatus | null>(null);
   const [coreLabel, setCoreLabel] = useState<string>("");
-  const [mixedPort, setMixedPort] = useState<number | null>(null);
   const [capabilities, setCapabilities] = useState<PlatformCapabilities | null>(null);
   const diagnosisRevision = useRef(0);
   const [diagnosisListeners, setDiagnosisListeners] = useState<Promise<void> | null>(null);
@@ -142,19 +145,6 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    let receivedStatus = false;
-    const un = ipc.onCoreStatus((status) => {
-      receivedStatus = true;
-      // 内核从重启窗口恢复：把「内核重启中」提示统一标记为已恢复（#666）。
-      if (status.state === "Running") void resolveRestartHints();
-      if (active) setCoreStatus(status);
-    });
-    void un
-      .then(() => ipc.coreStatus())
-      .then((status) => {
-        if (active && !receivedStatus) setCoreStatus(status);
-      })
-      .catch(() => {});
     void ipc
       .appVersion()
       .then((value) => {
@@ -163,58 +153,26 @@ export default function App() {
       .catch(() => {});
     return () => {
       active = false;
-      unsubscribe(un);
     };
   }, []);
 
   useEffect(() => {
-    let alive = true, revision = 0;
-    const refresh = async () => {
-      const current = ++revision;
-      try {
-        const [rows,id] = await Promise.all([ipc.listProfiles(),ipc.activeProfileId()]);
-        if(alive && current === revision) setProfileName(rows.find(p=>p.id===id)?.name ?? "");
-      } catch { /* The switcher exposes its own read failure and retry. */ }
-    };
-    void refresh();
-    // 页头配置名只在挂载和后端事件时刷新，不随页面切换重订、重读（#753）。
-    // 切换配置的唯一来源是后端事件（页面内的切换器与托盘菜单都走 set_active_profile）：
-    // 这里只转发 DOM 事件，由下面的监听读一次，Home 等既有监听者各自刷新。
-    const cleanupBackend = subscriptionCleanup(ipc.onProfileSwitched(() => {
-      if (alive) window.dispatchEvent(new CustomEvent("cb:profile-switched"));
-    }));
-    // 重命名等只改配置列表、不切换配置的改动，同样要反映到页头名称。
-    const cleanupUpdated = subscriptionCleanup(ipc.onProfileUpdated(() => void refresh()));
-    window.addEventListener("cb:profile-switched",refresh);
-    return () => {
-      alive=false;
-      window.removeEventListener("cb:profile-switched",refresh);
-      cleanupBackend(); cleanupUpdated();
-    };
-  }, []);
-
-  const refreshCoreLabel = () => {
+    if (!engineConfig) return;
+    let active = true;
     ipc
-      .getEngineConfig()
-      .then((e) => {
-        setMixedPort(e.mixed_port ?? null);
-        return ipc
-          .coreBinaryInfoFor(e.engine)
-          .then((info) => {
-            void notify.resolve("app-engine-read");
-            setCoreLabel(
-              `${e.engine === "singbox" ? "sing-box" : "mihomo"} ${shortVersion(info?.version)}`,
-            );
-          });
+      .coreBinaryInfoFor(engineConfig.engine)
+      .then((info) => {
+        if (!active) return;
+        void notify.resolve("app-engine-read");
+        setCoreLabel(
+          `${engineConfig.engine === "singbox" ? "sing-box" : "mihomo"} ${shortVersion(info?.version)}`,
+        );
       })
       .catch((error) => notify.error(error, "app-engine-read"));
-  };
-
-  useEffect(() => {
-    // 窗口底部的内核标识：跟随持久化引擎与其二进制版本；引擎切换时重取
-    refreshCoreLabel();
-    return subscriptionCleanup(ipc.onEngineChanged(refreshCoreLabel));
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [engineConfig]);
 
   // 托盘「发现新版本」等入口跳转设置页
   useEffect(() => {
@@ -282,16 +240,27 @@ export default function App() {
       window.dispatchEvent(new CustomEvent("cb:boot-ready"));
     }
   }, [page]);
-  useEffect(()=>{
+  useEffect(() => {
     // Settings waits for its data and focuses the actual control, never the row.
-    if(!destination || destination.page === "settings")return;
-    const id=destination.control??(destination.checkId?`cb-check-${destination.checkId}`:undefined);
-    if(!id)return;
-    const frame=requestAnimationFrame(()=>{const el=document.getElementById(id)??(destination.page==="diagnostics"?document.querySelector<HTMLElement>(".cb-diagnostics-page button"):null);el?.scrollIntoView({block:"center"});el?.focus({preventScroll:true});});
-    return()=>cancelAnimationFrame(frame);
-  },[destination,page,settingSection]);
+    if (!destination || destination.page === "settings") return;
+    const id =
+      destination.control ?? (destination.checkId ? `cb-check-${destination.checkId}` : undefined);
+    if (!id) return;
+    const frame = requestAnimationFrame(() => {
+      const el =
+        document.getElementById(id) ??
+        (destination.page === "diagnostics"
+          ? document.querySelector<HTMLElement>(".cb-diagnostics-page button")
+          : null);
+      el?.scrollIntoView({ block: "center" });
+      el?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [destination, page, settingSection]);
 
-  const workspace = ["connections", "logs", "diagnostics", "stats"].includes(page) ? "monitor" : page;
+  const workspace = ["connections", "logs", "diagnostics", "stats"].includes(page)
+    ? "monitor"
+    : page;
   const go = (next: PageId) => {
     setDestination(null);
     setPage(next);
@@ -300,18 +269,20 @@ export default function App() {
     <div className={`cb-frame ${isWindows ? "is-windows" : isMacos ? "is-mac" : "is-linux"}`}>
       <header
         className="cb-global-nav"
-        onMouseDown={isMacos ? (e) => {
-          const target = e.target;
-          if (
-            target instanceof Element &&
-            e.currentTarget.contains(target) &&
-            !target.closest(
-              "button, a, input, select, [role='button'], #notification-history-panel, .cb-popover-panel",
-            )
-          ) {
-            dragWindow(e);
-          }
-        } : undefined}
+        onMouseDown={
+          isMacos
+            ? (e) => {
+                const target = e.target;
+                if (
+                  target instanceof Element &&
+                  e.currentTarget.contains(target) &&
+                  !target.closest("button, a, input, select, [role='button'], .cb-popover-panel")
+                ) {
+                  dragWindow(e);
+                }
+              }
+            : undefined
+        }
       >
         <ButtonBase className="cb-wordmark" onClick={() => go("home")} aria-label="Crossbow">
           <span
@@ -346,13 +317,25 @@ export default function App() {
         </nav>
         <div className="cb-global-tools">
           {capabilities?.app_update && (
-            <UpdateEntry onOpen={() => {
-              setPage("settings");
-              setSettingSection("app");
-              setDestination({ page: "settings", settingSection: "app", control: "cb-update-status" });
-            }} />
+            <UpdateEntry
+              onOpen={() => {
+                setPage("settings");
+                setSettingSection("app");
+                setDestination({
+                  page: "settings",
+                  settingSection: "app",
+                  control: "cb-update-status",
+                });
+              }}
+            />
           )}
-          <ProfileSwitcher currentName={profileName} onManage={()=>{setConfigTab("sources");go("profiles")}}/>
+          <ProfileSwitcher
+            currentName={profileName}
+            onManage={() => {
+              setConfigTab("sources");
+              go("profiles");
+            }}
+          />
           <NotificationHistory />
         </div>
       </header>
@@ -410,8 +393,14 @@ export default function App() {
           />
         )}
         <div className={`cb-page-content cb-view-${page}`}>
-          {page === "home" && <HomePage capabilities={capabilities} connectionRevision={diagnosisRevision}
-            listeners={diagnosisListeners} setupRequest={destination?.control === "cb-first-connection" ? destination : null} />}
+          {page === "home" && (
+            <HomePage
+              capabilities={capabilities}
+              connectionRevision={diagnosisRevision}
+              listeners={diagnosisListeners}
+              setupRequest={destination?.control === "cb-first-connection" ? destination : null}
+            />
+          )}
           {page === "proxies" && <ProxiesPage />}
           {page === "profiles" && (
             <ProfilesPage
@@ -423,10 +412,20 @@ export default function App() {
           )}
           {page === "connections" && <ConnectionsPage />}
           {page === "stats" && <StatsPage />}
-          {page === "diagnostics" && <DiagnosticsPage revision={diagnosisRevision} listeners={diagnosisListeners} appVersion={appVersion} />}
+          {page === "diagnostics" && (
+            <DiagnosticsPage
+              revision={diagnosisRevision}
+              listeners={diagnosisListeners}
+              appVersion={appVersion}
+            />
+          )}
           {page === "logs" && <LogsPage />}
           {page === "settings" && (
-            <SettingsPage section={settingSection} capabilities={capabilities} focusTarget={destination} />
+            <SettingsPage
+              section={settingSection}
+              capabilities={capabilities}
+              focusTarget={destination}
+            />
           )}
         </div>
       </main>

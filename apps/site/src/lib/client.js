@@ -2,18 +2,15 @@
 // document across navigations, so every initializer below is idempotent and
 // runs again on astro:page-load after the new page is swapped in.
 
-import {
-  detectDesktopOs,
-  fetchLatestRelease,
-  readReleaseCache,
-  versionNewer,
-} from "./release.mjs";
+import { detectDesktopOs, fetchLatestRelease, readReleaseCache, versionNewer } from "./release.mjs";
 
 const THEME_KEY = "crossbow.site.theme";
 const VALID_THEMES = new Set(["system", "light", "dark"]);
 const LANGUAGE_KEY = "crossbow.site.language";
-const SUN_ICON = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2" /><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5 5l1.9 1.9M17.1 17.1 19 19M19 5l-1.9 1.9M6.9 17.1 5 19" /></svg>';
-const MOON_ICON = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>';
+const SUN_ICON =
+  '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2" /><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5 5l1.9 1.9M17.1 17.1 19 19M19 5l-1.9 1.9M6.9 17.1 5 19" /></svg>';
+const MOON_ICON =
+  '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>';
 
 const readTheme = () => {
   try {
@@ -65,10 +62,14 @@ function initHeader() {
   const root = document.documentElement;
   const paint = () => {
     const stored = readTheme();
-    const dark = stored === "dark" || (stored !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+    const dark =
+      stored === "dark" ||
+      (stored !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
     root.dataset.theme = dark ? "dark" : "light";
     syncThemePictures();
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#1a1c21" : "#ffffff");
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute("content", dark ? "#1a1c21" : "#ffffff");
     const icon = document.querySelector("[data-theme-icon]");
     if (icon) icon.innerHTML = dark ? MOON_ICON : SUN_ICON;
     const radio = document.querySelector(`[data-theme-pop] input[value="${stored}"]`);
@@ -112,14 +113,18 @@ function initHeader() {
       const form = document.querySelector("[data-lang-pop]");
       const target = value === "zh" ? form?.dataset.zhHref : form?.dataset.enHref;
       if (target) {
-        location.href = new URL(target + location.search + (form?.dataset.resetHash ? "" : location.hash), location.origin).href;
+        location.href = new URL(
+          target + location.search + (form?.dataset.resetHash ? "" : location.hash),
+          location.origin,
+        ).href;
       }
     };
   }
 
   const menuButton = document.querySelector(".menu-button");
   if (menuButton) {
-    menuButton.onclick = () => setMenu(!document.getElementById("site-nav")?.classList.contains("nav-open"));
+    menuButton.onclick = () =>
+      setMenu(!document.getElementById("site-nav")?.classList.contains("nav-open"));
   }
   document.querySelectorAll("#site-nav a").forEach((a) => {
     a.onclick = () => setMenu(false);
@@ -128,42 +133,34 @@ function initHeader() {
   document.querySelectorAll("[data-copy]").forEach((button) => {
     button.onclick = () => {
       const share = new URL(button.dataset.copy ?? "", location.origin).href;
-      navigator.clipboard?.writeText(share).then(() => {
-        const previous = button.textContent;
-        button.textContent = "✓";
-        setTimeout(() => {
-          button.textContent = previous;
-        }, 1500);
-      }, () => {});
+      navigator.clipboard?.writeText(share).then(
+        () => {
+          const previous = button.textContent;
+          button.textContent = "✓";
+          setTimeout(() => {
+            button.textContent = previous;
+          }, 1500);
+        },
+        () => {},
+      );
     };
   });
   document.querySelectorAll("[data-copy-code]").forEach((button) => {
     button.onclick = () => {
       const pre = button.closest(".code-wrap")?.querySelector("pre");
       if (!pre) return;
-      navigator.clipboard?.writeText(pre.textContent ?? "").then(() => {
-        const previous = button.textContent;
-        button.textContent = "✓";
-        setTimeout(() => {
-          button.textContent = previous;
-        }, 1500);
-      }, () => {});
+      navigator.clipboard?.writeText(pre.textContent ?? "").then(
+        () => {
+          const previous = button.textContent;
+          button.textContent = "✓";
+          setTimeout(() => {
+            button.textContent = previous;
+          }, 1500);
+        },
+        () => {},
+      );
     };
   });
-  document.querySelectorAll("[data-copy-text]").forEach((button) => {
-    button.onclick = () => {
-      const payload = button.dataset.copyText ?? "";
-      if (!payload) return;
-      navigator.clipboard?.writeText(payload).then(() => {
-        const previous = button.textContent;
-        button.textContent = button.dataset.copiedLabel || "✓";
-        setTimeout(() => {
-          button.textContent = previous;
-        }, 1500);
-      }, () => {});
-    };
-  });
-
   if (!desktopMenuMedia) {
     desktopMenuMedia = matchMedia("(min-width: 1001px)");
   }
@@ -250,42 +247,14 @@ function migrateLegacyHash() {
   if (sections.includes(id)) location.replace(`${el.dataset.root}/${id}${location.search}`);
 }
 
-/* Hero motion pause toggle. */
-let heroPaused = document.hidden;
-let heroRender = null;
-function initHero() {
-  const lane = document.querySelector("[data-packet]");
-  const button = document.querySelector("[data-pause]");
-  if (!lane || !button) return;
-  heroPaused = document.hidden;
-  heroRender = () => {
-    lane.style.animationPlayState = heroPaused ? "paused" : "running";
-    button.setAttribute("aria-pressed", String(heroPaused));
-    button.firstElementChild.textContent = heroPaused ? "▷" : "Ⅱ";
-    button.lastChild.textContent = heroPaused
-      ? button.dataset.resumeText ?? " Resume motion"
-      : button.dataset.pauseText ?? " Pause motion";
-  };
-  button.onclick = () => {
-    heroPaused = !heroPaused;
-    heroRender();
-  };
-  heroRender();
-}
-
 /* Homepage interactive stage, diagnostic simulator, manifesto reveal, and OS download workbench (#684). */
 let homeRevealObserver = null;
-let manifestoListener = null;
 let homeReleaseController = null;
 
 function initHomePage() {
   if (homeRevealObserver) {
     homeRevealObserver.disconnect();
     homeRevealObserver = null;
-  }
-  if (manifestoListener) {
-    window.removeEventListener("scroll", manifestoListener);
-    manifestoListener = null;
   }
   if (homeReleaseController) {
     homeReleaseController.abort();
@@ -295,9 +264,13 @@ function initHomePage() {
   const hero = document.querySelector("[data-home-hero]");
   if (!hero) return;
 
-  // 0. Subtle Swiss scroll-entrance choreography (always readable; transform + gentle opacity only)
+  // 1. Subtle Swiss scroll-entrance choreography (always readable; transform + gentle opacity only)
   const revealNodes = [...document.querySelectorAll("[data-reveal]")];
-  if (revealNodes.length && "IntersectionObserver" in window && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  if (
+    revealNodes.length &&
+    "IntersectionObserver" in window &&
+    !matchMedia("(prefers-reduced-motion: reduce)").matches
+  ) {
     revealNodes.forEach((node) => {
       if (node.getBoundingClientRect().top > window.innerHeight * 0.96) {
         node.classList.add("is-pending");
@@ -313,7 +286,7 @@ function initHomePage() {
           }
         });
       },
-      { threshold: 0.08, rootMargin: "0px 0px -32px 0px" }
+      { threshold: 0.08, rootMargin: "0px 0px -32px 0px" },
     );
     revealNodes.forEach((node) => {
       if (node.classList.contains("is-pending")) homeRevealObserver.observe(node);
@@ -325,7 +298,6 @@ function initHomePage() {
   if (stage) {
     const tabs = [...stage.querySelectorAll("[data-stage-tab]")];
     const panels = [...stage.querySelectorAll("[data-stage-panel]")];
-    const statusText = stage.querySelector("[data-stage-status-text]");
     const captionText = stage.querySelector("[data-stage-caption-text]");
     const activate = (id, focusTab = false) => {
       tabs.forEach((tab) => {
@@ -333,8 +305,8 @@ function initHomePage() {
         tab.setAttribute("aria-selected", String(active));
         tab.tabIndex = active ? 0 : -1;
         if (active) {
-          if (statusText && tab.dataset.stageStatus) statusText.textContent = tab.dataset.stageStatus;
-          if (captionText && tab.dataset.stageCaption) captionText.textContent = tab.dataset.stageCaption;
+          if (captionText && tab.dataset.stageCaption)
+            captionText.textContent = tab.dataset.stageCaption;
           if (focusTab) tab.focus();
         }
       });
@@ -386,7 +358,9 @@ function initHomePage() {
     const activeLabel = engineDemo.dataset.activeLabel || "Active";
     const idleLabel = engineDemo.dataset.idleLabel || "Switch";
     const selectEngine = (id, focusTab = false) => {
-      engineDemo.querySelector("[data-engine-panel]")?.setAttribute("aria-labelledby", `engine-tab-${id}`);
+      engineDemo
+        .querySelector("[data-engine-panel]")
+        ?.setAttribute("aria-labelledby", `engine-tab-${id}`);
       engineTabs.forEach((tab) => {
         const active = tab.dataset.engineTab === id;
         tab.setAttribute("aria-selected", String(active));
@@ -416,24 +390,7 @@ function initHomePage() {
     });
   }
 
-  // 4. Scroll-linked manifesto phrase reveal (graceful if reduced motion)
-  const manifesto = document.querySelector("[data-home-manifesto]");
-  if (manifesto && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    const phrases = [...manifesto.querySelectorAll("[data-reveal-phrase]")];
-    const paintPhrases = () => {
-      const rect = manifesto.getBoundingClientRect();
-      const progress = Math.min(1, Math.max(0, (window.innerHeight * 0.82 - rect.top) / (window.innerHeight * 0.52)));
-      phrases.forEach((el, idx) => {
-        const threshold = idx * 0.28;
-        el.classList.toggle("is-lit", progress >= threshold || rect.top <= window.innerHeight * 0.45);
-      });
-    };
-    paintPhrases();
-    manifestoListener = () => paintPhrases();
-    window.addEventListener("scroll", manifestoListener, { passive: true });
-  }
-
-  // 5. OS-adaptive Hero CTA + Asymmetric Download Workbench + silent GitHub release refresh
+  // 4. OS-adaptive Hero CTA + Asymmetric Download Workbench + silent GitHub release refresh
   const osKey = detectDesktopOs(navigator.userAgent, navigator.maxTouchPoints);
   const heroBtn = document.querySelector("[data-home-hero-dl]");
   const dlSection = document.querySelector("[data-home-download]");
@@ -465,7 +422,9 @@ function initHomePage() {
               ? heroBtn.dataset.linuxLabel
               : heroBtn.dataset.defaultLabel;
       if (textEl && label) textEl.textContent = label;
-      const href = osKey ? primary.url || heroBtn.dataset.fallbackUrl || "#download" : heroBtn.dataset.fallbackUrl || "#download";
+      const href = osKey
+        ? primary.url || heroBtn.dataset.fallbackUrl || "#download"
+        : heroBtn.dataset.fallbackUrl || "#download";
       heroBtn.setAttribute("href", href);
       if (/^https?:\/\//i.test(href)) {
         heroBtn.setAttribute("target", "_blank");
@@ -550,7 +509,6 @@ function init() {
   initDocs();
   initDocsScroll();
   migrateLegacyHash();
-  initHero();
   syncThemePictures();
 }
 
@@ -589,12 +547,6 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     closePreferences();
     setMenu(false);
-  }
-});
-document.addEventListener("visibilitychange", () => {
-  if (heroRender) {
-    heroPaused = document.hidden;
-    heroRender();
   }
 });
 window.addEventListener("hashchange", migrateLegacyHash);

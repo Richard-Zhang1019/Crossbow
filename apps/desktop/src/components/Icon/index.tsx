@@ -11,11 +11,25 @@ export function Icon({
   strokeWidth?: number;
 }) {
   const paths: Record<string, React.ReactNode> = {
-    "arrow-up": <path d="M12 20V4M6 10l6-6 6 6"/>,
-    "arrow-down": <path d="M12 4v16M6 14l6 6 6-6"/>,
-    edit: <><path d="m15 4 5 5M5 17l1-5L16 2l5 5L11 17l-6 1Z"/><path d="M3 22h18"/></>,
-    copy: <><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V3H3v13h5"/></>,
-    automatic: <><path d="M20 8a8 8 0 0 0-13-3L3 9m0-6v6h6M4 16a8 8 0 0 0 13 3l4-4m0 6v-6h-6"/></>,
+    "arrow-up": <path d="M12 20V4M6 10l6-6 6 6" />,
+    "arrow-down": <path d="M12 4v16M6 14l6 6 6-6" />,
+    edit: (
+      <>
+        <path d="m15 4 5 5M5 17l1-5L16 2l5 5L11 17l-6 1Z" />
+        <path d="M3 22h18" />
+      </>
+    ),
+    copy: (
+      <>
+        <rect x="8" y="8" width="12" height="13" rx="2" />
+        <path d="M16 8V3H3v13h5" />
+      </>
+    ),
+    automatic: (
+      <>
+        <path d="M20 8a8 8 0 0 0-13-3L3 9m0-6v6h6M4 16a8 8 0 0 0 13 3l4-4m0 6v-6h-6" />
+      </>
+    ),
     bell: (
       <>
         <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" />
@@ -47,8 +61,8 @@ export function Icon({
     ),
     chevron: <path d="m9 5 7 7-7 7" />,
     "arrow-right": <path d="M5 12 H19 M14 7 L19 12 L14 17" />,
-    close: <path d="M6 6L18 18M18 6L6 18"/>,
-    minus: <path d="M5 12H19"/>,
+    close: <path d="M6 6L18 18M18 6L6 18" />,
+    minus: <path d="M5 12H19" />,
     check: <path d="M5 12 L10 17 L19 7" />,
     download: <path d="M12 3 V15 M7 10 L12 15 L17 10 M4 17 V21 H20 V17" />,
     activity: <path d="M3 12 L10 12 L13 5 L17 19 L20 12 L21 12" />,

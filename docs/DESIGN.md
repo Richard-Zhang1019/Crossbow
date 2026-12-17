@@ -249,40 +249,25 @@ Diagnostics    诊断报告: 步骤、结果、修复动作
 
 ### 5.1 仓库结构（monorepo）
 
-```
-crossbow/
-├─ Cargo.toml               # Rust workspace
-├─ rust-toolchain.toml      # 固定 stable 工具链
-├─ package.json             # pnpm workspace
-├─ crates/
-│  └─ crossbow-core/        # 共享大脑：profile/覆写/渲染/备份/诊断（三端复用）
-│     └─ uniffi/            # (M2) Swift 绑定生成
-├─ apps/
-│  ├─ desktop/              # macOS + Windows Tauri 2 应用（同一壳）
-│  │  ├─ src/               # React UI（pages/ stores/ ipc/）
-│  │  └─ src-tauri/         # Rust 壳：内核生命周期、sysproxy、托盘、深链接
-│  └─ ios/                  # (M2) SwiftUI App + PacketTunnel 扩展
-│     ├─ project.yml        # XcodeGen 工程定义
-│     └─ README.md          # libbox 集成与签名说明
-├─ service/                 # (M1.5) Windows 加固服务本体（Rust）
-├─ docs/                    # DESIGN / MVP / WIREFRAMES
-└─ .github/workflows/       # macOS + Windows CI
-```
+- `crates/crossbow-core`：共享的配置解析、内核转换、覆写、规则、诊断与持久化。
+- `apps/desktop`：Tauri 2 + React/TypeScript 桌面端；Rust 后端在 `src-tauri/src`，按 engine / network / tray / commands 分域。
+- `apps/service`：Linux / Windows 的受控 TUN 辅助服务。
+- `apps/site`：Astro 官网与使用文档；`apps/ios`：SwiftUI + PacketTunnel 的 iOS 工程（开发中）。
+- `scripts/ci`、`scripts/dev`：CI 检查与基于生产组件的桌面验证脚本。
 
 ### 5.2 进程模型（桌面端）
 
-- 普通模式：GUI(Rust) 直接以子进程拉起内核，uds（macOS）/ named pipe（Windows）+ secret 控制，WS 订阅 traffic/logs/connections，**Rust 侧节流聚合后转发前端**（连接页 ≤2fps，直击卡顿痛点）。
-- TUN：macOS 经 NE 扩展（M1）；Windows 经服务模式拉内核（M1.5）。
-- 轻量模式（M1）：GUI 退出，内核由 launchd user agent（macOS）/ 计划任务（Windows）托管存活，托盘常驻。
+- GUI 以 sidecar 子进程运行 mihomo 或 sing-box，经带 secret 的本地控制器 API 读取状态、控制内核；Linux TUN 由 `crossbow-service` 管理。
+- TUN：macOS 使用授权副本，Windows 使用安装时注册的服务，Linux 使用 systemd 服务与 polkit。
+- 轻量模式：关闭窗口时保留内核与托盘，重建窗口后重新接管；系统代理退出/崩溃恢复使用 journal 快照。
 - 单实例锁 + 第二实例深链接转发。
 
 ### 5.3 质量与 CI
 
-- crossbow-core：profile 迁移、覆写链、渲染单测强制；`cargo clippy --deny warnings`。
-- 前端：Vitest + Playwright（webview E2E）。
-- CI（macOS + Windows 矩阵）：lint + test + debug 构建产物；Windows job 从 M0 起保持可编译，防止平台回归。
-- 发布：macOS Developer ID 签名 + 公证；Windows NSIS + Authenticode 签名 + updater 产物。
-- iOS CI（M2）：xcodegen + xcodebuild test（需自托管或 macOS runner + 证书）。
+- Rust：`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test`（Linux foundation 与 macOS / Windows 构建矩阵）。
+- 前端：`tsc`、`vite build`、Biome、Node 内建 test runner 的 `*.test.mjs`，以及 Playwright-core 驱动生产组件的 `scripts/dev/verify-*.mjs`（含 `pnpm verify:desktop` 场景）。
+- CI：`build.yml` 按变更路径选择 Linux foundation / frontend / 三平台桌面构建；另有 Linux e2e、site CI、安全审计与 release 工作流。
+- 发布：macOS Developer ID 签名 + 公证；Windows 可选 Authenticode 签名 + updater 产物；Linux 实验归档。
 
 ### 5.4 风险清单（v3）
 

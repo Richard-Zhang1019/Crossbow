@@ -124,9 +124,13 @@ export interface PackagePreview {
     added_overrides: number;
     replaced_overrides: number;
     selects_profile: boolean;
-    added_process_rules?:number; replaced_process_rules?:number;
-    added_rule_sets?:number; replaced_rule_sets?:number;
-    policy_conflicts?:number; same_name_items?:number; unverified_targets?:number;
+    added_process_rules?: number;
+    replaced_process_rules?: number;
+    added_rule_sets?: number;
+    replaced_rule_sets?: number;
+    policy_conflicts?: number;
+    same_name_items?: number;
+    unverified_targets?: number;
   };
 }
 
@@ -135,6 +139,12 @@ export interface UiSettings {
   lang: string;
   lightweight_close: boolean;
   deep_link_import_confirm: boolean;
+  /** #793：启动应用时自动运行内核（仅本地端口，不接管系统代理/TUN）。 */
+  auto_start_core: boolean;
+  /** #793：启动应用时在内核就绪后自动开启系统代理（不含 TUN）。 */
+  auto_enable_sysproxy: boolean;
+  /** #793：开机自启时隐藏主窗口、仅驻留托盘。 */
+  silent_start: boolean;
 }
 
 export interface EngineConfigView {
@@ -163,13 +173,24 @@ export interface TrafficStatsReport {
 
 /** #571: rule-set editor and metadata; cache payload stays in Rust. */
 export interface RuleSetDraft {
-  id: string | null; name: string; url: string; behavior: "domain" | "ipcidr" | "classical";
-  target: string; interval_secs: number;
+  id: string | null;
+  name: string;
+  url: string;
+  behavior: "domain" | "ipcidr" | "classical";
+  target: string;
+  interval_secs: number;
 }
 export interface RuleSetView extends Omit<RuleSetDraft, "id"> {
-  id: string; enabled: boolean; updated_at: number; last_error: string | null; count: number;
+  id: string;
+  enabled: boolean;
+  updated_at: number;
+  last_error: string | null;
+  count: number;
 }
-export interface RuleSetsStatus { sets: RuleSetView[]; targets: string[]; }
+export interface RuleSetsStatus {
+  sets: RuleSetView[];
+  targets: string[];
+}
 
 /** 一条按进程分流规则（#570）：进程名 → 策略目标。 */
 export interface ProcessRule {
@@ -246,7 +267,15 @@ export interface DiagnosticReport {
 
 /** #603：一条解析路径的结果。state=unavailable 表示该路径这次没有观测到。 */
 export interface DnsPathResult {
-  state: "ok" | "no_record" | "nxdomain" | "servfail" | "refused" | "timeout" | "error" | "unavailable";
+  state:
+    | "ok"
+    | "no_record"
+    | "nxdomain"
+    | "servfail"
+    | "refused"
+    | "timeout"
+    | "error"
+    | "unavailable";
   ms: number;
   rcode: number | null;
   answers: string[];
@@ -273,26 +302,34 @@ export interface DnsProbeResult {
   unknown_fields: Array<"upstream" | "cache" | "kernel_time">;
 }
 
-export interface DiagnosisProgress { run_id: string; id: string; result: CheckResult | null }
-export interface ProfileStatus { id:string; last_success:number|null; next_update:number|null; retry:boolean; failure:string|null; failure_at?:number|null; using_previous:boolean; changes:{added:number;removed:number;changed:number}|null }
-export interface ConfigSnapshot {id:string;at:number;profiles:number;overrides:number;active:string|null}
+export interface DiagnosisProgress {
+  run_id: string;
+  id: string;
+  result: CheckResult | null;
+}
+export interface ProfileStatus {
+  id: string;
+  last_success: number | null;
+  next_update: number | null;
+  retry: boolean;
+  failure: string | null;
+  failure_at?: number | null;
+  using_previous: boolean;
+  changes: { added: number; removed: number; changed: number } | null;
+}
+export interface ConfigSnapshot {
+  id: string;
+  at: number;
+  profiles: number;
+  overrides: number;
+  active: string | null;
+}
 
 export interface OutboundInfo {
   mode: string;
   node: string;
   delay_ms: number | null;
   chain: string[];
-}
-
-/** Windows 的 WebView2 不渲染地区旗标 emoji（退化为两字母代码 JP/HK）。
- *  显示层剥掉名称开头的旗标序列与其后分隔符；API 调用仍用原始名称。 */
-export const IS_WINDOWS = navigator.userAgent.includes("Windows");
-const LEADING_FLAG_RE = /^(?:\p{Regional_Indicator}{2})+\s*[|｜]?\s*/u;
-
-export function displayNodeName(name: string): string {
-  if (!IS_WINDOWS) return name;
-  const stripped = name.replace(LEADING_FLAG_RE, "").trim();
-  return stripped || name;
 }
 
 export interface NodeDelayOutcome {
@@ -315,7 +352,6 @@ export interface NodeView {
   kind: string;
   alive: boolean;
   delay_ms: number | null;
-
 }
 
 export interface GroupView {
@@ -374,23 +410,67 @@ export interface ImportInspection {
   status: "empty" | "remote" | "invalid" | "compatible" | "unsupported";
   node_count: number;
   protocols: string[];
-  capabilities: {protocol: "hy2" | "tuic" | "reality"; mihomo: "subset" | "limited" | "unsupported"; singbox: "subset" | "limited" | "unsupported"}[];
+  capabilities: {
+    protocol: "hy2" | "tuic" | "reality";
+    mihomo: "subset" | "limited" | "unsupported";
+    singbox: "subset" | "limited" | "unsupported";
+  }[];
 }
-export interface UserRule {id:string; kind:"DOMAIN"|"DOMAIN_SUFFIX"|"IP_CIDR"; value:string; target:string; enabled:boolean}
-export interface UserRuleStatus {rules:UserRule[]; targets:string[]; overlaps?:[number,number][]}
-export interface CustomGroup {id:string;profile_id:string;name:string;kind:"select"|"url-test";membership:"explicit"|"filter";members:string[];filter:string;url:string;interval:number;tolerance:number}
-export interface GroupResolution {members:string[];missing:string[];error:string|null}
-export interface CustomGroupStatus {sources?:[string,string][];groups:CustomGroup[];profile_id:string|null;profile_name:string|null;candidates:string[];context:string;error:string|null;resolutions:[string,GroupResolution][]}
+export interface UserRule {
+  id: string;
+  kind: "DOMAIN" | "DOMAIN_SUFFIX" | "IP_CIDR";
+  value: string;
+  target: string;
+  enabled: boolean;
+}
+export interface UserRuleStatus {
+  rules: UserRule[];
+  targets: string[];
+  overlaps?: [number, number][];
+}
+export interface CustomGroup {
+  id: string;
+  profile_id: string;
+  name: string;
+  kind: "select" | "url-test";
+  membership: "explicit" | "filter";
+  members: string[];
+  filter: string;
+  url: string;
+  interval: number;
+  tolerance: number;
+}
+export interface GroupResolution {
+  members: string[];
+  missing: string[];
+  error: string | null;
+}
+export interface CustomGroupStatus {
+  sources?: [string, string][];
+  groups: CustomGroup[];
+  profile_id: string | null;
+  profile_name: string | null;
+  candidates: string[];
+  context: string;
+  error: string | null;
+  resolutions: [string, GroupResolution][];
+}
 export const ipc = {
-  customGroups:()=>invoke<CustomGroupStatus>("custom_groups_get"),
-  previewCustomGroup:(draft:CustomGroup,sourceContext:string)=>invoke<GroupResolution>("preview_custom_group",{draft,sourceContext}),
-  setCustomGroups:(expected:CustomGroup[],groups:CustomGroup[],sourceContext:string)=>invoke<void>("custom_groups_set",{expected,groups,sourceContext}),
-  userRules:()=>invoke<UserRuleStatus>("user_rules_get"),
-  setUserRules:(expected:UserRule[], rules:UserRule[])=>invoke<void>("user_rules_set",{expected,rules}),
-  inspectProfileImport: (content: string) => invoke<ImportInspection>("inspect_profile_import", {content}),
+  customGroups: () => invoke<CustomGroupStatus>("custom_groups_get"),
+  previewCustomGroup: (draft: CustomGroup, sourceContext: string) =>
+    invoke<GroupResolution>("preview_custom_group", { draft, sourceContext }),
+  setCustomGroups: (expected: CustomGroup[], groups: CustomGroup[], sourceContext: string) =>
+    invoke<void>("custom_groups_set", { expected, groups, sourceContext }),
+  userRules: () => invoke<UserRuleStatus>("user_rules_get"),
+  setUserRules: (expected: UserRule[], rules: UserRule[]) =>
+    invoke<void>("user_rules_set", { expected, rules }),
+  inspectProfileImport: (content: string) =>
+    invoke<ImportInspection>("inspect_profile_import", { content }),
   platformCapabilities: () => invoke<PlatformCapabilities>("platform_capabilities"),
   onUpdateState: (cb: (s: UpdateState | null) => void) =>
-    listen<UpdateState | null>("update://state", (e) => cb(parsePayload<UpdateState | null>(e.payload))),
+    listen<UpdateState | null>("update://state", (e) =>
+      cb(parsePayload<UpdateState | null>(e.payload)),
+    ),
   updateStateGet: () => invoke<UpdateState | null>("update_state_get"),
   updateSettingsGet: () =>
     invoke<{ auto_check: boolean; auto_download: boolean }>("update_settings_get"),
@@ -413,13 +493,11 @@ export const ipc = {
     invoke<Profile>("import_profile_url", { url, name: name ?? null }),
   importProfileContent: (name: string, content: string) =>
     invoke<Profile>("import_profile_content", { name, content }),
-  importProfileFile: (path: string) =>
-    invoke<Profile>("import_profile_file", { path }),
+  importProfileFile: (path: string) => invoke<Profile>("import_profile_file", { path }),
   updateProfile: (id: string) => invoke<Profile>("update_profile", { id }),
   setProfileInterval: (id: string, intervalMin: number) =>
     invoke<void>("set_profile_interval", { id, intervalMin }),
-  renameProfile: (id: string, name: string) =>
-    invoke<void>("rename_profile", { id, name }),
+  renameProfile: (id: string, name: string) => invoke<void>("rename_profile", { id, name }),
   listOverrides: () => invoke<OverrideDef[]>("list_overrides"),
   createOverride: (name: string, kind: OverrideKind) =>
     invoke<OverrideDef>("create_override", { name, kind }),
@@ -434,10 +512,8 @@ export const ipc = {
   applyOverrides: () => invoke<void>("apply_overrides"),
   openFeedbackPage: () => invoke<void>("open_feedback_page"),
   setEngine: (engine: "mihomo" | "singbox") => invoke<void>("set_engine", { engine }),
-  enginePreflight: (engine: "mihomo" | "singbox") =>
-    invoke<void>("engine_preflight", { engine }),
-  coreInstall: (engine: "mihomo" | "singbox") =>
-    invoke<CoreBinaryInfo>("core_install", { engine }),
+  enginePreflight: (engine: "mihomo" | "singbox") => invoke<void>("engine_preflight", { engine }),
+  coreInstall: (engine: "mihomo" | "singbox") => invoke<CoreBinaryInfo>("core_install", { engine }),
   coreBinaryInfoFor: (engine: "mihomo" | "singbox") =>
     invoke<CoreBinaryInfo>("core_binary_info_for", { engine }),
   onProfileUpdated: (cb: (id: string) => void) =>
@@ -451,15 +527,19 @@ export const ipc = {
       await invoke<void>("core_start");
     } catch (error) {
       // 保留 Error.message 给现有通知调用方，分类字段供首次连接引导使用。
-      if (error && typeof error === "object" && "message" in error && typeof error.message === "string") {
+      if (
+        error &&
+        typeof error === "object" &&
+        "message" in error &&
+        typeof error.message === "string"
+      ) {
         throw Object.assign(new Error(error.message), error);
       }
       throw error;
     }
   },
   coreRestart: () => invoke<void>("core_restart"),
-  logsSettings: () =>
-    invoke<{ save_enabled: boolean; retention_days: number }>("logs_settings"),
+  logsSettings: () => invoke<{ save_enabled: boolean; retention_days: number }>("logs_settings"),
   setLogsSave: (enabled: boolean) => invoke<void>("set_logs_save", { enabled }),
   setLogsRetention: (days: number) => invoke<void>("set_logs_retention", { days }),
   openLogsDir: () => invoke<void>("open_logs_dir"),
@@ -481,17 +561,18 @@ export const ipc = {
   getUiSettings: () => invoke<UiSettings>("get_ui_settings"),
   getEngineConfig: () => invoke<EngineConfigView>("get_engine_config"),
   setTheme: (theme: UiSettings["theme"]) => invoke<void>("set_theme", { theme }),
+  setAutoStartCore: (enabled: boolean) => invoke<void>("set_auto_start_core", { enabled }),
+  setAutoEnableSysproxy: (enabled: boolean) =>
+    invoke<void>("set_auto_enable_sysproxy", { enabled }),
+  setSilentStart: (enabled: boolean) => invoke<void>("set_silent_start", { enabled }),
   setLang: (lang: string) => invoke<void>("set_lang", { lang }),
   setDeepLinkImportConfirm: (enabled: boolean) =>
     invoke<void>("set_deep_link_import_confirm", { enabled }),
-  setLightweightClose: (enabled: boolean) =>
-    invoke<void>("set_lightweight_close", { enabled }),
+  setLightweightClose: (enabled: boolean) => invoke<void>("set_lightweight_close", { enabled }),
   getActivityReporting: () => invoke<boolean>("get_activity_reporting"),
-  setActivityReporting: (enabled: boolean) =>
-    invoke<void>("set_activity_reporting", { enabled }),
+  setActivityReporting: (enabled: boolean) => invoke<void>("set_activity_reporting", { enabled }),
   setMixedPort: (port: number) => invoke<void>("set_mixed_port", { port }),
-  tunStatus: () =>
-    invoke<{ enabled: boolean; ready: boolean; coreRunning: boolean }>("tun_status"),
+  tunStatus: () => invoke<{ enabled: boolean; ready: boolean; coreRunning: boolean }>("tun_status"),
   setTun: (enable: boolean) => invoke<void>("set_tun", { enable }),
   setLinuxWireguardCoexist: (enabled: boolean) =>
     invoke<void>("set_linux_wireguard_coexist", { enabled }),
@@ -499,8 +580,7 @@ export const ipc = {
   lanAddresses: () => invoke<LanAddress[]>("lan_addresses"),
   /** #598 DNS 配置：读取 / 保存（保存后需走 apply_overrides 事务生效） */
   getDnsSettings: () => invoke<DnsSettings>("get_dns_settings"),
-  setDnsSettings: (settings: DnsSettings) =>
-    invoke<void>("set_dns_settings", { settings }),
+  setDnsSettings: (settings: DnsSettings) => invoke<void>("set_dns_settings", { settings }),
   autostartStatus: () => invoke<boolean>("autostart_status"),
   autostartSet: (enable: boolean) => invoke<void>("autostart_set", { enable }),
   trafficHistory: () => invoke<{ up: number; down: number }[]>("traffic_history"),
@@ -508,21 +588,18 @@ export const ipc = {
   // #600：本地统计的暂停/清除控制
   trafficStatsControl: () =>
     invoke<{ paused: boolean; warning?: string | null }>("traffic_stats_control"),
-  setTrafficStatsPaused: (paused: boolean) =>
-    invoke<void>("traffic_stats_set_paused", { paused }),
+  setTrafficStatsPaused: (paused: boolean) => invoke<void>("traffic_stats_set_paused", { paused }),
   clearTrafficStats: () => invoke<void>("traffic_stats_clear"),
-  trafficStats: (days: number) =>
-    invoke<TrafficStatsReport>("traffic_stats", { days }),
-  proxiesSnapshot: () => invoke<GroupView[]>("proxies_snapshot"),
-  selectProxy: (group: string, name: string) =>
-    invoke<void>("select_proxy", { group, name }),
-  resetProxySelection: (group: string) =>
-    invoke<void>("reset_proxy_selection", { group }),
-  testGroupDelay: (group: string) =>
-    invoke<Record<string, number>>("test_group_delay", { group }),
-  proxiesTestSnapshot: () => invoke<{ context: NodeDelayContext; groups: GroupView[] } | null>("proxies_test_snapshot"),
+  trafficStats: (days: number) => invoke<TrafficStatsReport>("traffic_stats", { days }),
+  selectProxy: (group: string, name: string) => invoke<void>("select_proxy", { group, name }),
+  resetProxySelection: (group: string) => invoke<void>("reset_proxy_selection", { group }),
+  proxiesTestSnapshot: () =>
+    invoke<{ context: NodeDelayContext; groups: GroupView[] } | null>("proxies_test_snapshot"),
   beginNodeDelayTest: (context: NodeDelayContext, nodeCount: number) =>
-    invoke<{ id: string; budgetMs: number } | null>("begin_node_delay_test", { context, nodeCount }),
+    invoke<{ id: string; budgetMs: number } | null>("begin_node_delay_test", {
+      context,
+      nodeCount,
+    }),
   testNodeDelayStructured: (taskId: string, node: string) =>
     invoke<NodeDelayOutcome>("test_node_delay_structured", { taskId, node }),
   endNodeDelayTest: (taskId: string) => invoke<void>("end_node_delay_test", { taskId }),
@@ -531,20 +608,25 @@ export const ipc = {
   diagnosisEnableSysproxy: () => invoke<void>("diagnosis_enable_sysproxy"),
   diagnosisDisableSysproxy: () => invoke<void>("diagnosis_disable_sysproxy"),
   onProxySelectionChanged: (cb: () => void) => listen("proxy://selection-changed", cb),
-  onDiagnosisProgress: (cb:(p:DiagnosisProgress)=>void) => listen<DiagnosisProgress>("diagnosis://progress", e=>cb(parsePayload<DiagnosisProgress>(e.payload))),
-  diagnoseDns: (domain: string, recordType: "A" | "AAAA") => invoke<DnsProbeResult>("diagnose_dns", { domain, recordType }),
+  onDiagnosisProgress: (cb: (p: DiagnosisProgress) => void) =>
+    listen<DiagnosisProgress>("diagnosis://progress", (e) =>
+      cb(parsePayload<DiagnosisProgress>(e.payload)),
+    ),
+  diagnoseDns: (domain: string, recordType: "A" | "AAAA") =>
+    invoke<DnsProbeResult>("diagnose_dns", { domain, recordType }),
   profileStatuses: () => invoke<ProfileStatus[]>("profile_statuses"),
   configSnapshots: () => invoke<ConfigSnapshot[]>("config_snapshots"),
-  restoreConfigSnapshot: (id:string) => invoke<void>("restore_config_snapshot",{id}),
-  redactLogLines: (lines:string[]) => invoke<string>("redact_log_lines",{lines}),
-  exportLogLines: (lines:string[]) => invoke<boolean>("export_log_lines",{lines}),
+  restoreConfigSnapshot: (id: string) => invoke<void>("restore_config_snapshot", { id }),
+  redactLogLines: (lines: string[]) => invoke<string>("redact_log_lines", { lines }),
+  exportLogLines: (lines: string[]) => invoke<boolean>("export_log_lines", { lines }),
   currentOutbound: () => invoke<OutboundInfo>("current_outbound"),
   closeConnection: (id: string) => invoke<void>("close_connection", { id }),
   // 按进程分流规则（#570）：变更走 commit_config_change（内核热重载）。
   ruleSets: () => invoke<RuleSetsStatus>("rule_sets_get"),
   saveRuleSet: (draft: RuleSetDraft) => invoke<void>("rule_set_save", { draft }),
   updateRuleSet: (id: string) => invoke<void>("rule_set_update", { id }),
-  changeRuleSet: (id: string, action: "enable" | "disable" | "up" | "down" | "remove") => invoke<void>("rule_set_change", { id, action }),
+  changeRuleSet: (id: string, action: "enable" | "disable" | "up" | "down" | "remove") =>
+    invoke<void>("rule_set_change", { id, action }),
   onRuleSetsUpdated: (cb: () => void) => listen("rulesets://updated", cb),
   processRules: () => invoke<ProcessRuleStatus>("process_rules_get"),
   setProcessRule: (id: string | null, process: string, target: string) =>
@@ -552,10 +634,8 @@ export const ipc = {
   removeProcessRule: (id: string) => invoke<void>("process_rule_remove", { id }),
   // traffic/connections 是多页面共享通道：subscriber 标识页面实例，
   // 后端按订阅方登记/移除，最后一个订阅方离开才真正停流（#555）。
-  subscribeTraffic: (subscriber: string) =>
-    invoke<void>("subscribe_traffic", { subscriber }),
-  unsubscribeTraffic: (subscriber: string) =>
-    invoke<void>("unsubscribe_traffic", { subscriber }),
+  subscribeTraffic: (subscriber: string) => invoke<void>("subscribe_traffic", { subscriber }),
+  unsubscribeTraffic: (subscriber: string) => invoke<void>("unsubscribe_traffic", { subscriber }),
   subscribeConnections: (subscriber: string, includeProcesses = false) =>
     invoke<void>("subscribe_connections", { subscriber, includeProcesses }),
   unsubscribeConnections: (subscriber: string) =>
@@ -569,20 +649,18 @@ export const ipc = {
     listen<string>("profile://switched", (e) => cb(parsePayload<string>(e.payload))),
   onSysproxyStatus: (cb: (s: SysProxyStatus) => void) =>
     listen<SysProxyStatus>("sysproxy://status", (e) => cb(e.payload)),
-  onCoreMode: (cb: (m: CoreMode) => void) =>
-    listen<CoreMode>("core://mode", (e) => cb(e.payload)),
+  onCoreMode: (cb: (m: CoreMode) => void) => listen<CoreMode>("core://mode", (e) => cb(e.payload)),
   onTraffic: (cb: (t: { up: number; down: number }) => void) =>
-    listen("traffic://data", (e) =>
-      cb(parsePayload<{ up: number; down: number }>(e.payload)),
-    ),
+    listen("traffic://data", (e) => cb(parsePayload<{ up: number; down: number }>(e.payload))),
   onConnections: (cb: (s: ConnSnapshot) => void) =>
     listen("connections://data", (e) => cb(parsePayload<ConnSnapshot>(e.payload))),
   onLogsStatus: (cb: (status: { connected: boolean; generation: number }) => void) =>
-    listen("logs://status", (e) => cb(parsePayload<{ connected: boolean; generation: number }>(e.payload))),
+    listen("logs://status", (e) =>
+      cb(parsePayload<{ connected: boolean; generation: number }>(e.payload)),
+    ),
   onLogs: (cb: (entries: CachedLogEntry[]) => void) =>
     listen("logs://data", (e) => cb(parsePayload<CachedLogEntry[]>(e.payload))),
   onTheme: (cb: (t: UiSettings["theme"]) => void) =>
     listen<UiSettings["theme"]>("ui://theme", (e) => cb(e.payload)),
-  onLang: (cb: (l: string) => void) =>
-    listen<string>("ui://lang", (e) => cb(e.payload)),
+  onLang: (cb: (l: string) => void) => listen<string>("ui://lang", (e) => cb(e.payload)),
 };

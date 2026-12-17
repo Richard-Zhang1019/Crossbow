@@ -53,7 +53,6 @@ Windows 和 Linux 的 TUN 内核可由平台服务拉起。
 | GET | `/proxies/{group}` | 单组详情（校验成员、读 fixed） | `select_proxy` / `reset_proxy_selection` |
 | PUT | `/proxies/{group}` | 选择组内节点 | `select_proxy` |
 | DELETE | `/proxies/{group}` | 清除 URLTest 手动固定 | `reset_proxy_selection` |
-| GET | `/group/{group}/delay?url=…&timeout=…` | 组内并发测速 | `test_group_delay` |
 | GET | `/proxies/{node}/delay?url=…&timeout=…` | 单节点测速 | `test_node_delay` |
 | GET | `/rules` | 规则表（推算当前出口） | `current_outbound` |
 | DELETE | `/connections/{id}` | 断开单条连接 | `close_connection` |

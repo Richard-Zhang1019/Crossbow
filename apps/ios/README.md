@@ -7,7 +7,7 @@
 ## 固定依赖与工程
 
 - iOS 17 起，SwiftUI + `NETunnelProviderManager` / `NEPacketTunnelProvider`。
-- sing-box/libbox **v1.14.4**，SagerNet gomobile/gobind **v0.1.12**；依赖版本和摘要记录在 `TunnelCore/go.mod` / `go.sum`。
+- sing-box/libbox 与 SagerNet gomobile/gobind 的版本以 `TunnelCore/go.mod` / `go.sum` 为准；`scripts/ios/build-core.sh` 的构建标记也从这里读取。
 - `TunnelCore` 提供小型 Go 适配层，直接绑定已锁定的 libbox API；扩展不链接桌面 Tauri 或完整 Rust/JS 运行时，不创建内核子进程。
 - `scripts/ios/build-core.sh` 从固定依赖构建 XCFramework，包含设备与模拟器切片；Framework、派生工程、签名资料不提交。构建需要完整 Xcode、XcodeGen、满足 go.mod 的 Go 工具链。
 - App Group 的 `Library/Application Support/Crossbow/Tunnel` 中仅保存受保护、排除备份的配置快照和有限脱敏状态；旧根目录快照校验后迁移，不覆盖新配置；主 App 写配置、扩展管理隧道。连接只以系统状态确认；取消授权等待时不会并发创建第二个 VPN 配置。
@@ -55,7 +55,7 @@ CROSSBOW_TEAM_ID=YOUR_TEAM_ID CROSSBOW_DEVICE_ID=YOUR_DEVICE_UDID \
 1. 安装并打开开发包；在「配置」选择 **直连验证配置**，首页点连接，按系统提示授权 VPN。
 2. 确认首页由连接中变为已连接，Safari 正常访问原本可达的站点。**直连验证不提供代理访问能力**。
 3. 断开后确认状态和普通联网恢复；再测试快速连接/取消、系统设置中手动断开、退出前台再打开的真实状态。
-4. 导入自己已确认可用的 **sing-box v1.14.4 JSON**，验证实际代理站点。JSON 需有 DNS/outbounds；本包拒绝进程规则、额外监听和未支持字段。原始配置不发送到日志/通知。
+4. 导入自己已确认可用的 **当前版本 sing-box JSON**，验证实际代理站点。JSON 需有 DNS/outbounds；本包拒绝进程规则、额外监听和未支持字段。原始配置不发送到日志/通知。
 5. 测试锁屏、Wi-Fi/蜂窝切换、IPv6/NAT64 和资源占用；失败时反馈诊断页固定状态码，不提交服务器密码或订阅 token。
 
 真机开发签名不等于 TestFlight 或 VPN 公开分发已获批准；分发资格和资料在 M5 单独处理。

@@ -1,6 +1,6 @@
-Crossbow iOS links sing-box/libbox 1.14.4 (GPL-3.0-or-later).
-Source commit: c005f35300ce76427dc285481ec5695f5b179cd2
-Source: https://github.com/SagerNet/sing-box/tree/v1.14.4
+Crossbow iOS links sing-box/libbox 1.14.8 (GPL-3.0-or-later).
+Source commit: b5576563db0e9cd475f2140d40c269e99dab0085
+Source: https://github.com/SagerNet/sing-box/tree/v1.14.8
 License: sing-box-LICENSE.txt
 Corresponding source and build scripts: https://github.com/Richard-Zhang1019/Crossbow
 Crossbow is an independent application, not an official SagerNet client.

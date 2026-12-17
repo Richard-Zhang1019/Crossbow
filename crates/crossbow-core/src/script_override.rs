@@ -342,8 +342,10 @@ fn classify(error: boa_engine::JsError) -> ScriptError {
     }
 }
 fn yaml_to_json(yaml: &str) -> Result<String, ScriptError> {
-    let value: serde_yaml::Value = serde_yaml::from_str(yaml)?;
-    Ok(serde_json::to_string(&value)?)
+    let json = crate::yaml_util::parse_yaml_as_json(yaml).map_err(|_| {
+        ScriptError::Json(crate::i18n::tr("配置 YAML 无效", "Invalid config YAML").into())
+    })?;
+    Ok(serde_json::to_string(&json)?)
 }
 fn json_to_yaml(json: &serde_json::Value) -> Result<String, ScriptError> {
     let value: serde_yaml::Value = serde_json::from_value(json.clone())?;

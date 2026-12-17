@@ -79,8 +79,8 @@ jobs:
       # 护栏/测试终检，跳过无签名双平台构建（#540，发版 -12 分钟）。
       skip_build: true
 
-  # Windows：NSIS 安装包 + 更新器签名（无代码签名证书，SmartScreen
-    # 策略见 #82；升级渠道 #79）
+  # Windows：NSIS 安装包 + 更新器签名（可选 Authenticode，未配证书时
+    # 为未签名包，SmartScreen 策略见 #82；升级渠道 #79）
   release-windows:
     needs: [preflight, checks]
     permissions:
@@ -131,6 +131,28 @@ jobs:
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_SIGN_PFX_BASE64))
           "WINDOWS_SIGN_PFX_PATH=$pfx" >> $env:GITHUB_ENV
 
+      - name: Verify Authenticode signing on temporary copy
+        shell: pwsh
+        env:
+          WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+        run: |
+          if (-not $env:WINDOWS_SIGN_PFX_PATH) {
+            Write-Host "WINDOWS_SIGN_PFX_PATH not set; skipping signing preflight"
+            exit 0
+          }
+          $probe = Join-Path $env:RUNNER_TEMP "crossbow-sign-preflight.exe"
+          Copy-Item "apps/desktop/src-tauri/binaries/crossbow-service-x86_64-pc-windows-msvc.exe" $probe -Force
+          try {
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "apps/desktop/src-tauri/windows/sign_windows.ps1" $probe
+            if ($LASTEXITCODE -ne 0) { throw "Authenticode signing preflight exited $LASTEXITCODE" }
+            $sig = Get-AuthenticodeSignature $probe
+            if (-not $sig.SignerCertificate) { throw "Authenticode signing preflight produced no signer certificate" }
+            if ($null -eq $sig.TimeStamperCertificate) { throw "Authenticode signing preflight produced no timestamp certificate" }
+            Write-Host "Authenticode signing preflight passed"
+          } finally {
+            Remove-Item -Path $probe -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Install frontend deps
         run: pnpm install --frozen-lockfile
 
@@ -141,7 +163,15 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
           # 仅签名所在步骤可见，不经 GITHUB_ENV 跨步骤传播
           WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
-        run: pnpm tauri build
+        run: pnpm tauri build --verbose
+
+      - name: Clean up Authenticode certificate
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:WINDOWS_SIGN_PFX_PATH -and (Test-Path $env:WINDOWS_SIGN_PFX_PATH)) {
+            Remove-Item -Path $env:WINDOWS_SIGN_PFX_PATH -Force -ErrorAction SilentlyContinue
+          }
 
       - name: Verify updater signature files exist
         shell: pwsh
@@ -181,16 +211,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - name: Install native dependencies
-        run: |
-          APT_OPTS="-o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
-          for attempt in 1 2 3; do
-            if sudo apt-get $APT_OPTS update && sudo apt-get $APT_OPTS install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf; then
-              exit 0
-            fi
-            echo "apt-get failed (attempt $attempt/3)"
-            [ "$attempt" -lt 3 ] && sleep $((attempt * 10))
-          done
-          exit 1
+        run: bash scripts/ci/apt_install.sh libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf
       - run: python3 scripts/ci/download_sidecar.py x86_64-unknown-linux-gnu
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -406,15 +427,19 @@ jobs:
         run: |
           {
             cat /tmp/changelog.md
-            echo ""
-            echo "## 下载"
-            echo ""
+            cat <<'EOF'
+
+          ## 下载
+
+          EOF
             echo "- Apple Silicon：[Crossbow_${VERSION#v}_aarch64.dmg](https://github.com/${GITHUB_REPOSITORY}/releases/download/${VERSION}/Crossbow_${VERSION#v}_aarch64.dmg)"
             echo "- Windows x64：[Crossbow_${VERSION#v}_x64-setup.exe](https://github.com/${GITHUB_REPOSITORY}/releases/download/${VERSION}/Crossbow_${VERSION#v}_x64-setup.exe)（未做代码签名，SmartScreen 提示「仍要运行」即可）"
             echo "- Linux x86_64（实验性）：[下载压缩包](https://github.com/${GITHUB_REPOSITORY}/releases/download/${VERSION}/Crossbow_${VERSION#v}_linux_x86_64.tar.gz)，含桌面程序、mihomo 与可选 TUN 服务。解压后运行 run.sh，TUN 安装见包内 README.txt。"
-            echo '- Linux：基于 Ubuntu 24.04 构建，需要 GTK3、WebKitGTK 4.1、AppIndicator；尚无系统代理集成、AppImage/DEB 和自动更新。niri/Wayland 实网 TUN 仍需验收。'
-            echo '- 自动更新：已签名 `Crossbow.app.tar.gz` / NSIS 安装包与 `latest.json`'
-            echo '- 完整性校验：下载 SHA256SUMS 后执行 `shasum -a 256 -c SHA256SUMS`'
+            cat <<'EOF'
+          - Linux：基于 Ubuntu 24.04 构建，需要 GTK3、WebKitGTK 4.1、AppIndicator；尚无系统代理集成、AppImage/DEB 和自动更新。niri/Wayland 实网 TUN 仍需验收。
+          - 自动更新：已签名 `Crossbow.app.tar.gz` / NSIS 安装包与 `latest.json`
+          - 完整性校验：下载 SHA256SUMS 后执行 `shasum -a 256 -c SHA256SUMS`
+          EOF
           } > /tmp/release-notes.md
           # Existing releases are not overwritten, including on workflow reruns.
           gh release create "$VERSION" dist-release/* --verify-tag \

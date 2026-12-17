@@ -6,14 +6,23 @@ import {
   useState,
   type InputHTMLAttributes,
   type ReactNode,
+  type TextareaHTMLAttributes,
   type ButtonHTMLAttributes,
 } from "react";
 import { ButtonBase } from "@/components/Button";
 import { Icon } from "@/components/Icon";
 import "./Controls.css";
-const ControlLabel = createContext<{ label: string; hint?: string } | null>(
-  null,
-);
+const ControlLabel = createContext<{ label: string; hint?: string } | null>(null);
+function mergeAriaIds(...values: (string | undefined)[]): string | undefined {
+  const seen = new Set<string>();
+  for (const value of values) {
+    if (!value) continue;
+    for (const token of value.trim().split(/\s+/)) {
+      if (token) seen.add(token);
+    }
+  }
+  return seen.size ? [...seen].join(" ") : undefined;
+}
 export function ControlRow({
   id,
   label,
@@ -28,15 +37,8 @@ export function ControlRow({
   const labelId = useId(),
     hintId = useId();
   return (
-    <ControlLabel.Provider
-      value={{ label: labelId, hint: hint ? hintId : undefined }}
-    >
-      <div
-        id={id}
-        className="cb-setting-row cb-control-row"
-        role="group"
-        aria-label={label}
-      >
+    <ControlLabel.Provider value={{ label: labelId, hint: hint ? hintId : undefined }}>
+      <div id={id} className="cb-setting-row cb-control-row" role="group" aria-label={label}>
         <div>
           <div id={labelId}>{label}</div>
           {hint && (
@@ -50,18 +52,48 @@ export function ControlRow({
     </ControlLabel.Provider>
   );
 }
-export const Input = forwardRef<
-  HTMLInputElement,
-  InputHTMLAttributes<HTMLInputElement>
->(function Input({ className = "", ...props }, ref) {
+export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(
+  function Input(
+    {
+      className = "",
+      "aria-labelledby": ariaLabelledBy,
+      "aria-describedby": ariaDescribedBy,
+      ...rest
+    },
+    ref,
+  ) {
+    const field = useContext(ControlLabel);
+    return (
+      <input
+        {...rest}
+        aria-labelledby={ariaLabelledBy ?? (rest["aria-label"] ? undefined : field?.label)}
+        aria-describedby={mergeAriaIds(field?.hint, ariaDescribedBy)}
+        ref={ref}
+        className={`cb-input cb-text-input cb-selectable ${className}`}
+      />
+    );
+  },
+);
+export const Textarea = forwardRef<
+  HTMLTextAreaElement,
+  TextareaHTMLAttributes<HTMLTextAreaElement>
+>(function Textarea(
+  {
+    className = "",
+    "aria-labelledby": ariaLabelledBy,
+    "aria-describedby": ariaDescribedBy,
+    ...rest
+  },
+  ref,
+) {
   const field = useContext(ControlLabel);
   return (
-    <input
-      aria-labelledby={props["aria-labelledby"] ?? (props["aria-label"] ? undefined : field?.label)}
-      aria-describedby={field?.hint}
-      {...props}
+    <textarea
+      {...rest}
+      aria-labelledby={ariaLabelledBy ?? (rest["aria-label"] ? undefined : field?.label)}
+      aria-describedby={mergeAriaIds(field?.hint, ariaDescribedBy)}
       ref={ref}
-      className={`cb-input cb-text-input cb-selectable ${className}`}
+      className={`cb-input cb-textarea cb-selectable ${className}`}
     />
   );
 });
@@ -72,12 +104,7 @@ export const SearchField = forwardRef<
   return (
     <label className={`cb-input-shell ${className}`}>
       <Icon name="search" size={15} />
-      <input
-        {...props}
-        ref={ref}
-        aria-label={label}
-        className="cb-input-inner cb-selectable"
-      />
+      <input {...props} ref={ref} aria-label={label} className="cb-input-inner cb-selectable" />
     </label>
   );
 });
@@ -87,7 +114,9 @@ export function Switch({
   size = "default",
   className = "",
   disabled,
-  ...props
+  "aria-labelledby": ariaLabelledBy,
+  "aria-describedby": ariaDescribedBy,
+  ...rest
 }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onChange"> & {
   checked: boolean;
   onChange: (value: boolean) => void;
@@ -97,24 +126,27 @@ export function Switch({
   const [instant, setInstant] = useState(false);
   return (
     <ButtonBase
-      {...props}
+      {...rest}
       role="switch"
       aria-checked={checked}
-      aria-labelledby={props["aria-labelledby"] ?? (props["aria-label"] ? undefined : field?.label)}
-      aria-describedby={props["aria-describedby"] ?? field?.hint}
+      aria-labelledby={ariaLabelledBy ?? (rest["aria-label"] ? undefined : field?.label)}
+      aria-describedby={mergeAriaIds(field?.hint, ariaDescribedBy)}
       disabled={disabled}
       className={`cb-toggle cb-switch ${checked ? "on" : ""} ${className}`}
       data-size={size}
       data-instant={instant || undefined}
       onKeyDown={(e) => {
         setInstant(true);
-        props.onKeyDown?.(e);
+        rest.onKeyDown?.(e);
       }}
       onPointerDown={(e) => {
         setInstant(false);
-        props.onPointerDown?.(e);
+        rest.onPointerDown?.(e);
       }}
-      onClick={event => { props.onClick?.(event); if(!event.defaultPrevented) onChange(!checked); }}
+      onClick={(event) => {
+        rest.onClick?.(event);
+        if (!event.defaultPrevented) onChange(!checked);
+      }}
     />
   );
 }

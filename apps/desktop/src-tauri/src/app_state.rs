@@ -28,6 +28,8 @@ pub struct AppState {
     pub(crate) core_restart_op: tauri::async_runtime::Mutex<()>,
     /// 页面与托盘的选节点/恢复自动事务串行，避免解除固定与选择互相覆盖。
     pub(crate) proxy_op: Mutex<()>,
+    /// 串行化开机自启注册读写与启动期迁移刷新，避免设置页开关与后台迁移竞态覆盖系统自启项。
+    pub(crate) autostart_op: Mutex<()>,
     pub(crate) sysproxy: SysProxyManager,
     pub(crate) activity_reporting: activity_reporting::Reporter,
     /// 内核运行模式：direct / rule / global。
@@ -40,8 +42,6 @@ pub struct AppState {
     pub(crate) node_menu: Mutex<crate::tray::state::TrayState>,
     /// 应用句柄：换核/重装后给新 CoreManager 重挂状态回调用。
     pub(crate) app: AppHandle,
-    /// 更新设置（#28：自动检查/自动下载）。
-    pub(crate) update: Mutex<crossbow_core::model::UpdateSettings>,
     /// 速率历史环形缓冲（#181）：托盘通道每秒喂入，与页面存亡无关；
     /// 首页挂载时一次取回预填「最近 120 秒」图表。
     pub(crate) traffic_history: Mutex<std::collections::VecDeque<TrafficSample>>,

@@ -16,6 +16,28 @@ import check_unwraps
 import smoke_macos
 
 NOTARY_SCRIPT = Path(__file__).resolve().parents[1] / 'notarize_macos.sh'
+SIGN_SCRIPT = (
+    Path(__file__).resolve().parents[3]
+    / 'apps/desktop/src-tauri/windows/sign_windows.ps1'
+)
+SMOKE_SIGN_SCRIPT = Path(__file__).resolve().parents[1] / 'smoke_windows_sign.ps1'
+SECURITY_AUDIT_WORKFLOW = (
+    Path(__file__).resolve().parents[3]
+    / '.github/workflows/security-audit.yml'
+)
+RELEASE_WORKFLOW = (
+    Path(__file__).resolve().parents[3]
+    / '.github/workflows/release.yml'
+)
+BUILD_WORKFLOW = (
+    Path(__file__).resolve().parents[3]
+    / '.github/workflows/build.yml'
+)
+LINUX_E2E_WORKFLOW = (
+    Path(__file__).resolve().parents[3]
+    / '.github/workflows/linux-e2e.yml'
+)
+APT_INSTALL_SCRIPT = Path(__file__).resolve().parents[1] / 'apt_install.sh'
 
 
 class NotaryFailures(unittest.TestCase):
@@ -196,6 +218,39 @@ class UnwrapGuardTest(unittest.TestCase):
             self.assertTrue(check_unwraps.is_excluded_test_module(base / "threading.rs", excluded))
             self.assertFalse(check_unwraps.is_excluded_test_module(base / "prod.rs", excluded))
 
+    def test_external_cfg_test_module_path_attr_is_excluded(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            (base / "engine").mkdir()
+            (base / "engine" / "manager.rs").write_text(
+                '#[cfg(test)]\n#[path = "nested/manager_tests.rs"]\nmod tests;\n',
+                encoding="utf-8",
+            )
+            (base / "engine" / "nested").mkdir()
+            (base / "engine" / "nested" / "manager_tests.rs").write_text(
+                "fn f() { x.unwrap(); }", encoding="utf-8"
+            )
+            (base / "engine" / "prod.rs").write_text("fn f() { x.unwrap(); }", encoding="utf-8")
+            excluded = check_unwraps.external_test_modules(base)
+            self.assertTrue(
+                check_unwraps.is_excluded_test_module(
+                    base / "engine" / "nested" / "manager_tests.rs", excluded
+                )
+            )
+            self.assertFalse(
+                check_unwraps.is_excluded_test_module(base / "engine" / "prod.rs", excluded)
+            )
+
+    def test_commented_external_test_module_is_not_excluded(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            (base / "lib.rs").write_text(
+                '// #[cfg(test)] #[path = "prod.rs"] mod tests;\n', encoding="utf-8"
+            )
+            (base / "prod.rs").write_text("fn f() { x.unwrap(); }", encoding="utf-8")
+            excluded = check_unwraps.external_test_modules(base)
+            self.assertFalse(check_unwraps.is_excluded_test_module(base / "prod.rs", excluded))
+
     def test_ignores_test_code_and_literals(self):
         source = """
             /* outer /* .unwrap() */ comment */
@@ -209,6 +264,237 @@ class UnwrapGuardTest(unittest.TestCase):
             }
         """
         self.assertEqual(check_unwraps.violations(source, 0), [])
+
+
+class WindowsSigningScriptTest(unittest.TestCase):
+    def test_store_signing_precedes_pfx_fallback_and_cleans_up(self):
+        script = SIGN_SCRIPT.read_text(encoding='utf-8')
+        self.assertIn('Import-PfxCertificate', script)
+        self.assertIn('ConvertTo-SecureString', script)
+        self.assertIn('/sha1 $thumbprint', script)
+        self.assertIn('$existingThumbprints', script)
+        self.assertIn('} finally {', script)
+        self.assertIn('$cert.HasPrivateKey', script)
+        self.assertIn('Remove-Item -Path $certPath -DeleteKey -Force', script)
+        self.assertIn('Remove-Item -Path $certPath -Force', script)
+        self.assertNotIn('https://timestamp.digicert.com', script)
+        self.assertIn('http://timestamp.digicert.com', script)
+        self.assertIn('http://timestamp.sectigo.com', script)
+        self.assertIn('WINDOWS_SIGN_PFX_PASSWORD not set while WINDOWS_SIGN_PFX_PATH is configured', script)
+        self.assertIn('certificate-store signing failed', script)
+        self.assertIn('PFX fallback', script)
+        secure = script.index('/sha1 $thumbprint')
+        fallback = script.index('/p $pfxPass $target')
+        self.assertLess(secure, fallback)
+
+        first_try = script.index('try {')
+        first_catch = script.index('} catch {', first_try)
+        enum_idx = script.index('Get-ChildItem Cert:\\CurrentUser\\My')
+        self.assertLess(first_try, enum_idx)
+        self.assertLess(enum_idx, first_catch)
+
+        finally_section = script[script.index('} finally {'):]
+        self.assertIn('try {', finally_section)
+        self.assertIn('Remove-Item -Path $certPath -DeleteKey -Force', finally_section)
+        self.assertIn('} catch {', finally_section)
+        self.assertIn('Remove-Item -Path $certPath -Force', finally_section)
+        self.assertTrue(script.rstrip().endswith('exit 0'))
+
+        release_workflow = RELEASE_WORKFLOW.read_text(encoding='utf-8')
+        self.assertIn('Verify Authenticode signing on temporary copy', release_workflow)
+        self.assertIn('Get-AuthenticodeSignature', release_workflow)
+        self.assertIn('pnpm tauri build --verbose', release_workflow)
+
+        smoke = SMOKE_SIGN_SCRIPT.read_text(encoding='utf-8')
+        self.assertIn('-DeleteKey', smoke)
+        self.assertIn('$_.HasPrivateKey', smoke)
+        self.assertIn('$global:LASTEXITCODE = 0', smoke)
+        self.assertNotRegex(smoke, r'\|\s*Remove-Item\s+-Force')
+
+
+class SecurityAuditWorkflowTest(unittest.TestCase):
+    @staticmethod
+    def _extract_graph_probe_script() -> str:
+        lines = SECURITY_AUDIT_WORKFLOW.read_text(encoding='utf-8').splitlines()
+        in_step = False
+        in_run = False
+        run_indent = None
+        collected = []
+        for line in lines:
+            if '- name: Check dependency graph' in line:
+                in_step = True
+                continue
+            if not in_step:
+                continue
+            if not in_run:
+                stripped = line.lstrip()
+                if stripped.startswith('run: |'):
+                    in_run = True
+                    run_indent = len(line) - len(stripped)
+                continue
+            if not line.strip():
+                collected.append('')
+                continue
+            indent = len(line) - len(line.lstrip())
+            if indent <= run_indent:
+                break
+            collected.append(line[run_indent + 2:])
+        return '\n'.join(collected) + '\n'
+
+    def test_security_audit_probe_fails_closed_on_unexpected_errors(self):
+        probe_script = self._extract_graph_probe_script()
+        self.assertTrue(probe_script.strip())
+        self.assertIn('${GITHUB_REPOSITORY}', probe_script)
+        self.assertNotIn('>/dev/null 2>&1', probe_script)
+
+        cases = [
+            (0, '', 0, 'status=enabled', False),
+            (1, 'gh: Dependency graph is not enabled on this repository (HTTP 403)', 0, 'status=disabled', True),
+            (1, 'gh: API rate limit exceeded (HTTP 403)', 1, '', False),
+            (1, 'gh: Bad Gateway (HTTP 502)', 1, '', False),
+        ]
+        for gh_exit, gh_stderr, expected_exit, expected_output, expect_warning in cases:
+            with self.subTest(gh_exit=gh_exit, gh_stderr=gh_stderr):
+                with tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    gh_bin = root / 'gh'
+                    gh_bin.write_text(
+                        f'#!/usr/bin/env bash\n'
+                        f'printf "%s\\n" {json.dumps(gh_stderr)} >&2\n'
+                        f'exit {gh_exit}\n',
+                        encoding='utf-8',
+                    )
+                    gh_bin.chmod(0o755)
+                    gh_out = root / 'github_output.txt'
+                    gh_sum = root / 'github_summary.txt'
+                    gh_out.write_text('', encoding='utf-8')
+                    gh_sum.write_text('', encoding='utf-8')
+                    env = {
+                        **os.environ,
+                        'PATH': f'{root}:{os.environ["PATH"]}',
+                        'GITHUB_REPOSITORY': 'owner/repo',
+                        'BASE_SHA': '11111111',
+                        'HEAD_SHA': '22222222',
+                        'GITHUB_OUTPUT': str(gh_out),
+                        'GITHUB_STEP_SUMMARY': str(gh_sum),
+                    }
+                    res = subprocess.run(
+                        ['bash', '-euo', 'pipefail', '-c', probe_script],
+                        env=env,
+                        text=True,
+                        capture_output=True,
+                    )
+                    self.assertEqual(res.returncode, expected_exit, msg=res.stdout + res.stderr)
+                    if expected_output:
+                        self.assertIn(expected_output, gh_out.read_text(encoding='utf-8'))
+                    if expect_warning:
+                        self.assertIn('::warning::', res.stdout)
+                        self.assertIn('Dependency review skipped', gh_sum.read_text(encoding='utf-8'))
+                    if expected_exit != 0:
+                        self.assertIn('::error::', res.stdout)
+                        self.assertEqual(gh_out.read_text(encoding='utf-8'), '')
+
+
+class AptInstallScriptTest(unittest.TestCase):
+    """Clean runner third-party apt sources, then retry update/install."""
+
+    @staticmethod
+    def _stub(root, body):
+        stub = root / 'apt-get-stub'
+        stub.write_text(f'#!/usr/bin/env bash\n{body}', encoding='utf-8')
+        stub.chmod(0o755)
+        return stub
+
+    def run_installer(self, root, stub, *packages):
+        env = dict(
+            os.environ,
+            CROSSBOW_APT_SOURCES_DIR=str(root / 'sources.list.d'),
+            CROSSBOW_APT_CMD=str(stub),
+            CROSSBOW_APT_RETRY_BASE_DELAY='0',
+            APT_LOG=str(root / 'apt.log'),
+            APT_COUNTER=str(root / 'apt.counter'),
+        )
+        result = subprocess.run(
+            ['bash', str(APT_INSTALL_SCRIPT), *packages],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        log = root / 'apt.log'
+        return result, log.read_text(encoding='utf-8') if log.exists() else ''
+
+    def test_deb822_layout_keeps_ubuntu_sources_and_retries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sources = root / 'sources.list.d'
+            sources.mkdir()
+            (sources / 'ubuntu.sources').write_text('Types: deb\n', encoding='utf-8')
+            (sources / 'microsoft-prod.list').write_text('deb fixture\n', encoding='utf-8')
+            (sources / 'azure-cli.sources').write_text('Types: deb\n', encoding='utf-8')
+            (root / 'vendor.list').write_text('deb fixture\n', encoding='utf-8')
+            (sources / 'vendor.list').symlink_to(root / 'vendor.list')
+            stub = self._stub(root, '''
+printf '%s\n' "$*" >> "$APT_LOG"
+count=0
+if [ -f "$APT_COUNTER" ]; then count=$(cat "$APT_COUNTER"); fi
+count=$((count + 1))
+printf '%s\n' "$count" > "$APT_COUNTER"
+[ "$count" -ne 1 ]
+''')
+            result, log = self.run_installer(root, stub, 'pkg1', 'pkg2')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                sorted(path.name for path in sources.iterdir()),
+                ['ubuntu.sources'],
+            )
+            lines = log.splitlines()
+            self.assertEqual(sum(line.endswith(' update') for line in lines), 2)
+            self.assertEqual(
+                sum(line.endswith(' install -y pkg1 pkg2') for line in lines), 1)
+            self.assertTrue(all('-o Acquire::Retries=3' in line for line in lines))
+            self.assertIn('attempt 1/3', result.stderr)
+
+    def test_legacy_layout_removes_only_microsoft_sources_and_fails_after_retries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sources = root / 'sources.list.d'
+            sources.mkdir()
+            (sources / 'custom.list').write_text('deb fixture\n', encoding='utf-8')
+            (sources / 'microsoft-prod.list').write_text('deb fixture\n', encoding='utf-8')
+            (sources / 'microsoft-edge.sources').write_text('Types: deb\n', encoding='utf-8')
+            stub = self._stub(root, '''
+printf '%s\n' "$*" >> "$APT_LOG"
+exit 1
+''')
+            result, log = self.run_installer(root, stub, 'pkg1')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(
+                [path.name for path in sources.iterdir()],
+                ['custom.list'],
+            )
+            self.assertEqual(log.count(' update'), 3)
+            self.assertNotIn(' install ', log)
+            self.assertIn('attempt 3/3', result.stderr)
+
+    def test_missing_package_argument_is_rejected_before_apt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'sources.list.d').mkdir()
+            stub = self._stub(root, '''
+printf '%s\n' "$*" >> "$APT_LOG"
+exit 0
+''')
+            result, log = self.run_installer(root, stub)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('usage:', result.stderr)
+            self.assertEqual(log, '')
+
+    def test_linux_workflows_use_the_shared_installer(self):
+        for workflow in (RELEASE_WORKFLOW, BUILD_WORKFLOW, LINUX_E2E_WORKFLOW):
+            with self.subTest(workflow=workflow.name):
+                text = workflow.read_text(encoding='utf-8')
+                self.assertIn('scripts/ci/apt_install.sh', text)
+                self.assertNotIn('sudo apt-get', text)
 
 
 if __name__ == '__main__':

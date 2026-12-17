@@ -7,8 +7,10 @@ export function nodeNameParts(name: string): NodeNamePart[] {
   let end = 0;
   for (const match of name.matchAll(flags)) {
     if (match.index! > end) parts.push({ text: name.slice(end, match.index) });
-    const region = Array.from(match[0]).slice(0, 2)
-      .map((letter) => String.fromCharCode(letter.codePointAt(0)! - 0x1f1e6 + 65)).join("");
+    const region = Array.from(match[0])
+      .slice(0, 2)
+      .map((letter) => String.fromCharCode(letter.codePointAt(0)! - 0x1f1e6 + 65))
+      .join("");
     parts.push({ region });
     end = match.index! + match[0].length;
     // Remove a flag's decorative separator, never a literal JP/HK name prefix.
@@ -20,5 +22,8 @@ export function nodeNameParts(name: string): NodeNamePart[] {
 
 /** Plain-text surfaces (tooltips/accessibility) must not rely on emoji fonts. */
 export function nodeNameText(name: string): string {
-  return nodeNameParts(name).map((part) => "text" in part ? part.text : `[${part.region}] `).join("").trimEnd();
+  return nodeNameParts(name)
+    .map((part) => ("text" in part ? part.text : `[${part.region}] `))
+    .join("")
+    .trimEnd();
 }

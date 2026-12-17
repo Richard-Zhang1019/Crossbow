@@ -1,9 +1,13 @@
+import "./index.css";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
-import "./index.css";
-import "@/layouts/Layout.css";
-import { isNotificationWindow, NotificationProvider, NotificationWindow } from "@/notifications/NotificationProvider";
+import { DesktopStateProvider } from "@/state/DesktopStateProvider";
+import {
+  isNotificationWindow,
+  NotificationProvider,
+  NotificationWindow,
+} from "@/notifications/NotificationProvider";
 if (isNotificationWindow) document.documentElement.classList.add("notification-window");
 
 // ---------- 黑匣子：白屏类问题定位 ----------
@@ -15,9 +19,7 @@ function report(kind: string, msg: string) {
     const t = (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ as
       | { invoke: (cmd: string, args: object) => Promise<unknown> }
       | undefined;
-    t?.invoke("diag_log", { line: `[${kind}] ${msg}`.slice(0, 2000) }).catch(
-      () => {},
-    );
+    t?.invoke("diag_log", { line: `[${kind}] ${msg}`.slice(0, 2000) }).catch(() => {});
   } catch {
     /* 忽略上报失败 */
   }
@@ -29,10 +31,20 @@ window.addEventListener("unhandledrejection", (e) => {
   const r = e.reason;
   report("rejection", r && r.stack ? String(r.stack) : String(r));
 });
-setInterval(() => report("heartbeat", "alive"), 2000);
+// 心跳只需证明主 webview 还活着：通知窗是独立 webview，重复心跳只会
+// 把 webview.log 写得更快。10s 一次足够诊断，也把常态写盘量降到 1/5。
+if (!isNotificationWindow) setInterval(() => report("heartbeat", "alive"), 10_000);
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    {isNotificationWindow ? <NotificationWindow /> : <NotificationProvider><App /></NotificationProvider>}
+    {isNotificationWindow ? (
+      <NotificationWindow />
+    ) : (
+      <NotificationProvider>
+        <DesktopStateProvider>
+          <App />
+        </DesktopStateProvider>
+      </NotificationProvider>
+    )}
   </React.StrictMode>,
 );

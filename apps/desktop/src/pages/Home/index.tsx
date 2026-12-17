@@ -34,13 +34,25 @@ import {
   type TerminalShell,
 } from "@/lib/terminalProxy";
 import { navigateTo, type NavigationTarget } from "@/lib/workflow";
-import { isPortUnavailable, nextSetupStep, readSetupProgress, writeSetupProgress, type SetupProgress } from "./firstConnection";
+import {
+  isPortUnavailable,
+  nextSetupStep,
+  readSetupProgress,
+  writeSetupProgress,
+  type SetupProgress,
+} from "./firstConnection";
 import { mergeRateHistory, RATE_POINTS } from "./rateHistory";
+import { RateValue, Sparkline } from "./TrafficSparkline";
 
 const POINTS = RATE_POINTS;
 
 /** 概览：连接状态、路径与趋势，配合独立的接管控制区。 */
-export default function HomePage({ capabilities, connectionRevision, listeners, setupRequest }: {
+export default function HomePage({
+  capabilities,
+  connectionRevision,
+  listeners,
+  setupRequest,
+}: {
   capabilities: PlatformCapabilities | null;
   connectionRevision: MutableRefObject<number>;
   listeners: Promise<void> | null;
@@ -65,15 +77,25 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
   const [mode, setMode] = useState<CoreMode>("rule");
   const [busy, setBusy] = useState(false);
   const [shell, setShell] = useState<TerminalShell>(() => readPreferredShell());
-  const { copied: copiedTerminal, copy: copyTerminal } = useClipboardFeedback<string>("terminal-proxy-copy");
+  const { copied: copiedTerminal, copy: copyTerminal } =
+    useClipboardFeedback<string>("terminal-proxy-copy");
   const [setupProgress, setSetupProgress] = useState(readSetupProgress);
-  const [setupOperation, setSetupOperation] = useState<"download" | "start" | "verify" | null>(null);
+  const [setupOperation, setSetupOperation] = useState<"download" | "start" | "verify" | null>(
+    null,
+  );
   const [portConflict, setPortConflict] = useState<number | null>(null);
-  const [verification, setVerification] = useState<{ revision: number; profileId: string | null; reachable: boolean } | null>(null);
+  const [verification, setVerification] = useState<{
+    revision: number;
+    profileId: string | null;
+    reachable: boolean;
+  } | null>(null);
   const installNotice = useOperationNotice("core-download");
   const [rates, setRates] = useState<{ up: number; down: number }[]>([]);
   const [lastTrafficAt, setLastTrafficAt] = useState(0);
-  const [totals, setTotals] = useState<{ up: number | null; down: number | null }>({ up: null, down: null });
+  const [totals, setTotals] = useState<{ up: number | null; down: number | null }>({
+    up: null,
+    down: null,
+  });
   const [connCount, setConnCount] = useState<number | null>(null);
   const [outbound, setOutbound] = useState<OutboundInfo | null>(null);
   const mounted = useRef(true);
@@ -86,10 +108,17 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
   const [known, setKnown] = useState<Set<string>>(new Set());
   const [readErrors, setReadErrors] = useState<Set<string>>(new Set());
   const confirm = useCallback((key: string) => {
-    setKnown(old => new Set([...old, key]));
-    setReadErrors(old => { const next = new Set(old); next.delete(key); return next; });
+    setKnown((old) => new Set([...old, key]));
+    setReadErrors((old) => {
+      const next = new Set(old);
+      next.delete(key);
+      return next;
+    });
   }, []);
-  const eventReceived = (key: string) => { readGate.current.invalidate(key); confirm(key); };
+  const eventReceived = (key: string) => {
+    readGate.current.invalidate(key);
+    confirm(key);
+  };
 
   // Conflict feedback shares the same queue and is deduplicated across polls.
   useEffect(() => {
@@ -130,9 +159,7 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
         }
         // #547 决策（选项 1）：系统代理设置被外部清除时**不自动恢复**，
         // 改为状态翻转时引导用户手动重新开启（每轮去重，状态正确即静默）
-        const sysproxyLost = findings.find(
-          (finding) => finding.kind === "sysproxy-lost",
-        );
+        const sysproxyLost = findings.find((finding) => finding.kind === "sysproxy-lost");
         if (sysproxyLost) {
           if (!hadSysproxyLost) {
             notify.publish({
@@ -181,12 +208,13 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
       try {
         const value = await task();
         if (!mounted.current || !readGate.current.current(key, version)) return;
-        commit(value); confirm(key);
+        commit(value);
+        confirm(key);
         return value;
       } catch (error) {
         if (!mounted.current || !readGate.current.current(key, version)) return;
         errors.push({ key, version, detail: `${key}: ${String(error)}` });
-        setReadErrors(old => new Set([...old, key]));
+        setReadErrors((old) => new Set([...old, key]));
       }
     };
     const status = await read("core", ipc.coreStatus, setCore);
@@ -204,11 +232,18 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
       }),
       read("mode", ipc.coreMode, setMode),
       read("engine", ipc.getEngineConfig, setEngine),
-      status?.state === "Running" ? read("outbound", ipc.currentOutbound, setOutbound) : Promise.resolve(),
+      status?.state === "Running"
+        ? read("outbound", ipc.currentOutbound, setOutbound)
+        : Promise.resolve(),
     ]);
     // 通用标题 + 各字段的原始错误：只给一句话，用户无从判断是哪一项、为什么失败。
-    const failedNow = errors.filter(({key, version}) => readGate.current.current(key, version));
-    if (mounted.current && failedNow.length) notify.error(failedNow.map(({detail}) => detail).join("\n"), "home-state-read", "home.stateReadFailed");
+    const failedNow = errors.filter(({ key, version }) => readGate.current.current(key, version));
+    if (mounted.current && failedNow.length)
+      notify.error(
+        failedNow.map(({ detail }) => detail).join("\n"),
+        "home-state-read",
+        "home.stateReadFailed",
+      );
     else if (mounted.current) void notify.resolve("home-state-read");
   }, [confirm]);
 
@@ -222,37 +257,55 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
     });
     const un1 = ipc.onCoreStatus((status) => {
       if (!active) return;
-      eventReceived("core"); setCore(status);
+      eventReceived("core");
+      setCore(status);
       if (status.state !== "Running") {
         setLastTrafficAt(0);
         // A controller is intentionally unavailable during stop/port handover.
         eventReceived("outbound");
         const version = readGate.current.begin("tun");
-        void ipc.tunStatus().then(value => {
-          if (active && readGate.current.current("tun", version)) { setTun(value); confirm("tun"); void notify.resolve("tun-state-read"); }
-        }).catch(e => {
-          if (active && readGate.current.current("tun", version)) notify.error(e, "tun-state-read");
-        });
+        void ipc
+          .tunStatus()
+          .then((value) => {
+            if (active && readGate.current.current("tun", version)) {
+              setTun(value);
+              confirm("tun");
+              void notify.resolve("tun-state-read");
+            }
+          })
+          .catch((e) => {
+            if (active && readGate.current.current("tun", version))
+              notify.error(e, "tun-state-read");
+          });
       } else {
         // Running already refreshes tunStatus inside refresh(); skip duplicate begin("tun") race.
         void refresh();
       }
     });
-    const un2 = ipc.onSysproxyStatus(value => { if (active) { eventReceived("proxy"); setProxy(value); } });
-    const untun = ipc.onTunStatus((enabled) => {
-      if (active) { eventReceived("tun"); setTun((current) => ({ ...current, enabled })); }
+    const un2 = ipc.onSysproxyStatus((value) => {
+      if (active) {
+        eventReceived("proxy");
+        setProxy(value);
+      }
     });
-    const un3 = ipc.onCoreMode(value => { if (active) { eventReceived("mode"); setMode(value); } });
+    const untun = ipc.onTunStatus((enabled) => {
+      if (active) {
+        eventReceived("tun");
+        setTun((current) => ({ ...current, enabled }));
+      }
+    });
+    const un3 = ipc.onCoreMode((value) => {
+      if (active) {
+        eventReceived("mode");
+        setMode(value);
+      }
+    });
     const un4 = ipc.onTraffic(({ up, down }) => {
       if (!active || !mounted.current) return;
-      if (
-        (Number.isFinite(up) && up > 0) ||
-        (Number.isFinite(down) && down > 0)
-      ) {
+      if ((Number.isFinite(up) && up > 0) || (Number.isFinite(down) && down > 0)) {
         setLastTrafficAt(Date.now());
       }
       setRates((prev) => [...prev.slice(-(POINTS - 1)), { up, down }]);
-
     });
     const un5 = ipc.onConnections((s) => {
       if (active && mounted.current) {
@@ -274,23 +327,25 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
 
     // Install event listeners before starting the streams so that the first
     // websocket frames after a TUN/core restart cannot race past the webview.
-    const subscribe = Promise.all([un1, un2, un3, un4, un5, untun]).then(() => {
-      if (!active || subscriptionGeneration.current !== generation) return;
-      return Promise.allSettled([
-        ipc.subscribeTraffic(subscriber),
-        ipc.subscribeConnections(subscriber),
-      ]);
-    }).then(() => {
-      if (active) void notify.resolve("home-events");
-    }).catch(error => {
-      if (active) notify.error(error, "home-events");
-    });
+    const subscribe = Promise.all([un1, un2, un3, un4, un5, untun])
+      .then(() => {
+        if (!active || subscriptionGeneration.current !== generation) return;
+        return Promise.allSettled([
+          ipc.subscribeTraffic(subscriber),
+          ipc.subscribeConnections(subscriber),
+        ]);
+      })
+      .then(() => {
+        if (active) void notify.resolve("home-events");
+      })
+      .catch((error) => {
+        if (active) notify.error(error, "home-events");
+      });
 
     return () => {
       active = false;
       mounted.current = false;
-      for (const un of [un1, un2, un3, un4, un5, untun])
-        unsubscribe(un);
+      for (const un of [un1, un2, un3, un4, un5, untun]) unsubscribe(un);
       // React StrictMode immediately mounts this page again in development.
       // Wait for in-flight subscribe commands, then let the new generation
       // decide whether the backend streams should remain active.
@@ -309,7 +364,11 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
     };
   }, [refresh]);
 
-  useEffect(()=>{const changed=()=>void refresh();window.addEventListener("cb:profile-switched",changed);return()=>window.removeEventListener("cb:profile-switched",changed)},[refresh]);
+  useEffect(() => {
+    const changed = () => void refresh();
+    window.addEventListener("cb:profile-switched", changed);
+    return () => window.removeEventListener("cb:profile-switched", changed);
+  }, [refresh]);
   useEffect(() => {
     return subscriptionCleanup(ipc.onEngineChanged(() => void refresh()));
   }, [refresh]);
@@ -374,9 +433,10 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
           // CoreManager reports stop failures through the backend callback.
         }
       } else {
-        await notify.run("explicit-core", t("home.core"),
-          () => ipc.coreStart(),
-          undefined, { feedback: "error-only", titleKey: "home.core" });
+        await notify.run("explicit-core", t("home.core"), () => ipc.coreStart(), undefined, {
+          feedback: "error-only",
+          titleKey: "home.core",
+        });
       }
     } finally {
       await refresh();
@@ -384,7 +444,9 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
     }
   };
 
-  const canControl = ["profiles", "active", "core", "proxy", "tun"].every(key => known.has(key) && !readErrors.has(key));
+  const canControl = ["profiles", "active", "core", "proxy", "tun"].every(
+    (key) => known.has(key) && !readErrors.has(key),
+  );
   const active = profiles.find((p) => p.id === activeId);
   const latest = rates[rates.length - 1];
   const running = core.state === "Running" || core.state === "Starting";
@@ -399,23 +461,34 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
     if (needsProfile) setProgress("pending");
     if (setupRequest && setupRequest !== handledSetupRequest.current && canControl) {
       handledSetupRequest.current = setupRequest;
-      if (readSetupProgress() !== "complete" || core.state === "Stopped" || core.state === "Crashed") {
+      if (
+        readSetupProgress() !== "complete" ||
+        core.state === "Stopped" ||
+        core.state === "Crashed"
+      ) {
         setProgress("pending");
       }
     }
   }, [needsProfile, setupRequest, canControl, core.state]);
-  const setupStep = needsProfile ? "import" : canControl && capabilities && !readErrors.has("engine") && engine
-    ? nextSetupStep({
-      progress: setupProgress,
-      configured: !!activeId,
-      installed: engine.core_installed,
-      coreState: core.state,
-      takeoverAvailable: capabilities.system_proxy || capabilities.tun,
-      takeoverEnabled: routingEnabled,
-    })
-    : null;
-  const currentVerification = verification?.revision === connectionRevision.current &&
-    verification.profileId === activeId && canControl && core.state === "Running" ? verification : null;
+  const setupStep = needsProfile
+    ? "import"
+    : canControl && capabilities && !readErrors.has("engine") && engine
+      ? nextSetupStep({
+          progress: setupProgress,
+          configured: !!activeId,
+          installed: engine.core_installed,
+          coreState: core.state,
+          takeoverAvailable: capabilities.system_proxy || capabilities.tun,
+          takeoverEnabled: routingEnabled,
+        })
+      : null;
+  const currentVerification =
+    verification?.revision === connectionRevision.current &&
+    verification.profileId === activeId &&
+    canControl &&
+    core.state === "Running"
+      ? verification
+      : null;
   const downloadRunning = installNotice?.kind === "progress";
   const downloadFailed = setupStep === "download" && installNotice?.kind === "error";
   const portBlocked = setupStep === "start" && portConflict === mixedPort;
@@ -438,22 +511,34 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
         }
       } else if (operation === "start") {
         setPortConflict(null);
-        await notify.run("setup-core-start", t("setup.startAction"), async () => {
-          try {
-            await ipc.coreStart();
-          } catch (error) {
-            // 只消费本次启动在实际绑定失败处给出的分类，不作迟到的端口探测。
-            if (mounted.current) setPortConflict(isPortUnavailable(error, mixedPort) ? mixedPort ?? null : null);
-            throw error;
-          }
-        }, undefined, { feedback: "error-only", titleKey: "setup.startAction" });
+        await notify.run(
+          "setup-core-start",
+          t("setup.startAction"),
+          async () => {
+            try {
+              await ipc.coreStart();
+            } catch (error) {
+              // 只消费本次启动在实际绑定失败处给出的分类，不作迟到的端口探测。
+              if (mounted.current)
+                setPortConflict(isPortUnavailable(error, mixedPort) ? (mixedPort ?? null) : null);
+              throw error;
+            }
+          },
+          undefined,
+          { feedback: "error-only", titleKey: "setup.startAction" },
+        );
       } else {
         await listeners;
         if (!mounted.current) return;
         const revision = connectionRevision.current;
         setVerification(null);
-        const outcome = await notify.run("setup-verify", t("setup.verifyAction"), () => ipc.testSite("github"),
-          undefined, { feedback: "error-only", titleKey: "setup.verifyAction" });
+        const outcome = await notify.run(
+          "setup-verify",
+          t("setup.verifyAction"),
+          () => ipc.testSite("github"),
+          undefined,
+          { feedback: "error-only", titleKey: "setup.verifyAction" },
+        );
         if (!mounted.current || revision !== connectionRevision.current) return;
         const reachable = outcome.ok && outcome.value.status === "ok";
         setVerification({ revision, profileId: activeId, reachable });
@@ -481,8 +566,7 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
   // 内核 → 流量接管 → 出口节点。内核在跑但系统代理与 TUN 均未开启时，
   // 状态灯为琥珀色「待机」，并在旁侧提供一键开启入口。
   const standby = running && !routingEnabled && canControl && !explicitProxy;
-  const engineName =
-    engine?.engine === "singbox" ? "sing-box" : engine ? "mihomo" : null;
+  const engineName = engine?.engine === "singbox" ? "sing-box" : engine ? "mihomo" : null;
   // 链路语义下沉到连接路径（2026-11-27 用户建议）：接管是「这台电脑 → 内核」
   // 这条边——流量如何进入内核；内核状态在中间卡；出口卡本就是节点。
   // 内核在跑而系统代理与 TUN 均未开启时，这条边为琥珀色待机并提供一键开启。
@@ -502,50 +586,59 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
     : routingEnabled && !running
       ? t("home.takeoverCoreStopped")
       : tun.enabled
-        ? proxy.enabled ? t("home.linkBothOn") : t("home.linkTun")
+        ? proxy.enabled
+          ? t("home.linkBothOn")
+          : t("home.linkTun")
         : proxy.enabled
           ? t("home.sysproxy")
           : explicitProxy
             ? t("home.manualTakeover")
-            : standby ? t("home.linkStandby") : t("home.takeoverOff");
+            : standby
+              ? t("home.linkStandby")
+              : t("home.takeoverOff");
   const coreSub = known.has("core")
-    ? engineName ? `${coreTextShort(t, core)} · ${engineName}` : coreTextShort(t, core)
+    ? engineName
+      ? `${coreTextShort(t, core)} · ${engineName}`
+      : coreTextShort(t, core)
     : t("home.statePending");
 
   const statusTitle = !canControl
     ? t(readErrors.size ? "home.stateReadFailed" : "home.statePending")
     : core.state === "Starting"
-    ? t("home.coreStarting")
-    : !running && routingEnabled
-    ? t("home.takeoverCoreStopped")
-    : explicitOnly
-    ? t(core.state === "Running" ? "linux.explicitOn" : "linux.explicitOff")
-    : tun.enabled
-    ? running
-      ? proxy.enabled
-        ? t("home.tunAndSysproxyOn")
-        : t("home.tunOn")
-      : t("home.tunCoreStopped")
-    : proxy.enabled
-      ? t("home.sysproxyOn")
-      : t("home.sysproxyOff");
+      ? t("home.coreStarting")
+      : !running && routingEnabled
+        ? t("home.takeoverCoreStopped")
+        : explicitOnly
+          ? t(core.state === "Running" ? "linux.explicitOn" : "linux.explicitOff")
+          : tun.enabled
+            ? running
+              ? proxy.enabled
+                ? t("home.tunAndSysproxyOn")
+                : t("home.tunOn")
+              : t("home.tunCoreStopped")
+            : proxy.enabled
+              ? t("home.sysproxyOn")
+              : t("home.sysproxyOff");
 
-  const statusHint = readErrors.size ? t("home.stateReadHint") : !canControl ? t("home.statePendingHint") : !active
-    ? t("studio.noSource")
-    : explicitOnly
-      ? t("linux.explicitHint", { port: mixedPort ?? "—" })
-    : !running && routingEnabled
-      ? t("studio.coreUnavailable")
-      : tun.enabled && proxy.enabled
-        ? t("studio.bothHint")
-        : tun.enabled
-          ? t("studio.tunHint")
-          : proxy.enabled
-            ? t("studio.proxyHint")
-            : t("studio.enableHint");
+  const statusHint = readErrors.size
+    ? t("home.stateReadHint")
+    : !canControl
+      ? t("home.statePendingHint")
+      : !active
+        ? t("studio.noSource")
+        : explicitOnly
+          ? t("linux.explicitHint", { port: mixedPort ?? "—" })
+          : !running && routingEnabled
+            ? t("studio.coreUnavailable")
+            : tun.enabled && proxy.enabled
+              ? t("studio.bothHint")
+              : tun.enabled
+                ? t("studio.tunHint")
+                : proxy.enabled
+                  ? t("studio.proxyHint")
+                  : t("studio.enableHint");
 
-  const go = (page: string) =>
-    window.dispatchEvent(new CustomEvent("cb:goto", { detail: page }));
+  const go = (page: string) => window.dispatchEvent(new CustomEvent("cb:goto", { detail: page }));
   const rateStateLabel = !known.has("core")
     ? t("home.statePending")
     : core.state === "Running" && engineName
@@ -566,34 +659,76 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
                     aria-describedby="cb-verify-scope"
                     aria-disabled={verifyDisabled || undefined}
                     aria-busy={verifying || undefined}
-                    onClick={() => { if (!verifyDisabled) void runSetup("verify"); }}
+                    onClick={() => {
+                      if (!verifyDisabled) void runSetup("verify");
+                    }}
                   >
-                    <Icon name={verified ? "check" : verificationFailed ? "refresh" : "activity"} size={13} />
+                    <Icon
+                      name={verified ? "check" : verificationFailed ? "refresh" : "activity"}
+                      size={13}
+                    />
                     {/* 标签即结果；live 让读屏在按钮保持焦点时也能读到变化。 */}
-                    <span aria-live="polite">{t(verifying ? "setup.verifying" : verified ? "setup.verified" : verificationFailed ? "setup.retryVerify" : "setup.verifyAction")}</span>
+                    <span aria-live="polite">
+                      {t(
+                        verifying
+                          ? "setup.verifying"
+                          : verified
+                            ? "setup.verified"
+                            : verificationFailed
+                              ? "setup.retryVerify"
+                              : "setup.verifyAction",
+                      )}
+                    </span>
                   </ButtonBase>
-                  <span id="cb-verify-scope" hidden>{t("setup.verifyHint")}</span>
+                  <span id="cb-verify-scope" hidden>
+                    {t("setup.verifyHint")}
+                  </span>
                 </div>
               )}
             </div>
             {/* 导入步骤有自己的说明；下载 / 启动步骤的下一步是连接路径里内核卡上的按钮。 */}
-            {(readErrors.size > 0 || setupStep !== "import" && setupStep !== "download" && setupStep !== "start" &&
-              (!canControl || !active || !running || !routingEnabled || explicitOnly)) &&
-              <p role={readErrors.size ? "status" : undefined}>{statusHint}</p>}
-            {readErrors.size > 0 && <Button size="small" onClick={() => void refresh()}>{t("home.retryState")}</Button>}
-            {portBlocked && <div className="cb-home-note">
-              <p role="status">{t("setup.portConflict")}</p>
-              <Button size="small" onClick={() => navigateTo({
-                page: "settings", settingSection: "network", control: "cb-port-setting",
-              })}>{t("setup.editPort")}</Button>
-            </div>}
-            {setupStep === "import" && <div className="cb-home-import">
-              <Button variant="primary" size="small" onClick={() => navigateTo({ page: "profiles", control: "cb-import-profile" })}>
-                <Icon name="download" size={13} />
-                {t("setup.importAction")}
+            {(readErrors.size > 0 ||
+              (setupStep !== "import" &&
+                setupStep !== "download" &&
+                setupStep !== "start" &&
+                (!canControl || !active || !running || !routingEnabled || explicitOnly))) && (
+              <p role={readErrors.size ? "status" : undefined}>{statusHint}</p>
+            )}
+            {readErrors.size > 0 && (
+              <Button size="small" onClick={() => void refresh()}>
+                {t("home.retryState")}
               </Button>
-              <p>{t("setup.importHint")}</p>
-            </div>}
+            )}
+            {portBlocked && (
+              <div className="cb-home-note">
+                <p role="status">{t("setup.portConflict")}</p>
+                <Button
+                  size="small"
+                  onClick={() =>
+                    navigateTo({
+                      page: "settings",
+                      settingSection: "network",
+                      control: "cb-port-setting",
+                    })
+                  }
+                >
+                  {t("setup.editPort")}
+                </Button>
+              </div>
+            )}
+            {setupStep === "import" && (
+              <div className="cb-home-import">
+                <Button
+                  variant="primary"
+                  size="small"
+                  onClick={() => navigateTo({ page: "profiles", control: "cb-import-profile" })}
+                >
+                  <Icon name="download" size={13} />
+                  {t("setup.importAction")}
+                </Button>
+                <p>{t("setup.importHint")}</p>
+              </div>
+            )}
           </div>
           <section className="cb-home-path" aria-label={t("studio.path")}>
             <ConnectionFlow
@@ -610,10 +745,15 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
                 <small>
                   {navigator.userAgent.includes("Windows")
                     ? "Windows"
-                    : navigator.userAgent.includes("Macintosh") ? "macOS" : "Linux"}
+                    : navigator.userAgent.includes("Macintosh")
+                      ? "macOS"
+                      : "Linux"}
                 </small>
-                {(edgeState === "warn" || edgeState === "bad") &&
-                  <small className="cb-route-takeover" data-state={edgeState}>{edgeLabel}</small>}
+                {(edgeState === "warn" || edgeState === "bad") && (
+                  <small className="cb-route-takeover" data-state={edgeState}>
+                    {edgeLabel}
+                  </small>
+                )}
                 {standby && (
                   <Button
                     size="small"
@@ -646,19 +786,28 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
                 </b>
                 <small>{coreSub}</small>
                 {/* 首次连接的内核步骤：下载 / 启动入口放在内核卡内，与第一张卡的待机一键开启同一做法。 */}
-                {(setupStep === "download" || setupStep === "start") && <Button size="small"
-                  loading={setupOperation === setupStep || (setupStep === "download" ? downloadRunning : core.state === "Starting")}
-                  disabled={busy}
-                  onClick={() => void runSetup(setupStep)}>
-                  {t(downloadFailed ? "setup.retryDownload" : `setup.${setupStep}Action`)}
-                </Button>}
+                {(setupStep === "download" || setupStep === "start") && (
+                  <Button
+                    size="small"
+                    loading={
+                      setupOperation === setupStep ||
+                      (setupStep === "download" ? downloadRunning : core.state === "Starting")
+                    }
+                    disabled={busy}
+                    onClick={() => void runSetup(setupStep)}
+                  >
+                    {t(downloadFailed ? "setup.retryDownload" : `setup.${setupStep}Action`)}
+                  </Button>
+                )}
               </div>
               <ConnectionTrack segment="b" />
               <div>
                 <span className="cb-route-mark">
                   <Icon name="globe" size={32} />
                 </span>
-                <b title={outbound?.node ? nodeNameText(outbound.node) : undefined}><NodeName name={outbound?.node ?? "—"} /></b>
+                <b title={outbound?.node ? nodeNameText(outbound.node) : undefined}>
+                  <NodeName name={outbound?.node ?? "—"} />
+                </b>
                 <small>
                   {outbound?.delay_ms != null
                     ? outbound.delay_ms > 0
@@ -671,7 +820,10 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
           </section>
           <div className="cb-home-bottom">
             <div className="cb-home-actions">
-              <Button variant={setupStep === "import" ? "secondary" : "primary"} onClick={() => go("proxies")}>
+              <Button
+                variant={setupStep === "import" ? "secondary" : "primary"}
+                onClick={() => go("proxies")}
+              >
                 <Icon name="bolt" />
                 {t("studio.chooseNode")}
               </Button>
@@ -690,9 +842,7 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
                   }
                   onClick={() => {
                     if (mixedPort === undefined) return;
-                    void copyTerminal("cmd", () =>
-                      formatTerminalProxyCommand(mixedPort, shell),
-                    );
+                    void copyTerminal("cmd", () => formatTerminalProxyCommand(mixedPort, shell));
                   }}
                 >
                   <Icon name={copiedTerminal === "cmd" ? "check" : "terminal"} />
@@ -784,34 +934,87 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
             <section className="cb-takeover-panel">
               <div className="cb-home-card-title">
                 <h3>{t("studio.takeover")}</h3>
-                <HelpPopover label={t("studio.takeoverHelp")}><p>{t("studio.proxyHint")}</p><p>{t("studio.tunHint")}</p><p>{t("studio.independent")}</p></HelpPopover>
+                <HelpPopover label={t("studio.takeoverHelp")}>
+                  <p>{t("studio.proxyHint")}</p>
+                  <p>{t("studio.tunHint")}</p>
+                  <p>{t("studio.independent")}</p>
+                </HelpPopover>
               </div>
               <div className="cb-takeover-row" title={proxyHint}>
                 <div>
                   <b>{proxyLabel}</b>
                   <p>{proxyHint}</p>
                 </div>
-                <Switch id="cb-setup-system-proxy" checked={proxyOn} aria-label={proxyLabel}
-                  onChange={() => {void (explicitProxy ? toggleCore() : toggleProxy());}}
-                  disabled={!canControl || busy || core.state === "Starting" || !active || (explicitProxy ? tun.enabled : !capabilities?.system_proxy)}
+                <Switch
+                  id="cb-setup-system-proxy"
+                  checked={proxyOn}
+                  aria-label={proxyLabel}
+                  onChange={() => {
+                    void (explicitProxy ? toggleCore() : toggleProxy());
+                  }}
+                  disabled={
+                    !canControl ||
+                    busy ||
+                    core.state === "Starting" ||
+                    !active ||
+                    (explicitProxy ? tun.enabled : !capabilities?.system_proxy)
+                  }
                 />
               </div>
-              <div className="cb-takeover-row" title={t(capabilities?.tun ? (explicitProxy ? "linux.tunHint" : "studio.tunHint") : "linux.takeoverUnavailable")}>
+              <div
+                className="cb-takeover-row"
+                title={t(
+                  capabilities?.tun
+                    ? explicitProxy
+                      ? "linux.tunHint"
+                      : "studio.tunHint"
+                    : "linux.takeoverUnavailable",
+                )}
+              >
                 <div>
                   <b>{t("settings.tun")}</b>
-                  <p>{t(capabilities?.tun ? (explicitProxy ? "linux.tunHint" : "studio.tunHint") : "linux.takeoverUnavailable")}</p>
+                  <p>
+                    {t(
+                      capabilities?.tun
+                        ? explicitProxy
+                          ? "linux.tunHint"
+                          : "studio.tunHint"
+                        : "linux.takeoverUnavailable",
+                    )}
+                  </p>
                 </div>
-                <Switch id="cb-setup-tun" checked={tun.enabled} aria-label={t("settings.tun")}
+                <Switch
+                  id="cb-setup-tun"
+                  checked={tun.enabled}
+                  aria-label={t("settings.tun")}
                   onChange={() => void toggleTun()}
-                  disabled={!canControl || busy || core.state === "Starting" || !active || !capabilities?.tun}
+                  disabled={
+                    !canControl ||
+                    busy ||
+                    core.state === "Starting" ||
+                    !active ||
+                    !capabilities?.tun
+                  }
                 />
               </div>
               <div className="cb-mode-control">
                 <p>{t("studio.mode")}</p>
-                <SegmentedControl label={t("studio.mode")} value={known.has("mode")?mode:""} disabled={busy||!known.has("mode")||readErrors.has("mode")}
-                  options={CORE_MODES.map(m=>({value:m,label:t(`mode.${m}`)}))}
-                  onChange={value=>{if(!value)return;void notify.run("core-mode","",()=>ipc.setCoreMode(value as CoreMode),undefined,{feedback:"error-only",code:"core.mode"})}}/>
-
+                <SegmentedControl
+                  label={t("studio.mode")}
+                  value={known.has("mode") ? mode : ""}
+                  disabled={busy || !known.has("mode") || readErrors.has("mode")}
+                  options={CORE_MODES.map((m) => ({ value: m, label: t(`mode.${m}`) }))}
+                  onChange={(value) => {
+                    if (!value) return;
+                    void notify.run(
+                      "core-mode",
+                      "",
+                      () => ipc.setCoreMode(value as CoreMode),
+                      undefined,
+                      { feedback: "error-only", code: "core.mode" },
+                    );
+                  }}
+                />
               </div>
             </section>
             <section className="cb-rate-card" aria-label={t("home.rate")}>
@@ -874,108 +1077,7 @@ export default function HomePage({ capabilities, connectionRevision, listeners, 
   );
 }
 
-export function PageHead({
-  title,
-  meta,
-  children,
-}: {
-  title: string;
-  meta?: string;
-  children?: React.ReactNode;
-}) {
-  return (
-    <header className="cb-page-head">
-      <div className="cb-page-heading">
-        <h1>{title}</h1>
-        {meta && <p>{meta}</p>}
-      </div>
-      {children && <div className="cb-page-actions">{children}</div>}
-    </header>
-  );
-}
-
-function RateValue({ bytes }: { bytes: number }) {
-  const [value, unit] = fmtBytes(bytes).split(" ");
-  return (
-    <p>
-      <b>{value}</b>
-      <small>{unit}/s</small>
-    </p>
-  );
-}
-
-/** 120 秒同一时间轴；短历史留空，不拉伸已有样本。 */
-function Sparkline({ rates }: { rates: { up: number; down: number }[] }) {
-  const W = 640;
-  const H = 120;
-  const peak = Math.max(1024, ...rates.map((r) => Math.max(r.up, r.down)));
-  const stepKB = 10 ** Math.floor(Math.log10(peak / 1024));
-  const max = Math.ceil(peak / 1024 / stepKB) * stepKB * 1024;
-  const smooth = (key: "up" | "down") => {
-    if (rates.length < 2) return "";
-    const step = W / (POINTS - 1);
-    const offset = POINTS - rates.length;
-    const pts = rates.map((r, i) => ({
-      x: (i + offset) * step,
-      y: H - (r[key] / max) * (H - 10) - 4,
-    }));
-    let d = `M${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)}`;
-    for (let i = 1; i < pts.length; i++) {
-      const p0 = pts[i - 1];
-      const p1 = pts[i];
-      const mx = ((p0.x + p1.x) / 2).toFixed(1);
-      d += ` C${mx},${p0.y.toFixed(1)} ${mx},${p1.y.toFixed(1)} ${p1.x.toFixed(1)},${p1.y.toFixed(1)}`;
-    }
-    return d;
-  };
-  const upLine = smooth("up");
-  return (
-    <div className="cb-chart-drawing">
-      <div className="cb-chart-axis" aria-hidden="true">
-        {[1, 2 / 3, 1 / 3, 0].map((ratio) => (
-          <span key={ratio}>
-            {new Intl.NumberFormat("en", {
-              notation: "compact",
-              maximumSignificantDigits: 2,
-            }).format((max * ratio) / 1024)}
-          </span>
-        ))}
-      </div>
-      <svg
-        aria-hidden="true"
-        viewBox={`0 0 ${W} ${H}`}
-        preserveAspectRatio="none"
-        className="cb-traffic-plot"
-      >
-        <g style={{ stroke: "var(--cb-line)" }}>
-          <line x1="0" y1="6" x2={W} y2="6" />
-          <line x1="0" y1="42.7" x2={W} y2="42.7" />
-          <line x1="0" y1="79.3" x2={W} y2="79.3" />
-          <line x1="0" y1="116" x2={W} y2="116" />
-        </g>
-        {upLine && (
-          <>
-            <path
-              d={upLine}
-              fill="none"
-              style={{ stroke: "var(--cb-up)" }}
-              strokeWidth="1.6"
-            />
-          </>
-        )}
-        {smooth("down") && (
-          <path
-            d={smooth("down")}
-            fill="none"
-            style={{ stroke: "var(--cb-down)" }}
-            strokeWidth="1.4"
-            opacity=".9"
-          />
-        )}
-      </svg>
-    </div>
-  );
-}
+export { PageHead } from "@/components/PageHead";
 
 /** 紧凑文案：崩溃态只报「内核异常」，完整错误由概览页错误横幅承载。
  *  长报错（含修复指引）直接进副行/健康行/底栏会把布局撑乱（Windows 实测）。 */

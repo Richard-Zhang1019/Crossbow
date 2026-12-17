@@ -1,0 +1,84 @@
+/* Quick profile switcher and header source picker live with their component. */
+@layer components {
+  .cb-profile-switcher header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: var(--cb-space-14) var(--cb-space-16) var(--cb-space-10);
+    font-size: var(--cb-type-secondary);
+  }
+  .cb-profile-switcher header > span {
+    color: var(--cb-text-dim);
+    font-variant-numeric: tabular-nums;
+  }
+  .cb-profile-switch-list {
+    padding: 0 var(--cb-space-6) var(--cb-space-6);
+    max-height: 300px;
+    overflow: auto;
+  }
+  .cb-profile-switch-list > p {
+    padding: var(--cb-space-14) var(--cb-space-10);
+    color: var(--cb-text-dim);
+    font-size: var(--cb-type-secondary);
+  }
+  .cb-profile-switch-option {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr) 16px;
+    gap: var(--cb-space-10);
+    align-items: center;
+    width: 100%;
+    min-height: 50px;
+    padding: var(--cb-space-8) var(--cb-space-10);
+    border-radius: var(--cb-radius-7);
+    text-align: left;
+    transition: background-color var(--cb-duration-130) ease;
+  }
+  .cb-profile-switch-option > span {
+    min-width: 0;
+  }
+  .cb-profile-switch-option b {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: var(--cb-weight-medium);
+    font-size: var(--cb-type-secondary);
+  }
+  .cb-profile-switch-option small {
+    display: block;
+    font-size: var(--cb-type-caption);
+    color: var(--cb-text-dim);
+    margin-top: var(--cb-space-3);
+  }
+  .cb-profile-switch-option[aria-pressed="true"],
+  .cb-profile-switch-option:hover {
+    background: var(--cb-surface-2);
+  }
+  .cb-profile-switcher footer {
+    border-top: var(--cb-stroke-1) solid var(--cb-line);
+    padding: var(--cb-space-10);
+  }
+  .cb-profile-switcher footer .cb-button {
+    width: 100%;
+  }
+  .cb-source-pick .cb-button-label > svg {
+    transform: rotate(90deg);
+    transition: transform var(--cb-duration-160) ease;
+  }
+  .cb-source-pick[data-popup-open] .cb-button-label > svg {
+    transform: rotate(-90deg);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .cb-source-pick .cb-button-label > svg,
+    .cb-profile-switch-option {
+      transition: none;
+    }
+  }
+  @media (max-width: 950px) {
+    .cb-global-nav .cb-source-pick {
+      display: inline-flex;
+      max-width: 108px;
+      padding-inline: var(--cb-space-8);
+    }
+  }
+}

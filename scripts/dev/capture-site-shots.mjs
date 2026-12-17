@@ -132,7 +132,7 @@ const fixtureSource = (lang, theme) => `
   window.__cb.setCommands({
     // 页脚只留「Crossbow」：应用版本由官网下载卡片负责，截图里不写死。
     "plugin:app|version": "",
-    get_ui_settings: { theme: ${JSON.stringify(theme)}, lang: ${JSON.stringify(lang)}, lightweight_close: false, deep_link_import_confirm: true },
+    get_ui_settings: { theme: ${JSON.stringify(theme)}, lang: ${JSON.stringify(lang)}, lightweight_close: false, deep_link_import_confirm: true, auto_start_core: false, auto_enable_sysproxy: false, silent_start: false },
     platform_capabilities: { system_proxy: true, tun: true, app_update: false },
     core_status: { state: "Running" },
     list_profiles: [demo.profile],

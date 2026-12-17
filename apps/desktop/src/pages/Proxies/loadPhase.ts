@@ -1,5 +1,4 @@
-export type ProxiesPhase =
-  "loading" | "error" | "noConfig" | "missingCore" | "stopped" | "ready";
+export type ProxiesPhase = "loading" | "error" | "noConfig" | "missingCore" | "stopped" | "ready";
 
 /** 首屏加载中快照连续落空时，最多再快速重读这么多次，之后交回 5 秒轮询。 */
 export const MAX_NULL_RETRIES = 3;

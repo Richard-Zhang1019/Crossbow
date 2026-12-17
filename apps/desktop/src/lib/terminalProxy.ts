@@ -22,7 +22,8 @@ export function readPreferredShell(
   userAgent = typeof navigator !== "undefined" ? navigator.userAgent : "",
 ): TerminalShell {
   try {
-    const stored = typeof localStorage !== "undefined" ? localStorage.getItem(SHELL_STORAGE_KEY) : null;
+    const stored =
+      typeof localStorage !== "undefined" ? localStorage.getItem(SHELL_STORAGE_KEY) : null;
     if (isShell(stored)) return stored;
   } catch {
     // 禁用存储时回退到系统默认 shell

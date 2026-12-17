@@ -26,6 +26,30 @@ pub(crate) fn gen_id() -> String {
 
 // ---------- Profile 命令 ----------
 
+pub(crate) fn tun_fake_ip_active(state: &AppState) -> bool {
+    if state.core().status() != CoreStatus::Running {
+        return false;
+    }
+    state
+        .store
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .data()
+        .engine
+        .tun_enable
+}
+
+pub(crate) fn validate_profile_content_size(content: &str) -> Result<(), String> {
+    if content.len() > crossbow_core::subscription::MAX_SUBSCRIPTION_BYTES {
+        return Err(tr_msg(
+            "配置内容超过 8 MiB 上限",
+            "Profile content exceeds 8 MiB limit",
+        )
+        .into());
+    }
+    Ok(())
+}
+
 /// 导入 URL 订阅的共享实现（命令与深链接共用）。
 pub(crate) fn import_url_blocking(
     state: &AppState,
@@ -41,7 +65,12 @@ pub(crate) fn import_url_blocking(
             url.to_owned(),
         );
     }
-    let fetched = fetch_subscription(url, 30).map_err(|e| e.to_string())?;
+    let fetched = crossbow_core::subscription::fetch_subscription_with_tun_fake_ip(
+        url,
+        30,
+        tun_fake_ip_active(state),
+    )
+    .map_err(|e| e.to_string())?;
     validate_profile_content(&fetched.content).map_err(|e| e.to_string())?;
     let fallback_name = tr_msg("订阅", "Subscription");
     let fallback = url
@@ -63,12 +92,13 @@ pub(crate) fn import_url_blocking(
     profile.traffic = fetched.traffic;
     profile.last_updated = Some(now_secs());
 
+    let use_overrides = !state.safe_mode.load(std::sync::atomic::Ordering::Acquire);
     let _session = state
         .package_session
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    persist_imported_profile(&mut store, &profile)?;
+    persist_imported_profile_with(&mut store, &profile, use_overrides)?;
     Ok(profile)
 }
 
@@ -87,26 +117,37 @@ pub(crate) fn import_content_blocking(
     name: String,
     content: String,
 ) -> Result<Profile, String> {
+    validate_profile_content_size(&content)?;
     let content = crossbow_core::subscription::normalize_profile_content(&content)
         .map_err(|e| e.to_string())?;
     let mut profile = make_profile(gen_id(), name, ProfileKind::Local, None);
     profile.content = content;
     profile.last_updated = Some(now_secs());
 
+    let use_overrides = !state.safe_mode.load(std::sync::atomic::Ordering::Acquire);
     let _session = state
         .package_session
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    persist_imported_profile(&mut store, &profile)?;
+    persist_imported_profile_with(&mut store, &profile, use_overrides)?;
     Ok(profile)
 }
 
-fn persist_imported_profile(store: &mut Store, profile: &Profile) -> Result<(), String> {
+fn persist_imported_profile_with(
+    store: &mut Store,
+    profile: &Profile,
+    use_overrides: bool,
+) -> Result<(), String> {
     store.transaction(|data| {
-        validate_import_candidate(data, profile)?;
+        validate_import_candidate_with(data, profile, use_overrides)?;
         data.add_profile(profile.clone())
     })
+}
+
+#[cfg(test)]
+fn persist_imported_profile(store: &mut Store, profile: &Profile) -> Result<(), String> {
+    persist_imported_profile_with(store, profile, true)
 }
 
 /// Validate against the engine inside the same Store transaction as publication.
@@ -115,10 +156,18 @@ pub(crate) fn validate_import_candidate(
     data: &crossbow_core::StoreSchema,
     profile: &Profile,
 ) -> Result<(), String> {
+    validate_import_candidate_with(data, profile, true)
+}
+
+pub(crate) fn validate_import_candidate_with(
+    data: &crossbow_core::StoreSchema,
+    profile: &Profile,
+    use_overrides: bool,
+) -> Result<(), String> {
     let mut candidate = data.clone();
     candidate.profiles.push(profile.clone());
     candidate.active_profile = Some(profile.id.clone());
-    crossbow_core::render_config(&candidate)
+    crossbow_core::render_config_with(&candidate, use_overrides)
         .map(|_| ())
         .map_err(|_| {
             match data.engine.engine {
@@ -193,7 +242,7 @@ pub(crate) fn format_custom_group_warnings(
 /// 刷新一次订阅（命令与调度器共用）：拉取 → 校验 → 当前档案走配置切换
 /// （能热重载就热重载，失败退回旧内容）→ 记录结果。网络请求不持有 store 锁。
 pub(crate) fn refresh_profile_blocking(state: &AppState, id: &str) -> Result<Profile, String> {
-    let (generation, url) = {
+    let (generation, url, tun_active) = {
         let session = state
             .package_session
             .lock()
@@ -204,9 +253,12 @@ pub(crate) fn refresh_profile_blocking(state: &AppState, id: &str) -> Result<Pro
             .profile(id)
             .and_then(|p| p.url.clone())
             .ok_or("profile not found or has no url")?;
-        (session.generation, url)
+        let tun_active =
+            state.core().status() == CoreStatus::Running && store.data().engine.tun_enable;
+        (session.generation, url, tun_active)
     };
-    let fetched = fetch_subscription(&url, 30);
+    let fetched =
+        crossbow_core::subscription::fetch_subscription_with_tun_fake_ip(&url, 30, tun_active);
     let session = state
         .package_session
         .lock()
@@ -506,5 +558,24 @@ mod import_persistence_tests {
             std::fs::read(dir.path().join("store.json")).unwrap(),
             before_disk
         );
+    }
+
+    #[test]
+    fn safe_mode_import_validation_skips_broken_overrides() {
+        let mut schema = crossbow_core::StoreSchema::default();
+        schema.overrides.push(crossbow_core::OverrideDef {
+            id: "bad-ov".into(),
+            name: "Bad".into(),
+            kind: crossbow_core::OverrideKind::Script,
+            enabled: true,
+            content: "not valid javascript ((((".into(),
+            last_error: None,
+        });
+        let mut profile = make_profile("new".into(), "new".into(), ProfileKind::Local, None);
+        profile.content = "proxies: []\nrules: ['MATCH,DIRECT']".into();
+        profile.override_ids = vec!["bad-ov".into()];
+
+        assert!(validate_import_candidate_with(&schema, &profile, true).is_err());
+        assert!(validate_import_candidate_with(&schema, &profile, false).is_ok());
     }
 }

@@ -36,17 +36,12 @@ test("desktop native buttons are created only by ButtonBase", () => {
         violations.push(
           path.relative(root, file) +
             ":" +
-            (source.getLineAndCharacterOfPosition(node.getStart(source)).line +
-              1),
+            (source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1),
         );
       }
       ts.forEachChild(node, visit);
     }
     visit(source);
   }
-  assert.deepEqual(
-    violations,
-    [],
-    "Use Button for actions or ButtonBase for structural controls",
-  );
+  assert.deepEqual(violations, [], "Use Button for actions or ButtonBase for structural controls");
 });

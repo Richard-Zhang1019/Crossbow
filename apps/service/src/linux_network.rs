@@ -87,16 +87,61 @@ pub fn routing_rows(family: u8, rules: bool) -> Result<Vec<Value>, String> {
     Ok(result)
 }
 
-pub fn device_index() -> Result<Option<u32>, String> {
-    interface_index(DEVICE)
+#[derive(Debug, Default)]
+pub struct NetworkSnapshot {
+    pub links: Vec<Value>,
+    pub rules_v4: Vec<Value>,
+    pub rules_v6: Vec<Value>,
+    pub routes_v4: Vec<Value>,
+    pub routes_v6: Vec<Value>,
 }
 
-pub fn interface_index(name: &str) -> Result<Option<u32>, String> {
-    Ok(rows(&["-j", "link", "show"])?
+pub fn capture_snapshot() -> Result<NetworkSnapshot, String> {
+    Ok(NetworkSnapshot {
+        links: rows(&["-j", "-d", "link", "show"])?,
+        rules_v4: routing_rows(4, true)?,
+        rules_v6: routing_rows(6, true)?,
+        routes_v4: routing_rows(4, false)?,
+        routes_v6: routing_rows(6, false)?,
+    })
+}
+
+impl NetworkSnapshot {
+    pub fn device_index(&self) -> Option<u32> {
+        link_index(&self.links, DEVICE)
+    }
+
+    pub fn rules(&self, family: u8) -> &[Value] {
+        if family == 4 {
+            &self.rules_v4
+        } else {
+            &self.rules_v6
+        }
+    }
+
+    pub fn routes(&self, family: u8) -> &[Value] {
+        if family == 4 {
+            &self.routes_v4
+        } else {
+            &self.routes_v6
+        }
+    }
+}
+
+fn link_index(links: &[Value], name: &str) -> Option<u32> {
+    links
         .iter()
         .find(|link| link["ifname"] == name)
         .and_then(|link| link["ifindex"].as_u64())
-        .and_then(|index| u32::try_from(index).ok()))
+        .and_then(|index| u32::try_from(index).ok())
+}
+
+pub fn interface_index(name: &str) -> Result<Option<u32>, String> {
+    Ok(link_index(&rows(&["-j", "link", "show"])?, name))
+}
+
+pub fn device_index() -> Result<Option<u32>, String> {
+    interface_index(DEVICE)
 }
 
 fn number(value: &Value, expected: u32) -> bool {
@@ -694,23 +739,39 @@ fn check_network(
     enabled: bool,
     require_device: bool,
 ) -> Result<(Vec<String>, Option<WireguardPlan>), String> {
-    let links = rows(&["-j", "-d", "link", "show"])?;
-    let mut rules = routing_rows(4, true)?;
-    rules.extend(routing_rows(6, true)?);
-    let mut routes = routing_rows(4, false)?;
-    routes.extend(routing_rows(6, false)?);
+    check_network_with_snapshot(
+        &capture_snapshot()?,
+        own_ifindex,
+        own_pids,
+        enabled,
+        require_device,
+    )
+}
+
+fn check_network_with_snapshot(
+    snapshot: &NetworkSnapshot,
+    own_ifindex: Option<u32>,
+    own_pids: &[u32],
+    enabled: bool,
+    require_device: bool,
+) -> Result<(Vec<String>, Option<WireguardPlan>), String> {
+    let mut rules = snapshot.rules_v4.clone();
+    rules.extend_from_slice(&snapshot.rules_v6);
+    let mut routes = snapshot.routes_v4.clone();
+    routes.extend_from_slice(&snapshot.routes_v6);
     let plan = if enabled
         && (require_device
             || own_ifindex.is_some()
-            || links
+            || snapshot
+                .links
                 .iter()
                 .any(|link| link["linkinfo"]["info_kind"] == "wireguard"))
     {
-        Some(wireguard_topology(&links, &routes)?)
+        Some(wireguard_topology(&snapshot.links, &routes)?)
     } else {
         None
     };
-    let mut result = inspect(&links, &rules, &routes, own_ifindex, plan.as_ref());
+    let mut result = inspect(&snapshot.links, &rules, &routes, own_ifindex, plan.as_ref());
     result.extend(rp_filter_conflicts(
         &rows(&["-j", "-4", "address", "show", "up"])?,
         own_ifindex,
@@ -752,11 +813,35 @@ pub fn ensure_available_with_wireguard(
     own_pids: &[u32],
     enabled: bool,
 ) -> Result<(), String> {
-    ensure_no_conflicts(check_network(own_ifindex, own_pids, enabled, true)?.0)
+    ensure_available_with_snapshot(&capture_snapshot()?, own_ifindex, own_pids, enabled)
+}
+
+pub fn ensure_available_with_snapshot(
+    snapshot: &NetworkSnapshot,
+    own_ifindex: Option<u32>,
+    own_pids: &[u32],
+    enabled: bool,
+) -> Result<(), String> {
+    ensure_no_conflicts(
+        check_network_with_snapshot(snapshot, own_ifindex, own_pids, enabled, true)?.0,
+    )
 }
 
 pub fn wireguard_plan(own_ifindex: Option<u32>, own_pids: &[u32]) -> Result<WireguardPlan, String> {
-    let (found, plan) = check_network(own_ifindex, own_pids, true, true)?;
+    let plan = wireguard_plan_with_snapshot(&capture_snapshot()?, own_ifindex, own_pids)?;
+    // A fresh probe keeps the public precheck strict even if the snapshot aged.
+    if interface_index(&plan.device)? != Some(plan.ifindex) {
+        return Err("WireGuard 接口在预检期间发生变化".into());
+    }
+    Ok(plan)
+}
+
+pub fn wireguard_plan_with_snapshot(
+    snapshot: &NetworkSnapshot,
+    own_ifindex: Option<u32>,
+    own_pids: &[u32],
+) -> Result<WireguardPlan, String> {
+    let (found, plan) = check_network_with_snapshot(snapshot, own_ifindex, own_pids, true, true)?;
     ensure_no_conflicts(found)?;
     let mut plan = plan.ok_or("无法核实 WireGuard 分流状态")?;
     let protected: Vec<Prefix> = plan
@@ -790,9 +875,8 @@ pub fn wireguard_plan(own_ifindex: Option<u32>, own_pids: &[u32]) -> Result<Wire
             return Err("WireGuard 对端没有可确认的外部出口".into());
         }
     }
-    if interface_index(&plan.device)? != Some(plan.ifindex) {
-        return Err("WireGuard 接口在预检期间发生变化".into());
-    }
+    // The plan is derived from the shared snapshot; session callers compare it
+    // with the expected plan, so no additional `ip link` probe is needed here.
     Ok(plan)
 }
 
@@ -860,6 +944,34 @@ mod tests {
         assert!(!builtin_rule(
             &json!({"priority":32766,"src":"all","table":"main","fwmark":"0x1"})
         ));
+    }
+
+    #[test]
+    fn network_snapshot_reuses_captured_links_and_family_rows() {
+        let mut snapshot = NetworkSnapshot::default();
+        assert_eq!(snapshot.device_index(), None);
+        assert!(snapshot.rules(4).is_empty());
+        assert!(snapshot.routes(6).is_empty());
+        snapshot.links = vec![
+            json!({"ifname":"eth0","ifindex":2}),
+            json!({"ifname":DEVICE,"ifindex":9}),
+        ];
+        snapshot.rules_v4 = vec![json!({"priority":PRIORITY})];
+        snapshot.rules_v6 = vec![json!({"priority":WIREGUARD_PRIORITY})];
+        snapshot.routes_v4 = vec![json!({"dst":"default"})];
+        snapshot.routes_v6 = vec![json!({"dst":"::/0"})];
+        assert_eq!(snapshot.device_index(), Some(9));
+        assert_eq!(snapshot.rules(4).len(), 1);
+        assert_eq!(snapshot.rules(4)[0]["priority"], PRIORITY);
+        assert_eq!(snapshot.rules(6)[0]["priority"], WIREGUARD_PRIORITY);
+        assert_eq!(snapshot.routes(4)[0]["dst"], "default");
+        assert_eq!(snapshot.routes(6)[0]["dst"], "::/0");
+        snapshot.links = vec![json!({"ifname":DEVICE})];
+        assert_eq!(snapshot.device_index(), None);
+        snapshot.links = vec![json!({"ifname":DEVICE,"ifindex":u64::MAX})];
+        assert_eq!(snapshot.device_index(), None);
+        snapshot.links = vec![json!({"ifname":"eth0","ifindex":9})];
+        assert_eq!(snapshot.device_index(), None);
     }
 
     fn wireguard_link() -> Value {

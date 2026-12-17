@@ -5,8 +5,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {runInNewContext} from 'node:vm';
 import links from '../src/docs/markdown-links.mjs';
-const registry=readFileSync(new URL('../src/docs/navigation.ts',import.meta.url),'utf8');
-const docs=JSON.parse(registry.match(/export const documents = ([\s\S]+?) as const;/)[1]);
+const docs = JSON.parse(readFileSync(new URL("../src/docs/documents.json", import.meta.url), "utf8"));
 test('every navigation entry has an independent route in both languages',()=>{
  const slugs=new Set();
  for(const d of docs){assert(!slugs.has(d.slug));slugs.add(d.slug);for(const prefix of ['', 'zh/']){
@@ -42,6 +41,6 @@ test('website sources contain no hardcoded Crossbow app version literals',()=>{
  });
  for(const file of walk(srcRoot)){
   const text=readFileSync(file,'utf8');
-  assert.equal(/\bv0\.\d+(?:\.\d+)?\b/.test(text),false,`hardcoded Crossbow version in ${path.relative(srcRoot,file)}`);
+  assert.equal(/\bv0\.\d+(?:\.\d+)?\b|\b(?:mihomo|sing-box)\s+v?\d+(?:\.\d+)+/.test(text),false,`hardcoded app or kernel version in ${path.relative(srcRoot,file)}`);
  }
 });

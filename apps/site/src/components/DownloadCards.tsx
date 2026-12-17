@@ -20,7 +20,9 @@ export default function DownloadCards({ lang, initial }: { lang: Lang; initial: 
 
   useEffect(() => {
     const key = detectDesktopOs(navigator.userAgent, navigator.maxTouchPoints);
-    setDetected(key === "mac" ? "macOS" : key === "win" ? "Windows" : key === "linux" ? "Linux" : null);
+    setDetected(
+      key === "mac" ? "macOS" : key === "win" ? "Windows" : key === "linux" ? "Linux" : null,
+    );
   }, []);
 
   useEffect(() => {
@@ -39,8 +41,15 @@ export default function DownloadCards({ lang, initial }: { lang: Lang; initial: 
       };
     }
     const run = async () => {
-      const info = await fetchLatestRelease(LATEST_API, { timeoutMs: 8000, signal: controller.signal });
-      if (!dead && info && (!baseline || info.version === baseline || versionNewer(info.version, baseline))) {
+      const info = await fetchLatestRelease(LATEST_API, {
+        timeoutMs: 8000,
+        signal: controller.signal,
+      });
+      if (
+        !dead &&
+        info &&
+        (!baseline || info.version === baseline || versionNewer(info.version, baseline))
+      ) {
         setRelease(info);
       }
     };
@@ -52,9 +61,27 @@ export default function DownloadCards({ lang, initial }: { lang: Lang; initial: 
   }, [initial.version]);
 
   const platforms = [
-    { name: "macOS", detail: i18n("card.1"), url: release.dmgUrl, label: i18n("card.2"), note: i18n("card.3") },
-    { name: "Windows", detail: "x64 (Windows 10 / 11)", url: release.windowsUrl, label: i18n("card.4"), note: i18n("card.5") },
-    { name: "Linux", detail: i18n("card.6"), url: release.linuxUrl, label: i18n("card.7"), note: i18n("card.8") },
+    {
+      name: "macOS",
+      detail: i18n("card.1"),
+      url: release.dmgUrl,
+      label: i18n("card.2"),
+      note: i18n("card.3"),
+    },
+    {
+      name: "Windows",
+      detail: "x64 (Windows 10 / 11)",
+      url: release.windowsUrl,
+      label: i18n("card.4"),
+      note: i18n("card.5"),
+    },
+    {
+      name: "Linux",
+      detail: i18n("card.6"),
+      url: release.linuxUrl,
+      label: i18n("card.7"),
+      note: i18n("card.8"),
+    },
   ];
   const headline = release.version
     ? `${release.version}${release.date ? (lang === "zh" ? `（${release.date}）` : ` (${release.date})`) : ""}${lang === "zh" ? "，" : " · "}${i18n("card.9")}`
@@ -67,13 +94,21 @@ export default function DownloadCards({ lang, initial }: { lang: Lang; initial: 
       </div>
       <div className="download-platforms">
         {platforms.map((p) => (
-          <article key={p.name} className={"download-platform" + (detected === p.name ? " recommended" : "")}>
+          <article
+            key={p.name}
+            className={"download-platform" + (detected === p.name ? " recommended" : "")}
+          >
             <span className="platform-detail">{p.detail}</span>
             {detected === p.name && <span className="platform-badge">{i18n("card.15")}</span>}
             <h3>Crossbow for {p.name}</h3>
             <p>{p.note}</p>
             <div className="platform-actions">
-              <a className="primary-button" href={p.url ?? LATEST} target="_blank" rel="noopener noreferrer">
+              <a
+                className="primary-button"
+                href={p.url ?? LATEST}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
                 {p.label}
               </a>
             </div>
@@ -81,8 +116,14 @@ export default function DownloadCards({ lang, initial }: { lang: Lang; initial: 
         ))}
       </div>
       <div className="download-links">
-        <a href={LATEST} target="_blank" rel="noopener noreferrer">{i18n("card.16")}</a>
-        {release.checksumsUrl && <a href={release.checksumsUrl} target="_blank" rel="noopener noreferrer">SHA256SUMS ↗</a>}
+        <a href={LATEST} target="_blank" rel="noopener noreferrer">
+          {i18n("card.16")}
+        </a>
+        {release.checksumsUrl && (
+          <a href={release.checksumsUrl} target="_blank" rel="noopener noreferrer">
+            SHA256SUMS ↗
+          </a>
+        )}
       </div>
     </>
   );

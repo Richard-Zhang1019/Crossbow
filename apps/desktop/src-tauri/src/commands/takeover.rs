@@ -78,6 +78,9 @@ pub(crate) async fn diagnosis_enable_sysproxy(app: AppHandle) -> Result<(), Stri
     let _ = app.emit("sysproxy://status", state.sysproxy.status());
     refresh_tray(&app);
     notifications::result(&app, "diagnostics-proxy", "tray.proxy", result.clone());
+    if result.is_ok() {
+        notifications::resolve(&app, "sysproxy-auto-enable");
+    }
     result
 }
 

@@ -375,6 +375,7 @@ async function scenarioWindowControls(page) {
         }, { lang, theme });
         await eventually(page, `应用语言和主题 ${label}`, async (p) =>
           await p.locator(".cb-primary-nav button", { hasText: labels[0] }).isVisible()
+          && (await p.evaluate(() => document.documentElement.lang)) === (lang === "zh" ? "zh-CN" : "en")
           && (await p.evaluate(() => document.documentElement.classList.contains("dark"))) === (theme === "dark"));
         for (const [index, name] of labels.entries()) {
           const button = page.locator(".cb-primary-nav button", { hasText: name });

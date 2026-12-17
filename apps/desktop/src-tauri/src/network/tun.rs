@@ -595,7 +595,8 @@ fn wait_tun_listener(
     let deadline = Instant::now() + crate::engine::timing::TUN_LISTENER_DEADLINE;
     let log_path = state.data_dir.join("runtime/core-stdio.log");
     loop {
-        if let Ok(log) = std::fs::read_to_string(&log_path) {
+        // 内核日志无上限：只看末尾 256 KiB，别把整个文件读进内存。
+        if let Ok(log) = crate::platform::fs_perms::read_tail_utf8(&log_path, 256 * 1024) {
             if let Some(line) = log
                 .lines()
                 .find(|line| line.contains("Start TUN listening error"))

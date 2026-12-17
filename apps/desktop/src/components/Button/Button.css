@@ -1,161 +1,230 @@
 /* The default positioning must stay below layout utilities such as absolute/sticky. */
-@layer base { .cb-button { position:relative; } }
-.cb-button-base {
-  transition:
-    background-color var(--cb-duration-140) var(--cb-ease-out),
-    border-color var(--cb-duration-140) var(--cb-ease-out),
-    color var(--cb-duration-140) var(--cb-ease-out),
-    opacity var(--cb-duration-140) var(--cb-ease-out);
+@layer base {
+  .cb-button {
+    position: relative;
+  }
 }
-/* All action-button visuals live here. Pages may control placement, never paint. */
-.cb-button {
-  --button-height: var(--cb-control-height);
-  --button-bg: var(--cb-bg);
-  --button-ink: var(--cb-text);
-  --button-line: var(--cb-line-strong);
-  --button-hover: var(--cb-surface);
-  --button-hover-line: var(--cb-accent-line);
-  --button-pressed: var(--cb-surface-2);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  min-width: 0;
-  height: var(--button-height);
-  min-height: var(--button-height);
-  padding: 0 var(--cb-space-11);
-  gap: var(--cb-space-7);
-  border: var(--cb-stroke-1) solid var(--button-line);
-  border-radius: var(--cb-radius-control);
-  background: var(--button-bg);
-  color: var(--button-ink);
-  font: inherit;
-  font-size: var(--cb-type-control);
-  font-weight: var(--cb-weight-medium);
-  line-height: var(--cb-leading-20-px);
-  text-align: center;
-  white-space: nowrap;
-  vertical-align: middle;
-  user-select: none;
-  touch-action: manipulation;
-  transition:
-    background-color var(--cb-duration-140) var(--cb-ease-out),
-    border-color var(--cb-duration-140) var(--cb-ease-out),
-    color var(--cb-duration-140) var(--cb-ease-out),
-    transform var(--cb-duration-100) var(--cb-ease-out);
+
+@layer components {
+  .cb-button-base {
+    transition:
+      background-color var(--cb-duration-140) var(--cb-ease-out),
+      border-color var(--cb-duration-140) var(--cb-ease-out),
+      color var(--cb-duration-140) var(--cb-ease-out),
+      opacity var(--cb-duration-140) var(--cb-ease-out);
+  }
+  /* All action-button visuals live here. Pages may control placement, never paint. */
+  .cb-button {
+    --button-height: var(--cb-control-height);
+    --button-bg: var(--cb-bg);
+    --button-ink: var(--cb-text);
+    --button-line: var(--cb-line-strong);
+    --button-hover: var(--cb-surface);
+    --button-hover-line: var(--cb-accent-line);
+    --button-pressed: var(--cb-surface-2);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    min-width: 0;
+    height: var(--button-height);
+    min-height: var(--button-height);
+    padding: 0 var(--cb-space-11);
+    gap: var(--cb-space-7);
+    border: var(--cb-stroke-1) solid var(--button-line);
+    border-radius: var(--cb-radius-control);
+    background: var(--button-bg);
+    color: var(--button-ink);
+    font: inherit;
+    font-size: var(--cb-type-control);
+    font-weight: var(--cb-weight-medium);
+    line-height: var(--cb-leading-20-px);
+    text-align: center;
+    white-space: nowrap;
+    vertical-align: middle;
+    user-select: none;
+    touch-action: manipulation;
+    transition:
+      background-color var(--cb-duration-140) var(--cb-ease-out),
+      border-color var(--cb-duration-140) var(--cb-ease-out),
+      color var(--cb-duration-140) var(--cb-ease-out),
+      transform var(--cb-duration-100) var(--cb-ease-out);
+  }
+  .cb-button[data-context="toolbar"] {
+    --button-height: var(--cb-control-height-toolbar);
+    --button-bg: var(--cb-bg);
+    --button-ink: var(--cb-text-dim);
+    --button-hover: var(--cb-surface-2);
+    padding-inline: var(--cb-space-12);
+  }
+  .cb-button[data-size="small"] {
+    --button-height: var(--cb-control-height-compact);
+    padding-inline: var(--cb-space-9);
+    font-size: var(--cb-type-caption);
+    border-radius: var(--cb-radius-6);
+  }
+  .cb-button[data-icon-only] {
+    width: var(--button-height);
+    padding: 0;
+  }
+  .cb-button[data-variant="ghost"] {
+    --button-bg: transparent;
+    --button-line: transparent;
+    --button-ink: var(--cb-text-dim);
+    --button-hover: var(--cb-surface-2);
+    --button-hover-line: var(--cb-line-strong);
+  }
+  .cb-button[data-variant="inline"] {
+    --button-height: var(--cb-space-24);
+    --button-bg: transparent;
+    --button-line: transparent;
+    --button-ink: var(--cb-accent);
+    --button-hover: transparent;
+    --button-hover-line: transparent;
+    --button-pressed: transparent;
+    vertical-align: middle;
+  }
+  .cb-button[data-variant="primary"] {
+    --button-bg: var(--cb-primary);
+    --button-ink: var(--cb-on-primary);
+    --button-line: var(--cb-primary);
+    --button-hover: color-mix(in srgb, var(--cb-primary) 88%, var(--cb-bg));
+    --button-hover-line: var(--cb-primary);
+    --button-pressed: color-mix(in srgb, var(--cb-primary) 80%, var(--cb-bg));
+  }
+  /* Toggle buttons stay in their selected paint while hovered (aria-pressed). */
+  .cb-button[aria-pressed="true"] {
+    --button-bg: var(--cb-primary);
+    --button-ink: var(--cb-on-primary);
+    --button-line: var(--cb-primary);
+    --button-hover: color-mix(in srgb, var(--cb-primary) 88%, var(--cb-bg));
+    --button-hover-line: var(--cb-primary);
+    --button-pressed: color-mix(in srgb, var(--cb-primary) 80%, var(--cb-bg));
+  }
+  .cb-button[data-tone="danger"] {
+    --button-ink: var(--cb-bad);
+    --button-line: color-mix(in srgb, var(--cb-bad) 38%, var(--cb-line));
+    --button-hover: color-mix(in srgb, var(--cb-bad) 8%, var(--cb-bg));
+    --button-hover-line: var(--cb-bad);
+    --button-pressed: color-mix(in srgb, var(--cb-bad) 14%, var(--cb-bg));
+  }
+  .cb-button[data-tone="danger"][data-variant="primary"] {
+    --button-bg: var(--cb-bad);
+    --button-ink: var(--cb-bg);
+    --button-line: var(--cb-bad);
+    --button-hover: color-mix(in srgb, var(--cb-bad) 88%, var(--cb-text));
+    --button-pressed: color-mix(in srgb, var(--cb-bad) 80%, var(--cb-text));
+  }
+  .cb-button[data-tone="accent"] {
+    --button-line: var(--cb-accent-line);
+    --button-ink: var(--cb-text);
+    --button-hover: var(--cb-accent-soft);
+  }
+  .cb-button[data-tone="muted"] {
+    --button-ink: var(--cb-faint);
+    --button-hover: var(--cb-surface);
+    --button-pressed: var(--cb-surface-2);
+  }
+  .cb-button[data-tone="muted"][aria-busy="true"] {
+    --button-ink: var(--cb-accent);
+  }
+  .cb-button[data-success] {
+    --button-ink: var(--cb-ok);
+  }
+  .cb-button-label {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: inherit;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .cb-button-label > svg {
+    flex: none;
+  }
+  .cb-button[data-loading] .cb-button-label {
+    opacity: 0;
+  }
+  .cb-button-spinner {
+    position: absolute;
+    top: calc(50% - 7.5px);
+    left: calc(50% - 7.5px);
+    animation: cb-button-spin var(--cb-duration-750) linear infinite;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .cb-button:hover:not(:disabled):not([aria-disabled="true"]) {
+      background: var(--button-hover);
+      border-color: var(--button-hover-line);
+      color: var(--button-ink);
+    }
+    .cb-button[data-variant="inline"][data-tone="neutral"]:hover:not(:disabled):not(
+      [aria-disabled="true"]
+    ):not([data-success]) {
+      --button-ink: color-mix(in srgb, var(--cb-accent) 75%, var(--cb-text));
+    }
+    .cb-button[data-tone="muted"]:hover:not(:disabled):not([aria-disabled="true"]) {
+      --button-ink: var(--cb-text-dim);
+    }
+  }
+  .cb-button:active:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--button-pressed);
+    transform: translateY(0.5px);
+  }
+  .cb-button:focus-visible {
+    outline: var(--cb-stroke-2) solid var(--cb-accent);
+    outline-offset: var(--cb-stroke-2);
+  }
+  .cb-button-base:not(:disabled):not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+  .cb-button-base:disabled,
+  .cb-button-base[aria-disabled="true"] {
+    cursor: not-allowed;
+  }
+  .cb-button:disabled,
+  .cb-button[aria-disabled="true"] {
+    opacity: var(--cb-opacity-disabled);
+  }
+  .cb-button[data-loading]:disabled {
+    opacity: var(--cb-opacity-0_75);
+    cursor: wait;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .cb-button-base,
+    .cb-button {
+      transition: none;
+    }
+    .cb-button:active:not(:disabled) {
+      transform: none;
+    }
+    .cb-button-spinner {
+      animation: none;
+    }
+  }
+  @media (forced-colors: active) {
+    .cb-button:disabled {
+      color: GrayText;
+      border-color: GrayText;
+    }
+    .cb-button:focus-visible {
+      outline-color: Highlight;
+    }
+    .cb-button[aria-pressed="true"] {
+      --button-bg: Highlight;
+      --button-ink: HighlightText;
+      --button-line: Highlight;
+      --button-hover: Highlight;
+      --button-hover-line: Highlight;
+      --button-pressed: Highlight;
+      background: Highlight;
+      color: HighlightText;
+      border-color: Highlight;
+    }
+  }
 }
-.cb-button[data-context="toolbar"] {
-  --button-height: var(--cb-control-height-toolbar);
-  --button-bg: var(--cb-bg);
-  --button-ink: var(--cb-text-dim);
-  --button-hover: var(--cb-surface-2);
-  padding-inline: var(--cb-space-12);
-}
-.cb-button[data-size="small"] {
-  --button-height: var(--cb-control-height-compact);
-  padding-inline: var(--cb-space-9);
-  font-size: var(--cb-type-caption);
-  border-radius: var(--cb-radius-6);
-}
-.cb-button[data-icon-only] {
-  width: var(--button-height);
-  padding: 0;
-}
-.cb-button[data-variant="primary"] {
-  --button-bg: var(--cb-primary);
-  --button-ink: var(--cb-on-primary);
-  --button-line: var(--cb-primary);
-  --button-hover: color-mix(in srgb, var(--cb-primary) 88%, var(--cb-bg));
-  --button-hover-line: var(--cb-primary);
-  --button-pressed: color-mix(in srgb, var(--cb-primary) 80%, var(--cb-bg));
-}
-.cb-button[data-tone="danger"] {
-  --button-ink: var(--cb-bad);
-  --button-line: color-mix(in srgb, var(--cb-bad) 38%, var(--cb-line));
-  --button-hover: color-mix(in srgb, var(--cb-bad) 8%, var(--cb-bg));
-  --button-hover-line: var(--cb-bad);
-  --button-pressed: color-mix(in srgb, var(--cb-bad) 14%, var(--cb-bg));
-}
-.cb-button[data-tone="danger"][data-variant="primary"] {
-  --button-bg: var(--cb-bad);
-  --button-ink: var(--cb-bg);
-  --button-line: var(--cb-bad);
-  --button-hover: color-mix(in srgb, var(--cb-bad) 88%, var(--cb-text));
-  --button-pressed: color-mix(in srgb, var(--cb-bad) 80%, var(--cb-text));
-}
-.cb-button-label {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: inherit;
-  min-width: 0;
-  max-width: 100%;
-}
-.cb-button-label > svg {
-  flex: none;
-}
-.cb-button[data-loading] .cb-button-label {
-  opacity: 0;
-}
-.cb-button-spinner {
-  position: absolute;
-  top: calc(50% - 7.5px);
-  left: calc(50% - 7.5px);
-  animation: cb-button-spin var(--cb-duration-750) linear infinite;
-}
+
 @keyframes cb-button-spin {
   to {
     transform: rotate(360deg);
-  }
-}
-@media (hover: hover) and (pointer: fine) {
-  .cb-button:hover:not(:disabled):not([aria-disabled="true"]) {
-    background: var(--button-hover);
-    border-color: var(--button-hover-line);
-    color: var(--button-ink);
-  }
-}
-.cb-button:active:not(:disabled):not([aria-disabled="true"]) {
-  background: var(--button-pressed);
-  transform: translateY(0.5px);
-}
-.cb-button:focus-visible {
-  outline: var(--cb-stroke-2) solid var(--cb-accent);
-  outline-offset: var(--cb-stroke-2);
-}
-.cb-button-base:not(:disabled):not([aria-disabled="true"]) {
-  cursor: pointer;
-}
-.cb-button-base:disabled,
-.cb-button-base[aria-disabled="true"] {
-  cursor: not-allowed;
-}
-.cb-button:disabled,
-.cb-button[aria-disabled="true"] {
-  opacity: var(--cb-opacity-disabled);
-}
-.cb-button[data-loading]:disabled {
-  opacity: var(--cb-opacity-0_75);
-  cursor: wait;
-}
-@media (prefers-reduced-motion: reduce) {
-  .cb-button-base,
-  .cb-button {
-    transition: none;
-  }
-  .cb-button:active:not(:disabled) {
-    transform: none;
-  }
-  .cb-button-spinner {
-    animation: none;
-  }
-}
-@media (forced-colors: active) {
-  .cb-button:disabled {
-    color: GrayText;
-    border-color: GrayText;
-  }
-  .cb-button:focus-visible {
-    outline-color: Highlight;
   }
 }

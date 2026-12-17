@@ -26,13 +26,87 @@ fn render_schema(
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OverrideRenderStamp {
+    id: String,
+    kind: crossbow_core::OverrideKind,
+    enabled: bool,
+    content: String,
+    last_error: Option<String>,
+}
+
+impl OverrideRenderStamp {
+    fn capture(over: &crossbow_core::OverrideDef) -> Self {
+        Self {
+            id: over.id.clone(),
+            kind: over.kind,
+            enabled: over.enabled,
+            content: over.content.clone(),
+            last_error: over.last_error.clone(),
+        }
+    }
+
+    fn matches_unchanged(&self, current: &crossbow_core::OverrideDef) -> bool {
+        current.kind == self.kind
+            && current.enabled == self.enabled
+            && current.content == self.content
+            && current.last_error == self.last_error
+    }
+}
+
+fn apply_render_override_errors(
+    data: &mut crossbow_core::StoreSchema,
+    active_profile: &Option<String>,
+    before: &[OverrideRenderStamp],
+    after: &crossbow_core::StoreSchema,
+) {
+    if data.active_profile != *active_profile {
+        return;
+    }
+    for stamp in before {
+        let Some(rendered_over) = after.overrides.iter().find(|over| over.id == stamp.id) else {
+            continue;
+        };
+        if rendered_over.last_error == stamp.last_error {
+            continue;
+        }
+        // 渲染期间该 override 的内容/开关/类型/错误状态若被并发修改，保留新状态，不覆盖。
+        let unchanged = data
+            .overrides
+            .iter()
+            .find(|over| over.id == stamp.id)
+            .is_some_and(|over| stamp.matches_unchanged(over));
+        if unchanged {
+            data.set_override_error(&stamp.id, rendered_over.last_error.clone());
+        }
+    }
+}
+
 /// 渲染已提交的当前配置（记录覆写错误到 store，供 UI 展示）。
+///
+/// 渲染可能执行外部覆写脚本，耗时不可控；锁内只克隆配置，渲染在锁外进行。
+/// 完成后只按 override id 回写本次渲染真正改变的 last_error，期间并发写入
+/// store 的其他修改（包括别的 override 错误）或新修改过的覆写脚本不会被旧报错覆盖。
 pub(crate) fn render_current(
     state: &AppState,
     use_overrides: bool,
 ) -> Result<crossbow_core::Rendered, String> {
-    let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    render_schema(store.data_mut(), use_overrides)
+    let mut snapshot = {
+        let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        store.data().clone()
+    };
+    let active_profile = snapshot.active_profile.clone();
+    let before: Vec<OverrideRenderStamp> = snapshot
+        .overrides
+        .iter()
+        .map(OverrideRenderStamp::capture)
+        .collect();
+    let rendered = render_schema(&mut snapshot, use_overrides);
+    {
+        let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        apply_render_override_errors(store.data_mut(), &active_profile, &before, &snapshot);
+    }
+    rendered
 }
 
 /// 渲染当前档案并确保内核运行；替换运行中的内核使用 `core_restart`。
@@ -68,9 +142,26 @@ pub(crate) fn start_core_holding_op(
 /// A successful spawn only means the process exists. Do not expose TUN or
 /// system proxy as enabled until the controller confirms the core is ready.
 pub(crate) fn wait_core_running(state: &AppState) -> Result<(), String> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    wait_core_running_loop(
+        || state.core().status(),
+        || state.exit.ensure_open(),
+        std::time::Duration::from_secs(120),
+        std::time::Duration::from_millis(100),
+    )
+}
+
+/// 轮询期间每轮都检查退出标志：关机/注销准备时不能被最长 120s 的启动
+/// 等待拖住；错误立即可重试，内核由退出流程接手。
+fn wait_core_running_loop(
+    mut status: impl FnMut() -> CoreStatus,
+    mut ensure_open: impl FnMut() -> Result<(), String>,
+    timeout: std::time::Duration,
+    step: std::time::Duration,
+) -> Result<(), String> {
+    let deadline = std::time::Instant::now() + timeout;
     loop {
-        match state.core().status() {
+        ensure_open()?;
+        match status() {
             CoreStatus::Running => return Ok(()),
             CoreStatus::Crashed(error) => return Err(error),
             CoreStatus::Stopped => return Err(tr_msg("内核已停止", "Core is stopped").into()),
@@ -79,7 +170,7 @@ pub(crate) fn wait_core_running(state: &AppState) -> Result<(), String> {
         if std::time::Instant::now() >= deadline {
             return Err(tr_msg("等待内核启动超时", "Timed out waiting for core to start").into());
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::thread::sleep(step);
     }
 }
 
@@ -389,19 +480,11 @@ pub(crate) fn commit_config_change_locked(
     state
         .core()
         .log_decision(&format!("config change: {plan:?}"));
-    let old_content = before
-        .active_profile
-        .as_deref()
-        .and_then(|id| before.profile(id));
-    let new_content = after
-        .active_profile
-        .as_deref()
-        .and_then(|id| after.profile(id));
-    let verify_outbound = live.mihomo
-        && after.engine.engine == crossbow_core::Engine::Mihomo
-        && (before.dns != after.dns
-            || before.active_profile != after.active_profile
-            || old_content.map(|p| &p.content) != new_content.map(|p| &p.content));
+    let verify_outbound = should_verify_outbound(live.mihomo, &before, after);
+    let warn_switched_outbound = should_warn_switched_outbound(live.mihomo, &before, after);
+    let switched_profile_id = after.active_profile.clone();
+    let profile_changed = before.active_profile != after.active_profile;
+    let engine_changed = before.engine.engine != after.engine.engine;
     let mut transaction = ConfigChange {
         state,
         before,
@@ -424,16 +507,36 @@ pub(crate) fn commit_config_change_locked(
     };
     // Rollback may have changed the actual proxy state, even when it failed.
     let _ = state.app.emit("sysproxy://status", state.sysproxy.status());
-    if result.is_ok() && running {
-        // A successful reload does not produce a CoreManager Running callback.
-        // Invalidate the old group's cache before fetching the new group order.
-        state
-            .node_menu
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .invalidate_config();
-        #[cfg(target_os = "macos")]
-        refresh_tray_nodes(&state.app, false);
+    if result.is_ok() {
+        if running {
+            // A successful reload does not produce a CoreManager Running callback.
+            // Invalidate the old group's cache before fetching the new group order.
+            state
+                .node_menu
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .invalidate_config();
+            #[cfg(target_os = "macos")]
+            refresh_tray_nodes(&state.app, false);
+        }
+        if warn_switched_outbound && running {
+            let probe_gen =
+                PROFILE_SWITCH_PROBE_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            notifications::resolve(&state.app, PROFILE_SWITCH_OUTBOUND_SOURCE);
+            let expected_rev = state
+                .node_delay_revision
+                .load(std::sync::atomic::Ordering::SeqCst);
+            let expected_pid = state.core().pid();
+            spawn_profile_switch_outbound_check(
+                state.app.clone(),
+                switched_profile_id,
+                probe_gen,
+                expected_rev,
+                expected_pid,
+            );
+        } else if profile_changed || engine_changed || verify_outbound {
+            clear_profile_switch_outbound_notice(&state.app);
+        }
     }
     let _ = state.app.emit("core://status", state.core().status());
     sync_tray_traffic(&state.app);
@@ -775,7 +878,6 @@ pub(crate) fn core_install_inner(
             );
             notice.description = p.stage.clone();
             notifications::publish(&h, notice);
-            let _ = h.emit("core://install-progress", p);
         })?;
     // #466：下载只暂存二进制，不停当前内核、不替换管理器——启用动作
     // 交给 set_engine 的可回滚切换事务（needs_new_process + 运行时就绪
@@ -842,6 +944,7 @@ pub fn profile_group_order_str(content: &str) -> Vec<String> {
 pub(crate) fn select_proxy_inner(state: &AppState, group: &str, name: &str) -> Result<(), String> {
     let _op = state.proxy_op.lock().unwrap_or_else(|e| e.into_inner());
     controller_client(state)?.select_proxy(group, name)?;
+    clear_profile_switch_outbound_notice(&state.app);
     let _ = state.app.emit("proxy://selection-changed", ());
     Ok(())
 }
@@ -857,15 +960,11 @@ pub(crate) fn controller_answers(state: &AppState) -> bool {
     let Some((port, secret)) = state.core().controller() else {
         return false;
     };
-    ureq::AgentBuilder::new()
-        .try_proxy_from_env(false)
-        .redirects(0)
-        .timeout(std::time::Duration::from_millis(800))
-        .build()
-        .get(&format!("http://127.0.0.1:{port}/version"))
-        .set("Authorization", &format!("Bearer {secret}"))
-        .call()
-        .is_ok_and(|response| response.status() == 200)
+    crate::engine::api::probe_controller_version(
+        port,
+        &secret,
+        std::time::Duration::from_millis(800),
+    )
 }
 
 /// 节点操作先执行；只有控制接口不可达（内核正在启动或重启）才等待就绪
@@ -935,6 +1034,160 @@ pub(crate) struct EngineView {
 // 同步命令会在主线程执行直接卡死整个 UI（实测 hang 1.07s 报告）。
 
 // ---------- 深链接 ----------
+
+const PROFILE_SWITCH_OUTBOUND_SOURCE: &str = "profile-switch-outbound";
+static PROFILE_SWITCH_PROBE_GEN: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn clear_profile_switch_outbound_notice(app: &AppHandle) {
+    PROFILE_SWITCH_PROBE_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    notifications::resolve(app, PROFILE_SWITCH_OUTBOUND_SOURCE);
+}
+
+fn profile_switch_probe_is_current(
+    expected_gen: u64,
+    current_gen: u64,
+    session_current: bool,
+    expected_rev: u64,
+    current_rev: u64,
+    expected_profile: &Option<String>,
+    current_profile: &Option<String>,
+) -> bool {
+    expected_gen == current_gen
+        && session_current
+        && expected_rev == current_rev
+        && expected_profile == current_profile
+}
+
+/// #451 的出口连通性回滚门控仅用于「同配置内容更新 / DNS 变更」，
+/// 用户主动切换 `active_profile` 时不因新配置默认出口不可达而阻断并回滚（#836）。
+pub(crate) fn should_verify_outbound(
+    live_mihomo: bool,
+    before: &crossbow_core::StoreSchema,
+    after: &crossbow_core::StoreSchema,
+) -> bool {
+    if !live_mihomo || after.engine.engine != crossbow_core::Engine::Mihomo {
+        return false;
+    }
+    if before.active_profile != after.active_profile {
+        return false;
+    }
+    if before.dns != after.dns {
+        return true;
+    }
+    let old_content = before
+        .active_profile
+        .as_deref()
+        .and_then(|id| before.profile(id))
+        .map(|p| p.content.as_str());
+    let new_content = after
+        .active_profile
+        .as_deref()
+        .and_then(|id| after.profile(id))
+        .map(|p| p.content.as_str());
+    old_content != new_content
+}
+
+/// 切换配置成功后若在运行 mihomo，后台异步复核默认出口并发非阻断告警（#836）。
+pub(crate) fn should_warn_switched_outbound(
+    live_mihomo: bool,
+    before: &crossbow_core::StoreSchema,
+    after: &crossbow_core::StoreSchema,
+) -> bool {
+    live_mihomo
+        && after.engine.engine == crossbow_core::Engine::Mihomo
+        && before.active_profile != after.active_profile
+        && after.active_profile.is_some()
+}
+
+fn format_outbound_unreachable_details(
+    outcome: &crate::engine::api::OutboundProbeOutcome,
+) -> String {
+    let mut route_parts = Vec::new();
+    if let Some(group) = &outcome.target_group {
+        route_parts.push(group.as_str());
+    }
+    if let Some(auto) = &outcome.auto_group {
+        if outcome.target_group.as_deref() != Some(auto.as_str()) {
+            route_parts.push(auto.as_str());
+        }
+    }
+    if let Some(node) = &outcome.node {
+        if route_parts.last().copied() != Some(node.as_str()) {
+            route_parts.push(node.as_str());
+        }
+    }
+    let route = if route_parts.is_empty() {
+        "unknown".to_string()
+    } else {
+        route_parts.join(" -> ")
+    };
+    match outcome.last_error.as_deref() {
+        Some(reason) if !reason.is_empty() => format!("{route} ({reason})"),
+        _ => route,
+    }
+}
+
+fn spawn_profile_switch_outbound_check(
+    app: AppHandle,
+    expected_profile: Option<String>,
+    probe_gen: u64,
+    expected_rev: u64,
+    expected_pid: Option<u32>,
+) {
+    std::thread::spawn(move || {
+        let Some(state) = app.try_state::<AppState>() else {
+            return;
+        };
+        let still_current = |state: &AppState| -> bool {
+            let current_profile = state
+                .store
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .data()
+                .active_profile
+                .clone();
+            profile_switch_probe_is_current(
+                probe_gen,
+                PROFILE_SWITCH_PROBE_GEN.load(std::sync::atomic::Ordering::SeqCst),
+                state.node_delay_session_current(expected_pid),
+                expected_rev,
+                state
+                    .node_delay_revision
+                    .load(std::sync::atomic::Ordering::SeqCst),
+                &expected_profile,
+                &current_profile,
+            )
+        };
+        if !still_current(&state) {
+            return;
+        }
+        let Ok(client) = controller_client(&state) else {
+            return;
+        };
+        let outcome = client.probe_config_outbound_detailed(CONFIG_OUTBOUND_PROBE_TARGETS);
+        if !still_current(&state) {
+            return;
+        }
+        match outcome.reachable {
+            Some(true) => notifications::resolve(&app, PROFILE_SWITCH_OUTBOUND_SOURCE),
+            Some(false) => {
+                let mut notice = notifications::Notice::new(
+                    notifications::Kind::Warning,
+                    "profile.outboundUnreachable",
+                    PROFILE_SWITCH_OUTBOUND_SOURCE,
+                );
+                notice.details = format_outbound_unreachable_details(&outcome);
+                notice.actions = vec![
+                    notifications::Action::Nodes,
+                    notifications::Action::Diagnostics,
+                ];
+                notifications::publish(&app, notice);
+            }
+            None => {}
+        }
+    });
+}
 
 #[cfg(test)]
 mod restart_window_tests {
@@ -1012,6 +1265,34 @@ mod restart_window_tests {
     }
 
     #[test]
+    fn core_wait_returns_as_soon_as_exit_begins() {
+        let started = std::time::Instant::now();
+        let error = wait_core_running_loop(
+            || CoreStatus::Starting,
+            || Err("application is exiting".into()),
+            Duration::from_secs(120),
+            Duration::from_millis(10),
+        )
+        .unwrap_err();
+        assert_eq!(error, "application is exiting");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "exit must not wait for the 120s core deadline"
+        );
+    }
+
+    #[test]
+    fn core_wait_still_returns_ok_when_already_running() {
+        wait_core_running_loop(
+            || CoreStatus::Running,
+            || Ok(()),
+            Duration::from_secs(120),
+            Duration::from_millis(10),
+        )
+        .unwrap();
+    }
+
+    #[test]
     fn runtime_from_engine_forwards_unified_delay() {
         let engine = crossbow_core::EngineConfig {
             unified_delay: false,
@@ -1025,5 +1306,151 @@ mod restart_window_tests {
         assert!(rt.allow_lan);
         assert_eq!(rt.controller_port, 9090);
         assert!(!rt.native_ipv6);
+    }
+    #[test]
+    fn profile_switch_skips_blocking_outbound_rollback_but_triggers_warning_check() {
+        let before = crossbow_core::StoreSchema {
+            active_profile: Some("p1".into()),
+            profiles: vec![
+                crossbow_core::Profile {
+                    id: "p1".into(),
+                    name: "P1".into(),
+                    kind: crossbow_core::ProfileKind::Local,
+                    url: None,
+                    content: "proxies: []".into(),
+                    update_interval_min: 0,
+                    override_ids: vec![],
+                    last_updated: None,
+                    traffic: None,
+                    last_update: None,
+                },
+                crossbow_core::Profile {
+                    id: "p2".into(),
+                    name: "P2".into(),
+                    kind: crossbow_core::ProfileKind::Local,
+                    url: None,
+                    content: "proxies: []".into(),
+                    update_interval_min: 0,
+                    override_ids: vec![],
+                    last_updated: None,
+                    traffic: None,
+                    last_update: None,
+                },
+            ],
+            ..crossbow_core::StoreSchema::default()
+        };
+
+        let mut switched = before.clone();
+        switched.active_profile = Some("p2".into());
+        assert!(!should_verify_outbound(true, &before, &switched));
+        assert!(should_warn_switched_outbound(true, &before, &switched));
+        assert!(!should_warn_switched_outbound(false, &before, &switched));
+
+        // Same-profile DNS or content updates still keep #451 rollback verification.
+        let mut dns_changed = before.clone();
+        dns_changed.dns.mode = crossbow_core::dns_settings::DnsMode::Custom;
+        assert!(should_verify_outbound(true, &before, &dns_changed));
+        assert!(!should_warn_switched_outbound(true, &before, &dns_changed));
+
+        let mut content_changed = before.clone();
+        content_changed.profiles[0].content = "proxies: [{name: A}]".into();
+        assert!(should_verify_outbound(true, &before, &content_changed));
+        assert!(!should_warn_switched_outbound(
+            true,
+            &before,
+            &content_changed
+        ));
+    }
+
+    #[test]
+    fn outbound_unreachable_details_include_chain_and_error() {
+        let outcome = crate::engine::api::OutboundProbeOutcome {
+            reachable: Some(false),
+            target_group: Some("PROXY".into()),
+            auto_group: Some("AUTO".into()),
+            node: Some("JP-01".into()),
+            last_error: Some("HTTP 504".into()),
+        };
+        let details = format_outbound_unreachable_details(&outcome);
+        assert_eq!(details, "PROXY -> AUTO -> JP-01 (HTTP 504)");
+
+        let direct_leaf = crate::engine::api::OutboundProbeOutcome {
+            reachable: Some(false),
+            target_group: Some("JP-01".into()),
+            auto_group: None,
+            node: Some("JP-01".into()),
+            last_error: Some("HTTP 503".into()),
+        };
+        assert_eq!(
+            format_outbound_unreachable_details(&direct_leaf),
+            "JP-01 (HTTP 503)"
+        );
+    }
+
+    #[test]
+    fn profile_switch_probe_guard_rejects_stale_generation_revision_session_or_profile() {
+        let p2 = Some("p2".to_string());
+        let p1 = Some("p1".to_string());
+        assert!(profile_switch_probe_is_current(5, 5, true, 9, 9, &p2, &p2));
+        assert!(!profile_switch_probe_is_current(5, 6, true, 9, 9, &p2, &p2));
+        assert!(!profile_switch_probe_is_current(
+            5, 5, false, 9, 9, &p2, &p2
+        ));
+        assert!(!profile_switch_probe_is_current(
+            5, 5, true, 9, 10, &p2, &p2
+        ));
+        assert!(!profile_switch_probe_is_current(5, 5, true, 9, 9, &p2, &p1));
+    }
+
+    #[test]
+    fn render_current_skips_stale_error_when_override_content_or_enabled_changed() {
+        let make_override =
+            |content: &str, enabled: bool, err: Option<&str>| crossbow_core::OverrideDef {
+                id: "ov1".into(),
+                name: "Test".into(),
+                kind: crossbow_core::OverrideKind::Script,
+                enabled,
+                content: content.into(),
+                last_error: err.map(str::to_string),
+            };
+        let before_schema = crossbow_core::StoreSchema {
+            active_profile: Some("p1".into()),
+            overrides: vec![make_override("old script", true, None)],
+            ..crossbow_core::StoreSchema::default()
+        };
+        let before: Vec<OverrideRenderStamp> = before_schema
+            .overrides
+            .iter()
+            .map(OverrideRenderStamp::capture)
+            .collect();
+
+        let mut after = before_schema.clone();
+        after.set_override_error("ov1", Some("old syntax error".into()));
+
+        // 并发修改内容后不得回写旧错误。
+        let mut edited = before_schema.clone();
+        edited.overrides[0].content = "fixed script".into();
+        apply_render_override_errors(&mut edited, &Some("p1".into()), &before, &after);
+        assert!(edited.overrides[0].last_error.is_none());
+
+        // 并发禁用后不得回写旧错误。
+        let mut disabled = before_schema.clone();
+        disabled.overrides[0].enabled = false;
+        apply_render_override_errors(&mut disabled, &Some("p1".into()), &before, &after);
+        assert!(disabled.overrides[0].last_error.is_none());
+
+        // 激活档案切换后不得回写。
+        let mut switched = before_schema.clone();
+        switched.active_profile = Some("p2".into());
+        apply_render_override_errors(&mut switched, &Some("p1".into()), &before, &after);
+        assert!(switched.overrides[0].last_error.is_none());
+
+        // 仅未变化时正常写回。
+        let mut unchanged = before_schema;
+        apply_render_override_errors(&mut unchanged, &Some("p1".into()), &before, &after);
+        assert_eq!(
+            unchanged.overrides[0].last_error.as_deref(),
+            Some("old syntax error")
+        );
     }
 }
