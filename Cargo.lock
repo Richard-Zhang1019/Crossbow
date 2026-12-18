@@ -937,6 +937,7 @@ dependencies = [
  "libc",
  "serde_json",
  "serde_yaml",
+ "url",
  "windows-sys 0.59.0",
 ]
 
