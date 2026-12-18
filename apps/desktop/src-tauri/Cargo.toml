@@ -14,7 +14,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
+tauri = { version = "2.13", features = ["tray-icon", "macos-private-api"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
@@ -30,7 +30,7 @@ tungstenite = "0.30"
 tar = "0.4"
 serde_yaml = "0.9"
 flate2 = "1"
-rfd = { version = "0.17", default-features = false, features = ["gtk3"] }
+rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
 url = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-deep-link = "2"
@@ -50,8 +50,8 @@ dbus = "0.9"
 # #528：托盘态错误通知走系统通知中心（UNUserNotificationCenter）。
 notify-rust = "4"
 dispatch2 = "0.3"
-core-foundation = "0.9"
-system-configuration = "0.7"
+core-foundation = "0.10"
+system-configuration = "0.8"
 objc2 = "0.6"
 block2 = "0.6"
 objc2-web-kit = { version = "0.3", features = ["WKWebView"] }
