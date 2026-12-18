@@ -9,12 +9,58 @@ const ALLOWED_PROVIDER_EXTENSIONS: &[&str] = &["yaml", "yml", "txt", "list", "mr
 // 资产上限必须大于配置上限（编译期锁定的不变量，也防常量被独立改漂）。
 const _: () = assert!(MAX_ASSET > MAX_CONFIG);
 
+/// 顶层键白名单（#850）：配置以特权身份运行，只放行已审计的 mihomo 键。
+/// 未列入的键（含上游未来新增的键）一律丢弃，默认拒绝。
+/// 不放行：端口/监听类（port、socks-port、listeners、tunnels…）、controller 的
+/// unix/pipe/tls/cors 与 external-ui*、tls（证书路径）、experimental、ntp、iptables、
+/// ebpf、interface-name、routing-mark、authentication 等入站/系统级键。
+const ALLOWED_TOP_LEVEL_KEYS: &[&str] = &[
+    "mixed-port",
+    "external-controller",
+    "secret",
+    "allow-lan",
+    "bind-address",
+    "mode",
+    "unified-delay",
+    "log-level",
+    "ipv6",
+    "tcp-concurrent",
+    "find-process-mode",
+    "global-client-fingerprint",
+    "global-ua",
+    "etag-support",
+    "keep-alive-idle",
+    "keep-alive-interval",
+    "disable-keep-alive",
+    "profile",
+    "geodata-mode",
+    "geodata-loader",
+    "geosite-matcher",
+    "geo-auto-update",
+    "geo-update-interval",
+    "geox-url",
+    "dns",
+    "hosts",
+    "tun",
+    "sniffer",
+    "proxies",
+    "proxy-groups",
+    "proxy-providers",
+    "rule-providers",
+    "rules",
+    "sub-rules",
+];
+/// 节点条目里指向本地文件的键；以特权运行时不允许订阅指定本地证书/私钥路径。
+const PROXY_FILE_PATH_KEYS: &[&str] = &["ca", "certificate", "private-key"];
+
 pub struct SanitizedConfig {
     pub document: Value,
     pub provider_paths: Vec<String>,
     pub client_controller: SocketAddr,
     pub client_secret: String,
     pub mixed_port: u16,
+    /// 被白名单丢弃的顶层键名，供调用方记录日志（不含取值）。
+    pub dropped_keys: Vec<String>,
 }
 
 impl SanitizedConfig {
@@ -135,6 +181,75 @@ fn reject_merge_and_tags(value: &Value) -> Result<(), String> {
     }
 }
 
+fn apply_top_level_allowlist(root: &mut serde_yaml::Mapping) -> Vec<String> {
+    let mut dropped: Vec<String> = root
+        .keys()
+        .filter(|key| {
+            !key.as_str()
+                .is_some_and(|k| ALLOWED_TOP_LEVEL_KEYS.contains(&k))
+        })
+        .map(|key| key.as_str().unwrap_or("<non-string key>").to_owned())
+        .collect();
+    root.retain(|key, _| {
+        key.as_str()
+            .is_some_and(|k| ALLOWED_TOP_LEVEL_KEYS.contains(&k))
+    });
+    dropped.sort();
+    dropped.dedup();
+    dropped
+}
+
+/// 白名单内仍含路径/URL 的字段：以特权运行时收紧取值。
+fn sanitize_nested_fields(root: &mut serde_yaml::Mapping) -> Result<(), String> {
+    // geox-url 只允许 https 下载地址，其余条目丢弃。
+    if let Some(geox) = root.get_mut(Value::from("geox-url")) {
+        match geox.as_mapping_mut() {
+            Some(map) => map.retain(|_, v| v.as_str().is_some_and(is_https_url)),
+            None => {
+                root.remove(Value::from("geox-url"));
+            }
+        }
+    }
+    // tun.file-descriptor 会让内核接管任意已打开的描述符。
+    if let Some(tun) = root.get_mut(Value::from("tun")) {
+        if !tun.is_null() {
+            tun.as_mapping_mut()
+                .ok_or("tun must be a mapping")?
+                .remove(Value::from("file-descriptor"));
+        }
+    }
+    // 节点的本地证书/私钥路径。
+    if let Some(proxies) = root.get_mut(Value::from("proxies")) {
+        if let Some(items) = proxies.as_sequence_mut() {
+            for item in items {
+                if let Some(proxy) = item.as_mapping_mut() {
+                    for key in PROXY_FILE_PATH_KEYS {
+                        proxy.remove(Value::from(*key));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_https_url(value: &str) -> bool {
+    value
+        .get(..8)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
+        && value.len() > 8
+        && !value.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+fn is_http_or_https_url(value: &str) -> bool {
+    is_https_url(value)
+        || (value
+            .get(..7)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"))
+            && value.len() > 7
+            && !value.chars().any(|c| c.is_control() || c.is_whitespace()))
+}
+
 pub fn parse_and_sanitize(bytes: &[u8]) -> Result<SanitizedConfig, String> {
     if bytes.len() as u64 > MAX_CONFIG {
         return Err("config too large".into());
@@ -170,33 +285,8 @@ pub fn parse_and_sanitize(bytes: &[u8]) -> Result<SanitizedConfig, String> {
         return Err("controller port conflicts with mixed-port".into());
     }
 
-    // These endpoints/UI archives and unvalidated listener/network keys must never run privileged.
-    for key in [
-        "external-controller-unix",
-        "external-controller-pipe",
-        "external-controller-tls",
-        "external-controller-cors",
-        "external-doh-server",
-        "external-controller-routing-mark",
-        "external-ui",
-        "external-ui-url",
-        "external-ui-name",
-        "listeners",
-        "tunnels",
-        "port",
-        "socks-port",
-        "redir-port",
-        "tproxy-port",
-        "tuic-server",
-        "ss-config",
-        "vmess-config",
-        "iptables",
-        "ebpf",
-        "ntp",
-        "interface-name",
-    ] {
-        root.remove(Value::from(key));
-    }
+    let dropped_keys = apply_top_level_allowlist(root);
+    sanitize_nested_fields(root)?;
     root.insert(Value::from("allow-lan"), Value::Bool(false));
     root.insert(Value::from("bind-address"), Value::from("127.0.0.1"));
 
@@ -223,6 +313,11 @@ pub fn parse_and_sanitize(bytes: &[u8]) -> Result<SanitizedConfig, String> {
                 let provider = provider_val
                     .as_mapping_mut()
                     .ok_or("provider entry must be a mapping")?;
+                if let Some(url) = provider.get(Value::from("url")) {
+                    if !url.as_str().is_some_and(is_http_or_https_url) {
+                        return Err("provider url must be http(s)".into());
+                    }
+                }
                 if let Some(path_val) = provider.get_mut(Value::from("path")) {
                     let normalized =
                         relative_path(path_val.as_str().ok_or("invalid provider path")?)?;
@@ -244,6 +339,7 @@ pub fn parse_and_sanitize(bytes: &[u8]) -> Result<SanitizedConfig, String> {
         client_controller,
         client_secret,
         mixed_port,
+        dropped_keys,
     })
 }
 
@@ -429,5 +525,78 @@ mod tests {
             base()
         );
         assert!(parse_and_sanitize(ws.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn drops_unknown_and_unaudited_top_level_keys() {
+        let source = format!(
+            "{}future-feature: {{path: C:/Windows}}\ntls: {{certificate: C:/x.pem, private-key: C:/x.key}}\nexperimental: {{quic-go-disable-gso: true}}\nrouting-mark: 7\nauthentication: [\"a:b\"]\nsocks-port: 1080\nmode: rule\nrules: [\"MATCH,DIRECT\"]\n",
+            base()
+        );
+        let sanitized = parse_and_sanitize(source.as_bytes()).unwrap();
+        assert_eq!(
+            sanitized.dropped_keys,
+            [
+                "authentication",
+                "experimental",
+                "future-feature",
+                "routing-mark",
+                "socks-port",
+                "tls"
+            ]
+        );
+        let root = sanitized.document.as_mapping().unwrap();
+        for key in root.keys().filter_map(Value::as_str) {
+            assert!(ALLOWED_TOP_LEVEL_KEYS.contains(&key), "{key}");
+        }
+        assert_eq!(sanitized.document["mode"].as_str(), Some("rule"));
+        assert!(sanitized.document.get("rules").is_some());
+    }
+
+    #[test]
+    fn restricts_geox_url_tun_and_proxy_file_fields() {
+        let source = format!(
+            "{}geox-url:\n  geoip: https://example.com/geoip.dat\n  geosite: http://example.com/geosite.dat\n  mmdb: file:///etc/passwd\ntun:\n  enable: true\n  file-descriptor: 3\nproxies:\n  - name: a\n    type: trojan\n    ca: /etc/ssl/ca.pem\n    certificate: /etc/x.pem\n    private-key: /etc/x.key\n    sni: example.com\n",
+            base()
+        );
+        let doc = parse_and_sanitize(source.as_bytes()).unwrap().document;
+        let geox = doc["geox-url"].as_mapping().unwrap();
+        assert_eq!(geox.len(), 1);
+        assert!(doc["geox-url"].get("geoip").is_some());
+        assert!(doc["tun"].get("file-descriptor").is_none());
+        assert_eq!(doc["tun"]["enable"].as_bool(), Some(true));
+        let proxy = &doc["proxies"][0];
+        for key in ["ca", "certificate", "private-key"] {
+            assert!(proxy.get(key).is_none(), "{key}");
+        }
+        assert_eq!(proxy["sni"].as_str(), Some("example.com"));
+
+        let not_map = format!("{}geox-url: abc\n", base());
+        assert!(parse_and_sanitize(not_map.as_bytes())
+            .unwrap()
+            .document
+            .get("geox-url")
+            .is_none());
+    }
+
+    #[test]
+    fn rejects_non_http_provider_urls_and_keeps_http_ones() {
+        for bad in [
+            "file:///etc/passwd",
+            "ftp://x/y",
+            "\\\\host\\share",
+            "https://a b",
+        ] {
+            let source = format!(
+                "{}proxy-providers:\n  x:\n    type: http\n    url: \"{bad}\"\n",
+                base()
+            );
+            assert!(parse_and_sanitize(source.as_bytes()).is_err(), "{bad}");
+        }
+        let ok = format!(
+            "{}proxy-providers:\n  x:\n    type: http\n    url: https://example.com/sub\n    path: providers/x.yaml\nrule-providers:\n  y:\n    type: http\n    url: http://example.com/r.yaml\n",
+            base()
+        );
+        assert!(parse_and_sanitize(ok.as_bytes()).is_ok());
     }
 }
