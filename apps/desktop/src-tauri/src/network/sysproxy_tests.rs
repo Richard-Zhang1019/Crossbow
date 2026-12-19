@@ -2763,4 +2763,99 @@ An asterisk (*) denotes that a network service is disabled.
         let kept = SysProxyManager::<FakeBackend>::strip_own_endpoints(&untouched, 7898);
         assert_eq!(kept.windows, Some(win_cfg));
     }
+
+    /// #851 验收测试：注入真实 panic 后，panic hook 必须自动无人值守恢复系统代理快照并清理 journal。
+    #[test]
+    fn panic_hook_restores_system_proxy_on_injected_panic() {
+        static HOOK_TEST_LOCK: Mutex<()> = Mutex::new(());
+        let _guard = HOOK_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("sysproxy-journal.json");
+        let preset = ServiceSnapshot {
+            windows: None,
+            web: Some(ProxyEndpoint {
+                host: "proxy.corp.local".into(),
+                port: 8080,
+            }),
+            secure: None,
+            socks: None,
+            bypass: Some("localhost".into()),
+        };
+        let backend = FakeBackend::new(&["Wi-Fi"]).with_preset("Wi-Fi", preset.clone());
+        let state = backend.inner.clone();
+        let mgr = Arc::new(SysProxyManager::new(backend, journal.clone()));
+
+        mgr.enable(7897).unwrap();
+        assert!(mgr.status().enabled);
+        assert!(journal.exists());
+
+        let panic_mgr = Arc::clone(&mgr);
+        crate::lifecycle::exit_flow::register_panic_recovery(move || {
+            panic_mgr.recover_on_panic();
+        });
+
+        let prev_hook = std::panic::take_hook();
+        type PanicHook = Box<dyn Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send + 'static>;
+        struct HookGuard(Option<PanicHook>);
+        impl Drop for HookGuard {
+            fn drop(&mut self) {
+                crate::lifecycle::exit_flow::clear_panic_recovery();
+                if let Some(prev) = self.0.take() {
+                    std::panic::set_hook(prev);
+                }
+            }
+        }
+        let _hook_guard = HookGuard(Some(prev_hook));
+        std::panic::set_hook(Box::new(|_info| {
+            crate::lifecycle::exit_flow::run_panic_recovery();
+        }));
+
+        let panicked = std::panic::catch_unwind(|| {
+            panic!("injected panic for #851");
+        });
+        assert!(panicked.is_err());
+        assert!(
+            !mgr.status().enabled,
+            "system proxy state should be cleared after panic"
+        );
+        assert!(
+            !journal.exists(),
+            "sysproxy journal should be removed after panic restore"
+        );
+        let restored = state.restored.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(
+            restored.get("Wi-Fi"),
+            Some(&preset),
+            "original system proxy snapshot should be restored on panic"
+        );
+    }
+
+    /// 恢复回调本身发生 panic 时必须被隔离，不能二次 panic 且不能锁死后续恢复。
+    #[test]
+    fn panic_recovery_isolates_panic_inside_recovery_hook() {
+        static HOOK_TEST_LOCK: Mutex<()> = Mutex::new(());
+        let _guard = HOOK_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        struct ClearGuard;
+        impl Drop for ClearGuard {
+            fn drop(&mut self) {
+                crate::lifecycle::exit_flow::clear_panic_recovery();
+            }
+        }
+        let _clear = ClearGuard;
+
+        crate::lifecycle::exit_flow::register_panic_recovery(|| {
+            panic!("boom inside recovery");
+        });
+        crate::lifecycle::exit_flow::run_panic_recovery();
+
+        let ran = Arc::new(AtomicBool::new(false));
+        let ran_clone = Arc::clone(&ran);
+        crate::lifecycle::exit_flow::register_panic_recovery(move || {
+            ran_clone.store(true, Ordering::SeqCst);
+        });
+        crate::lifecycle::exit_flow::run_panic_recovery();
+        assert!(ran.load(Ordering::SeqCst));
+    }
 }

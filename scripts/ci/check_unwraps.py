@@ -7,42 +7,27 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "apps/desktop/src-tauri/src"
-LIMITS = {
-    "lib.rs": 0,
-    "app_state.rs": 0,
-    "engine/flow.rs": 4,
-    "tray/wiring.rs": 4,
-    "lifecycle/exit_flow.rs": 4,
-}
+LIMITS: dict[str, int] = {}
 # Whole trees scanned with a default limit of 0 (relative to ROOT).
 SCAN_DIRS = (
-    "apps/desktop/src-tauri/src/commands",
-    "apps/desktop/src-tauri/src/notifications",
+    "apps/desktop/src-tauri/src",
     "apps/service/src",
     "crates/crossbow-core/src",
 )
-# Phase-in allowlist for pre-existing production unwraps found when the scan
-# widened (#755). Each entry must only go down; new code must handle errors.
-LEGACY_LIMITS = {
-    "apps/desktop/src-tauri/src/notifications/mod.rs": 4,
-    "apps/desktop/src-tauri/src/notifications/notifications_linux.rs": 3,
-    "apps/service/src/linux.rs": 2,
-    "crates/crossbow-core/src/store.rs": 3,
-}
-# Phase-in allowlist for pre-existing production .expect(; entries must only go
-# down. #755 cleared the last one.
-LEGACY_EXPECT_LIMITS = {}
+# Phase-in allowlists cleared in #851; all non-test Rust code has a 0 budget.
+LEGACY_LIMITS: dict[str, int] = {}
+LEGACY_EXPECT_LIMITS: dict[str, int] = {}
 UNWRAP = re.compile(r"\.\s*unwrap\s*\(\s*\)")
 EXPECT = re.compile(r"\.\s*expect\s*\(")
 LOCK_UNWRAP = re.compile(
     r"\.\s*(?:lock|read|write)\s*\(\s*\)\s*" + UNWRAP.pattern
 )
-# #[cfg(test)] / #[cfg(all(test, unix))] followed by a mod, fn or impl block.
+# #[cfg(test)] / #[cfg(all(test, unix))] followed by a mod, fn, impl, or inline block.
 TEST_ITEM = re.compile(
     r"#\s*\[\s*cfg\s*\((?:(?!not\s*\()[^\]])*?\btest\b[^\]]*\]\s*"
     r"(?:#\s*\[[^\]]*\]\s*)*"
-    r"(?:pub(?:\s*\([^)]*\))?\s+)?"
-    r"(?:mod\s+\w+|(?:async\s+|unsafe\s+|const\s+)*fn\s+\w+|impl\b)[^{};]*\{"
+    r"(?:(?:pub(?:\s*\([^)]*\))?\s+)?"
+    r"(?:mod\s+\w+|(?:async\s+|unsafe\s+|const\s+)*fn\s+\w+|impl\b)[^{};]*)?\{"
 )
 # External test-only module declaration: `#[cfg(test)] mod foo;` or
 # `#[cfg(test)] #[path = "foo_tests.rs"] mod tests;`.
@@ -154,7 +139,7 @@ def external_test_modules(directory: Path) -> set[Path]:
             if path_match:
                 excluded.add((path.parent / path_match.group(1)).resolve())
                 continue
-            if path.name not in ("mod.rs", "lib.rs"):
+            if path.name not in ("mod.rs", "lib.rs", "main.rs"):
                 continue
             name = match.group(2)
             excluded.add((path.parent / f"{name}.rs").resolve())

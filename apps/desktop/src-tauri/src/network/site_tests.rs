@@ -36,7 +36,18 @@ pub fn probe(id: &str, port: u16, running: bool) -> Result<SiteResult, String> {
 
 fn request(id: &str, url: &str, port: u16) -> SiteResult {
     let started = Instant::now();
-    let proxy = ureq::Proxy::new(format!("http://127.0.0.1:{port}")).expect("loopback proxy URL");
+    let proxy = match ureq::Proxy::new(format!("http://127.0.0.1:{port}")) {
+        Ok(proxy) => proxy,
+        Err(error) => {
+            return SiteResult {
+                id: id.into(),
+                status: "error".into(),
+                http_status: None,
+                latency_ms: None,
+                error: Some(format!("proxy_url: {error}")),
+            };
+        }
+    };
     let agent = ureq::AgentBuilder::new()
         .try_proxy_from_env(false)
         .proxy(proxy)

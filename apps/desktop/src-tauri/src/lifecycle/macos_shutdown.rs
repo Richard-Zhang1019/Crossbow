@@ -92,7 +92,10 @@ fn spawn_reply_watchdog(
                 if let Some(state) = main.try_state::<crate::AppState>() {
                     state.exit.cancel();
                 }
-                let mtm = MainThreadMarker::new().expect("退出结果必须在主线程交付");
+                let Some(mtm) = MainThreadMarker::new() else {
+                    eprintln!("shutdown watchdog: timeout reply not on main thread");
+                    return;
+                };
                 NSApplication::sharedApplication(mtm).replyToApplicationShouldTerminate(true);
             }
         }) {
@@ -106,7 +109,10 @@ pub(crate) fn complete(allow: bool) -> bool {
     if PENDING.swap(0, Ordering::SeqCst) == 0 {
         return false;
     }
-    let mtm = MainThreadMarker::new().expect("退出结果必须在主线程交付");
+    let Some(mtm) = MainThreadMarker::new() else {
+        eprintln!("macos_shutdown::complete called off the main thread");
+        return false;
+    };
     NSApplication::sharedApplication(mtm).replyToApplicationShouldTerminate(allow);
     true
 }

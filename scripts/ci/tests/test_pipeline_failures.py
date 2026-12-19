@@ -189,6 +189,17 @@ class UnwrapGuardTest(unittest.TestCase):
         """
         self.assertEqual(check_unwraps.violations(source, 0), [])
 
+    def test_inline_cfg_test_block_is_ignored(self):
+        source = """
+        fn flush() {
+            #[cfg(test)]
+            {
+                let x = lock.lock().unwrap();
+            }
+        }
+        """
+        self.assertEqual(check_unwraps.violations(source, 0), [])
+
     def test_cfg_not_test_is_still_checked(self):
         source = """
             #[cfg(not(test))]

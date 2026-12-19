@@ -766,6 +766,59 @@ pub(crate) fn is_elevated() -> bool {
 /// Builder 之前注册——覆盖 setup 阶段的所有 panic；写数据目录
 /// panic.log（时间 + 线程 + 消息 + 位置），写失败静默放弃（钩子里
 /// 不能再 panic）。
+type PanicRecoveryHook = std::sync::Arc<dyn Fn() + Send + Sync + 'static>;
+static PANIC_RECOVERY_HOOK: std::sync::Mutex<Option<PanicRecoveryHook>> =
+    std::sync::Mutex::new(None);
+static PANIC_RECOVERY_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// 注册 panic 兜底恢复回调（由 setup 注入 `SysProxyManager::recover_on_panic`）。
+pub(crate) fn register_panic_recovery(hook: impl Fn() + Send + Sync + 'static) {
+    *PANIC_RECOVERY_HOOK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(hook));
+}
+
+#[cfg(test)]
+pub(crate) fn clear_panic_recovery() {
+    *PANIC_RECOVERY_HOOK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// 在 panic hook 中执行已注册的兜底恢复：防重入，并用 `catch_unwind` 隔离，
+/// 确保恢复逻辑本身不会触发二次 panic 导致进程直接 abort。
+pub(crate) fn run_panic_recovery() {
+    if PANIC_RECOVERY_ACTIVE
+        .compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        )
+        .is_err()
+    {
+        return;
+    }
+    struct ResetGuard;
+    impl Drop for ResetGuard {
+        fn drop(&mut self) {
+            PANIC_RECOVERY_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    let _reset = ResetGuard;
+    let hook = match PANIC_RECOVERY_HOOK.try_lock() {
+        Ok(guard) => guard.clone(),
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner().clone(),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    };
+    if let Some(hook) = hook {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            hook();
+        }));
+    }
+}
+
 pub(crate) fn install_panic_hook() {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -802,6 +855,7 @@ pub(crate) fn install_panic_hook() {
                 512 * 1024,
             );
         }
+        run_panic_recovery();
         default_hook(info);
     }));
 }

@@ -130,8 +130,14 @@ pub(crate) fn start(handle: &AppHandle) -> io::Result<Option<Helper>> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
-    let input = child.stdin.take().expect("piped helper stdin");
-    let output = child.stdout.take().expect("piped helper stdout");
+    let input = child
+        .stdin
+        .take()
+        .ok_or_else(|| io::Error::other("missing piped helper stdin"))?;
+    let output = child
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::other("missing piped helper stdout"))?;
     let mailbox = Arc::new(Mailbox::default());
     let writer_mailbox = mailbox.clone();
     std::thread::spawn(move || write_loop(input, writer_mailbox));
@@ -162,7 +168,8 @@ pub(crate) fn dispatch(handle: &AppHandle, event: Event) {
 }
 
 pub(crate) fn run() -> io::Result<()> {
-    let mtm = MainThreadMarker::new().expect("AppKit runs on the main thread");
+    let mtm = MainThreadMarker::new()
+        .ok_or_else(|| io::Error::other("AppKit must run on the main thread"))?;
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     speed::install_native(|event| {

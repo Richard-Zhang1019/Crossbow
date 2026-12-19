@@ -7,6 +7,7 @@
 // Windows/Linux builds intentionally omit macOS-only helpers; keep dead_code
 // meaningful on the primary macOS target while allowing platform stubs elsewhere.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -956,7 +957,12 @@ pub fn run() {
             let backend = crate::network::sysproxy::WinInet;
             #[cfg(not(any(target_os = "macos", windows)))]
             let backend = crate::network::sysproxy::UnsupportedBackend;
-            let sysproxy = SysProxyManager::new(backend, data_dir.join("sysproxy-journal.json"));
+            let sysproxy = std::sync::Arc::new(SysProxyManager::new(
+                backend,
+                data_dir.join("sysproxy-journal.json"),
+            ));
+            let panic_sysproxy = std::sync::Arc::clone(&sysproxy);
+            register_panic_recovery(move || panic_sysproxy.recover_on_panic());
             sysproxy.set_bypass(store.data().engine.proxy_bypass.clone());
             let adopted = core.adopt_external(restart_adopted_core_death(app.handle().clone()));
             if !adopted {

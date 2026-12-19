@@ -186,7 +186,7 @@ fn read_lsof() -> Option<String> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let stdout = child.stdout.take().expect("piped lsof stdout");
+    let stdout = child.stdout.take()?;
     let (send, receive) = mpsc::sync_channel(1);
     // Drain stdout while the child runs, including when output exceeds pipe capacity.
     let reader = std::thread::Builder::new().spawn(move || {

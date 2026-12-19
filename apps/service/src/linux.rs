@@ -226,10 +226,9 @@ fn controlled_config(
     let dns = root
         .entry(key("dns"))
         .or_insert_with(|| serde_yaml::Value::Mapping(Default::default()));
-    if !dns.is_mapping() {
+    let Some(dns) = dns.as_mapping_mut() else {
         return Err("dns must be a mapping".into());
-    }
-    let dns = dns.as_mapping_mut().unwrap();
+    };
     dns.remove(key("listen"));
     dns.insert(key("enable"), serde_yaml::Value::Bool(true));
     dns.insert(
@@ -240,8 +239,11 @@ fn controlled_config(
             "fake-ip"
         }),
     );
-    dns.entry(key("nameserver"))
-        .or_insert_with(|| serde_yaml::to_value(["https://1.1.1.1/dns-query"]).unwrap());
+    dns.entry(key("nameserver")).or_insert_with(|| {
+        serde_yaml::Value::Sequence(vec![serde_yaml::Value::String(
+            "https://1.1.1.1/dns-query".into(),
+        )])
+    });
     Ok(sanitized)
 }
 

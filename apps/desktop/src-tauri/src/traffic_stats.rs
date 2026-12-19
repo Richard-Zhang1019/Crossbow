@@ -475,7 +475,11 @@ impl TrafficStats {
         }
         #[cfg(test)]
         {
-            let barrier = self.before_write.lock().unwrap().take();
+            let barrier = self
+                .before_write
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
             if let Some(barrier) = barrier {
                 barrier.wait();
                 barrier.wait();

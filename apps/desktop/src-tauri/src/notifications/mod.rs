@@ -297,12 +297,14 @@ impl Queue {
         let id = notice.id.clone();
         self.entries.push_front(notice);
         while self.entries.iter().filter(|n| !n.dismissed).count() > MAX_PENDING {
-            let index = self
+            let Some(index) = self
                 .entries
                 .iter()
                 .rposition(|n| !n.dismissed && n.kind != Kind::Error)
                 .or_else(|| self.entries.iter().rposition(|n| !n.dismissed))
-                .unwrap();
+            else {
+                break;
+            };
             self.entries[index].dismissed = true;
         }
         self.trim_history();

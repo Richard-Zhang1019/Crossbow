@@ -2497,7 +2497,9 @@ fn install_geo_file_with(
             Err((e, _)) => return Err(e.to_string()),
         }
     }
-    let e = last.expect("retry loop exhausted without an error");
+    let e = last
+        .map(|err| err.to_string())
+        .unwrap_or_else(|| "retry loop exhausted without an error".to_string());
     Err(crate::trf!(
         "文件被其他程序占用（可能有残留的内核进程或杀毒软件正在扫描）：{e}",
         "File is in use by another program (a leftover core process or antivirus scanner may hold it): {e}"
