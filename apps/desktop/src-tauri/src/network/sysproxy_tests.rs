@@ -2764,11 +2764,14 @@ An asterisk (*) denotes that a network service is disabled.
         assert_eq!(kept.windows, Some(win_cfg));
     }
 
+    static PANIC_HOOK_TEST_LOCK: Mutex<()> = Mutex::new(());
+
     /// #851 验收测试：注入真实 panic 后，panic hook 必须自动无人值守恢复系统代理快照并清理 journal。
     #[test]
     fn panic_hook_restores_system_proxy_on_injected_panic() {
-        static HOOK_TEST_LOCK: Mutex<()> = Mutex::new(());
-        let _guard = HOOK_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = PANIC_HOOK_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
 
         let dir = tempfile::tempdir().unwrap();
         let journal = dir.path().join("sysproxy-journal.json");
@@ -2834,8 +2837,9 @@ An asterisk (*) denotes that a network service is disabled.
     /// 恢复回调本身发生 panic 时必须被隔离，不能二次 panic 且不能锁死后续恢复。
     #[test]
     fn panic_recovery_isolates_panic_inside_recovery_hook() {
-        static HOOK_TEST_LOCK: Mutex<()> = Mutex::new(());
-        let _guard = HOOK_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = PANIC_HOOK_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
 
         struct ClearGuard;
         impl Drop for ClearGuard {
