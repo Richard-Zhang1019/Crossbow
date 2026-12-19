@@ -444,7 +444,8 @@ pub(crate) async fn inspect_profile_import(
         .data()
         .clone();
     let version = format!(
-        "mihomo v1.19.32 / sing-box v{}",
+        "mihomo {} / sing-box v{}",
+        crate::engine::download::CORE_VERSION,
         crossbow_core::singbox_convert::SINGBOX_VERSION
     );
     tauri::async_runtime::spawn_blocking(move || inspect_import(&data, &content, version))
