@@ -10,6 +10,8 @@ import tarfile
 import tomllib
 from urllib.parse import urlparse
 
+import check_core_assets
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -122,6 +124,8 @@ def main():
     parser.add_argument('--win-signature', type=Path, help='Windows .sig file; require matching win64 manifest entry')
     args = parser.parse_args()
     version = source_version(tag=args.tag)
+    if args.mode == 'source':
+        check_core_assets.check()
     if args.mode != 'source':
         require(args.app is not None, 'App path required')
         check_app(args.app, version)

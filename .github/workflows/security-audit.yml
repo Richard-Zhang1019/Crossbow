@@ -68,6 +68,18 @@ jobs:
             echo "cargo audit found advisories (see job log); review before the next release." >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Core asset digest check (vs GitHub release metadata)
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if ! python3 scripts/ci/check_core_assets.py --online; then
+            echo "Pinned core SHA-256 differs from the published release digest (see job log); fix engine/download.rs and scripts/ci/download_sidecar.py." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 9
