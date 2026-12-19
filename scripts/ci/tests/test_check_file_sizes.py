@@ -2,6 +2,8 @@ import os
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest import mock
 
@@ -43,6 +45,21 @@ class CheckFileSizesTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "false"}):
                 self.assertEqual(check_file_sizes.main([]), 0)
                 self.assertEqual(check_file_sizes.main(["--strict"]), 1)
+
+    def test_main_emits_github_actions_warning_annotation(self):
+        with mock.patch.object(
+            check_file_sizes,
+            "find_oversized",
+            return_value=[("apps/demo.rs", 900, 800)],
+        ):
+            with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+                with redirect_stdout(StringIO()) as output:
+                    self.assertEqual(check_file_sizes.main([]), 0)
+        self.assertIn(
+            "::warning file=apps/demo.rs,title=File size soft limit::"
+            "apps/demo.rs has 900 lines (soft limit: 800)",
+            output.getvalue(),
+        )
 
 
 if __name__ == "__main__":

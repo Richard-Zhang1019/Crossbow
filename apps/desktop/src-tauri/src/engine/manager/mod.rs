@@ -745,6 +745,7 @@ use process::*;
 pub(crate) use tun::tun_route_diagnostics;
 #[allow(unused_imports)]
 use tun::*;
+#[cfg(target_os = "macos")]
 pub(crate) use watch::retained_controller_ready;
 #[allow(unused_imports)]
 use watch::*;

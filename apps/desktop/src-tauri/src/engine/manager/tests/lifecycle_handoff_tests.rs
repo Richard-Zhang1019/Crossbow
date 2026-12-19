@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(unix)]
 use std::io::Write;
 
 /// 收养场景：无 Child 只有 external_pid，stop() 应能收走外部内核。
