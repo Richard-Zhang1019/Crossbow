@@ -92,12 +92,12 @@ class CoreAssetPins(unittest.TestCase):
 
     def test_online_mismatch_and_missing_digest_fail(self):
         data = assets.load(self.root)
-        table = dict(data['entries'])
+        table = {name: digest for name, digest, _ in data['entries']}
 
         def honest(repo, tag):
             return {name: digest for name, digest in table.items()}
 
-        assets.check_online(self.root, fetch=honest)
+        assets.check_online(self.root, fetch=honest, sleep=lambda _: None)
 
         def tampered(repo, tag):
             published = honest(repo, tag)
@@ -106,10 +106,77 @@ class CoreAssetPins(unittest.TestCase):
             return published
 
         with self.assertRaises(ValueError) as caught:
-            assets.check_online(self.root, fetch=tampered)
+            assets.check_online(self.root, fetch=tampered, sleep=lambda _: None)
         message = str(caught.exception)
         self.assertIn('mihomo-linux-amd64-v1.19.32.gz: pinned', message)
         self.assertIn('sing-box-1.14.2-windows-arm64.zip: no published digest', message)
+
+    def honest_upstream(self):
+        data = assets.load(REPO)
+        table = {name: digest for name, digest, _ in data['entries']}
+        return lambda repo, tag: dict(table)
+
+    def test_wrong_non_sidecar_digest_passes_offline_but_fails_online(self):
+        # 9 of the 12 pins (3 mihomo + all sing-box) are not mirrored in download_sidecar.py.
+        for name, old in [
+            ('mihomo-darwin-amd64-v1.19.32.gz', 'b7de9fc46af2ca985ecfb302a6362170e04ff2023dee1e82addc54133e669bc9'),
+            ('sing-box-1.14.2-linux-amd64.tar.gz', 'a684484d7477d1437282ee411f4d131d0340aaad60a7868841ebd5d87dd8a0c6'),
+        ]:
+            with self.subTest(name=name):
+                self.setUp()
+                self.edit(assets.DOWNLOAD_RS, old, 'a' * 64)
+                assets.check(self.root)
+                with self.assertRaises(ValueError) as caught:
+                    assets.check_online(self.root, fetch=self.honest_upstream(), sleep=lambda _: None)
+                self.assertIn(f'{name}: pinned {"a" * 64} != published {old}', str(caught.exception))
+
+    def test_online_fetch_failure_fails_after_retries_and_is_not_reported_as_mismatch(self):
+        calls = []
+
+        def broken(repo, tag):
+            calls.append((repo, tag))
+            raise OSError('boom')
+
+        with self.assertRaises(assets.OnlineCheckError) as caught:
+            assets.check_online(self.root, fetch=broken, sleep=lambda _: None)
+        self.assertEqual(len(calls), assets.FETCH_ATTEMPTS)
+        self.assertIn('cannot fetch release metadata', str(caught.exception))
+        self.assertNotIn('pinned', str(caught.exception))
+
+    def test_online_fetch_recovers_from_transient_error(self):
+        honest = self.honest_upstream()
+        state = {'n': 0}
+
+        def flaky(repo, tag):
+            state['n'] += 1
+            if state['n'] == 1:
+                raise OSError('transient')
+            return honest(repo, tag)
+
+        assets.check_online(self.root, fetch=flaky, sleep=lambda _: None)
+
+    def test_missing_sidecar_target_fails(self):
+        self.edit(assets.SIDECAR_PY, "    'aarch64-apple-darwin': ('mihomo-darwin-arm64-v1.19.32.gz',\n"
+                  "        '3312a6780652c622890fd4357c6a853bbf865464fd047ac7b7f52dab8de18652'),\n", '')
+        self.assert_fails('download_sidecar.py ASSETS targets')
+
+    def test_sidecar_target_pointing_at_wrong_asset_fails(self):
+        self.edit(assets.SIDECAR_PY, "('mihomo-darwin-arm64-v1.19.32.gz',\n        '3312a6780652c622890fd4357c6a853bbf865464fd047ac7b7f52dab8de18652')",
+                  "('mihomo-darwin-amd64-v1.19.32.gz',\n        'b7de9fc46af2ca985ecfb302a6362170e04ff2023dee1e82addc54133e669bc9')")
+        self.assert_fails('aarch64-apple-darwin asset mihomo-darwin-amd64-v1.19.32.gz must be mihomo-darwin-arm64-v1.19.32.gz')
+
+    def test_entry_under_the_wrong_release_tag_comment_fails(self):
+        self.edit(assets.DOWNLOAD_RS, '    // https://github.com/SagerNet/sing-box/releases/tag/v1.14.2\n',
+                  '    // https://github.com/SagerNet/sing-box/releases/tag/v1.14.2\n'
+                  '    // https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.32\n')
+        self.assert_fails("sing-box-1.14.2-darwin-amd64.tar.gz: listed under release-tag comment 'v1.19.32'")
+
+    def test_online_check_is_a_required_step_of_pipeline_check(self):
+        workflow = (REPO / '.github/workflows/build.yml').read_text(encoding='utf-8')
+        job = workflow[workflow.index('\n  pipeline-check:'):]
+        step = job[job.index('- name: Core asset digests'):job.index('check_core_assets.py --online')]
+        self.assertNotIn('continue-on-error', step)
+        self.assertNotIn('- name:', step[1:])
 
 
 if __name__ == '__main__':

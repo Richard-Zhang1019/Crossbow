@@ -293,6 +293,12 @@ jobs:
         with:
           python-version: "3.12"
       - run: python scripts/ci/release_checks.py source
+      # #849：固定的内核 SHA-256 必须与上游 release 公布的 digest 一致；
+      # 取不到上游元数据（重试后）同样失败，不会静默跳过。
+      - name: Core asset digests match GitHub release metadata
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/ci/check_core_assets.py --online
       - run: python scripts/ci/check_unwraps.py
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
