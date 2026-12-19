@@ -182,11 +182,12 @@ impl Daemon {
             Some("NotificationClosed") => {
                 if let Ok((id, reason)) = message.read2::<u32, u32>() {
                     if self.displayed.as_ref().is_some_and(|d| d.0 == id) {
-                        let (_, reminder) = self.displayed.take().unwrap();
-                        if reason == 2 {
-                            on_dismiss(&reminder.ids);
+                        if let Some((_, reminder)) = self.displayed.take() {
+                            if reason == 2 {
+                                on_dismiss(&reminder.ids);
+                            }
+                            // Expiry (1), withdrawal (3), and other reasons never change the queue.
                         }
-                        // Expiry (1), withdrawal (3), and other reasons never change the queue.
                     }
                 }
             }
@@ -239,21 +240,24 @@ fn run(
                 // Re-read the latest state after connecting; shutdown/update may have arrived.
                 return Ok(());
             }
-            let d = daemon.as_mut().unwrap();
+            let Some(d) = daemon.as_mut() else {
+                return Ok(());
+            };
             // Drain queued signals before replacing their ID/reminder association.
             while let Some(message) = d.connection.channel().pop_message() {
                 d.signal(message, &on_open, &on_dismiss)?;
             }
             if desired != delivered {
-                let reminder = desired.clone().unwrap();
-                let id = d.notify(&reminder)?;
-                // Signals queued during Notify still belong to the previous display batch.
-                // In particular, a late dismissal must not inherit a new attempt's token.
-                while let Some(message) = d.connection.channel().pop_message() {
-                    d.signal(message, &on_open, &on_dismiss)?;
+                if let Some(reminder) = desired.clone() {
+                    let id = d.notify(&reminder)?;
+                    // Signals queued during Notify still belong to the previous display batch.
+                    // In particular, a late dismissal must not inherit a new attempt's token.
+                    while let Some(message) = d.connection.channel().pop_message() {
+                        d.signal(message, &on_open, &on_dismiss)?;
+                    }
+                    d.displayed = Some((id, reminder));
+                    delivered = desired;
                 }
-                d.displayed = Some((id, reminder));
-                delivered = desired;
             }
             if let Some(message) = d
                 .connection

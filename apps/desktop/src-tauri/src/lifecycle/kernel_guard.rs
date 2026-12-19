@@ -341,7 +341,8 @@ fn register(dir: &Path) -> Result<(), String> {
     let result = (|| {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let plist = plist_path().ok_or("HOME is missing or not absolute")?;
-        std::fs::create_dir_all(plist.parent().unwrap()).map_err(|e| e.to_string())?;
+        let parent = plist.parent().ok_or("plist path has no parent directory")?;
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         std::fs::create_dir_all(dir.join("logs")).map_err(|e| e.to_string())?;
         let log = dir.join("logs/kernel-guard.log");
         crate::platform::fs_perms::open_private_truncate(&log).map_err(|e| e.to_string())?;

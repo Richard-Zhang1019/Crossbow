@@ -30,7 +30,7 @@ pub struct AppState {
     pub(crate) proxy_op: Mutex<()>,
     /// 串行化开机自启注册读写与启动期迁移刷新，避免设置页开关与后台迁移竞态覆盖系统自启项。
     pub(crate) autostart_op: Mutex<()>,
-    pub(crate) sysproxy: SysProxyManager,
+    pub(crate) sysproxy: std::sync::Arc<SysProxyManager>,
     pub(crate) activity_reporting: activity_reporting::Reporter,
     /// 内核运行模式：direct / rule / global。
     pub(crate) mode: Mutex<String>,

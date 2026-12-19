@@ -355,6 +355,36 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
         self.shutting_down.store(false, Ordering::SeqCst);
     }
 
+    /// Panic 兜底恢复：不弹管理员授权窗，也不在已持锁的 panic 线程上自死锁。
+    /// 若 `operation` 锁空闲或已中毒则获取它，若已被当前/其它线程持有则直接进入
+    /// 无人值守恢复路径，避免在 panic hook 中阻塞。
+    pub(crate) fn recover_on_panic(&self) {
+        self.begin_shutdown();
+        let _operation = match self.operation.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        };
+        #[cfg(target_os = "macos")]
+        {
+            if let Err(error) = self.exit_restore_locked() {
+                eprintln!("panic system proxy recovery failed: {error}");
+            }
+            if let Err(error) = self.recover_tun_without_core_unattended_locked() {
+                eprintln!("panic TUN proxy recovery failed: {error}");
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            if let Err(error) = self.disable_locked() {
+                eprintln!("panic system proxy recovery failed: {error}");
+            }
+            if let Err(error) = self.recover_tun_without_core_locked() {
+                eprintln!("panic TUN proxy recovery failed: {error}");
+            }
+        }
+    }
+
     /// 在内核仍运行时恢复原代理；失败保留日志并允许重新授权。
     pub(crate) fn prepare_exit(&self, tun_enabled: bool) -> Result<(), String> {
         self.begin_shutdown();

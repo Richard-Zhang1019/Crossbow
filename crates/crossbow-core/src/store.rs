@@ -233,7 +233,10 @@ impl Store {
                         data,
                         format!(
                             "snapshot:{}",
-                            snapshot.file_name().unwrap().to_string_lossy()
+                            snapshot
+                                .file_name()
+                                .map(|name| name.to_string_lossy())
+                                .unwrap_or_default()
                         ),
                     ));
                     break;

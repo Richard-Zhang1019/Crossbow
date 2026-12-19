@@ -85,6 +85,10 @@ fn spawn_reply_watchdog(
         // 准备线程排进主线程的结果排在前面，这里的检查排在它后面执行。
         let main = app.clone();
         if let Err(error) = app.run_on_main_thread(move || {
+            let Some(mtm) = MainThreadMarker::new() else {
+                eprintln!("shutdown watchdog: timeout reply not on main thread");
+                return;
+            };
             if take_request(&PENDING, request) {
                 eprintln!(
                     "shutdown watchdog: exit reply was not delivered; allowing system terminate"
@@ -92,7 +96,6 @@ fn spawn_reply_watchdog(
                 if let Some(state) = main.try_state::<crate::AppState>() {
                     state.exit.cancel();
                 }
-                let mtm = MainThreadMarker::new().expect("退出结果必须在主线程交付");
                 NSApplication::sharedApplication(mtm).replyToApplicationShouldTerminate(true);
             }
         }) {
@@ -103,10 +106,13 @@ fn spawn_reply_watchdog(
 
 /// 在主线程回复挂起的原生请求，恢复成功才允许系统继续退出。
 pub(crate) fn complete(allow: bool) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else {
+        eprintln!("macos_shutdown::complete called off the main thread");
+        return false;
+    };
     if PENDING.swap(0, Ordering::SeqCst) == 0 {
         return false;
     }
-    let mtm = MainThreadMarker::new().expect("退出结果必须在主线程交付");
     NSApplication::sharedApplication(mtm).replyToApplicationShouldTerminate(allow);
     true
 }

@@ -171,7 +171,7 @@ pub fn run(state: &AppState, run_id: &str, send: impl Fn(Progress)) -> Diagnosti
         results.skip("listener");
     } else {
         match std::net::TcpStream::connect_timeout(
-            &format!("127.0.0.1:{mixed_port}").parse().unwrap(),
+            &std::net::SocketAddr::from(([127, 0, 0, 1], mixed_port)),
             Duration::from_millis(1200),
         ) {
             Ok(_) => results.push(ok(

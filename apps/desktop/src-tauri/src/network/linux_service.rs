@@ -606,8 +606,7 @@ pub fn make_core_spawner(
             .into());
         }
         session.wireguard_coexist = wireguard_coexist;
-        *guard = Some(session);
-        let response = guard.as_mut().unwrap().request(payload, START_TIMEOUT)?;
+        let response = guard.insert(session).request(payload, START_TIMEOUT)?;
         if response["ok"] != true {
             if confirmed_stop(&response) {
                 *guard = None;
@@ -626,7 +625,9 @@ pub fn make_core_spawner(
             ifindex: positive_u32(&response, "ifindex")?,
             active: true,
         };
-        guard.as_mut().unwrap().core = Some(status);
+        if let Some(session) = guard.as_mut() {
+            session.core = Some(status);
+        }
         client.terminal_failure = None;
         Ok(status.pid)
     })

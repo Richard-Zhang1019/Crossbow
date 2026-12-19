@@ -241,7 +241,9 @@ define_class!(
         fn on_mouse_down(&self, _event: &NSEvent) {
             let Some(item) = self.enclosingMenuItem() else { return };
             if let Some(action) = item.action() {
-                let mtm = MainThreadMarker::new().expect("menu click runs on the main thread");
+                let Some(mtm) = MainThreadMarker::new() else {
+                    return;
+                };
                 let app = NSApplication::sharedApplication(mtm);
                 let target = item.target();
                 unsafe {
@@ -270,7 +272,9 @@ define_class!(
         fn on_mouse_down(&self, _event: &NSEvent) {
             let Some(item) = self.enclosingMenuItem() else { return };
             if let Some(action) = item.action() {
-                let mtm = MainThreadMarker::new().expect("menu click runs on the main thread");
+                let Some(mtm) = MainThreadMarker::new() else {
+                    return;
+                };
                 let app = NSApplication::sharedApplication(mtm);
                 let target = item.target();
                 unsafe {
@@ -297,7 +301,9 @@ define_class!(
             let Some(item) = self.enclosingMenuItem() else { return };
             let menu = unsafe { item.menu() };
             if let Some(action) = item.action() {
-                let mtm = MainThreadMarker::new().expect("menu click runs on the main thread");
+                let Some(mtm) = MainThreadMarker::new() else {
+                    return;
+                };
                 let app = NSApplication::sharedApplication(mtm);
                 let target = item.target();
                 unsafe {
@@ -1224,7 +1230,8 @@ pub(crate) fn helper_stopped(handle: &AppHandle) {
 }
 
 pub(crate) fn install_native(dispatch: impl Fn(Event) + 'static) -> std::io::Result<()> {
-    let mtm = MainThreadMarker::new().expect("tray setup runs on the main thread");
+    let mtm = MainThreadMarker::new()
+        .ok_or_else(|| std::io::Error::other("tray setup must run on the main thread"))?;
     let image = NSImage::initWithData(
         NSImage::alloc(),
         &NSData::with_bytes(include_bytes!("../../icons/tray-icon.png")),
