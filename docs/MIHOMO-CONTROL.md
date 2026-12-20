@@ -328,7 +328,7 @@ IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
 |---|---|
 | REST 客户端（接口、路径编码、契约测试） | [`engine/api.rs`](../apps/desktop/src-tauri/src/engine/api.rs) |
 | WS 桥（订阅、节流聚合、日志缓存、重连） | [`engine/bridge.rs`](../apps/desktop/src-tauri/src/engine/bridge.rs) |
-| 内核生命周期与配置切换 | [`engine/manager.rs`](../apps/desktop/src-tauri/src/engine/manager.rs)、[`engine/flow.rs`](../apps/desktop/src-tauri/src/engine/flow.rs) |
+| 内核生命周期与配置切换 | [`engine/manager/mod.rs`](../apps/desktop/src-tauri/src/engine/manager/mod.rs)、[`engine/flow.rs`](../apps/desktop/src-tauri/src/engine/flow.rs) |
 | 运行时配置注入（YAML 合并、CLI 差异） | [`runtime.rs`](../crates/crossbow-core/src/runtime.rs) |
 | 内核下载与版本锁定 | [`engine/download.rs`](../apps/desktop/src-tauri/src/engine/download.rs) |
 | 平台 TUN 切换 | [macOS](../apps/desktop/src-tauri/src/network/tun.rs)、[Windows](../apps/desktop/src-tauri/src/network/tun_windows.rs)、[Linux](../apps/desktop/src-tauri/src/network/tun_linux.rs) |
