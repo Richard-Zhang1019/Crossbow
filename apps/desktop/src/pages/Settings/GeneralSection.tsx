@@ -1,17 +1,9 @@
 import { ControlRow as Row, Switch } from "@/components/Controls";
 import Select from "@/components/Select";
-import { useT } from "@/i18n/i18n";
+import { type Lang, useT } from "@/i18n/i18n";
 import { ipc, type PlatformCapabilities, type UiSettings } from "@/services/ipc";
-import type { Lang } from "@/i18n/i18n";
 import { SettingsGroup } from "./SettingsGroup";
-
-export type SaveSettingFn = (
-  key: string,
-  title: string,
-  task: () => Promise<unknown>,
-  commit: () => void | Promise<void>,
-  success?: string,
-) => Promise<void>;
+import type { SaveSettingFn } from "./useSettingsState";
 
 export interface GeneralSectionProps {
   capabilities: PlatformCapabilities | null;
@@ -144,10 +136,7 @@ export function GeneralSection({
           />
         </Row>
         {capabilities?.system_proxy && (
-          <Row
-            label={t("settings.autoEnableSysproxy")}
-            hint={t("settings.autoEnableSysproxyHint")}
-          >
+          <Row label={t("settings.autoEnableSysproxy")} hint={t("settings.autoEnableSysproxyHint")}>
             <Switch
               checked={autoEnableSysproxy}
               onChange={async (v) => {

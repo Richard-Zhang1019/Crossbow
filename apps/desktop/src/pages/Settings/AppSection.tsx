@@ -4,7 +4,7 @@ import Select from "@/components/Select";
 import { useT } from "@/i18n/i18n";
 import { notify } from "@/notifications/service";
 import { ipc, type PlatformCapabilities, type UpdateState } from "@/services/ipc";
-import type { SaveSettingFn } from "./GeneralSection";
+import type { SaveSettingFn } from "./useSettingsState";
 import { SettingsGroup } from "./SettingsGroup";
 
 export interface AppSectionProps {

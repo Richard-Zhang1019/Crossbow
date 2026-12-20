@@ -10,7 +10,7 @@ import {
   type PlatformCapabilities,
 } from "@/services/ipc";
 import type { MutableRefObject, RefObject } from "react";
-import type { SaveSettingFn } from "./GeneralSection";
+import type { SaveSettingFn } from "./useSettingsState";
 import { LanSharing } from "./LanSharing";
 import { SettingsGroup } from "./SettingsGroup";
 
@@ -237,10 +237,7 @@ export function NetworkSection({
           label={t("settings.version")}
           hint={actualEngine === "singbox" ? "sing-box" : "mihomo"}
         >
-          <span
-            className="cb-selectable cb-legacy-text-xs"
-            style={{ color: "var(--cb-text-dim)" }}
-          >
+          <span className="cb-selectable cb-legacy-text-xs" style={{ color: "var(--cb-text-dim)" }}>
             {actualBin?.source === "missing" ? t("settings.notInstalled") : version}
           </span>
         </Row>

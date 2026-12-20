@@ -24,6 +24,14 @@ const SETTING_TITLE_KEYS = {
   silentStart: "settings.silentStart",
 } as const satisfies Record<string, TKey>;
 
+export type SaveSettingFn = (
+  key: string,
+  title: string,
+  task: () => Promise<unknown>,
+  commit: () => void | Promise<void>,
+  success?: string,
+) => Promise<void>;
+
 export function useSettingsState(
   section: "general" | "network" | "app",
   focusTarget: NavigationTarget | null,
@@ -140,7 +148,7 @@ export function useSettingsState(
     latestTunEvent.current = null;
     let failed = false;
     const problems: string[] = [];
-    const read = async <T,>(key: string, task: () => Promise<T>, commit: (value: T) => void) => {
+    const read = async <T>(key: string, task: () => Promise<T>, commit: (value: T) => void) => {
       const fieldRevision = settingsGate.current.begin(key);
       const current = () =>
         settingsGate.current.current("load", revision) &&
@@ -343,7 +351,7 @@ export function useSettingsState(
   }, []);
 
   const saving = useRef(new Set<string>());
-  const saveSetting = async (
+  const saveSetting: SaveSettingFn = async (
     key: string,
     title: string,
     task: () => Promise<unknown>,
