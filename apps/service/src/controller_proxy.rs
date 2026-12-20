@@ -365,6 +365,8 @@ fn parse_and_authorize(
     }
 
     let mut content_length: Option<usize> = None;
+    let mut host: Option<String> = None;
+    let mut has_origin = false;
     let mut authorization: Option<String> = None;
     let mut upgrade: Option<String> = None;
     let mut connection: Option<String> = None;
@@ -406,6 +408,15 @@ fn parse_and_authorize(
                     .map_err(|_| HttpRejection::bad_request("content-length overflow"))?;
                 content_length = Some(parsed);
             }
+            "host" => {
+                if host.is_some() {
+                    return Err(HttpRejection::bad_request("duplicate Host header"));
+                }
+                host = Some(value.to_string());
+            }
+            "origin" => {
+                has_origin = true;
+            }
             "authorization" => {
                 if authorization.is_some() {
                     return Err(HttpRejection::bad_request("duplicate authorization header"));
@@ -425,6 +436,17 @@ fn parse_and_authorize(
             "sec-websocket-version" => ws_version = Some(value.to_string()),
             _ => {}
         }
+    }
+
+    let host_value = host
+        .as_deref()
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| HttpRejection::bad_request("missing Host header"))?;
+    if !is_allowed_loopback_host(host_value) {
+        return Err(HttpRejection::forbidden("disallowed Host header"));
+    }
+    if has_origin {
+        return Err(HttpRejection::forbidden("Origin header is not permitted"));
     }
 
     let is_ws_upgrade = upgrade.is_some();
@@ -491,6 +513,14 @@ fn parse_and_authorize(
         let token = extract_bearer(auth)?;
         if !constant_time_eq(token.as_bytes(), client_secret.as_bytes()) {
             return Err(HttpRejection::unauthorized("invalid credentials"));
+        }
+        if query_pairs
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("token"))
+        {
+            return Err(HttpRejection::forbidden(
+                "query token is only permitted for WebSocket upgrades",
+            ));
         }
     }
 
@@ -784,6 +814,32 @@ fn is_valid_http_token(s: &str) -> bool {
                         | b'~'
                 )
         })
+}
+
+fn is_allowed_loopback_host(host: &str) -> bool {
+    if let Some(rest) = host.strip_prefix("[::1]") {
+        return rest.is_empty() || rest.strip_prefix(':').is_some_and(is_valid_port);
+    }
+    if host.starts_with('[') {
+        return false;
+    }
+    let (name, port) = match host.split_once(':') {
+        Some((name, port)) => (name, Some(port)),
+        None => (host, None),
+    };
+    if let Some(port) = port {
+        if !is_valid_port(port) {
+            return false;
+        }
+    }
+    name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost")
+}
+
+fn is_valid_port(port: &str) -> bool {
+    !port.is_empty()
+        && !port.starts_with('0')
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && port.parse::<u16>().is_ok()
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -1444,11 +1500,14 @@ mod tests {
         .unwrap();
 
         // Missing / wrong auth -> 401 before touching upstream
-        let (st, _, _) = send_raw_http(listen_addr, b"GET /version HTTP/1.1\r\nHost: x\r\n\r\n");
+        let (st, _, _) = send_raw_http(
+            listen_addr,
+            b"GET /version HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        );
         assert_eq!(st, 401);
         let (st, _, _) = send_raw_http(
             listen_addr,
-            b"GET /version HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer wrong\r\n\r\n",
+            b"GET /version HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer wrong\r\n\r\n",
         );
         assert_eq!(st, 401);
 
@@ -1470,11 +1529,11 @@ mod tests {
         ] {
             let req = if body.is_empty() && matches!(method, "GET" | "DELETE") {
                 format!(
-                    "{method} {target} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"
+                    "{method} {target} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"
                 )
             } else {
                 format!(
-                    "{method} {target} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {CLIENT_SECRET}\r\nContent-Length: {}\r\n\r\n{body}",
+                    "{method} {target} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {CLIENT_SECRET}\r\nContent-Length: {}\r\n\r\n{body}",
                     body.len()
                 )
             };
@@ -1486,7 +1545,7 @@ mod tests {
         let (st, _, _) = send_raw_http(
             listen_addr,
             format!(
-                "PATCH /configs HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {CLIENT_SECRET}\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+                "PATCH /configs HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {CLIENT_SECRET}\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
             )
             .as_bytes(),
         );
@@ -1494,7 +1553,7 @@ mod tests {
         let (st, _, _) = send_raw_http(
             listen_addr,
             format!(
-                "GET /version HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {CLIENT_SECRET}\r\nContent-Length: 0\r\nContent-Length: 0\r\n\r\n"
+                "GET /version HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {CLIENT_SECRET}\r\nContent-Length: 0\r\nContent-Length: 0\r\n\r\n"
             )
             .as_bytes(),
         );
@@ -1552,7 +1611,7 @@ mod tests {
         let (st, head, body) = send_raw_http(
             listen_addr,
             format!(
-                "GET /configs HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"
+                "GET /configs HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"
             )
             .as_bytes(),
         );
@@ -1569,18 +1628,18 @@ mod tests {
         assert_eq!(val["tun"]["device"], "Crossbow");
 
         for req in [
-            format!("GET /version HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
-            format!("PATCH /configs HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {CLIENT_SECRET}\r\nContent-Length: 17\r\n\r\n{{\"mode\":\"global\"}}"),
-            format!("GET /proxies HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
-            format!("GET /proxies/%E8%8A%82%E7%82%B9 HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
-            format!("PUT /proxies/%E8%8A%82%E7%82%B9 HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {CLIENT_SECRET}\r\nContent-Length: 13\r\n\r\n{{\"name\":\"jp\"}}"),
-            format!("DELETE /proxies/%E8%8A%82%E7%82%B9 HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
-            format!("GET /proxies/jp/delay?url=https%3A%2F%2Fexample.com&timeout=5000 HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
-            format!("GET /group/%E8%8A%82%E7%82%B9/delay?url=http%3A%2F%2Fcp.cloudflare.com&timeout=5000 HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
-            format!("GET /rules HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
-            format!("GET /dns/query?name=example.com&type=A HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
-            format!("GET /connections HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
-            format!("DELETE /connections/conn-123_abc HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
+            format!("GET /version HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
+            format!("PATCH /configs HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\nContent-Length: 17\r\n\r\n{{\"mode\":\"global\"}}"),
+            format!("GET /proxies HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
+            format!("GET /proxies/%E8%8A%82%E7%82%B9 HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
+            format!("PUT /proxies/%E8%8A%82%E7%82%B9 HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\nContent-Length: 13\r\n\r\n{{\"name\":\"jp\"}}"),
+            format!("DELETE /proxies/%E8%8A%82%E7%82%B9 HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
+            format!("GET /proxies/jp/delay?url=https%3A%2F%2Fexample.com&timeout=5000 HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
+            format!("GET /group/%E8%8A%82%E7%82%B9/delay?url=http%3A%2F%2Fcp.cloudflare.com&timeout=5000 HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
+            format!("GET /rules HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
+            format!("GET /dns/query?name=example.com&type=A HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
+            format!("GET /connections HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
+            format!("DELETE /connections/conn-123_abc HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
         ] {
             let (st, _, _) = send_raw_http(listen_addr, req.as_bytes());
             assert!(st == 200 || st == 204, "unexpected status {st} for {req}");
@@ -1636,14 +1695,14 @@ mod tests {
         // Wrong token WS upgrade -> 401
         let (st, _, _) = send_raw_http(
             listen_addr,
-            b"GET /logs?level=info&token=wrong HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+            format!("GET /logs?level=info&token=wrong HTTP/1.1\r\nHost: {listen_addr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n").as_bytes(),
         );
         assert_eq!(st, 401);
 
         // Disallowed WS query param -> 403
         let (st, _, _) = send_raw_http(
             listen_addr,
-            format!("GET /traffic?evil=1&token={CLIENT_SECRET} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n").as_bytes(),
+            format!("GET /traffic?evil=1&token={CLIENT_SECRET} HTTP/1.1\r\nHost: {listen_addr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n").as_bytes(),
         );
         assert_eq!(st, 403);
 
@@ -1652,7 +1711,7 @@ mod tests {
         ws.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
         ws.write_all(
             format!(
-                "GET /logs?level=info&token={CLIENT_SECRET} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+                "GET /logs?level=info&token={CLIENT_SECRET} HTTP/1.1\r\nHost: {listen_addr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
             )
             .as_bytes(),
         )
@@ -1672,5 +1731,250 @@ mod tests {
         stop_up.store(true, Ordering::Release);
         up_handle.join().unwrap();
         proxy.stop();
+    }
+
+    #[test]
+    fn validates_loopback_host_allowlist_rules() {
+        for allowed in [
+            "127.0.0.1",
+            "127.0.0.1:9090",
+            "127.0.0.1:1",
+            "127.0.0.1:65535",
+            "localhost",
+            "LOCALHOST",
+            "LocalHost:9090",
+            "[::1]",
+            "[::1]:9090",
+        ] {
+            assert!(
+                is_allowed_loopback_host(allowed),
+                "expected allowed Host: {allowed:?}"
+            );
+        }
+
+        for rejected in [
+            "",
+            "x",
+            "evil.com",
+            "evil.com:9090",
+            "127.0.0.1.evil.com",
+            "localhost.evil.com",
+            "127.0.0.1@evil.com",
+            "127.0.0.2",
+            "0.0.0.0",
+            "::1",
+            "localhost.",
+            "[::ffff:127.0.0.1]",
+            "127.0.0.1:",
+            "[::1]:",
+            "localhost:0",
+            "localhost:080",
+            "localhost:65536",
+            "localhost:abc",
+            "127.0.0.1:9090:9090",
+            "[::1]extra",
+            "127.0.0.1 :9090",
+        ] {
+            assert!(
+                !is_allowed_loopback_host(rejected),
+                "expected rejected Host: {rejected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_forged_missing_duplicate_host_and_origin_headers() {
+        let (upstream_addr, stop_up, up_handle) = spawn_mock_upstream(|_req, mut stream| {
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+        });
+        let listen_addr = allocate_internal_addr(&[upstream_addr.port()]).unwrap();
+        let port = listen_addr.port();
+        let mut proxy = ControllerProxy::start(
+            listen_addr,
+            CLIENT_SECRET.into(),
+            upstream_addr,
+            INTERNAL_SECRET.into(),
+        )
+        .unwrap();
+
+        // Missing Host (HTTP/1.1 and HTTP/1.0), empty Host, duplicate Host -> 400
+        for req in [
+            format!("GET /version HTTP/1.1\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
+            format!("GET /version HTTP/1.0\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
+            format!("GET /version HTTP/1.1\r\nHost: \r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
+            format!("GET /version HTTP/1.1\r\nHost: 127.0.0.1\r\nHost: localhost\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"),
+        ] {
+            let (st, _, _) = send_raw_http(listen_addr, req.as_bytes());
+            assert_eq!(st, 400, "expected 400 for {req:?}");
+        }
+
+        // Forged Host on HTTP and WS -> 403
+        for host in [
+            "evil.com",
+            "evil.com:9090",
+            "127.0.0.1.evil.com",
+            "localhost.evil.com",
+            "127.0.0.2",
+            "::1",
+        ] {
+            let http_req = format!(
+                "GET /version HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"
+            );
+            let (st, _, _) = send_raw_http(listen_addr, http_req.as_bytes());
+            assert_eq!(st, 403, "expected 403 for forged HTTP Host {host:?}");
+
+            let ws_req = format!(
+                "GET /traffic?token={CLIENT_SECRET} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            );
+            let (st, _, _) = send_raw_http(listen_addr, ws_req.as_bytes());
+            assert_eq!(st, 403, "expected 403 for forged WS Host {host:?}");
+        }
+
+        // Any Origin header on HTTP and WS -> 403
+        for (header_name, origin) in [
+            ("Origin", "https://evil.com"),
+            ("Origin", "http://127.0.0.1:9090"),
+            ("Origin", "null"),
+            ("Origin", ""),
+            ("oRiGiN", "https://evil.com"),
+        ] {
+            let http_req = format!(
+                "GET /version HTTP/1.1\r\nHost: {listen_addr}\r\n{header_name}: {origin}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"
+            );
+            let (st, _, _) = send_raw_http(listen_addr, http_req.as_bytes());
+            assert_eq!(st, 403, "expected 403 for HTTP {header_name}: {origin:?}");
+
+            let ws_req = format!(
+                "GET /traffic?token={CLIENT_SECRET} HTTP/1.1\r\nHost: {listen_addr}\r\n{header_name}: {origin}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            );
+            let (st, _, _) = send_raw_http(listen_addr, ws_req.as_bytes());
+            assert_eq!(st, 403, "expected 403 for WS {header_name}: {origin:?}");
+        }
+
+        // Valid loopback Hosts without Origin -> 200
+        let valid_hosts = [
+            "127.0.0.1".to_string(),
+            format!("127.0.0.1:{port}"),
+            "localhost".to_string(),
+            format!("LOCALHOST:{port}"),
+            "[::1]".to_string(),
+            format!("[::1]:{port}"),
+        ];
+        for host in &valid_hosts {
+            let req = format!(
+                "GET /version HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"
+            );
+            let (st, _, _) = send_raw_http(listen_addr, req.as_bytes());
+            assert_eq!(st, 200, "expected 200 for valid Host {host:?}");
+        }
+
+        proxy.stop();
+        stop_up.store(true, Ordering::Release);
+        let recorded = up_handle.join().unwrap();
+        assert_eq!(
+            recorded.len(),
+            valid_hosts.len(),
+            "upstream must receive only the valid loopback requests: {recorded:?}"
+        );
+    }
+
+    #[test]
+    fn enforces_ws_only_query_token_and_rejects_duplicate_or_mismatched_tokens() {
+        let (upstream_addr, stop_up, up_handle) = spawn_mock_upstream(|req, mut stream| {
+            let auth_header = format!("Bearer {INTERNAL_SECRET}");
+            assert_eq!(req.auth.as_deref(), Some(auth_header.as_str()));
+            assert!(!req.target.contains(CLIENT_SECRET));
+            let _ = stream.write_all(
+                b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+            );
+            let _ = stream.flush();
+        });
+        let listen_addr = allocate_internal_addr(&[upstream_addr.port()]).unwrap();
+        let mut proxy = ControllerProxy::start(
+            listen_addr,
+            CLIENT_SECRET.into(),
+            upstream_addr,
+            INTERNAL_SECRET.into(),
+        )
+        .unwrap();
+
+        // Non-WS HTTP with query token and no Authorization -> 401
+        for target in [
+            format!("/version?token={CLIENT_SECRET}"),
+            format!("/proxies/jp/delay?url=https%3A%2F%2Fexample.com&token={CLIENT_SECRET}"),
+        ] {
+            let req = format!("GET {target} HTTP/1.1\r\nHost: {listen_addr}\r\n\r\n");
+            let (st, _, _) = send_raw_http(listen_addr, req.as_bytes());
+            assert_eq!(st, 401, "expected 401 for {target}");
+        }
+
+        // Non-WS HTTP with valid Authorization AND query token (including uppercase key) -> 403
+        for target in [
+            format!("/version?token={CLIENT_SECRET}"),
+            format!("/proxies/jp/delay?url=https%3A%2F%2Fexample.com&token={CLIENT_SECRET}"),
+            format!("/dns/query?name=example.com&token={CLIENT_SECRET}"),
+            format!("/dns/query?name=example.com&TOKEN={CLIENT_SECRET}"),
+        ] {
+            let req = format!(
+                "GET {target} HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"
+            );
+            let (st, _, _) = send_raw_http(listen_addr, req.as_bytes());
+            assert_eq!(st, 403, "expected 403 for {target}");
+        }
+
+        // WS duplicate ?token= -> 401
+        for target in [
+            format!("/traffic?token={CLIENT_SECRET}&token={CLIENT_SECRET}"),
+            format!("/traffic?token={CLIENT_SECRET}&token=wrong"),
+        ] {
+            let req = format!(
+                "GET {target} HTTP/1.1\r\nHost: {listen_addr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            );
+            let (st, _, _) = send_raw_http(listen_addr, req.as_bytes());
+            assert_eq!(st, 401, "expected 401 for {target}");
+        }
+
+        // WS duplicate Authorization header -> 400
+        let dup_auth_ws = format!(
+            "GET /traffic HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        );
+        let (st, _, _) = send_raw_http(listen_addr, dup_auth_ws.as_bytes());
+        assert_eq!(st, 400);
+
+        // WS mismatched Header + Query tokens -> 401
+        for (hdr, q) in [(CLIENT_SECRET, "wrong"), ("wrong", CLIENT_SECRET)] {
+            let req = format!(
+                "GET /traffic?token={q} HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {hdr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            );
+            let (st, _, _) = send_raw_http(listen_addr, req.as_bytes());
+            assert_eq!(st, 401, "expected 401 for mismatched WS tokens");
+        }
+
+        // WS matching Header + Query token -> 101 (client secret stripped)
+        let matching_ws = format!(
+            "GET /traffic?token={CLIENT_SECRET} HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        );
+        let (st, _, _) = send_raw_http(listen_addr, matching_ws.as_bytes());
+        assert_eq!(st, 101);
+
+        // WS Header-only token -> 101
+        let header_only_ws = format!(
+            "GET /traffic HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        );
+        let (st, _, _) = send_raw_http(listen_addr, header_only_ws.as_bytes());
+        assert_eq!(st, 101);
+
+        proxy.stop();
+        stop_up.store(true, Ordering::Release);
+        let recorded = up_handle.join().unwrap();
+        assert_eq!(
+            recorded.len(),
+            2,
+            "upstream must receive only the two valid WS upgrades: {recorded:?}"
+        );
+        for req in &recorded {
+            assert_eq!(req.target, "/traffic");
+        }
     }
 }
