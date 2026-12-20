@@ -1,9 +1,8 @@
 //! 通知相关的 Tauri IPC 命令与跳转/修复动作处理。
 
-use super::{
-    publish, resolve, result, result_with_action, Action, Kind, Notice, Notifications, Snapshot,
-    OVERLAY,
-};
+#[cfg(any(target_os = "macos", windows))]
+use super::{publish, result, Kind};
+use super::{resolve, result_with_action, Action, Notice, Notifications, Snapshot, OVERLAY};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 #[tauri::command]

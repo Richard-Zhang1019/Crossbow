@@ -4,9 +4,9 @@
 use super::linux;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use super::native_desktop;
-#[cfg(target_os = "linux")]
-use super::Notice;
 use super::{now_ms, Notifications, EVENT, OVERLAY};
+#[cfg(target_os = "linux")]
+use super::{Kind, Notice};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
@@ -80,7 +80,7 @@ fn position_overlay(app: &AppHandle, window: &WebviewWindow) {
     }
 }
 #[cfg(target_os = "linux")]
-fn native_reminder(notices: &[Notice], english: bool) -> linux::Reminder {
+pub(super) fn native_reminder(notices: &[Notice], english: bool) -> linux::Reminder {
     let mut ids: Vec<_> = notices
         .iter()
         .map(|n| (n.id.clone(), n.generation))

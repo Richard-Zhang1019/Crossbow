@@ -20,10 +20,12 @@ mod queue;
 
 pub use commands::*;
 #[cfg(test)]
-use commands::{
-    navigation_page, navigation_target, proxy_restore_after_tun, tun_restore_pending_notice,
-};
+use commands::{navigation_page, navigation_target};
+#[cfg(all(test, any(target_os = "macos", windows)))]
+use commands::{proxy_restore_after_tun, tun_restore_pending_notice};
 pub(crate) use overlay::close_overlay;
+#[cfg(all(test, target_os = "linux"))]
+use overlay::native_reminder;
 #[cfg(target_os = "linux")]
 pub use overlay::shutdown;
 pub use overlay::{install, window_destroyed};
