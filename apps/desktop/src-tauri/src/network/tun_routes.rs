@@ -41,7 +41,7 @@ pub fn takeover_drift() -> bool {
 
 /// v4 捕获路由在位：default 或分片默认路由经全局（非 IFSCOPE）TUN 接口
 #[cfg(target_os = "macos")]
-pub(super) fn capture_route_present() -> bool {
+fn capture_route_present() -> bool {
     let Ok(output) = std::process::Command::new("netstat")
         .args(["-rn", "-f", "inet"])
         .output()
@@ -107,7 +107,7 @@ pub(super) fn is_global_tunnel_default(route: &Ipv4Route) -> bool {
 /// Mihomo's macOS auto-route installs the 1.0.0.0/8 route. If another tunnel
 /// already owns it, mihomo can report a healthy controller while its TUN
 /// listener failed. Catch this before changing the saved switch or proxy.
-pub(super) fn ipv4_routes() -> Result<Vec<Ipv4Route>, String> {
+fn ipv4_routes() -> Result<Vec<Ipv4Route>, String> {
     let output = std::process::Command::new("netstat")
         .args(["-rn", "-f", "inet"])
         .output()

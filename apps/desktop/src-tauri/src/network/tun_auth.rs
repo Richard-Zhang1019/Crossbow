@@ -71,7 +71,7 @@ pub(crate) fn is_tun_binary_path(data_dir: &Path, path: &Path) -> bool {
             .is_some_and(|canon| canon.starts_with(&canonical_tun_dir))
 }
 
-pub(super) fn verify_private_owned_dir(dir: &Path) -> Result<(), String> {
+fn verify_private_owned_dir(dir: &Path) -> Result<(), String> {
     if is_private_owned_dir(dir) {
         Ok(())
     } else {
@@ -83,7 +83,7 @@ pub(super) fn verify_private_owned_dir(dir: &Path) -> Result<(), String> {
     }
 }
 
-pub(super) fn safe_path_str(path: &Path) -> Result<&str, String> {
+fn safe_path_str(path: &Path) -> Result<&str, String> {
     let text = path.to_str().ok_or_else(|| {
         crate::tr_msg(
             "TUN 路径包含无效 UTF-8 字符",

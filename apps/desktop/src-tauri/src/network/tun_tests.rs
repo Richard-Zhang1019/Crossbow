@@ -1,3 +1,9 @@
+use std::path::Path;
+
+use super::auth::*;
+use super::routes::*;
+use super::*;
+
 /// #136：netstat -f inet6 解析——fe80/utun 噪音不算原生 v6；
 /// 经物理口的 default（fe80 网关或全局网关）算；空表不算；
 /// 残行（列数不足）不 panic 也不误判。
@@ -42,12 +48,6 @@ fn native_v6_default_needs_physical_default_route() {
     assert!(!native_v6_default(""));
     assert!(!native_v6_default("default fe80::1@en0\n"));
 }
-
-use super::auth::*;
-use super::routes::*;
-use std::path::Path;
-
-use super::*;
 
 #[test]
 fn detects_mihomo_default_route_shards() {
