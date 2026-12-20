@@ -28,7 +28,7 @@ Windows 和 Linux 的 TUN 内核可由平台服务拉起。
   并显式避开 `mixed_port`，防止自相争抢。
 - **密钥**：`Uuid::new_v4().simple()`（32 位 hex），随 `secret` 字段写入配置；每次启动链恒定。
 - **REST 鉴权**：请求头 `Authorization: Bearer <secret>`。
-- **WS 鉴权**：查询参数 `token=<secret>`。[`ws_url`](../apps/desktop/src-tauri/src/engine/bridge.rs)
+- **WS 鉴权**：查询参数 `token=<secret>`。[`ws_url`](../apps/desktop/src-tauri/src/engine/bridge_ws.rs)
   对普通路径使用 `?token=`，对已有查询串的路径使用 `&token=`，例如 `/logs?level=info&token=…`。
   `ws_url_includes_token` 覆盖这两种拼接方式。
 - **路径编码**：组名/节点名常含中文、空格、emoji，路径段按 RFC 3986 百分号编码
