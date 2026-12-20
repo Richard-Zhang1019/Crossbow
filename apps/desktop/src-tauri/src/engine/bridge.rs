@@ -17,7 +17,7 @@ use tungstenite::Message;
 mod connections;
 #[cfg(test)]
 #[path = "bridge_tests.rs"]
-pub(crate) mod tests;
+mod tests;
 #[path = "bridge_ws.rs"]
 mod ws;
 

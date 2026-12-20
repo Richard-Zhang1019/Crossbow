@@ -10,10 +10,10 @@ use serde::Serialize;
 
 /// 单次快照推送的最大行数：系统代理全开时连接可达数千上万，
 /// 超限部分截断（前端按 totals 展示全量），避免巨型 IPC 载荷。
-pub(super) const CONN_MAX_ROWS: usize = 1000;
+const CONN_MAX_ROWS: usize = 1000;
 
 #[derive(Serialize)]
-pub(super) struct ConnRow {
+struct ConnRow {
     id: String,
     host: String,
     rule: String,
@@ -28,7 +28,7 @@ pub(super) struct ConnRow {
 }
 
 #[derive(Serialize)]
-pub(super) struct ConnPayload {
+struct ConnPayload {
     rows: Vec<ConnRow>,
     upload_total: Option<u64>,
     download_total: Option<u64>,
@@ -190,7 +190,7 @@ pub(super) fn compact_connections(
     serde_json::to_value(&payload).ok()
 }
 
-pub(super) fn now_unix_ms() -> u64 {
+fn now_unix_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)

@@ -9,11 +9,11 @@ use super::LOG_FLUSH_INTERVAL;
 use tungstenite::Message;
 
 /// WS 建连上限：内核假死时 TCP connect 不能无限等待。
-pub(super) const WS_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+const WS_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 /// WS 握手上限：内核假死时握手 read/write 不能无限等待。
-pub(super) const WS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(3);
+const WS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(3);
 /// 可中断等待的轮询粒度：停核/退订后最迟 50ms 退出。
-pub(super) const WS_CANCEL_POLL: Duration = Duration::from_millis(50);
+const WS_CANCEL_POLL: Duration = Duration::from_millis(50);
 
 /// WS 半开重连阈值：读超时≠断线，静默超过该窗口才判定半开并重连。
 pub(super) const WS_STALE_RECONNECT: Duration = Duration::from_secs(5);
@@ -76,7 +76,7 @@ pub(super) fn connect_bounded_with(
         .map_err(|_| ())
 }
 
-pub(super) fn connect_bounded(url: &str) -> Result<tungstenite::WebSocket<TcpStream>, ()> {
+fn connect_bounded(url: &str) -> Result<tungstenite::WebSocket<TcpStream>, ()> {
     connect_bounded_with(url, WS_CONNECT_TIMEOUT, WS_HANDSHAKE_TIMEOUT)
 }
 

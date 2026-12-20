@@ -2,6 +2,7 @@ use super::connections::*;
 use super::ws::*;
 use std::net::SocketAddr;
 
+#[cfg(any(target_os = "macos", windows))]
 use crate::platform::process_resolve::SocketKey;
 
 use super::*;
