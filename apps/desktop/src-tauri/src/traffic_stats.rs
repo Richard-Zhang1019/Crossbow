@@ -942,11 +942,11 @@ mod tests {
     #[test]
     fn flush_respects_throttle_but_force_writes() {
         let (stats, dir) = open_temp();
-        let day = "2026-11-20";
-        stats.apply_frame(&[item("c1", 10, 0, "a.com", "HK-01")], day);
+        let day = local_today();
+        stats.apply_frame(&[item("c1", 10, 0, "a.com", "HK-01")], &day);
         stats.flush_if_due(false); // 首次：last_flush 为 None，允许写
         assert!(dir.path().join("traffic-stats.json").is_file());
-        stats.apply_frame(&[item("c1", 20, 0, "a.com", "HK-01")], day);
+        stats.apply_frame(&[item("c1", 20, 0, "a.com", "HK-01")], &day);
         stats.flush_if_due(false); // 刚写过：节流跳过
         let bytes = fs::read_to_string(dir.path().join("traffic-stats.json")).unwrap();
         assert!(bytes.contains(r#""a.com":[10,0]"#));
