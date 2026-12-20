@@ -326,7 +326,7 @@ IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
 
 | 关注点 | 文件 |
 |---|---|
-| REST 客户端（接口、路径编码、契约测试） | [`engine/api.rs`](../apps/desktop/src-tauri/src/engine/api.rs) |
+| REST 客户端（接口、路径编码、契约测试） | [`engine/api/mod.rs`](../apps/desktop/src-tauri/src/engine/api/mod.rs) |
 | WS 桥（订阅、节流聚合、日志缓存、重连） | [`engine/bridge.rs`](../apps/desktop/src-tauri/src/engine/bridge.rs) |
 | 内核生命周期与配置切换 | [`engine/manager/mod.rs`](../apps/desktop/src-tauri/src/engine/manager/mod.rs)、[`engine/flow.rs`](../apps/desktop/src-tauri/src/engine/flow.rs) |
 | 运行时配置注入（YAML 合并、CLI 差异） | [`runtime.rs`](../crates/crossbow-core/src/runtime.rs) |
