@@ -1,4 +1,4 @@
-/* 页脚、404 与响应式断点（自 site.css 原序提取）。 */
+/* 页脚、子页/指南基础样式、404 与响应式断点（自 site.css 原序提取，须先于 site-sections.css 加载）。 */
 .site-footer {
   background: var(--surface);
   margin-top: 40px;
