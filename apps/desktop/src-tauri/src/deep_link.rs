@@ -48,16 +48,23 @@ pub(crate) fn deep_link_requires_confirmation(
     confirm_enabled || will_activate_profile
 }
 
-pub(crate) fn confirm_deep_link_import(state: &AppState, origin: &str) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeepLinkConfirmation {
+    Rejected,
+    Skipped,
+    Confirmed,
+}
+
+pub(crate) fn confirm_deep_link_import(state: &AppState, origin: &str) -> DeepLinkConfirmation {
     let Ok(store) = state.store.lock() else {
-        return false;
+        return DeepLinkConfirmation::Rejected;
     };
     let confirm_enabled = store.data().ui.deep_link_import_confirm;
     let will_activate = store.data().active_profile.is_none();
     let zh = store.data().ui.lang == "zh";
     drop(store);
     if !deep_link_requires_confirmation(confirm_enabled, will_activate) {
-        return true;
+        return DeepLinkConfirmation::Skipped;
     }
 
     let (title, hint) = match (zh, !confirm_enabled && will_activate) {
@@ -81,7 +88,11 @@ pub(crate) fn confirm_deep_link_import(state: &AppState, origin: &str) -> bool {
     let description = format!("{origin}\n\n{hint}");
     let opened_at = Instant::now();
     let confirmed = show_deep_link_confirmation(title, &description, zh);
-    deep_link_confirmation_accepted(confirmed, opened_at.elapsed())
+    if deep_link_confirmation_accepted(confirmed, opened_at.elapsed()) {
+        DeepLinkConfirmation::Confirmed
+    } else {
+        DeepLinkConfirmation::Rejected
+    }
 }
 
 #[cfg(not(windows))]
@@ -143,11 +154,18 @@ pub(crate) fn handle_crossbow_url(app: &AppHandle, raw: &str) {
                 return;
             };
             let origin = target.origin().ascii_serialization();
-            if !confirm_deep_link_import(&state, &origin) {
-                return;
-            }
+            let allow_auto_activate = match confirm_deep_link_import(&state, &origin) {
+                DeepLinkConfirmation::Confirmed => true,
+                DeepLinkConfirmation::Skipped => false,
+                DeepLinkConfirmation::Rejected => return,
+            };
             show_main_window(&app);
-            match import_url_blocking(&state, target.as_str(), None) {
+            match import_url_blocking_with_auto_activate(
+                &state,
+                target.as_str(),
+                None,
+                allow_auto_activate,
+            ) {
                 Ok(profile) => {
                     let mut notice = notifications::Notice::new(
                         notifications::Kind::Success,

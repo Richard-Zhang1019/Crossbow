@@ -388,7 +388,6 @@ fn write_service_file(
             if meta.is_dir() {
                 return Err(format!("expected file at {}", output.display()));
             }
-            no_reparse(&output)?;
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.to_string()),
@@ -671,7 +670,6 @@ impl Broker {
                 )?;
                 let yaml = sanitized.into_yaml_with_controller(internal_addr, &internal_secret)?;
 
-                no_reparse(&self.runtime)?;
                 // A second Windows account must not inherit another user's
                 // provider/cache data or controller configuration.
                 let runtime = self.runtime.join(&owner);
