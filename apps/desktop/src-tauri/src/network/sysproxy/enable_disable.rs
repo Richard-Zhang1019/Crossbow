@@ -1,5 +1,7 @@
 //! 系统代理启停、主服务重应用、归属核对与 TUN 期间系统代理切换。
 
+#[cfg(windows)]
+use super::windows;
 #[cfg(any(target_os = "macos", test))]
 use super::RecoveryProxyState;
 use super::{

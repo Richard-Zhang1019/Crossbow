@@ -1,12 +1,10 @@
 //! macOS `networksetup` 输出解析辅助函数。
 
-#[cfg(any(target_os = "macos", test))]
 use std::collections::BTreeSet;
 
 use super::ProxyEndpoint;
 
 /// 解析 `-listallnetworkservices` 输出：跳过说明行，跳过禁用（`*`）服务。
-#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub(super) fn parse_services(output: &str) -> Vec<String> {
     output
         .lines()
@@ -19,7 +17,6 @@ pub(super) fn parse_services(output: &str) -> Vec<String> {
 
 /// 解析 `-listnetworkserviceorder` 输出中的非物理/虚拟 VPN 服务（空设备名如 Tailscale，
 /// 或 `utun*`/`ppp*`/`ipsec*`），避免与主网卡或物理桥接混淆。
-#[cfg(any(target_os = "macos", test))]
 pub(super) fn parse_optional_vpn_services(output: &str) -> BTreeSet<String> {
     let mut optional = BTreeSet::new();
     let mut current_service: Option<String> = None;
@@ -73,7 +70,6 @@ pub(super) fn parse_bypass_domains(output: &str) -> Vec<String> {
 }
 
 /// 解析 `-getwebproxy` 类输出为槽位设置；未启用返回 None。
-#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub(super) fn parse_endpoint(output: &str) -> Option<ProxyEndpoint> {
     let mut enabled = false;
     let mut host = String::new();
@@ -92,7 +88,6 @@ pub(super) fn parse_endpoint(output: &str) -> Option<ProxyEndpoint> {
 }
 
 /// 解析 `-getwebproxy` 输出中的 Enabled 行。
-#[cfg(any(target_os = "macos", test))]
 pub(super) fn parse_proxy_enabled(output: &str) -> bool {
     output.lines().any(|l| {
         let l = l.trim();

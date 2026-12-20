@@ -337,10 +337,12 @@ pub(crate) struct SuspendedSysProxy {
 
 mod enable_disable;
 mod exit_restore;
+#[cfg(any(target_os = "macos", test))]
 mod parsers;
 mod recovery;
 mod tun_bridge;
 
+#[cfg(any(target_os = "macos", test))]
 use parsers::*;
 
 #[cfg(test)]
