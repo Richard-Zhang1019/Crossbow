@@ -84,13 +84,31 @@ test("entry stylesheet loads before App and the patch sheet is retired", () => {
   assert(!fs.existsSync(path.join(root, "layouts/Layout.css")), "layouts/Layout.css is deleted");
 });
 
+const LAYOUT_STYLESHEETS = [
+  "styles/layout-shell.css",
+  "styles/layout-pages.css",
+  "styles/layout.css",
+];
+
 test("index.css assigns base and component cascade layers cleanly", () => {
   const css = read("index.css");
   assert.match(css, /@import\s+["']\.\/styles\/base\.css["']\s+layer\(base\);/);
-  assert.match(css, /@import\s+["']\.\/styles\/components\.css["'];/);
-  assert.match(css, /@import\s+["']\.\/styles\/layout\.css["'];/);
+  const componentsMatch = css.match(/@import\s+["']\.\/styles\/components\.css["'];/);
+  assert(componentsMatch, "index.css must import styles/components.css");
   assert.match(read("styles/components.css"), /@layer\s+components\s*\{/);
-  assert.match(read("styles/layout.css"), /@layer\s+components\s*\{/);
+
+  let prevIdx = componentsMatch.index;
+  for (const file of LAYOUT_STYLESHEETS) {
+    const escaped = `./${file}`.replace(/[./]/g, "\\$&");
+    const match = css.match(new RegExp(`@import\\s+["']${escaped}["'];`));
+    assert(match, `index.css must import ${file}`);
+    assert(
+      match.index > prevIdx,
+      `${file} must follow the previous stylesheet in index.css cascade order`,
+    );
+    prevIdx = match.index;
+    assert.match(read(file), /@layer\s+components\s*\{/, `${file} must use @layer components`);
+  }
 });
 
 test("all component, page and shared styles live in components layer with every @keyframes outside", () => {
@@ -110,10 +128,13 @@ test("all component, page and shared styles live in components layer with every 
     componentFiles.some((f) => f.endsWith(stylesDir + "components.css")),
     "styles/components.css must be checked",
   );
-  assert(
-    componentFiles.some((f) => f.endsWith(stylesDir + "layout.css")),
-    "styles/layout.css must be checked",
-  );
+  for (const file of LAYOUT_STYLESHEETS) {
+    const suffix = stylesDir + path.basename(file);
+    assert(
+      componentFiles.some((f) => f.endsWith(suffix)),
+      `${file} must be checked`,
+    );
+  }
 
   for (const file of allFiles) {
     const relative = path.relative(root, file);
@@ -142,27 +163,29 @@ test("all component, page and shared styles live in components layer with every 
   }
 });
 
-test("layout.css has no !important outside reduced-motion", () => {
-  const source = read("styles/layout.css");
-  const ranges = [];
-  const marker = "@media (prefers-reduced-motion: reduce)";
-  for (
-    let index = source.indexOf(marker);
-    index !== -1;
-    index = source.indexOf(marker, index + 1)
-  ) {
-    const open = source.indexOf("{", index);
-    ranges.push([open, open + blockAt(source, open).length]);
-  }
-  for (
-    let index = source.indexOf("!important");
-    index !== -1;
-    index = source.indexOf("!important", index + 1)
-  ) {
-    assert(
-      ranges.some(([start, end]) => index >= start && index < end),
-      "layout.css !important is only allowed inside prefers-reduced-motion",
-    );
+test("layout stylesheets have no !important outside reduced-motion", () => {
+  for (const file of LAYOUT_STYLESHEETS) {
+    const source = read(file);
+    const ranges = [];
+    const marker = "@media (prefers-reduced-motion: reduce)";
+    for (
+      let index = source.indexOf(marker);
+      index !== -1;
+      index = source.indexOf(marker, index + 1)
+    ) {
+      const open = source.indexOf("{", index);
+      ranges.push([open, open + blockAt(source, open).length]);
+    }
+    for (
+      let index = source.indexOf("!important");
+      index !== -1;
+      index = source.indexOf("!important", index + 1)
+    ) {
+      assert(
+        ranges.some(([start, end]) => index >= start && index < end),
+        `${file}: !important is only allowed inside prefers-reduced-motion`,
+      );
+    }
   }
 });
 
