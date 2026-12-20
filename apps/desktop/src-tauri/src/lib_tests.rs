@@ -384,6 +384,14 @@ fn deep_link_import_allows_one_active_request() {
 }
 
 #[test]
+fn deep_link_requires_confirmation_when_enabled_or_will_activate_profile() {
+    assert!(deep_link_requires_confirmation(true, false));
+    assert!(deep_link_requires_confirmation(true, true));
+    assert!(deep_link_requires_confirmation(false, true));
+    assert!(!deep_link_requires_confirmation(false, false));
+}
+
+#[test]
 fn stale_proxy_clear_truth_table() {
     // journal 记录了端口且无监听 → 清理
     assert!(stale_proxy_should_clear(Some(7898), false));

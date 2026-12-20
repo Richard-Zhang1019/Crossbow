@@ -41,27 +41,42 @@ pub(crate) fn deep_link_confirmation_accepted(confirmed: bool, elapsed: Duration
     confirmed && elapsed < DEEP_LINK_CONFIRM_TIMEOUT
 }
 
+pub(crate) fn deep_link_requires_confirmation(
+    confirm_enabled: bool,
+    will_activate_profile: bool,
+) -> bool {
+    confirm_enabled || will_activate_profile
+}
+
 pub(crate) fn confirm_deep_link_import(state: &AppState, origin: &str) -> bool {
     let Ok(store) = state.store.lock() else {
         return false;
     };
     let confirm_enabled = store.data().ui.deep_link_import_confirm;
+    let will_activate = store.data().active_profile.is_none();
     let zh = store.data().ui.lang == "zh";
     drop(store);
-    if !confirm_enabled {
+    if !deep_link_requires_confirmation(confirm_enabled, will_activate) {
         return true;
     }
 
-    let (title, hint) = if zh {
-        (
+    let (title, hint) = match (zh, !confirm_enabled && will_activate) {
+        (true, true) => (
+            "Crossbow 导入确认",
+            "当前没有激活配置，导入此订阅会将其设为当前配置并可能改变流量走向，因此仍需在 60 秒内确认。",
+        ),
+        (false, true) => (
+            "Crossbow import confirmation",
+            "No profile is currently active, so importing this subscription will set it as your active profile and may change how your traffic is routed. Confirm within 60 seconds.",
+        ),
+        (true, false) => (
             "Crossbow 导入确认",
             "是否从上方来源导入订阅？此操作可能改变流量走向。请在 60 秒内确认。\n可在「设置 → 常规 → 系统」关闭「深链导入确认」。",
-        )
-    } else {
-        (
+        ),
+        (false, false) => (
             "Crossbow import confirmation",
             "Import a subscription from the source above? This may change how your traffic is routed. Confirm within 60 seconds.\nYou can turn this off in Settings → General → System → Deep-link import confirmation.",
-        )
+        ),
     };
     let description = format!("{origin}\n\n{hint}");
     let opened_at = Instant::now();
