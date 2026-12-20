@@ -559,7 +559,7 @@ fn parse_target(target: &str) -> Result<(&str, Option<&str>), HttpRejection> {
     })
 }
 
-pub(super) fn decode_and_validate_path(raw_path: &str) -> Result<Vec<String>, HttpRejection> {
+fn decode_and_validate_path(raw_path: &str) -> Result<Vec<String>, HttpRejection> {
     if raw_path == "/" {
         return Ok(Vec::new());
     }

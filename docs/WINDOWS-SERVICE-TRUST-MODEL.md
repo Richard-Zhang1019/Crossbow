@@ -1,6 +1,6 @@
 # Windows 服务信任模型
 
-关联 Issue #854。核心实现位于 `apps/service/src/windows.rs`、`apps/service/src/policy.rs` 和 `apps/service/src/controller_proxy.rs`。
+关联 Issue #854。核心实现位于 `apps/service/src/windows.rs`、`apps/service/src/policy.rs` 和 `apps/service/src/controller_proxy/`。
 
 ## 服务定位与运行身份
 
@@ -20,7 +20,7 @@
 - 仅处理 `status`、`start`、`stop` 三条命令。
 - `start` 仅启动同安装目录下经 `no_reparse` 校验的 `mihomo.exe`，启动前清除 `SAFE_PATHS` 与 `SKIP_SAFE_PATH_CHECK` 环境变量。
 - 仅接受经 `apps/service/src/policy.rs` 顶层键白名单清洗后的 YAML 配置。
-- 控制器不直接向客户端暴露，仅通过 `apps/service/src/controller_proxy.rs` 代理：仅监听回环地址、要求 Bearer token、校验 `Host`（仅 `127.0.0.1` / `localhost` / `[::1]`）并拒绝 `Origin` 头、限制 WebSocket `?token=` 仅用于升级且拒绝非 WS 查询 token、按路由白名单转发并脱敏 `/configs` 响应。
+- 控制器不直接向客户端暴露，仅通过 `apps/service/src/controller_proxy/` 代理：仅监听回环地址、要求 Bearer token、校验 `Host`（仅 `127.0.0.1` / `localhost` / `[::1]`）并拒绝 `Origin` 头、限制 WebSocket `?token=` 仅用于升级且拒绝非 WS 查询 token、按路由白名单转发并脱敏 `/configs` 响应。
 
 ## 不能做什么
 
