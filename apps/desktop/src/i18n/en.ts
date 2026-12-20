@@ -829,7 +829,7 @@ export const en = {
   "settings.updateFailed": "Update check failed",
   "settings.deepLinkConfirm": "Deep-link import confirmation",
   "settings.deepLinkConfirmHint":
-    "Ask before importing a subscription from a crossbow:// link (guards against web-page trickery); disabling imports directly",
+    "Ask before importing a subscription from a crossbow:// link (guards against web-page trickery); disabling imports directly when a profile is already active, but still asks if none is active",
   "settings.lightweight": "Lightweight mode",
   "settings.lightweightHint": "Closing the window keeps the core & proxy running and exits the GUI",
   "settings.engine": "Core engine",
