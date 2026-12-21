@@ -127,6 +127,7 @@ func (*adapter) LocalDNSTransport() libbox.LocalDNSTransport { return nil }
 func (*adapter) UsePlatformAutoDetectInterfaceControl() bool { return false }
 func (*adapter) AutoDetectInterfaceControl(int32) error      { return nil }
 func (*adapter) UnderNetworkExtension() bool                 { return true }
+func (*adapter) UnderAppStore() bool                         { return false }
 func (*adapter) IncludeAllNetworks() bool                    { return false }
 func (*adapter) ReadWIFIState() *libbox.WIFIState            { return nil }
 func (*adapter) ClearDNSCache()                              {}
