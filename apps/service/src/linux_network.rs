@@ -858,7 +858,7 @@ pub fn ensure_available_with_snapshot(
 pub fn wireguard_plan(own_ifindex: Option<u32>, own_pids: &[u32]) -> Result<WireguardPlan, String> {
     let plan = wireguard_plan_with_snapshot(&capture_snapshot()?, own_ifindex, own_pids)?;
     // A fresh probe keeps the public precheck strict even if the snapshot aged.
-    if interface_index(&plan.device)? != Some(plan.ifindex) {
+    if wireguard_interface_index(&plan.device)? != Some(plan.ifindex) {
         return Err("WireGuard 接口在预检期间发生变化".into());
     }
     Ok(plan)

@@ -516,6 +516,15 @@ fn private_journal_reader_rejects_symlink_fifo_loose_mode_and_oversize() {
     // Valid private regular file succeeds.
     assert_eq!(read_private_journal(&target).unwrap(), b"{}");
 
+    // write_private must also refuse symlinks, FIFOs (without blocking), and loose modes.
+    assert!(write_private(&link, b"bad").is_err());
+    assert!(write_private(&fifo, b"bad").is_err());
+    assert!(write_private(&loose, b"bad").is_err());
+    assert_eq!(fs::read(&loose).unwrap(), b"{}");
+    let fresh = dir.join("fresh.json.tmp");
+    write_private(&fresh, b"{}").unwrap();
+    assert_eq!(read_private_journal(&fresh).unwrap(), b"{}");
+
     fs::remove_dir_all(dir).unwrap();
 }
 

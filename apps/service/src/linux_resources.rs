@@ -624,25 +624,35 @@ pub(super) fn cleanup_journal_with(
 }
 
 pub(super) fn cleanup() -> Result<(), String> {
-    if !Path::new(RUNTIME).exists() {
-        return Ok(());
+    match fs::symlink_metadata(RUNTIME) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.to_string()),
     }
     own_directory(Path::new(RUNTIME))?;
-    if Path::new(JOURNAL).symlink_metadata().is_ok() {
-        cleanup_journal_with(
-            || read_private_journal(Path::new(JOURNAL)),
-            Journal::save,
-            || fs::remove_file(JOURNAL).map_err(|e| e.to_string()),
-            network::tun_device_index,
-            network::wireguard_interface_index,
-            Resource::exists,
-            |resource| change(resource, "del"),
-            || network::ip(&["link", "delete", "dev", DEVICE]).map(|_| ()),
-        )?;
+    match fs::symlink_metadata(JOURNAL) {
+        Ok(_) => {
+            cleanup_journal_with(
+                || read_private_journal(Path::new(JOURNAL)),
+                Journal::save,
+                || fs::remove_file(JOURNAL).map_err(|e| e.to_string()),
+                network::tun_device_index,
+                network::wireguard_interface_index,
+                Resource::exists,
+                |resource| change(resource, "del"),
+                || network::ip(&["link", "delete", "dev", DEVICE]).map(|_| ()),
+            )?;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
     }
-    if Path::new(SESSION).symlink_metadata().is_ok() {
-        own_directory(Path::new(SESSION))?;
-        fs::remove_dir_all(SESSION).map_err(|e| e.to_string())?;
+    match fs::symlink_metadata(SESSION) {
+        Ok(_) => {
+            own_directory(Path::new(SESSION))?;
+            fs::remove_dir_all(SESSION).map_err(|e| e.to_string())?;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
     }
     Ok(())
 }
