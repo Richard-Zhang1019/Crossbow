@@ -210,7 +210,6 @@ func (l *listener) Close() {
 	l.target = nil
 }
 func (a *adapter) stopMonitor() error {
-	err := a.native.StopMonitor()
 	a.mu.Lock()
 	active := a.active
 	a.active = nil
@@ -218,13 +217,14 @@ func (a *adapter) stopMonitor() error {
 	if active != nil {
 		active.Close()
 	}
-	return err
+	return a.native.StopMonitor()
 }
 func (a *adapter) StartDefaultInterfaceMonitor(l libbox.InterfaceUpdateListener) error {
+	a.mu.Lock()
 	if a.closing.Load() {
+		a.mu.Unlock()
 		return errors.New("engine closed")
 	}
-	a.mu.Lock()
 	if a.active != nil {
 		a.active.Close()
 		a.active = nil
@@ -240,6 +240,10 @@ func (a *adapter) StartDefaultInterfaceMonitor(l libbox.InterfaceUpdateListener)
 		}
 		a.mu.Unlock()
 		return err
+	}
+	if a.closing.Load() {
+		_ = a.stopMonitor()
+		return errors.New("engine closed")
 	}
 	return nil
 }

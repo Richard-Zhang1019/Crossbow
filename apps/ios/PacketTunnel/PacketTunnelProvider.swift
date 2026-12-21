@@ -7,20 +7,26 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let stopQueue = DispatchQueue(label: "crossbow.tunnel.stop")
     private let stateLock = NSLock()
     private var engine: TunnelcoreEngine?
-    private var isStopping = false
+    private var runGeneration: UInt64 = 0
+    private var engineGeneration: UInt64 = 0
     private lazy var platform = TunnelPlatform(provider: self)
 
     override func startTunnel(options: [String: NSObject]? = nil, completionHandler: @escaping (Error?) -> Void) {
         stateLock.lock()
-        isStopping = false
+        runGeneration &+= 1
+        let generation = runGeneration
         stateLock.unlock()
-        platform.resetForStart()
         startQueue.async { [self] in
             do {
+                guard isCurrent(generation) else {
+                    completionHandler(failure("CANCELLED"))
+                    return
+                }
+                platform.beginRun(generation: generation)
                 let files = try SharedFiles.appGroup()
                 let snapshot = try files.load()
                 files.record(code: "STARTING")
-                if stoppingRequested() {
+                guard isCurrent(generation) else {
                     completionHandler(failure("CANCELLED"))
                     return
                 }
@@ -30,20 +36,25 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     throw error ?? failure("CORE_SETUP_FAILED")
                 }
                 stateLock.lock()
-                if isStopping {
+                if runGeneration != generation {
                     stateLock.unlock()
                     newEngine.close()
                     completionHandler(failure("CANCELLED"))
                     return
                 }
                 self.engine = newEngine
+                self.engineGeneration = generation
                 stateLock.unlock()
                 try newEngine.start(snapshot.config)
                 stateLock.lock()
-                if isStopping {
-                    if self.engine === newEngine { self.engine = nil }
+                if runGeneration != generation {
+                    let owned = (self.engine === newEngine)
+                    if owned {
+                        self.engine = nil
+                        self.engineGeneration = 0
+                    }
                     stateLock.unlock()
-                    newEngine.close()
+                    if owned { newEngine.close() }
                     completionHandler(failure("CANCELLED"))
                     return
                 }
@@ -51,13 +62,20 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 files.record(code: "CONNECTED")
                 completionHandler(nil)
             } catch {
-                let current = takeEngine()
-                current?.close()
-                try? platform.stopMonitor()
-                if stoppingRequested() {
+                stateLock.lock()
+                let cancelled = (runGeneration != generation)
+                let owned = (engineGeneration == generation ? engine : nil)
+                if engineGeneration == generation {
+                    engine = nil
+                    engineGeneration = 0
+                }
+                stateLock.unlock()
+                owned?.close()
+                if cancelled {
                     completionHandler(failure("CANCELLED"))
                     return
                 }
+                platform.stopMonitor(upTo: generation)
                 (try? SharedFiles.appGroup())?.record(code: "START_FAILED_CHECK_CONFIG_OR_NETWORK")
                 // Raw libbox errors can include a server or credential. Keep the
                 // cross-process message bounded and free of user config values.
@@ -66,13 +84,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
+        stateLock.lock()
+        runGeneration &+= 1
+        let stopGeneration = runGeneration
+        let current = self.engine
+        self.engine = nil
+        self.engineGeneration = 0
+        stateLock.unlock()
+        platform.signalCancellation(upTo: stopGeneration)
         stopQueue.async { [self] in
-            stateLock.lock()
-            isStopping = true
-            let current = self.engine
-            self.engine = nil
-            stateLock.unlock()
-            platform.cancelPendingOperations()
+            platform.stopMonitor(upTo: stopGeneration)
             if let current {
                 let group = DispatchGroup()
                 group.enter()
@@ -95,17 +116,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
     override func sleep(completionHandler: @escaping () -> Void) { completionHandler() }
     override func wake() {}
-    private func stoppingRequested() -> Bool {
+    private func isCurrent(_ generation: UInt64) -> Bool {
         stateLock.lock()
         defer { stateLock.unlock() }
-        return isStopping
-    }
-    private func takeEngine() -> TunnelcoreEngine? {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        let current = engine
-        engine = nil
-        return current
+        return runGeneration == generation
     }
     private func stopCode(for reason: NEProviderStopReason) -> String {
         switch reason {

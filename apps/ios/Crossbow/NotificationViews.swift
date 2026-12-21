@@ -47,6 +47,7 @@ struct NotificationHistorySheet: View {
             Group {
                 if notices.history.isEmpty {
                     ContentUnavailableView("暂无通知记录", systemImage: "bell")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List(notices.history) { notice in
                         HStack(alignment: .top, spacing: 12) {

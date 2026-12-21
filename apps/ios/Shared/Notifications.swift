@@ -34,13 +34,19 @@ final class Notifications: ObservableObject {
         let notice = Notice(id: id, kind: kind, title: title, description: description)
         active.removeAll { $0.id == id }
         active.append(notice)
-        if active.count > 2 {
-            let overflow = active.prefix(active.count - 2)
-            for item in overflow {
-                dismissTasks[item.id]?.cancel()
-                dismissTasks.removeValue(forKey: item.id)
+        while active.count > 2 {
+            var evictIndex = 0
+            var lowestPriority = priority(for: active[0].kind)
+            for idx in 1..<active.count {
+                let candidate = priority(for: active[idx].kind)
+                if candidate < lowestPriority {
+                    lowestPriority = candidate
+                    evictIndex = idx
+                }
             }
-            active = Array(active.suffix(2))
+            let evicted = active.remove(at: evictIndex)
+            dismissTasks[evicted.id]?.cancel()
+            dismissTasks.removeValue(forKey: evicted.id)
         }
         history.removeAll { $0.id == id }
         history.insert(notice, at: 0)
@@ -61,6 +67,15 @@ final class Notifications: ObservableObject {
 
     func clearHistory() {
         history.removeAll()
+    }
+
+    private func priority(for kind: Kind) -> Int {
+        switch kind {
+        case .error: return 3
+        case .warning: return 2
+        case .progress: return 1
+        case .info, .success: return 0
+        }
     }
 
     private func autoDismissDelay(for kind: Kind) -> Duration? {

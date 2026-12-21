@@ -31,14 +31,21 @@ func TestInterfacesPreserveAddressAndFlags(t *testing.T) {
 type recordingPlatform struct {
 	mu          sync.Mutex
 	listener    InterfaceListener
+	startCalled atomic.Int32
 	stopCalled  atomic.Int32
+	onStart     func()
 }
 
 func (p *recordingPlatform) ApplyNetworkSettings(string) error { return nil }
 func (p *recordingPlatform) StartMonitor(l InterfaceListener) error {
+	p.startCalled.Add(1)
 	p.mu.Lock()
 	p.listener = l
+	onStart := p.onStart
 	p.mu.Unlock()
+	if onStart != nil {
+		onStart()
+	}
 	return nil
 }
 func (p *recordingPlatform) StopMonitor() error {
@@ -112,6 +119,41 @@ func TestConcurrentMonitorUpdateAndStop(t *testing.T) {
 		_ = a.stopMonitor()
 	}()
 	wg.Wait()
+}
+
+func TestStartMonitorDuringCloseRejectsAndCleansUp(t *testing.T) {
+	p1 := &recordingPlatform{}
+	a1 := &adapter{native: p1}
+	a1.closing.Store(true)
+	target := &countingUpdateListener{}
+	if err := a1.StartDefaultInterfaceMonitor(target); err == nil {
+		t.Fatal("expected error when starting monitor on closing adapter")
+	}
+	if p1.startCalled.Load() != 0 {
+		t.Fatal("native StartMonitor must not be called after close")
+	}
+
+	p2 := &recordingPlatform{}
+	a2 := &adapter{native: p2}
+	p2.onStart = func() {
+		a2.closing.Store(true)
+	}
+	if err := a2.StartDefaultInterfaceMonitor(target); err == nil {
+		t.Fatal("expected error when adapter closes during StartMonitor")
+	}
+	if p2.stopCalled.Load() != 1 {
+		t.Fatalf("expected StopMonitor cleanup once, got %d", p2.stopCalled.Load())
+	}
+	p2.mu.Lock()
+	l := p2.listener
+	p2.mu.Unlock()
+	if l == nil {
+		t.Fatal("expected wrapped listener to be recorded")
+	}
+	l.Update("en0", 1, false, false)
+	if got := target.calls.Load(); got != 0 {
+		t.Fatalf("expected listener to be closed after cleanup, got %d calls", got)
+	}
 }
 func TestPinnedConfigValidation(t *testing.T) {
 	good := `{"dns":{"servers":[{"type":"udp","tag":"local","server":"223.5.5.5"}],"final":"local"},"inbounds":[{"type":"tun","tag":"crossbow-tun","address":["172.19.0.1/30","fdfe:dcba:9876::1/126"],"auto_route":true,"strict_route":true,"mtu":1500,"stack":"gvisor"}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{"auto_detect_interface":true,"rules":[{"protocol":"dns","action":"hijack-dns"}],"final":"direct"}}`

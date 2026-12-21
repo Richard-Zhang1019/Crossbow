@@ -11,34 +11,67 @@ final class TunnelPlatform: NSObject, TunnelcorePlatformProtocol {
     private let networkQueueKey = DispatchSpecificKey<UInt8>()
     private var monitor: NWPathMonitor?
     private var monitorGeneration: UInt64 = 0
-    private var cancelled = false
-    private var pendingWaits: [UUID: DispatchSemaphore] = [:]
+    private var activeGeneration: UInt64 = 0
+    private var cancelledUpToGeneration: UInt64 = 0
+    private var pendingWaits: [UUID: (generation: UInt64, semaphore: DispatchSemaphore)] = [:]
     init(provider: NEPacketTunnelProvider) {
         self.provider = provider
         super.init()
         networkQueue.setSpecific(key: networkQueueKey, value: 1)
     }
 
-    func resetForStart() {
+    func beginRun(generation: UInt64) {
         lock.lock()
-        cancelled = false
+        if generation > activeGeneration {
+            activeGeneration = generation
+        }
         lock.unlock()
     }
 
-    func cancelPendingOperations() {
+    /// Non-blocking: safe to invoke synchronously from stopTunnel before dispatching drain work.
+    func signalCancellation(upTo generation: UInt64) {
         lock.lock()
-        cancelled = true
-        let waits = Array(pendingWaits.values)
-        pendingWaits.removeAll()
+        if generation > cancelledUpToGeneration {
+            cancelledUpToGeneration = generation
+        }
+        var waits: [DispatchSemaphore] = []
+        for (key, entry) in pendingWaits where entry.generation <= cancelledUpToGeneration {
+            waits.append(entry.semaphore)
+            pendingWaits.removeValue(forKey: key)
+        }
+        let old: NWPathMonitor?
+        if activeGeneration <= cancelledUpToGeneration {
+            monitorGeneration &+= 1
+            old = monitor
+            monitor = nil
+        } else {
+            old = nil
+        }
         lock.unlock()
         for wait in waits { wait.signal() }
-        try? stopMonitor()
+        old?.cancel()
     }
 
-    private func isCancelled() -> Bool {
+    func stopMonitor(upTo generation: UInt64) {
+        lock.lock()
+        guard activeGeneration <= generation else {
+            lock.unlock()
+            return
+        }
+        monitorGeneration &+= 1
+        let old = monitor
+        monitor = nil
+        lock.unlock()
+        old?.cancel()
+        if DispatchQueue.getSpecific(key: networkQueueKey) == nil {
+            networkQueue.sync {}
+        }
+    }
+
+    private func isCancelled(generation: UInt64) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return cancelled
+        return generation <= cancelledUpToGeneration
     }
 
     private struct Prefix: Decodable { let address: String; let mask: String; let prefix: Int }
@@ -80,11 +113,12 @@ final class TunnelPlatform: NSObject, TunnelcorePlatformProtocol {
         let token = UUID()
         let semaphore = DispatchSemaphore(value: 0)
         lock.lock()
-        if cancelled {
+        let runGeneration = activeGeneration
+        if runGeneration <= cancelledUpToGeneration {
             lock.unlock()
             throw failure("cancelled")
         }
-        pendingWaits[token] = semaphore
+        pendingWaits[token] = (generation: runGeneration, semaphore: semaphore)
         lock.unlock()
         defer {
             lock.lock()
@@ -100,7 +134,7 @@ final class TunnelPlatform: NSObject, TunnelcorePlatformProtocol {
             semaphore.signal()
         }
         let waited = semaphore.wait(timeout: .now() + 15)
-        if isCancelled() { throw failure("cancelled") }
+        if isCancelled(generation: runGeneration) { throw failure("cancelled") }
         guard waited == .success else { throw failure("network settings timed out") }
         resultLock.lock()
         let finalError = result
@@ -114,14 +148,15 @@ final class TunnelPlatform: NSObject, TunnelcorePlatformProtocol {
         let monitor = NWPathMonitor()
         let first = DispatchSemaphore(value: 0)
         lock.lock()
-        if cancelled {
+        let runGeneration = activeGeneration
+        if runGeneration <= cancelledUpToGeneration {
             lock.unlock()
             throw failure("cancelled")
         }
         monitorGeneration &+= 1
         let generation = monitorGeneration
         self.monitor = monitor
-        pendingWaits[token] = first
+        pendingWaits[token] = (generation: runGeneration, semaphore: first)
         lock.unlock()
         defer {
             lock.lock()
@@ -135,7 +170,7 @@ final class TunnelPlatform: NSObject, TunnelcorePlatformProtocol {
                 return
             }
             self.lock.lock()
-            let active = !self.cancelled && self.monitorGeneration == generation
+            let active = self.activeGeneration > self.cancelledUpToGeneration && self.monitorGeneration == generation
             self.lock.unlock()
             if active {
                 if path.status == .satisfied, let interface = path.availableInterfaces.first(where: { !$0.name.hasPrefix("utun") }) {
@@ -146,8 +181,8 @@ final class TunnelPlatform: NSObject, TunnelcorePlatformProtocol {
         }
         monitor.start(queue: networkQueue)
         let waited = first.wait(timeout: .now() + 10)
-        if isCancelled() { try? stopMonitor(); throw failure("cancelled") }
-        guard waited == .success else { try? stopMonitor(); throw failure("interface monitor timed out") }
+        if isCancelled(generation: runGeneration) { stopMonitor(upTo: runGeneration); throw failure("cancelled") }
+        guard waited == .success else { stopMonitor(upTo: runGeneration); throw failure("interface monitor timed out") }
     }
     func stopMonitor() throws {
         lock.lock()

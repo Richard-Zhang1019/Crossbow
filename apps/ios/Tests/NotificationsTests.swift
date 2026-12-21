@@ -39,4 +39,24 @@ final class NotificationsTests: XCTestCase {
         XCTAssertEqual(notices.active.first?.id, id)
         XCTAssertEqual(notices.active.first?.kind, .error)
     }
+
+    func testErrorNoticeIsNotEvictedByLowerPriorityNotices() {
+        let notices = Notifications(
+            successDelay: .seconds(60),
+            infoDelay: .seconds(60),
+            warningDelay: .seconds(60)
+        )
+        let error1 = UUID()
+        let info = UUID()
+        let success = UUID()
+        let error2 = UUID()
+
+        notices.publish(error1, kind: .error, title: "err1")
+        notices.publish(info, kind: .info, title: "info")
+        notices.publish(success, kind: .success, title: "ok")
+        XCTAssertEqual(notices.active.map(\.id), [error1, success])
+
+        notices.publish(error2, kind: .error, title: "err2")
+        XCTAssertEqual(notices.active.map(\.id), [error1, error2])
+    }
 }

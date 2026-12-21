@@ -98,6 +98,14 @@ final class ConfigurationTests: XCTestCase {
         let over = dir.appendingPathComponent("over.json")
         try Data(repeating: 65, count: 17).write(to: over)
         XCTAssertThrowsError(try BoundedFileReader.read(url: over, maxBytes: 16))
+
+        let largeExact = dir.appendingPathComponent("large-exact.json")
+        try Data(repeating: 66, count: 100_000).write(to: largeExact)
+        XCTAssertEqual(try BoundedFileReader.read(url: largeExact, maxBytes: 100_000).count, 100_000)
+
+        let largeOver = dir.appendingPathComponent("large-over.json")
+        try Data(repeating: 66, count: 100_001).write(to: largeOver)
+        XCTAssertThrowsError(try BoundedFileReader.read(url: largeOver, maxBytes: 100_000))
     }
     func testStopKindParsing() {
         XCTAssertEqual(SharedFiles.stopKind(from: "2026-12-21T00:00:00Z STOPPED_USER_INITIATED"), .userInitiated)

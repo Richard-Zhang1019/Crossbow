@@ -76,12 +76,23 @@ enum TunnelStopKind: Equatable {
 
 enum BoundedFileReader {
     static func read(url: URL, maxBytes: Int) throws -> Data {
+        guard maxBytes >= 0 else {
+            throw ConfigurationError(message: "配置文件过大。")
+        }
         if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > maxBytes {
             throw ConfigurationError(message: "配置文件过大。")
         }
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
-        let data = try handle.read(upToCount: maxBytes + 1) ?? Data()
+        var data = Data()
+        let chunkSize = 65_536
+        while data.count <= maxBytes {
+            let remaining = maxBytes + 1 - data.count
+            guard let chunk = try handle.read(upToCount: min(chunkSize, remaining)), !chunk.isEmpty else {
+                break
+            }
+            data.append(chunk)
+        }
         guard data.count <= maxBytes else {
             throw ConfigurationError(message: "配置文件过大。")
         }
