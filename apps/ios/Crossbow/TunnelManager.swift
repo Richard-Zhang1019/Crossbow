@@ -69,13 +69,18 @@ final class TunnelManager: ObservableObject {
     let notices = Notifications()
     private let lifecycle: TunnelLifecycle
     private var changes: AnyCancellable?
+    private var noticeChanges: AnyCancellable?
     var connected: Bool { lifecycle.connected }
     var pending: Bool { lifecycle.pending }
     var label: String { lifecycle.label }
     var cancelling: Bool { lifecycle.phase == .cancelling }
     init() {
-        lifecycle = TunnelLifecycle(controller: SystemTunnelController()) { _ = try SharedFiles.appGroup().load() }
+        lifecycle = TunnelLifecycle(
+            controller: SystemTunnelController(),
+            stopKind: { (try? SharedFiles.appGroup())?.lastStopKind() ?? .unknown }
+        ) { _ = try SharedFiles.appGroup().load() }
         changes = lifecycle.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+        noticeChanges = notices.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         lifecycle.onFeedback = { [weak self] event in
             guard let self else { return }
             let kind: Notifications.Kind

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 )
 
 type Platform interface {
@@ -21,6 +22,7 @@ type InterfaceListener interface {
 }
 type Engine struct {
 	mu       sync.Mutex
+	closing  atomic.Bool
 	server   *libbox.CommandServer
 	platform *adapter
 }
@@ -51,20 +53,31 @@ func NewEngine(platform Platform, directory, appVersion string) (*Engine, error)
 func (e *Engine) Start(config string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.server == nil {
+	if e.closing.Load() || e.server == nil {
 		return errors.New("engine closed")
 	}
-	return e.server.StartOrReloadService(config, &libbox.OverrideOptions{})
+	err := e.server.StartOrReloadService(config, &libbox.OverrideOptions{})
+	if err != nil || e.closing.Load() {
+		_ = e.platform.stopMonitor()
+		if err != nil {
+			return err
+		}
+		return errors.New("engine closed")
+	}
+	return nil
 }
 func (e *Engine) Close() {
+	e.closing.Store(true)
+	e.platform.closing.Store(true)
+	_ = e.platform.stopMonitor()
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	_ = e.platform.stopMonitor()
 	if e.server != nil {
 		_ = e.server.CloseService()
 		e.server.Close()
 		e.server = nil
 	}
-	_ = e.platform.native.StopMonitor()
 }
 func Check(config string) error { return libbox.CheckConfig(config) }
 
@@ -92,9 +105,17 @@ func prefixes(it libbox.RoutePrefixIterator) (out []prefix) {
 	return
 }
 
-type adapter struct{ native Platform }
+type adapter struct {
+	native  Platform
+	mu      sync.Mutex
+	active  *listener
+	closing atomic.Bool
+}
 
 func (a *adapter) OpenTun(o libbox.TunOptions) (int32, error) {
+	if a.closing.Load() {
+		return -1, errors.New("engine closed")
+	}
 	if !o.GetAutoRoute() {
 		return -1, errors.New("auto_route is required")
 	}
@@ -169,17 +190,65 @@ func (*adapter) WriteDebugMessage(string)         {}
 func (*adapter) ConnectSSHAgent() (int32, error)  { return -1, errors.New("SSH unavailable") }
 
 type listener struct {
+	mu     sync.RWMutex
+	closed bool
 	target libbox.InterfaceUpdateListener
 }
 
 func (l *listener) Update(name string, index int32, expensive bool, constrained bool) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if l.closed || l.target == nil {
+		return
+	}
 	l.target.UpdateDefaultInterface(name, index, expensive, constrained)
 }
+func (l *listener) Close() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.closed = true
+	l.target = nil
+}
+func (a *adapter) stopMonitor() error {
+	a.mu.Lock()
+	active := a.active
+	a.active = nil
+	a.mu.Unlock()
+	if active != nil {
+		active.Close()
+	}
+	return a.native.StopMonitor()
+}
 func (a *adapter) StartDefaultInterfaceMonitor(l libbox.InterfaceUpdateListener) error {
-	return a.native.StartMonitor(&listener{l})
+	a.mu.Lock()
+	if a.closing.Load() {
+		a.mu.Unlock()
+		return errors.New("engine closed")
+	}
+	if a.active != nil {
+		a.active.Close()
+		a.active = nil
+	}
+	wrapped := &listener{target: l}
+	a.active = wrapped
+	a.mu.Unlock()
+	if err := a.native.StartMonitor(wrapped); err != nil {
+		wrapped.Close()
+		a.mu.Lock()
+		if a.active == wrapped {
+			a.active = nil
+		}
+		a.mu.Unlock()
+		return err
+	}
+	if a.closing.Load() {
+		_ = a.stopMonitor()
+		return errors.New("engine closed")
+	}
+	return nil
 }
 func (a *adapter) CloseDefaultInterfaceMonitor(libbox.InterfaceUpdateListener) error {
-	return a.native.StopMonitor()
+	return a.stopMonitor()
 }
 
 type networkInterface struct {

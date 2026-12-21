@@ -1,6 +1,10 @@
 package tunnelcore
 
-import "testing"
+import (
+	"sync"
+	"sync/atomic"
+	"testing"
+)
 
 type testPlatform struct{}
 
@@ -22,6 +26,133 @@ func TestInterfacesPreserveAddressAndFlags(t *testing.T) {
 	v := it.Next()
 	if v.Name != "en0" || v.Index != 5 || v.Flags != 65 || v.Addresses.Len() != 1 || v.Addresses.Next() != "192.0.2.2/24" || it.HasNext() {
 		t.Fatal("interface mapping lost data")
+	}
+}
+type recordingPlatform struct {
+	mu          sync.Mutex
+	listener    InterfaceListener
+	startCalled atomic.Int32
+	stopCalled  atomic.Int32
+	onStart     func()
+}
+
+func (p *recordingPlatform) ApplyNetworkSettings(string) error { return nil }
+func (p *recordingPlatform) StartMonitor(l InterfaceListener) error {
+	p.startCalled.Add(1)
+	p.mu.Lock()
+	p.listener = l
+	onStart := p.onStart
+	p.mu.Unlock()
+	if onStart != nil {
+		onStart()
+	}
+	return nil
+}
+func (p *recordingPlatform) StopMonitor() error {
+	p.stopCalled.Add(1)
+	return nil
+}
+func (p *recordingPlatform) Interfaces() (string, error) { return "[]", nil }
+
+type countingUpdateListener struct {
+	calls atomic.Int32
+}
+
+func (c *countingUpdateListener) UpdateDefaultInterface(string, int32, bool, bool) {
+	c.calls.Add(1)
+}
+func (*countingUpdateListener) UpdateNetworkPath(string) {}
+
+func TestStopMonitorClosesListenerAndBlocksSubsequentUpdates(t *testing.T) {
+	p := &recordingPlatform{}
+	a := &adapter{native: p}
+	target := &countingUpdateListener{}
+	if err := a.StartDefaultInterfaceMonitor(target); err != nil {
+		t.Fatal(err)
+	}
+	p.mu.Lock()
+	l := p.listener
+	p.mu.Unlock()
+	if l == nil {
+		t.Fatal("missing wrapped listener")
+	}
+	l.Update("en0", 1, false, false)
+	if got := target.calls.Load(); got != 1 {
+		t.Fatalf("expected 1 update before stop, got %d", got)
+	}
+	if err := a.stopMonitor(); err != nil {
+		t.Fatal(err)
+	}
+	if p.stopCalled.Load() != 1 {
+		t.Fatal("expected native StopMonitor to be called")
+	}
+	l.Update("en0", 1, false, false)
+	if got := target.calls.Load(); got != 1 {
+		t.Fatalf("expected no updates after stop, got %d", got)
+	}
+}
+
+func TestConcurrentMonitorUpdateAndStop(t *testing.T) {
+	p := &recordingPlatform{}
+	a := &adapter{native: p}
+	target := &countingUpdateListener{}
+	if err := a.StartDefaultInterfaceMonitor(target); err != nil {
+		t.Fatal(err)
+	}
+	p.mu.Lock()
+	l := p.listener
+	p.mu.Unlock()
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 200; j++ {
+				l.Update("en0", 1, false, false)
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_ = a.stopMonitor()
+	}()
+	wg.Wait()
+}
+
+func TestStartMonitorDuringCloseRejectsAndCleansUp(t *testing.T) {
+	p1 := &recordingPlatform{}
+	a1 := &adapter{native: p1}
+	a1.closing.Store(true)
+	target := &countingUpdateListener{}
+	if err := a1.StartDefaultInterfaceMonitor(target); err == nil {
+		t.Fatal("expected error when starting monitor on closing adapter")
+	}
+	if p1.startCalled.Load() != 0 {
+		t.Fatal("native StartMonitor must not be called after close")
+	}
+
+	p2 := &recordingPlatform{}
+	a2 := &adapter{native: p2}
+	p2.onStart = func() {
+		a2.closing.Store(true)
+	}
+	if err := a2.StartDefaultInterfaceMonitor(target); err == nil {
+		t.Fatal("expected error when adapter closes during StartMonitor")
+	}
+	if p2.stopCalled.Load() != 1 {
+		t.Fatalf("expected StopMonitor cleanup once, got %d", p2.stopCalled.Load())
+	}
+	p2.mu.Lock()
+	l := p2.listener
+	p2.mu.Unlock()
+	if l == nil {
+		t.Fatal("expected wrapped listener to be recorded")
+	}
+	l.Update("en0", 1, false, false)
+	if got := target.calls.Load(); got != 0 {
+		t.Fatalf("expected listener to be closed after cleanup, got %d calls", got)
 	}
 }
 func TestPinnedConfigValidation(t *testing.T) {

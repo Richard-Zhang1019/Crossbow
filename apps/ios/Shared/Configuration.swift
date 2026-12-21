@@ -22,7 +22,17 @@ struct ConfigurationSnapshot: Codable {
         let allowed: Set<String> = ["log", "dns", "inbounds", "outbounds", "route"]
         guard Set(object.keys).isSubset(of: allowed) else { throw ConfigurationError(message: "配置包含本验证包尚未支持的顶级字段。") }
         guard object["dns"] is [String: Any] else { throw ConfigurationError(message: "请提供完整的 DNS 配置。") }
-        try Self.rejectProcessRules(object)
+        if let route = object["route"] as? [String: Any] {
+            if let rules = route["rules"] { try Self.rejectProcessRules(rules) }
+            if let ruleSets = route["rule_set"] as? [[String: Any]] {
+                for set in ruleSets {
+                    if let inlineRules = set["rules"] { try Self.rejectProcessRules(inlineRules) }
+                }
+            }
+        }
+        if let dns = object["dns"] as? [String: Any], let rules = dns["rules"] {
+            try Self.rejectProcessRules(rules)
+        }
         if let inbounds = object["inbounds"] as? [[String: Any]], inbounds.contains(where: { ($0["type"] as? String) != "tun" }) {
             throw ConfigurationError(message: "iOS 验证包不开放 HTTP/SOCKS 入站，请移除非 TUN inbounds。")
         }
@@ -55,6 +65,39 @@ struct ConfigurationSnapshot: Codable {
         } else if let list = value as? [Any] { for value in list { try rejectProcessRules(value) } }
     }
     static let directExample = Data(#"{"dns":{"servers":[{"type":"udp","tag":"local","server":"223.5.5.5"}],"final":"local"},"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct"}}"#.utf8)
+}
+
+enum TunnelStopKind: Equatable {
+    case userInitiated
+    case externalSystem
+    case failure
+    case unknown
+}
+
+enum BoundedFileReader {
+    static func read(url: URL, maxBytes: Int) throws -> Data {
+        guard maxBytes >= 0 else {
+            throw ConfigurationError(message: "配置文件过大。")
+        }
+        if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > maxBytes {
+            throw ConfigurationError(message: "配置文件过大。")
+        }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var data = Data()
+        let chunkSize = 65_536
+        while data.count <= maxBytes {
+            let remaining = maxBytes + 1 - data.count
+            guard let chunk = try handle.read(upToCount: min(chunkSize, remaining)), !chunk.isEmpty else {
+                break
+            }
+            data.append(chunk)
+        }
+        guard data.count <= maxBytes else {
+            throw ConfigurationError(message: "配置文件过大。")
+        }
+        return data
+    }
 }
 
 struct SharedFiles {
@@ -103,9 +146,8 @@ struct SharedFiles {
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw ConfigurationError(message: "请先在配置页导入 sing-box JSON，或使用直连验证配置。")
         }
-        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        guard size <= 2_097_152 else { throw ConfigurationError(message: "配置文件过大。") }
-        var value = try JSONDecoder().decode(ConfigurationSnapshot.self, from: Data(contentsOf: url))
+        let data = try BoundedFileReader.read(url: url, maxBytes: 2_097_152)
+        var value = try JSONDecoder().decode(ConfigurationSnapshot.self, from: data)
         if CoreVersion.legacySnapshotVersions.contains(value.coreVersion) {
             value.coreVersion = CoreVersion.singBox
             try save(value)
@@ -118,6 +160,27 @@ struct SharedFiles {
         try? write(Data(text.utf8), file: "last-status.txt")
     }
     func status() -> String { (try? String(contentsOf: root.appendingPathComponent("last-status.txt"), encoding: .utf8)) ?? "暂无隧道运行记录" }
+    func lastStopKind() -> TunnelStopKind { Self.stopKind(from: status()) }
+    static func stopKind(from record: String) -> TunnelStopKind {
+        guard let code = record.split(whereSeparator: { $0.isWhitespace }).last.map(String.init) else {
+            return .unknown
+        }
+        switch code {
+        case "STOPPED_USER_INITIATED", "STOPPED_1":
+            return .userInitiated
+        case "STOPPED_CONFIG_DISABLED", "STOPPED_CONFIG_REMOVED", "STOPPED_PROVIDER_DISABLED",
+             "STOPPED_SUPERCEDED", "STOPPED_APP_UPDATE", "STOPPED_SLEEP",
+             "STOPPED_5", "STOPPED_9", "STOPPED_10", "STOPPED_11", "STOPPED_15", "STOPPED_16":
+            return .externalSystem
+        case "STOPPED_2", "STOPPED_3", "STOPPED_4", "STOPPED_7", "STOPPED_14":
+            return .failure
+        default:
+            if code.hasPrefix("STOPPED_ERROR_") || code.hasPrefix("START_FAILED") {
+                return .failure
+            }
+            return .unknown
+        }
+    }
     private func write(_ data: Data, file: String) throws {
         var options: Data.WritingOptions = [.atomic]
         #if os(iOS)

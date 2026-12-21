@@ -36,9 +36,8 @@ struct RootView: View {
                 guard let url = try result.get().first else { return }
                 let accessed = url.startAccessingSecurityScopedResource()
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                guard size <= 1_048_576 else { throw ConfigurationError(message: "配置超过 1 MB。") }
-                tunnel.importConfiguration(data: try Data(contentsOf: url), name: url.deletingPathExtension().lastPathComponent)
+                let data = try BoundedFileReader.read(url: url, maxBytes: 1_048_576)
+                tunnel.importConfiguration(data: data, name: url.deletingPathExtension().lastPathComponent)
             } catch {
                 tunnel.notices.publish(UUID(), kind: .error, title: "无法读取配置文件", description: "请确认选择了不超过 1 MB 的本地 JSON 文件。")
             }
