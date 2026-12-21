@@ -340,7 +340,7 @@ function initHomePage() {
     buttons.forEach((btn) => {
       btn.onclick = () => {
         const failAt = Number(btn.dataset.simFailAt ?? -1);
-        buttons.forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+        for (const b of buttons) b.setAttribute("aria-pressed", String(b === btn));
         steps.forEach((step, idx) => {
           const state = failAt < 0 ? "ok" : idx < failAt ? "ok" : idx === failAt ? "fail" : "skip";
           step.dataset.state = state;

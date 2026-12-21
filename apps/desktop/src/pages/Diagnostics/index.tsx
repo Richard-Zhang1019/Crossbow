@@ -287,7 +287,7 @@ export default function DiagnosticsPage({
     return () => {
       cancelled = true;
       ++request;
-      offs.forEach((off) => off());
+      for (const off of offs) off();
       window.removeEventListener("focus", load);
     };
   }, []);

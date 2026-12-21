@@ -36,10 +36,10 @@ function useLayer(id: string, open: boolean) {
     const next = [...layers];
     next.splice(child < 0 ? next.length : child, 0, { id, parent });
     layers = next;
-    listeners.forEach((fn) => fn());
+    for (const fn of listeners) fn();
     return () => {
       layers = layers.filter((value) => value.id !== id);
-      listeners.forEach((fn) => fn());
+      for (const fn of listeners) fn();
     };
   }, [id, open, parent]);
   return {

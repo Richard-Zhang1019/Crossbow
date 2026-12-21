@@ -1,5 +1,11 @@
 import { asLang, useT, type Lang, type TKey } from "@/i18n/i18n";
-import { createReadGate, parsePort } from "@/lib/stateReliability";
+import { createReadGate } from "@/lib/stateReliability";
+import {
+  evaluateSettingsReadiness,
+  planPortApply,
+  resolveFocusAnchorIds,
+  type SettingsSection,
+} from "./settingsReadiness";
 import { subscriptionCleanup } from "@/lib/unlisten";
 import type { NavigationTarget } from "@/lib/workflow";
 import { useOperationNotice } from "@/notifications/NotificationProvider";
@@ -32,10 +38,7 @@ export type SaveSettingFn = (
   success?: string,
 ) => Promise<void>;
 
-export function useSettingsState(
-  section: "general" | "network" | "app",
-  focusTarget: NavigationTarget | null,
-) {
+export function useSettingsState(section: SettingsSection, focusTarget: NavigationTarget | null) {
   const t = useT();
   const [engine, setEngine] = useState<EngineConfigView | null>(null);
   const [portDraft, setPortDraft] = useState<string>("");
@@ -109,15 +112,11 @@ export function useSettingsState(
 
   const [settingsKnown, setSettingsKnown] = useState<Set<string>>(new Set());
   const [settingsErrors, setSettingsErrors] = useState<Set<string>>(new Set());
-  const requiredSettings = {
-    network: ["engine", "tun", "binary"],
-    general: ["ui", "autostart", "activity"],
-    app: ["logs", "updates"],
-  }[section];
-  const settingsReady = requiredSettings.every(
-    (key) => settingsKnown.has(key) && !settingsErrors.has(key),
+  const { ready: settingsReady, readFailed: settingsReadFailed } = evaluateSettingsReadiness(
+    section,
+    settingsKnown,
+    settingsErrors,
   );
-  const settingsReadFailed = requiredSettings.some((key) => settingsErrors.has(key));
   const consumedFocus = useRef<NavigationTarget | null>(null);
   useEffect(() => {
     const focusControl = focusTarget?.control;
@@ -126,9 +125,9 @@ export function useSettingsState(
       const FOCUSABLE =
         "button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href]";
       const anchor =
-        document.getElementById(focusControl) ??
-        (focusControl === "mixed-port" ? document.getElementById("cb-port-setting") : null) ??
-        (focusControl === "cb-core-download" ? document.getElementById("cb-engine-setting") : null);
+        resolveFocusAnchorIds(focusControl)
+          .map((id) => document.getElementById(id))
+          .find((el): el is HTMLElement => el !== null) ?? null;
       if (!anchor) return;
       consumedFocus.current = focusTarget;
       anchor.scrollIntoView({ block: "center" });
@@ -413,16 +412,17 @@ export function useSettingsState(
 
   const applyPort = async () => {
     if (portInFlight.current || !engine) return;
-    const port = parsePort(portDraft);
-    if (port === null) {
+    const decision = planPortApply(portDraft, engine.mixed_port);
+    if (decision.action === "invalid") {
       setPortInvalid(true);
       notify.error(t("settings.invalidPort"), "setting-port", "settings.port");
       return;
     }
-    if (port === engine?.mixed_port) {
+    if (decision.action === "unchanged") {
       closePortEditor();
       return;
     }
+    const { port } = decision;
     portInFlight.current = true;
     setPortBusy(true);
     setPortInvalid(false);

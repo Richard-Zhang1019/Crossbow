@@ -48,7 +48,7 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
     return () => {
       alive.current = false;
       sequence.current++;
-      off.forEach((cleanup) => cleanup());
+      for (const cleanup of off) cleanup();
     };
   }, [load]);
   useEffect(() => {

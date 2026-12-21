@@ -1,11 +1,17 @@
 {
   "$schema": "https://biomejs.dev/schemas/latest/schema.json",
-  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
   "files": {
-    "includes": ["apps/desktop/src/**", "apps/site/src/**", "!**/*.md", "!**/*.astro"]
+    "includes": ["apps/desktop/src/**", "apps/site/src/**", "!**/*.md", "!**/*.astro", "!**/*.svg"]
   },
   "css": {
-    "parser": { "tailwindDirectives": true }
+    "parser": {
+      "tailwindDirectives": true
+    }
   },
   "formatter": {
     "enabled": true,
@@ -14,25 +20,42 @@
     "lineWidth": 100
   },
   "javascript": {
-    "formatter": { "quoteStyle": "double", "semicolons": "always" }
+    "formatter": {
+      "quoteStyle": "double",
+      "semicolons": "always"
+    }
   },
-  "assist": { "enabled": false },
+  "assist": {
+    "enabled": false
+  },
   "linter": {
     "enabled": true,
     "rules": {
-      "preset": "none",
+      "preset": "recommended",
+      "complexity": "off",
+      "style": "off",
+      "performance": "off",
+      "nursery": "off",
       "correctness": {
+        "preset": "none",
         "noUnusedImports": "error",
         "noUndeclaredVariables": "error",
         "noConstAssign": "error",
         "noUnreachable": "error",
-        "useExhaustiveDependencies": "off"
+        "useExhaustiveDependencies": "warn"
       },
       "suspicious": {
-        "noDebugger": "error",
-        "noDuplicateObjectKeys": "error",
-        "noDoubleEquals": "error",
-        "noRedeclare": "error"
+        "noConfusingVoidType": "off"
+      },
+      "a11y": {
+        "noLabelWithoutControl": "warn",
+        "noNoninteractiveTabindex": "warn",
+        "noStaticElementInteractions": "warn",
+        "noSvgWithoutTitle": "warn",
+        "useAriaPropsSupportedByRole": "warn",
+        "useFocusableInteractive": "warn",
+        "useKeyWithClickEvents": "warn",
+        "useSemanticElements": "warn"
       }
     }
   }

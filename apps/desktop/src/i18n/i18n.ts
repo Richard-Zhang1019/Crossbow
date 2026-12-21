@@ -29,7 +29,7 @@ export function setLang(l: Lang) {
   syncDocumentLang(l);
   if (l === lang) return;
   lang = l;
-  listeners.forEach((f) => f());
+  for (const f of listeners) f();
 }
 
 export function currentLang(): Lang {
