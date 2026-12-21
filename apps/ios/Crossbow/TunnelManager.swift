@@ -74,7 +74,10 @@ final class TunnelManager: ObservableObject {
     var label: String { lifecycle.label }
     var cancelling: Bool { lifecycle.phase == .cancelling }
     init() {
-        lifecycle = TunnelLifecycle(controller: SystemTunnelController()) { _ = try SharedFiles.appGroup().load() }
+        lifecycle = TunnelLifecycle(
+            controller: SystemTunnelController(),
+            stopKind: { (try? SharedFiles.appGroup())?.lastStopKind() ?? .unknown }
+        ) { _ = try SharedFiles.appGroup().load() }
         changes = lifecycle.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         lifecycle.onFeedback = { [weak self] event in
             guard let self else { return }

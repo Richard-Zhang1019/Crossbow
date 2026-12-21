@@ -7,8 +7,39 @@ import Darwin
 final class TunnelPlatform: NSObject, TunnelcorePlatformProtocol {
     private weak var provider: NEPacketTunnelProvider?
     private let lock = NSLock()
+    private let networkQueue = DispatchQueue(label: "crossbow.tunnel.network")
+    private let networkQueueKey = DispatchSpecificKey<UInt8>()
     private var monitor: NWPathMonitor?
-    init(provider: NEPacketTunnelProvider) { self.provider = provider }
+    private var monitorGeneration: UInt64 = 0
+    private var cancelled = false
+    private var pendingWaits: [UUID: DispatchSemaphore] = [:]
+    init(provider: NEPacketTunnelProvider) {
+        self.provider = provider
+        super.init()
+        networkQueue.setSpecific(key: networkQueueKey, value: 1)
+    }
+
+    func resetForStart() {
+        lock.lock()
+        cancelled = false
+        lock.unlock()
+    }
+
+    func cancelPendingOperations() {
+        lock.lock()
+        cancelled = true
+        let waits = Array(pendingWaits.values)
+        pendingWaits.removeAll()
+        lock.unlock()
+        for wait in waits { wait.signal() }
+        try? stopMonitor()
+    }
+
+    private func isCancelled() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
 
     private struct Prefix: Decodable { let address: String; let mask: String; let prefix: Int }
     private struct Settings: Decodable {
@@ -46,31 +77,88 @@ final class TunnelPlatform: NSObject, TunnelcorePlatformProtocol {
             ipv6.excludedRoutes = (input.exclude6 ?? []).map { NEIPv6Route(destinationAddress: $0.address, networkPrefixLength: NSNumber(value: $0.prefix)) }
             settings.ipv6Settings = ipv6
         }
+        let token = UUID()
         let semaphore = DispatchSemaphore(value: 0)
+        lock.lock()
+        if cancelled {
+            lock.unlock()
+            throw failure("cancelled")
+        }
+        pendingWaits[token] = semaphore
+        lock.unlock()
+        defer {
+            lock.lock()
+            pendingWaits.removeValue(forKey: token)
+            lock.unlock()
+        }
+        let resultLock = NSLock()
         var result: Error?
-        provider.setTunnelNetworkSettings(settings) { error in result = error; semaphore.signal() }
-        guard semaphore.wait(timeout: .now() + 15) == .success else { throw failure("network settings timed out") }
-        if let result { throw result }
+        provider.setTunnelNetworkSettings(settings) { error in
+            resultLock.lock()
+            result = error
+            resultLock.unlock()
+            semaphore.signal()
+        }
+        let waited = semaphore.wait(timeout: .now() + 15)
+        if isCancelled() { throw failure("cancelled") }
+        guard waited == .success else { throw failure("network settings timed out") }
+        resultLock.lock()
+        let finalError = result
+        resultLock.unlock()
+        if let finalError { throw finalError }
     }
     func startMonitor(_ listener: TunnelcoreInterfaceListenerProtocol?) throws {
         guard let listener else { throw failure("missing interface listener") }
         try stopMonitor()
+        let token = UUID()
         let monitor = NWPathMonitor()
-        lock.lock(); self.monitor = monitor; lock.unlock()
         let first = DispatchSemaphore(value: 0)
+        lock.lock()
+        if cancelled {
+            lock.unlock()
+            throw failure("cancelled")
+        }
+        monitorGeneration &+= 1
+        let generation = monitorGeneration
+        self.monitor = monitor
+        pendingWaits[token] = first
+        lock.unlock()
+        defer {
+            lock.lock()
+            pendingWaits.removeValue(forKey: token)
+            lock.unlock()
+        }
         let firstLock = NSLock(); var delivered = false
-        monitor.pathUpdateHandler = { path in
-            if path.status == .satisfied, let interface = path.availableInterfaces.first(where: { !$0.name.hasPrefix("utun") }) {
-                listener.update(interface.name, index: Int32(interface.index), expensive: path.isExpensive, constrained: path.isConstrained)
-            } else { listener.update("", index: -1, expensive: false, constrained: false) }
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard let self else {
+                firstLock.lock(); if !delivered { delivered = true; first.signal() }; firstLock.unlock()
+                return
+            }
+            self.lock.lock()
+            let active = !self.cancelled && self.monitorGeneration == generation
+            self.lock.unlock()
+            if active {
+                if path.status == .satisfied, let interface = path.availableInterfaces.first(where: { !$0.name.hasPrefix("utun") }) {
+                    listener.update(interface.name, index: Int32(interface.index), expensive: path.isExpensive, constrained: path.isConstrained)
+                } else { listener.update("", index: -1, expensive: false, constrained: false) }
+            }
             firstLock.lock(); if !delivered { delivered = true; first.signal() }; firstLock.unlock()
         }
-        monitor.start(queue: DispatchQueue(label: "crossbow.tunnel.network"))
-        guard first.wait(timeout: .now() + 10) == .success else { try stopMonitor(); throw failure("interface monitor timed out") }
+        monitor.start(queue: networkQueue)
+        let waited = first.wait(timeout: .now() + 10)
+        if isCancelled() { try? stopMonitor(); throw failure("cancelled") }
+        guard waited == .success else { try? stopMonitor(); throw failure("interface monitor timed out") }
     }
     func stopMonitor() throws {
-        lock.lock(); let old = monitor; monitor = nil; lock.unlock()
+        lock.lock()
+        monitorGeneration &+= 1
+        let old = monitor
+        monitor = nil
+        lock.unlock()
         old?.cancel()
+        if DispatchQueue.getSpecific(key: networkQueueKey) == nil {
+            networkQueue.sync {}
+        }
     }
     func interfaces(_ error: NSErrorPointer) -> String {
         do { return try interfaceData() }
@@ -84,29 +172,31 @@ final class TunnelPlatform: NSObject, TunnelcorePlatformProtocol {
         defer { freeifaddrs(head) }
         var addresses: [String: [String]] = [:]
         var flags: [String: UInt32] = [:]
+        var mtus: [String: Int] = [:]
         var cursor = head
         while let current = cursor {
             let item = current.pointee; cursor = item.ifa_next
             let name = String(cString: item.ifa_name); flags[name] = item.ifa_flags
-            guard let address = item.ifa_addr, let mask = item.ifa_netmask,
+            guard let address = item.ifa_addr else { continue }
+            if address.pointee.sa_family == UInt8(AF_LINK) {
+                if let data = item.ifa_data {
+                    let mtu = Int(data.assumingMemoryBound(to: if_data.self).pointee.ifi_mtu)
+                    if mtu > 0 { mtus[name] = mtu }
+                }
+                continue
+            }
+            guard let mask = item.ifa_netmask,
                   address.pointee.sa_family == UInt8(AF_INET) || address.pointee.sa_family == UInt8(AF_INET6) else { continue }
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             guard getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
-            let bits: Int
-            if address.pointee.sa_family == UInt8(AF_INET) {
-                var value = UnsafeRawPointer(mask).assumingMemoryBound(to: sockaddr_in.self).pointee.sin_addr
-                bits = withUnsafeBytes(of: &value) { $0.reduce(0) { $0 + $1.nonzeroBitCount } }
-            } else {
-                var value = UnsafeRawPointer(mask).assumingMemoryBound(to: sockaddr_in6.self).pointee.sin6_addr
-                bits = withUnsafeBytes(of: &value) { $0.reduce(0) { $0 + $1.nonzeroBitCount } }
-            }
+            let bits = NetworkMask.prefixLength(family: address.pointee.sa_family, mask: mask)
             let ip = String(cString: host).split(separator: "%")[0]
             addresses[name, default: []].append("\(ip)/\(bits)")
         }
         let items: [[String: Any]] = path.status == .satisfied ? path.availableInterfaces.filter { !$0.name.hasPrefix("utun") }.map { interface in
             let type: Int
             switch interface.type { case .wifi: type = 0; case .cellular: type = 1; case .wiredEthernet: type = 2; default: type = 3 }
-            return ["name": interface.name, "index": interface.index, "mtu": 1500, "flags": flags[interface.name] ?? 0, "type": type, "addresses": addresses[interface.name] ?? []]
+            return ["name": interface.name, "index": interface.index, "mtu": mtus[interface.name] ?? 1500, "flags": flags[interface.name] ?? 0, "type": type, "addresses": addresses[interface.name] ?? []]
         } : []
         return String(decoding: try JSONSerialization.data(withJSONObject: items), as: UTF8.self)
     }

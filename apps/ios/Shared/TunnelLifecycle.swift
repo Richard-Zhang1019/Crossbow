@@ -34,6 +34,7 @@ final class TunnelLifecycle: ObservableObject {
     private(set) var operationID: UUID?
     var onFeedback: ((TunnelFeedback) -> Void)?
     private let controller: any TunnelControlling
+    private let stopKind: () -> TunnelStopKind
     private let validate: () throws -> Void
     private let connectTimeout: Duration
     private let stopTimeout: Duration
@@ -41,11 +42,12 @@ final class TunnelLifecycle: ObservableObject {
     private var cancellationRequested = false
     private var expectedDisconnect = false
 
-    init(controller: any TunnelControlling, connectTimeout: Duration = .seconds(25), stopTimeout: Duration = .seconds(12), validate: @escaping () throws -> Void) {
+    init(controller: any TunnelControlling, connectTimeout: Duration = .seconds(25), stopTimeout: Duration = .seconds(12), stopKind: @escaping () -> TunnelStopKind = { .unknown }, validate: @escaping () throws -> Void) {
         self.controller = controller
         self.status = controller.status
         self.connectTimeout = connectTimeout
         self.stopTimeout = stopTimeout
+        self.stopKind = stopKind
         self.validate = validate
         controller.onStatus = { [weak self] in self?.receive($0) }
     }
@@ -71,7 +73,7 @@ final class TunnelLifecycle: ObservableObject {
         guard operationID == nil else { return }
         try await controller.reload()
         guard operationID == nil else { return }
-        receive(controller.status)
+        receive(controller.status, fromReload: true)
     }
     func connect() async {
         guard !pending, !connected, operationID == nil else { return }
@@ -128,7 +130,7 @@ final class TunnelLifecycle: ObservableObject {
         receive(controller.status)
         if operationID == id { arm(id, delay: stopTimeout) }
     }
-    private func receive(_ value: TunnelStatus) {
+    private func receive(_ value: TunnelStatus, fromReload: Bool = false) {
         let previous = status; status = value
         if (value == .disconnected || value == .invalid), expectedDisconnect {
             expectedDisconnect = false
@@ -146,10 +148,19 @@ final class TunnelLifecycle: ObservableObject {
                 let id = operationID; let cancelled = cancellationRequested
                 finish()
                 if let id { emit(id, cancelled ? .info : .success, "已断开连接") }
-            } else if phase == .connecting || previous.connected || previous == .connecting {
+            } else if phase == .connecting {
                 let id = operationID ?? UUID()
                 finish()
                 emit(id, .error, "隧道已停止", "请检查配置和网络，诊断页可查看运行记录。")
+            } else if previous.connected || previous == .connecting {
+                let id = operationID ?? UUID()
+                let kind = stopKind()
+                finish()
+                if kind == .userInitiated || kind == .externalSystem || (fromReload && kind != .failure) {
+                    emit(id, .info, "已断开连接", "VPN 已在系统中断开。")
+                } else {
+                    emit(id, .error, "隧道已停止", "请检查配置和网络，诊断页可查看运行记录。")
+                }
             }
         }
     }

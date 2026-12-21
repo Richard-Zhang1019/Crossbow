@@ -108,4 +108,38 @@ final class TunnelLifecycleTests: XCTestCase {
         XCTAssertEqual(feedback.last?.message, "请先导入配置")
         XCTAssertFalse(lifecycle.pending)
     }
+    func testExternalDisconnectOnReloadIsInfoNotError() async throws {
+        let backend = ControlledVPN()
+        let lifecycle = TunnelLifecycle(controller: backend, stopKind: { .userInitiated }) {}
+        var feedback: [TunnelFeedback] = []; lifecycle.onFeedback = { feedback.append($0) }
+        await lifecycle.connect(); backend.send(.connected)
+        backend.status = .disconnected
+        try await lifecycle.reload()
+        XCTAssertFalse(lifecycle.connected)
+        XCTAssertEqual(feedback.last?.kind, .info)
+        XCTAssertEqual(feedback.last?.title, "已断开连接")
+        XCTAssertFalse(feedback.contains { $0.kind == .error })
+    }
+    func testLiveUserInitiatedDisconnectIsInfoNotError() async {
+        let backend = ControlledVPN()
+        let lifecycle = TunnelLifecycle(controller: backend, stopKind: { .userInitiated }) {}
+        var feedback: [TunnelFeedback] = []; lifecycle.onFeedback = { feedback.append($0) }
+        await lifecycle.connect(); backend.send(.connected)
+        backend.send(.disconnected)
+        XCTAssertFalse(lifecycle.connected)
+        XCTAssertEqual(feedback.last?.kind, .info)
+        XCTAssertEqual(feedback.last?.title, "已断开连接")
+        XCTAssertFalse(feedback.contains { $0.kind == .error })
+    }
+    func testFailureDisconnectOnReloadRemainsError() async throws {
+        let backend = ControlledVPN()
+        let lifecycle = TunnelLifecycle(controller: backend, stopKind: { .failure }) {}
+        var feedback: [TunnelFeedback] = []; lifecycle.onFeedback = { feedback.append($0) }
+        await lifecycle.connect(); backend.send(.connected)
+        backend.status = .disconnected
+        try await lifecycle.reload()
+        XCTAssertFalse(lifecycle.connected)
+        XCTAssertEqual(feedback.last?.kind, .error)
+        XCTAssertEqual(feedback.last?.title, "隧道已停止")
+    }
 }

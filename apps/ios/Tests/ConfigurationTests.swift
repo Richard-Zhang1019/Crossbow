@@ -56,4 +56,55 @@ final class ConfigurationTests: XCTestCase {
         XCTAssertThrowsError(try ConfigurationSnapshot(name: "external", data: JSONSerialization.data(withJSONObject: value)))
         XCTAssertThrowsError(try ConfigurationSnapshot(name: "huge", data: Data(repeating: 32, count: 1_048_577)))
     }
+    func testSSHOutboundWithUserIsAllowedWhileRuleProcessFieldsAreRejected() throws {
+        var ssh = try JSONSerialization.jsonObject(with: ConfigurationSnapshot.directExample) as! [String: Any]
+        ssh["outbounds"] = [[
+            "type": "ssh",
+            "tag": "ssh-out",
+            "server": "example.com",
+            "server_port": 22,
+            "user": "alice"
+        ]]
+        XCTAssertNoThrow(try ConfigurationSnapshot(name: "ssh", data: JSONSerialization.data(withJSONObject: ssh)))
+
+        var dnsRule = try JSONSerialization.jsonObject(with: ConfigurationSnapshot.directExample) as! [String: Any]
+        dnsRule["dns"] = [
+            "servers": [["type": "udp", "tag": "local", "server": "223.5.5.5"]],
+            "rules": [["process_name": ["Safari"], "server": "local"]],
+            "final": "local"
+        ]
+        XCTAssertThrowsError(try ConfigurationSnapshot(name: "dns-proc", data: JSONSerialization.data(withJSONObject: dnsRule)))
+
+        var nestedRule = try JSONSerialization.jsonObject(with: ConfigurationSnapshot.directExample) as! [String: Any]
+        nestedRule["route"] = [
+            "rules": [[
+                "type": "logical",
+                "mode": "and",
+                "rules": [["user_id": [501]]],
+                "outbound": "direct"
+            ]]
+        ]
+        XCTAssertThrowsError(try ConfigurationSnapshot(name: "nested-user-id", data: JSONSerialization.data(withJSONObject: nestedRule)))
+    }
+    func testBoundedFileReaderEnforcesExactLimit() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let exact = dir.appendingPathComponent("exact.json")
+        try Data(repeating: 65, count: 16).write(to: exact)
+        XCTAssertEqual(try BoundedFileReader.read(url: exact, maxBytes: 16).count, 16)
+
+        let over = dir.appendingPathComponent("over.json")
+        try Data(repeating: 65, count: 17).write(to: over)
+        XCTAssertThrowsError(try BoundedFileReader.read(url: over, maxBytes: 16))
+    }
+    func testStopKindParsing() {
+        XCTAssertEqual(SharedFiles.stopKind(from: "2026-12-21T00:00:00Z STOPPED_USER_INITIATED"), .userInitiated)
+        XCTAssertEqual(SharedFiles.stopKind(from: "2026-12-21T00:00:00Z STOPPED_1"), .userInitiated)
+        XCTAssertEqual(SharedFiles.stopKind(from: "2026-12-21T00:00:00Z STOPPED_CONFIG_DISABLED"), .externalSystem)
+        XCTAssertEqual(SharedFiles.stopKind(from: "2026-12-21T00:00:00Z STOPPED_ERROR_2"), .failure)
+        XCTAssertEqual(SharedFiles.stopKind(from: "2026-12-21T00:00:00Z START_FAILED_CHECK_CONFIG_OR_NETWORK"), .failure)
+        XCTAssertEqual(SharedFiles.stopKind(from: "暂无隧道运行记录"), .unknown)
+    }
 }

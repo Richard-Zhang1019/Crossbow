@@ -20,7 +20,7 @@ struct ConnectionView: View {
                         else { Task { await tunnel.connect() } }
                     } label: {
                         Group {
-                            if tunnel.pending { ProgressView().tint(Studio.ink) }
+                            if tunnel.pending { ProgressView().tint(tunnel.connected ? Studio.onPrimary : Studio.ink) }
                             else { Image(systemName: "power").font(.system(size: 28, weight: .medium)) }
                         }.frame(width: 60, height: 60)
                             .foregroundStyle(tunnel.connected ? Studio.onPrimary : Studio.ink)
@@ -116,6 +116,7 @@ struct ConfigurationView: View {
 struct TunnelDiagnosticsView: View {
     @ObservedObject var tunnel: TunnelManager
     @State private var licenses = false
+    @State private var showNotices = false
     private var version: String {
         let number = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
@@ -153,10 +154,15 @@ struct TunnelDiagnosticsView: View {
                     Divider().overlay(Studio.line)
                     StudioRow(title: "sing-box", value: CoreVersion.singBox)
                     Divider().overlay(Studio.line)
+                    Button { showNotices = true } label: {
+                        StudioRow(title: "最近通知", value: "\(tunnel.notices.history.count)", chevron: true)
+                    }.buttonStyle(.plain)
+                    Divider().overlay(Studio.line)
                     Button { licenses = true } label: { StudioRow(title: "开源许可", chevron: true) }.buttonStyle(.plain)
                 }
             }
         }.navigationTitle("诊断")
+            .sheet(isPresented: $showNotices) { NotificationHistorySheet(notices: tunnel.notices) }
             .sheet(isPresented: $licenses) {
                 NavigationStack {
                     ScrollView {
