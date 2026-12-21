@@ -328,11 +328,14 @@ fn ensure_ports_available(addresses: &[SocketAddr]) -> Result<(), String> {
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    // O_NOFOLLOW blocks symlink redirection; O_NONBLOCK prevents a same-UID
+    // FIFO replacement (e.g. network.json.tmp) from blocking Journal::save()
+    // during ExecStopPost cleanup.
     let mut file = OpenOptions::new()
         .write(true)
         .create(true)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
         .map_err(|e| e.to_string())?;
     let meta = file.metadata().map_err(|e| e.to_string())?;
@@ -618,7 +621,7 @@ impl Session {
             if child.try_wait().map_err(|e| e.to_string())?.is_some() {
                 return Err("mihomo 在就绪前退出，请查看内核日志".into());
             }
-            if let Some(index) = network::device_index()? {
+            if let Some(index) = network::tun_device_index()? {
                 if self.ifindex != Some(index) {
                     self.ifindex = Some(index);
                     // Record interface identity before waiting for the controller.

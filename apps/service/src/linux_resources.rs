@@ -438,6 +438,15 @@ pub(super) struct Journal {
 impl Journal {
     pub(super) fn decode(bytes: &[u8]) -> Result<Self, String> {
         let value: Value = serde_json::from_slice(bytes).map_err(|_| "网络恢复记录损坏")?;
+        let fields = value.as_object().ok_or("网络恢复记录损坏")?;
+        if !fields.keys().all(|key| {
+            matches!(
+                key.as_str(),
+                "version" | "uid" | "ifindex" | "resources" | "pending"
+            )
+        }) {
+            return Err("网络恢复记录包含未预期字段".into());
+        }
         let version = value["version"]
             .as_u64()
             .filter(|version| matches!(version, 1 | 2))
@@ -468,12 +477,14 @@ impl Journal {
         let pending = if value["pending"].is_null() {
             None
         } else {
-            Some(
-                value["pending"]
-                    .as_str()
-                    .and_then(|id| Resource::parse(id, version))
-                    .ok_or("invalid pending resource")?,
-            )
+            let resource = value["pending"]
+                .as_str()
+                .and_then(|id| Resource::parse(id, version))
+                .ok_or("invalid pending resource")?;
+            if resources.contains(&resource) {
+                return Err("duplicate pending journal resource".into());
+            }
+            Some(resource)
         };
         Ok(Self {
             ifindex,
@@ -536,68 +547,112 @@ impl Journal {
     }
 }
 
+pub(super) fn read_private_journal(path: &Path) -> Result<Vec<u8>, String> {
+    // O_NOFOLLOW blocks symlink redirection; O_NONBLOCK prevents a same-UID
+    // FIFO replacement from stalling ExecStopPost until systemd kills cleanup.
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.uid() != uid() || meta.mode() & 0o077 != 0 {
+        return Err("网络恢复记录文件权限或类型异常".into());
+    }
+    let mut bytes = Vec::new();
+    Read::by_ref(&mut file)
+        .take(65537)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > 65536 {
+        return Err("network journal too large".into());
+    }
+    Ok(bytes)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn cleanup_journal_with(
+    read_journal: impl FnOnce() -> Result<Vec<u8>, String>,
+    mut save_journal: impl FnMut(&Journal) -> Result<(), String>,
+    remove_journal: impl FnOnce() -> Result<(), String>,
+    mut device_index: impl FnMut() -> Result<Option<u32>, String>,
+    mut wireguard_index: impl FnMut(&str) -> Result<Option<u32>, String>,
+    mut resource_exists: impl FnMut(&Resource) -> Result<bool, String>,
+    mut delete_resource: impl FnMut(&Resource) -> Result<(), String>,
+    delete_device: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let bytes = read_journal()?;
+    let mut journal = Journal::decode(&bytes)?;
+    if device_index()?.is_some_and(|index| index != journal.ifindex) {
+        return Err("Crossbow 接口身份已变化，没有删除其他接口或网络记录".into());
+    }
+    while let Some(resource) = journal.resources.last() {
+        if resource_exists(resource)? {
+            if let Resource::WireguardRoute {
+                link: Some((name, index)),
+                ..
+            } = resource
+            {
+                if wireguard_index(name)? != Some(*index) {
+                    return Err("WireGuard 接口身份已变化，保留待核查的网络记录".into());
+                }
+            }
+            delete_resource(resource)?;
+            if resource_exists(resource)? {
+                return Err("网络资源尚未移除，保留恢复记录".into());
+            }
+        }
+        journal.resources.pop();
+        save_journal(&journal)?;
+    }
+    // An intent recorded before `ip add` is not proof that the add succeeded.
+    // In the crash window, prefer an explicit recovery error to deleting a
+    // resource another network manager might have created concurrently.
+    if let Some(pending) = &journal.pending {
+        if resource_exists(pending)? {
+            return Err(
+                "网络恢复记录含有未确认创建的资源，已保留；请管理员核查并恢复后重试".into(),
+            );
+        }
+        journal.pending = None;
+        save_journal(&journal)?;
+    }
+    if device_index()? == Some(journal.ifindex) {
+        delete_device()?;
+    }
+    remove_journal()
+}
+
 pub(super) fn cleanup() -> Result<(), String> {
-    if !Path::new(RUNTIME).exists() {
-        return Ok(());
+    match fs::symlink_metadata(RUNTIME) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.to_string()),
     }
     own_directory(Path::new(RUNTIME))?;
-    if Path::new(JOURNAL).symlink_metadata().is_ok() {
-        let mut file = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(JOURNAL)
-            .map_err(|e| e.to_string())?;
-        let mut bytes = Vec::new();
-        Read::by_ref(&mut file)
-            .take(65537)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-        if bytes.len() > 65536 {
-            return Err("network journal too large".into());
+    match fs::symlink_metadata(JOURNAL) {
+        Ok(_) => {
+            cleanup_journal_with(
+                || read_private_journal(Path::new(JOURNAL)),
+                Journal::save,
+                || fs::remove_file(JOURNAL).map_err(|e| e.to_string()),
+                network::tun_device_index,
+                network::wireguard_interface_index,
+                Resource::exists,
+                |resource| change(resource, "del"),
+                || network::ip(&["link", "delete", "dev", DEVICE]).map(|_| ()),
+            )?;
         }
-        let mut journal = Journal::decode(&bytes)?;
-        if network::device_index()?.is_some_and(|index| index != journal.ifindex) {
-            return Err("Crossbow 接口身份已变化，没有删除其他接口或网络记录".into());
-        }
-        while let Some(resource) = journal.resources.last() {
-            if resource.exists()? {
-                if let Resource::WireguardRoute {
-                    link: Some((name, index)),
-                    ..
-                } = resource
-                {
-                    if network::interface_index(name)? != Some(*index) {
-                        return Err("WireGuard 接口身份已变化，保留待核查的网络记录".into());
-                    }
-                }
-                change(resource, "del")?;
-                if resource.exists()? {
-                    return Err("网络资源尚未移除，保留恢复记录".into());
-                }
-            }
-            journal.resources.pop();
-            journal.save()?;
-        }
-        // An intent recorded before `ip add` is not proof that the add succeeded.
-        // In the crash window, prefer an explicit recovery error to deleting a
-        // resource another network manager might have created concurrently.
-        if let Some(pending) = &journal.pending {
-            if pending.exists()? {
-                return Err(
-                    "网络恢复记录含有未确认创建的资源，已保留；请管理员核查并恢复后重试".into(),
-                );
-            }
-            journal.pending = None;
-            journal.save()?;
-        }
-        if network::device_index()? == Some(journal.ifindex) {
-            network::ip(&["link", "delete", "dev", DEVICE])?;
-        }
-        fs::remove_file(JOURNAL).map_err(|e| e.to_string())?;
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
     }
-    if Path::new(SESSION).symlink_metadata().is_ok() {
-        own_directory(Path::new(SESSION))?;
-        fs::remove_dir_all(SESSION).map_err(|e| e.to_string())?;
+    match fs::symlink_metadata(SESSION) {
+        Ok(_) => {
+            own_directory(Path::new(SESSION))?;
+            fs::remove_dir_all(SESSION).map_err(|e| e.to_string())?;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
     }
     Ok(())
 }

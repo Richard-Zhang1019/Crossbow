@@ -458,3 +458,268 @@ fn socket_identity_and_partial_frames_are_checked_without_network_changes() {
     writer.write_all(&vec![b'x'; FRAME_LIMIT + 1]).unwrap();
     assert!(read_frame(&mut reader, &mut buffer).is_err());
 }
+
+#[test]
+fn journal_decode_rejects_unexpected_fields_and_duplicate_pending() {
+    let extra = json!({
+        "version": 1,
+        "uid": uid(),
+        "ifindex": 7,
+        "resources": ["4:route:0"],
+        "pending": null,
+        "injected": "ip route flush table main"
+    });
+    assert!(Journal::decode(extra.to_string().as_bytes()).is_err());
+
+    let dup_pending = json!({
+        "version": 1,
+        "uid": uid(),
+        "ifindex": 7,
+        "resources": ["4:route:0"],
+        "pending": "4:route:0"
+    });
+    assert!(Journal::decode(dup_pending.to_string().as_bytes()).is_err());
+
+    assert!(Journal::decode(b"[]").is_err());
+}
+
+#[test]
+fn private_journal_reader_rejects_symlink_fifo_loose_mode_and_oversize() {
+    let dir = test_dir();
+
+    // Symlink target must never be followed.
+    let target = dir.join("real.json");
+    fs::write(&target, b"{}").unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+    let link = dir.join("symlink.json");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    assert!(read_private_journal(&link).is_err());
+
+    // Loose permissions (group/world readable) must be rejected.
+    let loose = dir.join("loose.json");
+    fs::write(&loose, b"{}").unwrap();
+    fs::set_permissions(&loose, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(read_private_journal(&loose).is_err());
+
+    // Oversized file (> 64 KiB) must be rejected.
+    let large = dir.join("large.json");
+    fs::write(&large, vec![b' '; 65537]).unwrap();
+    fs::set_permissions(&large, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(read_private_journal(&large).is_err());
+
+    // FIFO replacement must fail immediately without blocking ExecStopPost.
+    let fifo = dir.join("fifo.json");
+    let c_fifo = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+    assert!(read_private_journal(&fifo).is_err());
+
+    // Valid private regular file succeeds.
+    assert_eq!(read_private_journal(&target).unwrap(), b"{}");
+
+    // write_private must also refuse symlinks, FIFOs (without blocking), and loose modes.
+    assert!(write_private(&link, b"bad").is_err());
+    assert!(write_private(&fifo, b"bad").is_err());
+    assert!(write_private(&loose, b"bad").is_err());
+    assert_eq!(fs::read(&loose).unwrap(), b"{}");
+    let fresh = dir.join("fresh.json.tmp");
+    write_private(&fresh, b"{}").unwrap();
+    assert_eq!(read_private_journal(&fresh).unwrap(), b"{}");
+
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn cleanup_rejects_tampered_ifindex_and_foreign_wireguard_without_deleting() {
+    let journal = json!({
+        "version": 2,
+        "uid": uid(),
+        "ifindex": 7,
+        "resources": ["wg-route|wg-work|12|198.51.100.2/32", "4:route:0"],
+        "pending": null
+    });
+    let bytes = journal.to_string().into_bytes();
+
+    // Tampered ifindex mismatch vs current Crossbow TUN device: must not delete anything.
+    let mut deleted_resources = Vec::new();
+    let mut deleted_device = false;
+    let mut removed_journal = false;
+    let err = cleanup_journal_with(
+        || Ok(bytes.clone()),
+        |_| Ok(()),
+        || {
+            removed_journal = true;
+            Ok(())
+        },
+        || Ok(Some(99)),
+        |_| Ok(Some(12)),
+        |_| Ok(true),
+        |r| {
+            deleted_resources.push(r.id());
+            Ok(())
+        },
+        || {
+            deleted_device = true;
+            Ok(())
+        },
+    )
+    .unwrap_err();
+    assert!(err.contains("接口身份已变化"), "{err}");
+    assert!(deleted_resources.is_empty());
+    assert!(!deleted_device);
+    assert!(!removed_journal);
+
+    // Tampered WireGuard route whose interface is missing or non-WireGuard: must abort.
+    let wg_only = json!({
+        "version": 2,
+        "uid": uid(),
+        "ifindex": 7,
+        "resources": ["wg-route|eth0|2|198.51.100.2/32"],
+        "pending": null
+    })
+    .to_string()
+    .into_bytes();
+    let mut deleted_resources = Vec::new();
+    let mut removed_journal = false;
+    let err = cleanup_journal_with(
+        || Ok(wg_only),
+        |_| Ok(()),
+        || {
+            removed_journal = true;
+            Ok(())
+        },
+        || Ok(Some(7)),
+        |_| Ok(None),
+        |_| Ok(true),
+        |r| {
+            deleted_resources.push(r.id());
+            Ok(())
+        },
+        || Ok(()),
+    )
+    .unwrap_err();
+    assert!(err.contains("WireGuard 接口身份已变化"), "{err}");
+    assert!(deleted_resources.is_empty());
+    assert!(!removed_journal);
+}
+
+#[test]
+fn cleanup_ignores_foreign_kernel_entries_and_blocks_on_existing_pending() {
+    // Kernel only has a non-Crossbow route (wrong protocol/table): exists_in returns false,
+    // so cleanup must never invoke delete_resource on it.
+    let foreign_routes = vec![json!({
+        "dst": "default",
+        "dev": "eth0",
+        "table": "main",
+        "protocol": "dhcp"
+    })];
+    let journal = json!({
+        "version": 1,
+        "uid": uid(),
+        "ifindex": 7,
+        "resources": ["4:route:0"],
+        "pending": null
+    })
+    .to_string()
+    .into_bytes();
+    let mut deleted = Vec::new();
+    let mut removed_journal = false;
+    cleanup_journal_with(
+        || Ok(journal),
+        |_| Ok(()),
+        || {
+            removed_journal = true;
+            Ok(())
+        },
+        || Ok(None),
+        |_| Ok(None),
+        |resource| resource.exists_in(&foreign_routes),
+        |resource| {
+            deleted.push(resource.id());
+            Ok(())
+        },
+        || panic!("must not delete device when TUN interface is absent"),
+    )
+    .unwrap();
+    assert!(deleted.is_empty());
+    assert!(removed_journal);
+
+    // Tampered/crash-window pending entry that exists in kernel must fail closed.
+    let with_pending = json!({
+        "version": 1,
+        "uid": uid(),
+        "ifindex": 7,
+        "resources": [],
+        "pending": "4:rule"
+    })
+    .to_string()
+    .into_bytes();
+    let mut deleted = Vec::new();
+    let mut removed_journal = false;
+    let err = cleanup_journal_with(
+        || Ok(with_pending),
+        |_| Ok(()),
+        || {
+            removed_journal = true;
+            Ok(())
+        },
+        || Ok(Some(7)),
+        |_| Ok(None),
+        |_| Ok(true),
+        |resource| {
+            deleted.push(resource.id());
+            Ok(())
+        },
+        || Ok(()),
+    )
+    .unwrap_err();
+    assert!(err.contains("未确认创建"), "{err}");
+    assert!(deleted.is_empty());
+    assert!(!removed_journal);
+}
+
+#[test]
+fn cleanup_removes_only_verified_own_resources_in_reverse_order() {
+    let journal = json!({
+        "version": 1,
+        "uid": uid(),
+        "ifindex": 7,
+        "resources": ["4:route:0", "4:rule"],
+        "pending": null
+    })
+    .to_string()
+    .into_bytes();
+    let live = std::cell::RefCell::new(std::collections::HashSet::from([
+        "4:route:0".to_string(),
+        "4:rule".to_string(),
+    ]));
+    let mut deleted_order = Vec::new();
+    let mut deleted_device = false;
+    let mut removed_journal = false;
+
+    cleanup_journal_with(
+        || Ok(journal),
+        |_| Ok(()),
+        || {
+            removed_journal = true;
+            Ok(())
+        },
+        || Ok(Some(7)),
+        |_| Ok(None),
+        |resource| Ok(live.borrow().contains(&resource.id())),
+        |resource| {
+            let id = resource.id();
+            live.borrow_mut().remove(&id);
+            deleted_order.push(id);
+            Ok(())
+        },
+        || {
+            deleted_device = true;
+            Ok(())
+        },
+    )
+    .unwrap();
+
+    assert_eq!(deleted_order, ["4:rule", "4:route:0"]);
+    assert!(deleted_device);
+    assert!(removed_journal);
+}

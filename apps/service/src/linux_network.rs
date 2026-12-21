@@ -33,6 +33,7 @@ pub fn ip(args: &[&str]) -> Result<String, String> {
         .ok_or("需要安装 iproute2 才能检查 Linux 网络状态")?;
     let output = Command::new(program)
         .args(args)
+        .env_clear()
         .env("LC_ALL", "C")
         .output()
         .map_err(|e| format!("读取网络状态失败：{e}"))?;
@@ -136,12 +137,39 @@ fn link_index(links: &[Value], name: &str) -> Option<u32> {
         .and_then(|index| u32::try_from(index).ok())
 }
 
+fn link_index_of_kind(links: &[Value], name: &str, kind: &str) -> Option<u32> {
+    links
+        .iter()
+        .find(|link| link["ifname"] == name && link["linkinfo"]["info_kind"] == kind)
+        .and_then(|link| link["ifindex"].as_u64())
+        .and_then(|index| u32::try_from(index).ok())
+}
+
 pub fn interface_index(name: &str) -> Result<Option<u32>, String> {
     Ok(link_index(&rows(&["-j", "link", "show"])?, name))
 }
 
 pub fn device_index() -> Result<Option<u32>, String> {
     interface_index(DEVICE)
+}
+
+pub fn tun_device_index() -> Result<Option<u32>, String> {
+    Ok(link_index_of_kind(
+        &rows(&["-j", "-d", "link", "show"])?,
+        DEVICE,
+        "tun",
+    ))
+}
+
+pub fn wireguard_interface_index(name: &str) -> Result<Option<u32>, String> {
+    if !valid_wireguard_device(name) {
+        return Ok(None);
+    }
+    Ok(link_index_of_kind(
+        &rows(&["-j", "-d", "link", "show"])?,
+        name,
+        "wireguard",
+    ))
 }
 
 fn number(value: &Value, expected: u32) -> bool {
@@ -830,7 +858,7 @@ pub fn ensure_available_with_snapshot(
 pub fn wireguard_plan(own_ifindex: Option<u32>, own_pids: &[u32]) -> Result<WireguardPlan, String> {
     let plan = wireguard_plan_with_snapshot(&capture_snapshot()?, own_ifindex, own_pids)?;
     // A fresh probe keeps the public precheck strict even if the snapshot aged.
-    if interface_index(&plan.device)? != Some(plan.ifindex) {
+    if wireguard_interface_index(&plan.device)? != Some(plan.ifindex) {
         return Err("WireGuard 接口在预检期间发生变化".into());
     }
     Ok(plan)
@@ -1163,5 +1191,19 @@ mod tests {
             .unwrap_err();
             assert_eq!(error, "unreadable setting");
         }
+    }
+
+    #[test]
+    fn link_index_of_kind_requires_matching_interface_name_and_kind() {
+        let links = vec![
+            json!({"ifname": DEVICE, "ifindex": 9, "linkinfo": {"info_kind": "tun"}}),
+            json!({"ifname": "wg-work", "ifindex": 4, "linkinfo": {"info_kind": "wireguard"}}),
+            json!({"ifname": "eth0", "ifindex": 2}),
+        ];
+        assert_eq!(link_index_of_kind(&links, DEVICE, "tun"), Some(9));
+        assert_eq!(link_index_of_kind(&links, DEVICE, "wireguard"), None);
+        assert_eq!(link_index_of_kind(&links, "wg-work", "wireguard"), Some(4));
+        assert_eq!(link_index_of_kind(&links, "eth0", "wireguard"), None);
+        assert_eq!(link_index_of_kind(&links, "eth0", "tun"), None);
     }
 }
