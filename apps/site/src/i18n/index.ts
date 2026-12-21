@@ -10,7 +10,11 @@ export const LOCALES: Record<Lang, Locale> = { zh: "zh-CN", en: "en" };
 
 const zhDict: Record<string, string> = zh;
 const enDict: Record<string, string> = en;
-const DICTS: Record<Lang, Record<string, string>> = { zh: zhDict, en: enDict };
+const _parityCheck = { zh, en } as const satisfies {
+  zh: Record<keyof typeof en, string>;
+  en: Record<keyof typeof zh, string>;
+};
+void _parityCheck;
 
 /** 取文案：en 缺失键回退中文（zh 为 source of truth）。 */
 export function t(lang: Lang, key: string): string {

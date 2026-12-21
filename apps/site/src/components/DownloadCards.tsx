@@ -84,7 +84,12 @@ export default function DownloadCards({ lang, initial }: { lang: Lang; initial: 
     },
   ];
   const headline = release.version
-    ? `${release.version}${release.date ? (lang === "zh" ? `（${release.date}）` : ` (${release.date})`) : ""}${lang === "zh" ? "，" : " · "}${i18n("card.9")}`
+    ? (release.date
+        ? i18n("card.headlineWithDate").replace("{date}", release.date)
+        : i18n("card.headlineVersionOnly")
+      )
+        .replace("{version}", release.version)
+        .replace("{note}", i18n("card.9"))
     : i18n("card.9");
 
   return (

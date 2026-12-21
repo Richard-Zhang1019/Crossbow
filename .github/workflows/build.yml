@@ -300,6 +300,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: python scripts/ci/check_core_assets.py --online
       - run: python scripts/ci/check_unwraps.py
+      - run: python scripts/ci/check_i18n.py
       - name: File size soft limits (warn-only)
         run: python scripts/ci/check_file_sizes.py
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
