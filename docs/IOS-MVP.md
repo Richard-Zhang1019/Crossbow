@@ -100,7 +100,7 @@ flowchart TB
 
 选型为原生 SwiftUI + NetworkExtension + sing-box/libbox；复用共享业务逻辑，不复用桌面的 sidecar 进程。参照 SagerNet 官方 Apple 客户端的隧道与平台接口，但不能直接复制其名称、签名、配置 ID 或发行包。
 
-桌面转换器仍为 `SINGBOX_VERSION = 1.14.2`；移动端当前锁定 libbox **1.14.8**、SagerNet gomobile/gobind **0.1.13**，通过 `scripts/ios/build-core.sh` 从源码生成设备/模拟器 XCFramework，具体依赖见 go.mod/go.sum。首轮 Hy2 测试仅复用了转换器的单节点字段，并由移动端实际版本校验快照后真机验收（当时为 1.14.4；1.14.8 依赖升级后尚未复验真机）；不代表所有订阅兼容。M2 接入共享转换时仍须验证完整移动配置与参数组合。
+桌面转换器仍为 `SINGBOX_VERSION = 1.14.2`；移动端当前锁定 libbox **1.14.9**、SagerNet gomobile/gobind **0.1.13**，通过 `scripts/ios/build-core.sh` 从源码生成设备/模拟器 XCFramework，具体依赖见 go.mod/go.sum。首轮 Hy2 测试仅复用了转换器的单节点字段，并由移动端实际版本校验快照后真机验收（当时为 1.14.4；1.14.9 依赖升级后尚未复验真机）；不代表所有订阅兼容。M2 接入共享转换时仍须验证完整移动配置与参数组合。
 
 | 范围 | 首版策略 |
 |---|---|
