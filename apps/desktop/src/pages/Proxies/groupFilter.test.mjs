@@ -122,6 +122,29 @@ test("filterAndSortNodes filters by region, query, and onlyAlive and sorts by la
   );
   // Does not mutate original array order
   assert.equal(realNodes[0].name, "香港 Slow");
+
+  // onlyAlive prefers latest probe outcome over stale node.alive / delay_ms
+  const edgeNodes = [
+    makeNode("Stale Alive", { alive: true, delay_ms: 100 }),
+    makeNode("Recovered Dead", { alive: false, delay_ms: 0 }),
+  ];
+  const edgeResults = new Map([
+    [nodeTestKey(groupName, "Stale Alive"), makeOutcome("timeout", null)],
+    [nodeTestKey(groupName, "Recovered Dead"), makeOutcome("ok", 50)],
+  ]);
+  const edgeAlive = filterAndSortNodes({
+    groupName,
+    realNodes: edgeNodes,
+    region: "all",
+    query: "",
+    onlyAlive: true,
+    sortByLatency: false,
+    results: edgeResults,
+  });
+  assert.deepEqual(
+    edgeAlive.map((n) => n.name),
+    ["Recovered Dead"],
+  );
 });
 
 test("countIncompleteResults counts retryable failures while skipping active tests and busy state", () => {

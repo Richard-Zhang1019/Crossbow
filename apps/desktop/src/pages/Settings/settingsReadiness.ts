@@ -27,9 +27,7 @@ export function resolveFocusAnchorIds(focusControl: string): string[] {
 }
 
 export type PortApplyDecision =
-  | { action: "invalid" }
-  | { action: "unchanged" }
-  | { action: "save"; port: number };
+  { action: "invalid" } | { action: "unchanged" } | { action: "save"; port: number };
 
 export function planPortApply(portDraft: string, currentPort: number): PortApplyDecision {
   const port = parsePort(portDraft);

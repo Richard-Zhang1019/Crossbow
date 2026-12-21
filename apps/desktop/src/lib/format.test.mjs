@@ -13,6 +13,7 @@ test("fmtBytes handles invalid, nullish, and negative inputs", () => {
 
 test("fmtBytes formats zero and unit boundaries cleanly", () => {
   assert.equal(fmtBytes(0), "0 B");
+  assert.equal(fmtBytes(0.5), "0.5 B");
   assert.equal(fmtBytes(512), "512.0 B");
   assert.equal(fmtBytes(1024), "1.0 KB");
   assert.equal(fmtBytes(1536), "1.5 KB");

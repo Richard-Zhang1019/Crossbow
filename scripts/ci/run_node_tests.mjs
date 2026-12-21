@@ -17,9 +17,9 @@ const COVERAGE_INCLUDES = [
   "apps/desktop/src/state/**",
 ];
 const COVERAGE_THRESHOLDS = {
-  lines: 75,
-  functions: 75,
-  branches: 65,
+  lines: 85,
+  functions: 80,
+  branches: 80,
 };
 
 const files = readdirSync(srcDir, { recursive: true, withFileTypes: true })
