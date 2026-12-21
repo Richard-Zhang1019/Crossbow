@@ -56,7 +56,7 @@ export function GroupCard({
 }) {
   const t = useT();
   const [query, setQuery] = useState("");
-  const [region, setRegion] = useState("all");
+  const [region, setRegion] = useState<"all" | RegionKey>("all");
   const [onlyAlive, setOnlyAlive] = useState(false);
   const [sortByLatency, setSortByLatency] = useState(false);
   const infoNodes = group.nodes.filter((n) => INFO_NAME.test(n.name));
@@ -127,7 +127,7 @@ export function GroupCard({
     return count;
   }, [busy, group.name, realNodes, results, testingNodes]);
 
-  const regionLabel = (key: string) =>
+  const regionLabel = (key: RegionKey) =>
     key === OTHER_REGION ? t("proxies.regionOther") : lookup(`proxies.region.${key}`);
 
   return (
@@ -227,7 +227,7 @@ export function GroupCard({
             size="compact"
             label={t("proxies.regionFilter")}
             value={region}
-            onChange={setRegion}
+            onChange={(value) => setRegion(value as "all" | RegionKey)}
             options={[
               { value: "all", label: t("proxies.allRegions") },
               ...regionChips.map((chip) => ({

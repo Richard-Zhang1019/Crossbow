@@ -93,6 +93,34 @@ const CORPUS = [
   ["Server-01", OTHER_REGION],
   ["No-Log-01", OTHER_REGION],
   ["Direct-It-01", OTHER_REGION],
+
+  // EU flag, full names & newly covered city aliases
+  ["🇪🇺 Direct-01", "eu"],
+  ["🇪🇺 香港中转", "eu"],
+  ["欧洲 01", "eu"],
+  ["歐洲-02", "eu"],
+  ["德国 柏林 01", "eu"],
+  ["葡萄牙 里斯本 01", "eu"],
+  ["PRT-01", "eu"],
+
+  // US city coverage & unspaced forms
+  ["Washington-01", "us"],
+  ["Boston-02", "us"],
+  ["LosAngeles-01", "us"],
+  ["SanJose_02", "us"],
+  ["NewYork-01", "us"],
+
+  // 3-tier priority: full names/cities beat earlier region short codes
+  ["HK-美国-01", "us"],
+  ["HKG-Tokyo-01", "jp"],
+  ["香港-US-01", "hk"],
+  ["US-欧洲-01", "eu"],
+
+  // PT proxy / Private Tracker & empty-string guards
+  ["BT/PT 01", OTHER_REGION],
+  ["PT-下载专用-01", OTHER_REGION],
+  ["Australia-PT-01", OTHER_REGION],
+  ["", OTHER_REGION],
 ];
 
 test("regionOfName achieves 100% accuracy on the curated node naming corpus", () => {
@@ -127,4 +155,27 @@ test("GroupCard.tsx contains no hardcoded region literals", () => {
     );
   }
   assert.ok(REGIONS.length >= 8);
+});
+
+test("regions.ts avoids RegExp lookbehind for older WebView compatibility", () => {
+  const source = readFileSync(new URL("./regions.ts", import.meta.url), "utf8");
+  assert.equal(source.includes("(?<!"), false, "regions.ts should not use RegExp lookbehind");
+});
+
+test("REGIONS keys and flags are unique and exist in both zh/en i18n dictionaries", () => {
+  const keys = new Set();
+  const flags = new Set();
+  const zh = readFileSync(new URL("../../i18n/zh.ts", import.meta.url), "utf8");
+  const en = readFileSync(new URL("../../i18n/en.ts", import.meta.url), "utf8");
+  for (const region of REGIONS) {
+    assert.equal(keys.has(region.key), false, `duplicate region key: ${region.key}`);
+    keys.add(region.key);
+    for (const flag of region.flags) {
+      assert.equal(flags.has(flag), false, `duplicate region flag: ${flag}`);
+      flags.add(flag);
+    }
+    const i18nKey = `"proxies.region.${region.key}":`;
+    assert.equal(zh.includes(i18nKey), true, `missing zh i18n key ${i18nKey}`);
+    assert.equal(en.includes(i18nKey), true, `missing en i18n key ${i18nKey}`);
+  }
 });

@@ -3,7 +3,8 @@
  *
  * 匹配优先级：
  * 1. 国旗 emoji（先遍历全表，避免「🇺🇸 香港中转」这类名称被关键词抢占）
- * 2. 多语言关键词（子串匹配）与城市别名 / ISO / IATA 机场码（按 ASCII 字母边界匹配）
+ * 2. 多语言地名与城市名（先遍历全表，避免「HK-美国-01」被短代码抢占；ASCII 名称按字母边界匹配）
+ * 3. ISO / IATA 机场短代码（按 ASCII 字母边界匹配）
  *
  * 数组顺序即筛选器 chips 的展示顺序；key 需与 `proxies.region.<key>` 保持一致。
  */
@@ -23,8 +24,8 @@ export const REGIONS: readonly RegionDef[] = [
   {
     key: "hk",
     flags: ["🇭🇰"],
-    keywords: ["香港", "hong kong", "hongkong"],
-    cities: [],
+    keywords: ["香港"],
+    cities: ["hong kong", "hongkong"],
     codes: ["hk", "hkg"],
   },
   {
@@ -88,16 +89,24 @@ export const REGIONS: readonly RegionDef[] = [
       "波特兰",
       "丹佛",
       "阿什本",
-      "united states",
-      "los angeles",
-      "san jose",
-      "san francisco",
-      "new york",
-      "las vegas",
-      "silicon valley",
     ],
     cities: [
+      "united states",
       "america",
+      "los angeles",
+      "losangeles",
+      "san jose",
+      "sanjose",
+      "san francisco",
+      "sanfrancisco",
+      "new york",
+      "newyork",
+      "las vegas",
+      "lasvegas",
+      "silicon valley",
+      "siliconvalley",
+      "washington",
+      "boston",
       "seattle",
       "dallas",
       "chicago",
@@ -141,6 +150,7 @@ export const REGIONS: readonly RegionDef[] = [
   {
     key: "eu",
     flags: [
+      "🇪🇺",
       "🇬🇧",
       "🇫🇷",
       "🇩🇪",
@@ -165,6 +175,8 @@ export const REGIONS: readonly RegionDef[] = [
       "🇷🇴",
     ],
     keywords: [
+      "欧洲",
+      "歐洲",
       "英国",
       "英國",
       "法国",
@@ -206,6 +218,8 @@ export const REGIONS: readonly RegionDef[] = [
       "倫敦",
       "法兰克福",
       "法蘭克福",
+      "柏林",
+      "慕尼黑",
       "巴黎",
       "阿姆斯特丹",
       "莫斯科",
@@ -213,6 +227,8 @@ export const REGIONS: readonly RegionDef[] = [
       "馬德里",
       "米兰",
       "米蘭",
+      "罗马",
+      "羅馬",
       "苏黎世",
       "蘇黎世",
       "斯德哥尔摩",
@@ -220,13 +236,18 @@ export const REGIONS: readonly RegionDef[] = [
       "華沙",
       "维也纳",
       "維也納",
+      "布鲁塞尔",
+      "布魯塞爾",
+      "布拉格",
+      "基辅",
+      "基輔",
       "都柏林",
       "赫尔辛基",
-      "united kingdom",
-      "great britain",
     ],
     cities: [
       "europe",
+      "united kingdom",
+      "great britain",
       "britain",
       "england",
       "london",
@@ -276,7 +297,7 @@ export const REGIONS: readonly RegionDef[] = [
       "budapest",
       "romania",
     ],
-    // 避开与英文常见词冲突的 2 字母代码（如 it / at / be / no），改用 3 字母/城市/机场码。
+    // 避开与英文/代理常见词冲突的 2 字母代码（如 it / at / be / no / pt），改用 3 字母/城市/机场码。
     codes: [
       "eu",
       "uk",
@@ -312,7 +333,6 @@ export const REGIONS: readonly RegionDef[] = [
       "nor",
       "dk",
       "dnk",
-      "pt",
       "prt",
       "gr",
       "grc",
@@ -351,27 +371,28 @@ interface CompiledRegion {
   readonly key: RegionDef["key"];
   readonly flags: readonly string[];
   readonly keywords: readonly string[];
-  readonly tokenPattern: RegExp | null;
+  readonly cityPattern: RegExp | null;
+  readonly codePattern: RegExp | null;
 }
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-const COMPILED_REGIONS: readonly CompiledRegion[] = REGIONS.map((region) => {
-  const tokens = [...region.cities, ...region.codes];
-  // 以 ASCII 字母作为边界：支持 HK01 / US_02 / LAX-1，同时避免 Plus / Russia / Debug 等子串误判。
-  const tokenPattern =
-    tokens.length > 0
-      ? new RegExp(`(?<![a-z])(?:${tokens.map(escapeRegExp).join("|")})(?![a-z])`, "i")
-      : null;
-  return {
-    key: region.key,
-    flags: region.flags,
-    keywords: region.keywords.map((kw) => kw.toLowerCase()),
-    tokenPattern,
-  };
-});
+function compileAsciiTokens(tokens: readonly string[]): RegExp | null {
+  if (tokens.length === 0) return null;
+  // 不使用正则后行断言（lookbehind）以兼容旧版 WKWebView / WebKitGTK；
+  // 对非全局 .test() 而言，(?:^|[^a-z]) 与后行字母边界语义完全等价。
+  return new RegExp(`(?:^|[^a-z])(?:${tokens.map(escapeRegExp).join("|")})(?![a-z])`, "i");
+}
+
+const COMPILED_REGIONS: readonly CompiledRegion[] = REGIONS.map((region) => ({
+  key: region.key,
+  flags: region.flags,
+  keywords: region.keywords.map((kw) => kw.toLowerCase()),
+  cityPattern: compileAsciiTokens(region.cities),
+  codePattern: compileAsciiTokens(region.codes),
+}));
 
 export function regionOfName(name: string): RegionKey {
   for (const region of COMPILED_REGIONS) {
@@ -380,7 +401,10 @@ export function regionOfName(name: string): RegionKey {
   const lower = name.toLowerCase();
   for (const region of COMPILED_REGIONS) {
     if (region.keywords.some((kw) => lower.includes(kw))) return region.key;
-    if (region.tokenPattern?.test(name)) return region.key;
+    if (region.cityPattern?.test(name)) return region.key;
+  }
+  for (const region of COMPILED_REGIONS) {
+    if (region.codePattern?.test(name)) return region.key;
   }
   return OTHER_REGION;
 }
