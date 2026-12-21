@@ -428,7 +428,7 @@ export function NotificationHistory() {
   const [filter, setFilter] = useState<"all" | "pending">("all");
   const [cleared, setCleared] = useState(0);
   const [clearing, setClearing] = useState(false);
-  const undoTimer = useRef<number>();
+  const undoTimer = useRef<number | undefined>(undefined);
   useT();
   useEffect(() => () => window.clearTimeout(undoTimer.current), []);
   const pending = history.filter(isPending).length;
