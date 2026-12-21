@@ -45,7 +45,7 @@ export interface NetworkSectionProps {
   setPortInvalid: (v: boolean) => void;
   portBusy: boolean;
   dirtyPort: MutableRefObject<boolean>;
-  portEditButton: RefObject<HTMLButtonElement>;
+  portEditButton: RefObject<HTMLButtonElement | null>;
   applyPort: () => Promise<void>;
   closePortEditor: () => void;
   isLinux: boolean;
