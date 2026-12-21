@@ -12,7 +12,7 @@ const slug=Astro.props.slug??Astro.props.frontmatter?.slug??'';
 const documents=isFeatures?featureDocuments:guideDocuments;
 const groups=isFeatures?featureGroups:guideGroups;
 const overview=isFeatures?featureOverview:guideOverview;
-const labels=isFeatures?{menu:{zh:'功能目录',en:'Feature menu'},home:{zh:'功能详解',en:'Features'},aria:{zh:'功能目录',en:'Feature topics'}}:{menu:{zh:'文档目录',en:'Documentation menu'},home:{zh:'文档概览',en:'Documentation overview'},aria:{zh:'文档目录',en:'Documentation topics'}};
+const labels=isFeatures?{menu:i18n('docs.layout.featuresMenu'),home:i18n('docs.layout.featuresHome'),aria:i18n('docs.layout.featuresAria')}:{menu:i18n('docs.layout.guideMenu'),home:i18n('docs.layout.guideHome'),aria:i18n('docs.layout.guideAria')};
 const base=import.meta.env.BASE_URL.replace(/\/$/,'');
 const href=(s='')=>isFeatures?featureHref(lang,s,base):docHref(lang,s,base);
 const page=slug?documents.find(d=>d.slug===slug):overview;
@@ -32,11 +32,11 @@ const body=(await Astro.slots.render('default')).replace(/<h([23])([^>]*)>([\s\S
 <Layout lang={lang} path={path} title={`${page.title[lang]} · Crossbow`} description={page.description[lang]}>
  <div class="shell docs-shell">
   <details class="docs-sidebar" open>
-   <summary>{labels.menu[lang]}<span aria-hidden="true">⌄</span></summary>
+   <summary>{labels.menu}<span aria-hidden="true">⌄</span></summary>
    <div class="docs-sidebar-body">
-    <a class="docs-home" href={href()} aria-current={!slug?'page':undefined}>{labels.home[lang]}</a>
-    <label class="docs-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input type="search" data-doc-search placeholder={i18n('docs.layout.filterPlaceholder')} aria-label={labels.aria[lang]}/></label>
-    <nav class="docs-navigation" aria-label={labels.aria[lang]}>
+    <a class="docs-home" href={href()} aria-current={!slug?'page':undefined}>{labels.home}</a>
+    <label class="docs-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input type="search" data-doc-search placeholder={i18n('docs.layout.filterPlaceholder')} aria-label={labels.aria}/></label>
+    <nav class="docs-navigation" aria-label={labels.aria}>
      {groups.map(g=><section data-doc-group><h2>{g[lang]}</h2><ul>{documents.filter(d=>d.group===g.id).map(d=><li data-doc-topic data-search={`${d.title[lang]} ${d.description[lang]}`}><a href={href(d.slug)} aria-current={slug===d.slug?'page':undefined}>{d.title[lang]}</a></li>)}</ul></section>)}
      <p data-doc-empty hidden>{i18n('docs.layout.filterEmpty')}</p>
     </nav>
@@ -45,7 +45,7 @@ const body=(await Astro.slots.render('default')).replace(/<h([23])([^>]*)>([\s\S
   </details>
   <article class="docs-article" data-doc-page={slug||'overview'}>
    <header class="docs-heading">
-    <div class="docs-context"><a href={href()}>{labels.home[lang]}</a><span aria-hidden="true">/</span><span>{group[lang]}</span></div>
+    <div class="docs-context"><a href={href()}>{labels.home}</a><span aria-hidden="true">/</span><span>{group[lang]}</span></div>
     <h1>{page.title[lang]}</h1><p>{page.description[lang]}</p>
     <div class="docs-meta"><span>{i18n('docs.layout.metaClient')}</span><span>{i18n('docs.layout.metaLicense')}</span></div>
    </header>

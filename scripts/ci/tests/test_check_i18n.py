@@ -61,6 +61,53 @@ class CheckI18nTest(unittest.TestCase):
             errors, _ = check_i18n.check_repo(root)
             self.assertTrue(any("duplicate keys in zh.ts" in e and "dup" in e for e in errors))
 
+    def test_fails_when_no_keys_extracted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write_pair(
+                root,
+                "apps/desktop/src/i18n",
+                "export const zh = {};\n",
+                "export const en = {\n    'four.space': 'ignored',\n};\n",
+            )
+            self._write_pair(
+                root,
+                "apps/site/src/i18n",
+                'export default {\n  "s.1": "1",\n};\n',
+                'export default {\n  "s.1": "1",\n};\n',
+            )
+            errors, _ = check_i18n.check_repo(root)
+            self.assertTrue(any("no keys extracted from zh.ts" in e for e in errors))
+            self.assertTrue(any("no keys extracted from en.ts" in e for e in errors))
+
+    def test_ignores_comments_and_preserves_comment_like_strings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            zh = (
+                "export const zh = {\n"
+                "  /*\n"
+                '  fakeBlock: "ignored",\n'
+                "  */\n"
+                '  // fakeLine: "ignored",\n'
+                '  "docs.url": "https://example.test/*path*/",\n'
+                "};\n"
+            )
+            en = (
+                "export const en = {\n"
+                '  "docs.url": "https://example.test/*path*/",\n'
+                "};\n"
+            )
+            self._write_pair(root, "apps/desktop/src/i18n", zh, en)
+            self._write_pair(
+                root,
+                "apps/site/src/i18n",
+                'export default {\n  "s.1": "1",\n};\n',
+                'export default {\n  "s.1": "1",\n};\n',
+            )
+            errors, summary = check_i18n.check_repo(root)
+            self.assertEqual(errors, [])
+            self.assertEqual(summary, ["desktop: 1 keys", "site: 1 keys"])
+
 
 if __name__ == "__main__":
     unittest.main()
