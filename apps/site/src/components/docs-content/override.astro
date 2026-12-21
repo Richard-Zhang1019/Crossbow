@@ -25,8 +25,8 @@ const CODE_FILTER_EN = CODE_FILTER;
 ---
 <p class="g-sum">{i18n("guide.48")} <code class="g-code">function main(config)</code>{i18n("guide.49")}</p>
       <ul class="guide-intro code-preconditions">
-        <li>{lang === "zh" ? "示例只过滤内联节点，保留原规则；同时清理被移除节点的组引用。" : "This example filters inline nodes, preserves rules and removes references to deleted nodes."}</li>
-        <li>{lang === "zh" ? "请先确认组仍有有效成员；空组或内核不支持的配置应按校验错误修正。" : "Check that groups retain valid members; correct empty groups or unsupported configuration reported by validation."}</li>
+        <li>{i18n("guide.override.note1")}</li>
+        <li>{i18n("guide.override.note2")}</li>
       </ul>
       <div class="code-wrap">
         <pre class="code-block"><code>{lang === "en" ? CODE_FILTER_EN : CODE_FILTER}</code></pre>

@@ -1,6 +1,6 @@
 import { ControlRow as Row, Switch } from "@/components/Controls";
 import Select from "@/components/Select";
-import { type Lang, useT } from "@/i18n/i18n";
+import { type Lang, setLang, useT } from "@/i18n/i18n";
 import { ipc, type PlatformCapabilities, type UiSettings } from "@/services/ipc";
 import { SettingsGroup } from "./SettingsGroup";
 import type { SaveSettingFn } from "./useSettingsState";
@@ -88,7 +88,10 @@ export function GeneralSection({
                 "lang",
                 t("settings.lang"),
                 () => ipc.setLang(l),
-                () => setLangState(l),
+                () => {
+                  setLang(l);
+                  setLangState(l);
+                },
               );
             }}
           />

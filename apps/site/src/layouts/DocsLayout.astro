@@ -3,9 +3,11 @@ import Layout from './Layout.astro';
 import {documents as guideDocuments,groups as guideGroups,overview as guideOverview,docHref,type DocLang} from '../docs/navigation';
 import {featureDocuments,featureGroups,featureOverview,featureHref,featureLegacySections} from '../docs/feature-navigation';
 import '../docs/docs.css';
+import {createI18n} from '../i18n';
 interface Props { lang?:DocLang; slug?:string; frontmatter?:{lang:DocLang;slug:string}; nav?:'guide'|'features' }
 const isFeatures=Astro.props.nav==='features';
 const lang=Astro.props.lang??Astro.props.frontmatter?.lang??'en';
+const i18n=createI18n(lang);
 const slug=Astro.props.slug??Astro.props.frontmatter?.slug??'';
 const documents=isFeatures?featureDocuments:guideDocuments;
 const groups=isFeatures?featureGroups:guideGroups;
@@ -33,29 +35,29 @@ const body=(await Astro.slots.render('default')).replace(/<h([23])([^>]*)>([\s\S
    <summary>{labels.menu[lang]}<span aria-hidden="true">⌄</span></summary>
    <div class="docs-sidebar-body">
     <a class="docs-home" href={href()} aria-current={!slug?'page':undefined}>{labels.home[lang]}</a>
-    <label class="docs-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input type="search" data-doc-search placeholder={lang==='zh'?'筛选目录…':'Filter topics…'} aria-label={labels.aria[lang]}/></label>
+    <label class="docs-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input type="search" data-doc-search placeholder={i18n('docs.layout.filterPlaceholder')} aria-label={labels.aria[lang]}/></label>
     <nav class="docs-navigation" aria-label={labels.aria[lang]}>
      {groups.map(g=><section data-doc-group><h2>{g[lang]}</h2><ul>{documents.filter(d=>d.group===g.id).map(d=><li data-doc-topic data-search={`${d.title[lang]} ${d.description[lang]}`}><a href={href(d.slug)} aria-current={slug===d.slug?'page':undefined}>{d.title[lang]}</a></li>)}</ul></section>)}
-     <p data-doc-empty hidden>{lang==='zh'?'没有匹配的目录项。':'No matching topics.'}</p>
+     <p data-doc-empty hidden>{i18n('docs.layout.filterEmpty')}</p>
     </nav>
-    <a class="docs-sidebar-download" href={`${base}${lang==='zh'?'/zh':''}/download`}>{lang==='zh'?'下载 Crossbow':'Download Crossbow'}<span aria-hidden="true">↗</span></a>
+    <a class="docs-sidebar-download" href={`${base}${lang==='zh'?'/zh':''}/download`}>{i18n('docs.layout.download')}<span aria-hidden="true">↗</span></a>
    </div>
   </details>
   <article class="docs-article" data-doc-page={slug||'overview'}>
    <header class="docs-heading">
     <div class="docs-context"><a href={href()}>{labels.home[lang]}</a><span aria-hidden="true">/</span><span>{group[lang]}</span></div>
     <h1>{page.title[lang]}</h1><p>{page.description[lang]}</p>
-    <div class="docs-meta"><span>{lang==='zh'?'适用于桌面版':'Desktop client'}</span><span>{lang==='zh'?'开源 · 本地优先':'Open source · Local first'}</span></div>
+    <div class="docs-meta"><span>{i18n('docs.layout.metaClient')}</span><span>{i18n('docs.layout.metaLicense')}</span></div>
    </header>
    <div class="docs-prose" set:html={body}/>
-   <nav class="docs-pagination" aria-label={lang==='zh'?'相邻文档':'Adjacent documentation'}>
-    {previous?<a href={href(previous.slug)}><small>{lang==='zh'?'上一篇':'Previous'}</small><span>← {previous.title[lang]}</span></a>:<span/>}
-    {next&&<a href={href(next.slug)}><small>{lang==='zh'?'下一篇':'Next'}</small><span>{next.title[lang]} →</span></a>}
+   <nav class="docs-pagination" aria-label={i18n('docs.layout.paginationAria')}>
+    {previous?<a href={href(previous.slug)}><small>{i18n('docs.layout.previous')}</small><span>← {previous.title[lang]}</span></a>:<span/>}
+    {next&&<a href={href(next.slug)}><small>{i18n('docs.layout.next')}</small><span>{next.title[lang]} →</span></a>}
    </nav>
   </article>
-  <aside class="docs-onpage" aria-label={lang==='zh'?'本文目录':'On this page'}>
-   {toc.length>0&&<><h2>{lang==='zh'?'本文内容':'On this page'}</h2><nav>{toc.map(h=><a href={`#${h.id}`}>{h.label}</a>)}</nav></>}
-   <a class="docs-feedback" href="https://github.com/Richard-Zhang1019/Crossbow/issues/new" target="_blank" rel="noopener noreferrer">{lang==='zh'?'反馈文档问题 ↗':'Report a docs issue ↗'}</a>
+  <aside class="docs-onpage" aria-label={i18n('docs.layout.onPageAria')}>
+   {toc.length>0&&<><h2>{i18n('docs.layout.onPageTitle')}</h2><nav>{toc.map(h=><a href={`#${h.id}`}>{h.label}</a>)}</nav></>}
+   <a class="docs-feedback" href="https://github.com/Richard-Zhang1019/Crossbow/issues/new" target="_blank" rel="noopener noreferrer">{i18n('docs.layout.feedback')}</a>
   </aside>
  </div>
  {isFeatures&&!slug&&<div data-doc-legacy data-root={href()} data-sections={JSON.stringify(featureLegacySections)} hidden></div>}
