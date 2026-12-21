@@ -12,15 +12,14 @@ const rustSrcRoot = path.resolve(desktopRoot, "..", "src-tauri", "src");
 const servicePath = path.join(dir, "service.ts");
 
 function rustFiles(rootDir) {
-  return fs
-    .readdirSync(rootDir, { withFileTypes: true })
-    .flatMap((entry) =>
-      entry.isDirectory()
-        ? rustFiles(path.join(rootDir, entry.name))
-        : entry.name.endsWith(".rs")
-          ? [path.join(rootDir, entry.name)]
-          : [],
-    );
+  return fs.readdirSync(rootDir, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.isDirectory()) {
+      return entry.name === "tests" ? [] : rustFiles(path.join(rootDir, entry.name));
+    }
+    if (!entry.name.endsWith(".rs")) return [];
+    if (entry.name === "tests.rs" || entry.name.endsWith("_tests.rs")) return [];
+    return [path.join(rootDir, entry.name)];
+  });
 }
 
 function skipRustStringOrComment(src, i) {

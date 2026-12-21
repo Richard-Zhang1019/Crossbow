@@ -56,13 +56,23 @@ pub(crate) fn import_url_blocking(
     url: &str,
     name: Option<&str>,
 ) -> Result<Profile, String> {
+    import_url_blocking_with_auto_activate(state, url, name, true)
+}
+
+pub(crate) fn import_url_blocking_with_auto_activate(
+    state: &AppState,
+    url: &str,
+    name: Option<&str>,
+    allow_auto_activate: bool,
+) -> Result<Profile, String> {
     // Share links pasted into the URL entry are local content, not HTTP requests.
     if !url.starts_with("https://") && !url.starts_with("http://") {
-        return import_content_blocking(
+        return import_content_blocking_with_auto_activate(
             state,
             name.unwrap_or(tr_msg("分享节点", "Shared nodes"))
                 .to_owned(),
             url.to_owned(),
+            allow_auto_activate,
         );
     }
     let fetched = crossbow_core::subscription::fetch_subscription_with_tun_fake_ip(
@@ -98,7 +108,7 @@ pub(crate) fn import_url_blocking(
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    persist_imported_profile_with(&mut store, &profile, use_overrides)?;
+    persist_imported_profile_with(&mut store, &profile, use_overrides, allow_auto_activate)?;
     Ok(profile)
 }
 
@@ -117,6 +127,15 @@ pub(crate) fn import_content_blocking(
     name: String,
     content: String,
 ) -> Result<Profile, String> {
+    import_content_blocking_with_auto_activate(state, name, content, true)
+}
+
+fn import_content_blocking_with_auto_activate(
+    state: &AppState,
+    name: String,
+    content: String,
+    allow_auto_activate: bool,
+) -> Result<Profile, String> {
     validate_profile_content_size(&content)?;
     let content = crossbow_core::subscription::normalize_profile_content(&content)
         .map_err(|e| e.to_string())?;
@@ -130,7 +149,7 @@ pub(crate) fn import_content_blocking(
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    persist_imported_profile_with(&mut store, &profile, use_overrides)?;
+    persist_imported_profile_with(&mut store, &profile, use_overrides, allow_auto_activate)?;
     Ok(profile)
 }
 
@@ -138,8 +157,16 @@ fn persist_imported_profile_with(
     store: &mut Store,
     profile: &Profile,
     use_overrides: bool,
+    allow_auto_activate: bool,
 ) -> Result<(), String> {
     store.transaction(|data| {
+        if !allow_auto_activate && data.active_profile.is_none() {
+            return Err(tr_msg(
+                "当前没有激活配置，未确认的深链导入不能自动激活配置；请重新打开链接确认导入",
+                "No profile is currently active; an unconfirmed deep-link import cannot activate a profile automatically. Open the link again to confirm.",
+            )
+            .into());
+        }
         validate_import_candidate_with(data, profile, use_overrides)?;
         data.add_profile(profile.clone())
     })
@@ -147,7 +174,7 @@ fn persist_imported_profile_with(
 
 #[cfg(test)]
 fn persist_imported_profile(store: &mut Store, profile: &Profile) -> Result<(), String> {
-    persist_imported_profile_with(store, profile, true)
+    persist_imported_profile_with(store, profile, true, true)
 }
 
 /// Validate against the engine inside the same Store transaction as publication.
@@ -396,6 +423,51 @@ pub(crate) fn override_affects_active(
 #[cfg(test)]
 mod import_persistence_tests {
     use super::*;
+
+    #[test]
+    fn unconfirmed_import_refuses_auto_activation_when_no_active_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        store.save().unwrap();
+        let before = std::fs::read(dir.path().join("store.json")).unwrap();
+
+        let make_valid = |id: &str| {
+            let mut profile = make_profile(id.into(), id.into(), ProfileKind::Remote, None);
+            profile.content = "proxies: []\nrules: ['MATCH,DIRECT']".into();
+            profile
+        };
+
+        let first = make_valid("first");
+        assert!(persist_imported_profile_with(&mut store, &first, true, false).is_err());
+        assert!(store.data().profiles.is_empty());
+        assert!(store.data().active_profile.is_none());
+        assert_eq!(
+            std::fs::read(dir.path().join("store.json")).unwrap(),
+            before
+        );
+
+        let old = make_valid("old");
+        persist_imported_profile_with(&mut store, &old, true, true).unwrap();
+        assert_eq!(store.data().active_profile.as_deref(), Some("old"));
+
+        let second = make_valid("second");
+        persist_imported_profile_with(&mut store, &second, true, false).unwrap();
+        assert_eq!(store.data().profiles.len(), 2);
+        assert_eq!(store.data().active_profile.as_deref(), Some("old"));
+
+        store
+            .transaction(|data| {
+                data.remove_profile("old")?;
+                data.remove_profile("second")
+            })
+            .unwrap();
+        assert!(store.data().active_profile.is_none());
+
+        let third = make_valid("third");
+        assert!(persist_imported_profile_with(&mut store, &third, true, false).is_err());
+        assert!(store.data().profiles.is_empty());
+        assert!(store.data().active_profile.is_none());
+    }
 
     #[test]
     fn incompatible_import_preserves_active_profile_and_disk() {

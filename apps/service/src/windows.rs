@@ -326,6 +326,76 @@ fn no_leaf_reparse(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn ensure_dir_no_reparse(base: &Path, target: &Path) -> Result<(), String> {
+    let base = normal_path(base);
+    let target = normal_path(target);
+    no_reparse(&base)?;
+    let rel = target
+        .strip_prefix(&base)
+        .map_err(|_| "path escapes service directory".to_string())?;
+    let mut current = base;
+    for component in rel.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::Normal(part) => {
+                current.push(part);
+                match std::fs::symlink_metadata(&current) {
+                    Ok(meta) => {
+                        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                            return Err("reparse points are not allowed in service paths".into());
+                        }
+                        if !meta.is_dir() {
+                            return Err(format!("expected directory at {}", current.display()));
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        std::fs::create_dir(&current).map_err(|e| e.to_string())?;
+                    }
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+            _ => return Err("unsafe component in service path".into()),
+        }
+    }
+    no_reparse(&current)
+}
+
+fn write_service_file(
+    root: &Path,
+    relative: impl AsRef<Path>,
+    bytes: &[u8],
+) -> Result<PathBuf, String> {
+    let mut saw_normal = false;
+    for component in relative.as_ref().components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::Normal(_) => saw_normal = true,
+            _ => return Err("unsafe component in service path".into()),
+        }
+    }
+    if !saw_normal {
+        return Err("invalid service output path".into());
+    }
+    let root = normal_path(root);
+    let output = root.join(relative.as_ref());
+    let parent = output.parent().ok_or("invalid service output path")?;
+    ensure_dir_no_reparse(&root, parent)?;
+    match std::fs::symlink_metadata(&output) {
+        Ok(meta) => {
+            if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err("reparse points are not allowed in service paths".into());
+            }
+            if meta.is_dir() {
+                return Err(format!("expected file at {}", output.display()));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.to_string()),
+    }
+    std::fs::write(&output, bytes).map_err(|e| e.to_string())?;
+    Ok(output)
+}
+
 fn process_path(pid: u32) -> Result<(Handle, PathBuf), String> {
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if handle.is_null() {
@@ -454,7 +524,7 @@ impl Broker {
                 .map_err(|e| BrokerInitError::new(code, format!("secure {name}: {e}")))?;
         }
         let runtime = dir.join("service-runtime");
-        std::fs::create_dir_all(&runtime).map_err(|e| {
+        ensure_dir_no_reparse(&dir, &runtime).map_err(|e| {
             BrokerInitError::new(30, format!("create service runtime directory: {e}"))
         })?;
         restrict_service_only_acl(&runtime).map_err(|e| {
@@ -600,27 +670,15 @@ impl Broker {
                 )?;
                 let yaml = sanitized.into_yaml_with_controller(internal_addr, &internal_secret)?;
 
-                no_reparse(&self.runtime)?;
                 // A second Windows account must not inherit another user's
                 // provider/cache data or controller configuration.
                 let runtime = self.runtime.join(&owner);
-                std::fs::create_dir_all(&runtime).map_err(|e| e.to_string())?;
+                ensure_dir_no_reparse(&self.runtime, &runtime)?;
                 restrict_service_only_acl(&runtime)?;
                 for (path, bytes) in assets {
-                    let output = runtime.join(path);
-                    let parent = output.parent().ok_or("invalid asset path")?;
-                    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-                    no_reparse(parent)?;
-                    if std::fs::symlink_metadata(&output).is_ok() {
-                        no_reparse(&output)?;
-                    }
-                    std::fs::write(output, bytes).map_err(|e| e.to_string())?;
+                    write_service_file(&runtime, &path, &bytes)?;
                 }
-                let config = runtime.join("runtime.yaml");
-                if std::fs::symlink_metadata(&config).is_ok() {
-                    no_reparse(&config)?;
-                }
-                std::fs::write(&config, yaml).map_err(|e| e.to_string())?;
+                let config = write_service_file(&runtime, "runtime.yaml", yaml.as_bytes())?;
                 let child = match crate::core_process::command(&allowed, &runtime, &config)?
                     .stdout(log)
                     .stderr(stderr)
@@ -735,18 +793,29 @@ fn pipe_worker(
     }
 }
 
-fn verify_client_gui(pipe: HANDLE, expected_gui: &Path) -> Result<(), String> {
+fn verify_client_gui(pipe: HANDLE, expected_gui: &Path) -> Result<Handle, String> {
     let mut pid = 0;
     if unsafe { GetNamedPipeClientProcessId(pipe, &mut pid) } == 0 {
         return Err(error());
     }
-    let (_process, path) = process_path(pid)?;
+    let (process, path) = process_path(pid)?;
+    let mut confirmed_pid = 0;
+    if unsafe { GetNamedPipeClientProcessId(pipe, &mut confirmed_pid) } == 0 {
+        return Err(error());
+    }
+    let mut exit_code = 0u32;
+    if unsafe { GetExitCodeProcess(process.0, &mut exit_code) } == 0 {
+        return Err(error());
+    }
+    if confirmed_pid != pid || exit_code != STILL_ACTIVE as u32 {
+        return Err("client process changed during authentication".into());
+    }
     no_reparse(expected_gui)?;
     let expected = expected_gui.canonicalize().map_err(|e| e.to_string())?;
     if !same_path(&path, &expected) {
         return Err("only the installed Crossbow GUI may use this service".into());
     }
-    Ok(())
+    Ok(process)
 }
 
 fn write_pipe_reply(pipe: HANDLE, reply: &serde_json::Value) -> bool {
@@ -771,35 +840,39 @@ fn serve_one(
     unauthorized_grace: &AtomicUsize,
 ) {
     // Authenticate caller process image BEFORE reading from the pipe so unauthorized
-    // clients cannot pin pipe slots with a slow 5s read timeout.
-    if let Err(err) = verify_client_gui(pipe, expected_gui) {
-        let reply = serde_json::json!({"ok": false, "error": err});
-        if write_pipe_reply(pipe, &reply) {
-            let prev = unauthorized_grace.fetch_add(1, Ordering::AcqRel);
-            let _grace_guard = GraceGuard(unauthorized_grace);
-            if prev < MAX_UNAUTHORIZED_GRACE {
-                let deadline = Instant::now() + Duration::from_millis(500);
-                while !STOP.load(Ordering::SeqCst) && Instant::now() < deadline {
-                    let mut avail = 0u32;
-                    if unsafe {
-                        PeekNamedPipe(
-                            pipe,
-                            std::ptr::null_mut(),
-                            0,
-                            std::ptr::null_mut(),
-                            &mut avail,
-                            std::ptr::null_mut(),
-                        )
-                    } == 0
-                    {
-                        break;
+    // clients cannot pin pipe slots with a slow 5s read timeout. Keep the handle alive
+    // for the duration of this request to reduce PID-reuse TOCTOU.
+    let _client_process = match verify_client_gui(pipe, expected_gui) {
+        Ok(handle) => handle,
+        Err(err) => {
+            let reply = serde_json::json!({"ok": false, "error": err});
+            if write_pipe_reply(pipe, &reply) {
+                let prev = unauthorized_grace.fetch_add(1, Ordering::AcqRel);
+                let _grace_guard = GraceGuard(unauthorized_grace);
+                if prev < MAX_UNAUTHORIZED_GRACE {
+                    let deadline = Instant::now() + Duration::from_millis(500);
+                    while !STOP.load(Ordering::SeqCst) && Instant::now() < deadline {
+                        let mut avail = 0u32;
+                        if unsafe {
+                            PeekNamedPipe(
+                                pipe,
+                                std::ptr::null_mut(),
+                                0,
+                                std::ptr::null_mut(),
+                                &mut avail,
+                                std::ptr::null_mut(),
+                            )
+                        } == 0
+                        {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(10));
                     }
-                    std::thread::sleep(Duration::from_millis(10));
                 }
             }
+            return;
         }
-        return;
-    }
+    };
 
     let reply = (|| -> Result<serde_json::Value, String> {
         let line = read_line(pipe, 4096, Duration::from_secs(5))?;
@@ -953,5 +1026,76 @@ mod tests {
             normal_path(Path::new(r"C:\Program Files\Crossbow")),
             PathBuf::from(r"C:\Program Files\Crossbow")
         );
+    }
+
+    struct JunctionScratch {
+        raw_root: PathBuf,
+        canon_runtime: PathBuf,
+        canon_outside: PathBuf,
+        junction: PathBuf,
+    }
+
+    impl JunctionScratch {
+        fn new() -> Self {
+            let raw_root = std::env::temp_dir().join(format!(
+                "crossbow-win-reparse-{}-{}-{}",
+                std::process::id(),
+                NEXT_SCRATCH.fetch_add(1, Ordering::Relaxed),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            let runtime = raw_root.join("runtime");
+            let outside = raw_root.join("outside");
+            std::fs::create_dir_all(&runtime).unwrap();
+            std::fs::create_dir_all(&outside).unwrap();
+            let canon_runtime = runtime.canonicalize().unwrap();
+            let canon_outside = outside.canonicalize().unwrap();
+            let junction = normal_path(&canon_runtime).join("linked");
+            let outside_normal = normal_path(&canon_outside);
+            let output = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&junction)
+                .arg(&outside_normal)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "mklink /J failed: {}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            Self {
+                raw_root,
+                canon_runtime,
+                canon_outside,
+                junction,
+            }
+        }
+    }
+
+    impl Drop for JunctionScratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir(&self.junction);
+            let _ = std::fs::remove_dir_all(&self.raw_root);
+        }
+    }
+
+    #[test]
+    fn write_service_file_rejects_reparse_directory_and_nested_junction() {
+        let scratch = JunctionScratch::new();
+        assert!(no_reparse(&scratch.junction).is_err());
+        assert!(write_service_file(&scratch.canon_runtime, "linked/payload.yaml", b"bad").is_err());
+        assert!(!scratch.canon_outside.join("payload.yaml").exists());
+        assert!(
+            write_service_file(&scratch.canon_runtime, "linked/nested/payload.yaml", b"bad")
+                .is_err()
+        );
+        assert!(!scratch.canon_outside.join("nested").exists());
+        assert!(write_service_file(&scratch.canon_runtime, "../escape.yaml", b"bad").is_err());
+        let ok = write_service_file(&scratch.canon_runtime, "safe/sub/payload.yaml", b"ok")
+            .expect("safe nested write should succeed");
+        assert_eq!(std::fs::read(ok).unwrap(), b"ok");
     }
 }

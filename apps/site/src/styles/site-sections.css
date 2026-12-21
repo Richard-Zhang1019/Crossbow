@@ -1,0 +1,516 @@
+/* 目录、锚点、支持矩阵、下载状态、双 Logo 与指南分章（自 site.css 原序提取）。 */
+/* P1（#349）：目录、锚点、支持矩阵与下载状态 */
+.section-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 7px 16px;
+  font-size: 14px;
+  border-radius: 7px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.section-nav a.active {
+  color: var(--text);
+  background: var(--surface-2);
+  font-weight: 600;
+}
+.anchor-button {
+  width: 28px;
+  height: 28px;
+  margin-left: 10px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dim);
+  opacity: 0;
+  transition: opacity 120ms ease;
+  cursor: pointer;
+}
+h2:hover .anchor-button,
+.anchor-button:focus-visible {
+  opacity: 1;
+}
+.guide-toc {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px 32px;
+  padding: 20px 24px;
+  background: var(--surface);
+  border-radius: 8px;
+}
+.guide-toc-group {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+}
+.guide-toc-group h2 {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dim);
+  letter-spacing: 0.04em;
+  margin-bottom: 6px;
+}
+.guide-toc-group a {
+  min-height: 30px;
+  display: flex;
+  align-items: center;
+  color: var(--dim);
+  font-size: 14px;
+  border-radius: 6px;
+}
+.guide-toc-group a:hover {
+  color: var(--accent);
+}
+.matrix-scroll {
+  overflow-x: auto;
+  min-width: 0;
+  padding-bottom: 4px;
+}
+.support-matrix {
+  display: block;
+}
+.support-matrix table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.support-matrix th,
+.support-matrix td {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 13px 16px;
+  text-align: left;
+  vertical-align: top;
+}
+.support-matrix thead th {
+  border-bottom: 2px solid var(--line-strong);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+.support-matrix thead th .th-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--dim);
+}
+.support-matrix tbody th {
+  white-space: nowrap;
+  color: var(--text);
+}
+.support-matrix tbody td {
+  color: var(--dim);
+}
+.support-matrix .cell-yes {
+  color: var(--text);
+  font-weight: 500;
+}
+.support-matrix .cell-no {
+  color: var(--dim);
+}
+.support-matrix .cell-na {
+  color: var(--dim);
+  opacity: 0.6;
+}
+.support-matrix .matrix-note {
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--dim);
+}
+@media (max-width: 700px) {
+  .support-matrix thead th:first-child,
+  .support-matrix tbody th {
+    position: sticky;
+    left: 0;
+    background: var(--bg);
+  }
+}
+.download-state {
+  color: var(--dim);
+  font-size: 14px;
+}
+.download-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 1240px;
+  margin: 16px auto 20px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.download-notice-icon {
+  flex: none;
+  color: var(--faint);
+}
+.download-notice-copy {
+  flex: 1;
+  min-width: 0;
+}
+.download-retry {
+  flex: none;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    color 120ms ease;
+}
+.download-retry:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.download-retry:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.platform-badge {
+  align-self: flex-start;
+  margin-top: 8px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+.download-platform.recommended {
+  border-color: var(--accent);
+}
+@media (max-width: 900px) {
+  .guide-toc {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Astro 迁移（#363）：双 Logo 主题切换 */
+[data-theme="dark"] .logo-light {
+  display: none;
+}
+[data-theme="light"] .logo-dark {
+  display: none;
+}
+
+/* P2（#365）：功能页分组 */
+.detail-group {
+  margin-top: 40px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dim);
+  letter-spacing: 0.06em;
+}
+.section-nav .nav-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.section-nav .nav-group-label {
+  font-size: 12px;
+  color: var(--dim);
+  opacity: 0.75;
+  padding: 0 2px;
+}
+
+/* P2（#365）：代码示例复制与前提 */
+.code-wrap {
+  position: relative;
+}
+.code-wrap .code-copy {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--dim);
+  font-size: 12px;
+  cursor: pointer;
+}
+.code-wrap .code-copy:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.code-preconditions {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+/* 反馈（#366）：下载按钮与导航行视觉重量对齐 */
+.nav-download {
+  min-height: 34px;
+  margin-left: 10px;
+  padding: 4px 12px;
+  gap: 6px;
+  border-radius: 7px;
+  font-size: 12.5px;
+}
+.nav-download svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* ============================================================
+   #553 features/guide 左轨目录 + 分章（B 系统内）
+   ============================================================ */
+.detail-page,
+.guide-page {
+  padding-block: 64px 80px;
+}
+.page-grid {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  gap: 56px;
+  align-items: start;
+}
+
+.rail {
+  position: sticky;
+  top: 104px;
+  max-height: calc(100vh - 128px);
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding-bottom: 8px;
+  padding-inline-start: 16px;
+}
+.rail::-webkit-scrollbar {
+  display: none;
+}
+.rail-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--faint);
+  padding: 0 2px;
+  margin: 0 0 6px;
+}
+.rail a {
+  position: relative;
+  display: block;
+  padding: 5px 14px;
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1.55;
+  border-radius: 0 8px 8px 0;
+  transition:
+    color 130ms ease,
+    background-color 130ms ease;
+}
+.rail a:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface-2) 62%, transparent);
+}
+.rail a.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+  transition: none;
+}
+.rail a.active::before,
+.rail a:hover::before {
+  content: "";
+  position: absolute;
+  left: -12px;
+  top: 5px;
+  bottom: 5px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.rail a:hover:not(.active)::before {
+  opacity: 0.35;
+}
+.rail-group {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.rail-group:first-of-type {
+  margin-top: 14px;
+  padding-top: 0;
+  border-top: 0;
+}
+.rail-progress {
+  margin-top: 24px;
+  padding: 0 2px;
+}
+.rail-bar {
+  height: 2px;
+  border-radius: 1px;
+  background: var(--line);
+  overflow: hidden;
+  margin-bottom: 7px;
+}
+.rail-bar i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 1px;
+  background: var(--accent);
+  transition: width 200ms ease;
+}
+.rail-num {
+  font-size: 11px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rail a,
+  .rail-bar i {
+    transition: none;
+  }
+}
+
+/* 内容分章 */
+.group-head {
+  padding-top: 52px;
+}
+.group-head .g-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--faint);
+}
+.group-head .rule {
+  height: 1px;
+  background: var(--line);
+  margin-top: 16px;
+}
+.detail-list > .group-head:first-child,
+.guide-list > .guide-chapter:first-child .group-head {
+  padding-top: 0;
+}
+
+/* guide：卡盒改细线分隔（去卡片汤），组内收紧 */
+.guide-list {
+  display: block;
+}
+.guide-chapter {
+  padding-top: 44px;
+}
+.guide-chapter:first-child {
+  padding-top: 0;
+}
+.guide-card {
+  padding: 26px 0 4px;
+  background: transparent;
+  border-radius: 0;
+  border-top: 1px solid var(--line);
+}
+.guide-card h2 {
+  font-size: 26px;
+}
+/* 归类散落的内联样式 */
+.guide-card .g-sum {
+  color: var(--dim);
+  font-size: 15px;
+  line-height: 1.75;
+  margin: 10px 0 4px;
+}
+.guide-card .g-note {
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.guide-card .g-sum code,
+.guide-card .g-note code {
+  font: 12px var(--mono);
+}
+
+/* 窄屏：左轨退化为页头下折叠目录（rail-fold 由组件渲染） */
+.rail-fold {
+  display: none;
+}
+@media (max-width: 1080px) {
+  .page-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .rail {
+    display: none;
+  }
+  .rail-fold {
+    display: block;
+    margin-top: 20px;
+  }
+  .rail-fold summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 44px;
+    padding: 10px 16px;
+    cursor: pointer;
+    background: var(--surface);
+    border-radius: 8px;
+    font-size: 14px;
+    color: var(--dim);
+    list-style: none;
+  }
+  .rail-fold summary::-webkit-details-marker {
+    display: none;
+  }
+  .rail-fold summary::after {
+    content: "▾";
+    color: var(--faint);
+  }
+  .rail-fold[open] summary::after {
+    content: "▴";
+  }
+  .rail-fold .rail {
+    position: static;
+    max-height: 46vh;
+    padding-bottom: 0;
+  }
+}
+.guide-cta {
+  margin-top: 48px;
+  padding: 32px 24px;
+  text-align: center;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.guide-cta h3 {
+  font-size: 18px;
+  font-weight: 700;
+}
+.guide-cta p {
+  color: var(--dim);
+  font-size: 15px;
+  margin: 8px auto 20px;
+}
+.guide-cta .btn-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 10px;
+  padding: 11px 22px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--on-button);
+  background: var(--button);
+}
+.guide-cta .guide-cta-docs {
+  margin-left: 10px;
+  color: var(--dim);
+  font-size: 15px;
+}

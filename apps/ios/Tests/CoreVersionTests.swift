@@ -21,20 +21,22 @@ final class CoreVersionTests: XCTestCase {
     }
 
     func testLegacyCoreVersionSnapshotMigratesOnLoad() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let files = try SharedFiles(root: root)
-        let snapshot = try ConfigurationSnapshot(name: "direct", data: ConfigurationSnapshot.directExample)
-        var object = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot)) as? [String: Any]
-        )
-        object["coreVersion"] = "1.14.4"
-        try JSONSerialization.data(withJSONObject: object).write(
-            to: root.appendingPathComponent("active.json")
-        )
+        for legacyVersion in CoreVersion.legacySnapshotVersions {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let files = try SharedFiles(root: root)
+            let snapshot = try ConfigurationSnapshot(name: "direct", data: ConfigurationSnapshot.directExample)
+            var object = try XCTUnwrap(
+                JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot)) as? [String: Any]
+            )
+            object["coreVersion"] = legacyVersion
+            try JSONSerialization.data(withJSONObject: object).write(
+                to: root.appendingPathComponent("active.json")
+            )
 
-        let migrated = try files.load()
-        XCTAssertEqual(migrated.coreVersion, CoreVersion.singBox)
-        XCTAssertEqual(try files.load().coreVersion, CoreVersion.singBox)
+            let migrated = try files.load()
+            XCTAssertEqual(migrated.coreVersion, CoreVersion.singBox)
+            XCTAssertEqual(try files.load().coreVersion, CoreVersion.singBox)
+        }
     }
 }

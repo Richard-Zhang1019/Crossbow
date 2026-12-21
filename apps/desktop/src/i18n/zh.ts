@@ -778,7 +778,7 @@ export const zh = {
   "settings.updateFailed": "检查更新失败",
   "settings.deepLinkConfirm": "深链导入确认",
   "settings.deepLinkConfirmHint":
-    "通过 crossbow:// 链接导入订阅前先确认（防止网页诱导导入）；关闭后深链将直接导入",
+    "通过 crossbow:// 链接导入订阅前先确认（防止网页诱导导入）；关闭后已有激活配置时将直接导入，当前无激活配置时仍需确认",
   "settings.lightweight": "轻量模式",
   "settings.lightweightHint": "关闭窗口时保留内核与系统代理，退出 GUI 进程（点托盘图标重新打开）",
   "settings.engine": "内核引擎",

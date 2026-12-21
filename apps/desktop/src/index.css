@@ -2,6 +2,8 @@
 @import "./styles/tokens.css";
 @import "./styles/base.css" layer(base);
 @import "./styles/components.css";
+@import "./styles/layout-shell.css";
+@import "./styles/layout-pages.css";
 @import "./styles/layout.css";
 /* Keep page styles in this import graph: the Tailwind/LightningCSS pass only
    emits compatibility fallbacks (e.g. for color-mix) for styles reached here.
