@@ -12,62 +12,13 @@ import { lookup, useT } from "@/i18n/i18n";
 import { EmptyState } from "@/components/EmptyState";
 import { Icon } from "@/components/Icon";
 import { comparableNodeDelay, nodeDelayValue, type NodeDelayDisplay } from "./nodeDelay";
-
-/** 地区聚类（#141）：旗标优先，名称关键词兜底；顺序即 chips 顺序。 */
-const REGIONS: { key: string; flags: string[]; words: string[] }[] = [
-  { key: "hk", flags: ["🇭🇰"], words: ["香港", "hong kong", "\\bhk\\b"] },
-  { key: "tw", flags: ["🇹🇼"], words: ["台湾", "新北", "彰化", "\\btw\\b"] },
-  { key: "jp", flags: ["🇯🇵"], words: ["日本", "东京", "大阪", "\\bjp\\b"] },
-  { key: "sg", flags: ["🇸🇬"], words: ["新加坡", "狮城", "\\bsg\\b"] },
-  { key: "kr", flags: ["🇰🇷"], words: ["韩国", "首尔", "\\bkr\\b"] },
-  {
-    key: "us",
-    flags: ["🇺🇸"],
-    words: ["美国", "洛杉矶", "圣何塞", "西雅图", "纽约", "\\bus\\b"],
-  },
-  { key: "mo", flags: ["🇲🇴"], words: ["澳门"] },
-  {
-    key: "eu",
-    flags: ["🇬🇧", "🇫🇷", "🇩🇪", "🇮🇹", "🇳🇱", "🇷🇺", "🇪🇸", "🇵🇱", "🇸🇪", "🇨🇭", "🇦🇹", "🇧🇪", "🇺🇦", "🇨🇿"],
-    words: [
-      "英国",
-      "法国",
-      "德国",
-      "意大利",
-      "荷兰",
-      "俄罗斯",
-      "西班牙",
-      "波兰",
-      "瑞典",
-      "瑞士",
-      "伦敦",
-      "法兰克福",
-      "\\buk\\b",
-      "\\bde\\b",
-      "\\bfr\\b",
-      "\\bnl\\b",
-    ],
-  },
-];
-const OTHER_REGION = "other";
+import { OTHER_REGION, REGIONS, type RegionKey, regionOfName } from "./regions";
 
 /** 订阅伪节点（流量/到期信息）按名识别，展示为组头小字而非网格卡片 */
 export const INFO_NAME = /剩余流量|套餐到期|到期时间|官网|重置/;
 
-function regionOf(node: NodeView): string {
-  for (const region of REGIONS) {
-    if (region.flags.some((f) => node.name.includes(f))) return region.key;
-    if (
-      region.words.some((w) =>
-        w.startsWith("\\")
-          ? new RegExp(w, "i").test(node.name)
-          : node.name.toLowerCase().includes(w),
-      )
-    ) {
-      return region.key;
-    }
-  }
-  return OTHER_REGION;
+function regionOf(node: NodeView): RegionKey {
+  return regionOfName(node.name);
 }
 
 export function GroupCard({
@@ -116,12 +67,14 @@ export function GroupCard({
 
   // 地区 chips：按当前节点集统计（含数量），仅出现有节点的地区
   const regionChips = useMemo(() => {
-    const counts = new Map<string, number>();
+    const counts = new Map<RegionKey, number>();
     for (const n of realNodes) {
       const key = regionOf(n);
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
-    const ordered = REGIONS.filter((r) => counts.has(r.key)).map((r) => ({
+    const ordered: Array<{ key: RegionKey; count: number }> = REGIONS.filter((r) =>
+      counts.has(r.key),
+    ).map((r) => ({
       key: r.key,
       count: counts.get(r.key)!,
     }));
