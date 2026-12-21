@@ -272,3 +272,11 @@
   --cb-modal-header-padding-block: var(--cb-space-12);
   --cb-modal-header-padding-block-compact: var(--cb-space-8);
 }
+
+/* #858: unified keyboard focus-ring tokens. */
+:root {
+  --cb-focus-ring-width: var(--cb-stroke-2);
+  --cb-focus-ring-offset: var(--cb-stroke-3);
+  --cb-focus-ring-offset-tight: var(--cb-stroke-2);
+  --cb-focus-ring-color: var(--cb-accent);
+}
