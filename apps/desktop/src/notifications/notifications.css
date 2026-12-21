@@ -83,8 +83,8 @@
     color: var(--cb-accent);
   }
   .cb-notification button:focus-visible {
-    outline: var(--cb-stroke-2) solid var(--cb-accent);
-    outline-offset: var(--cb-stroke-3);
+    outline: var(--cb-focus-ring-width) solid var(--cb-focus-ring-color);
+    outline-offset: var(--cb-focus-ring-offset);
     border-radius: var(--cb-radius-3);
   }
   .cb-notification button:hover {
@@ -239,8 +239,8 @@
     background: var(--cb-accent-soft);
   }
   .cb-notification-history-panel button:focus-visible {
-    outline: var(--cb-stroke-2) solid var(--cb-accent);
-    outline-offset: var(--cb-stroke-2);
+    outline: var(--cb-focus-ring-width) solid var(--cb-focus-ring-color);
+    outline-offset: var(--cb-focus-ring-offset-tight);
   }
   .cb-notification-history-panel button:disabled {
     opacity: var(--cb-opacity-0_45);

@@ -317,8 +317,8 @@
     border-color: color-mix(in srgb, var(--cb-ok) 32%, var(--cb-line));
   }
   .cb-log-copy:focus-visible {
-    outline: var(--cb-stroke-2) solid var(--cb-accent);
-    outline-offset: var(--cb-stroke-2);
+    outline: var(--cb-focus-ring-width) solid var(--cb-focus-ring-color);
+    outline-offset: var(--cb-focus-ring-offset-tight);
     transition: none;
   }
   .cb-log-copy:focus-visible:not([data-copied="true"]) {

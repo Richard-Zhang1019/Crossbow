@@ -174,8 +174,8 @@
     cursor: pointer;
   }
   .cb-fault-evidence-toggle:focus-visible {
-    outline: var(--cb-stroke-2) solid var(--cb-accent);
-    outline-offset: calc(-1 * var(--cb-stroke-2));
+    outline: var(--cb-focus-ring-width) solid var(--cb-focus-ring-color);
+    outline-offset: calc(-1 * var(--cb-focus-ring-width));
   }
   .cb-diag-disclosure-text {
     display: flex;
@@ -360,8 +360,8 @@
     scrollbar-gutter: stable;
   }
   .cb-diag-scroll:focus-visible {
-    outline: var(--cb-stroke-2) solid var(--cb-accent);
-    outline-offset: calc(-1 * var(--cb-stroke-2));
+    outline: var(--cb-focus-ring-width) solid var(--cb-focus-ring-color);
+    outline-offset: calc(-1 * var(--cb-focus-ring-width));
   }
   /* 首个失败项在列表内升级，替代独立的优先处理大卡 */
   .cb-diagnostic-step.first-failed {
@@ -414,8 +414,8 @@
     cursor: pointer;
   }
   .cb-dnsprobe-check-toggle:focus-visible {
-    outline: var(--cb-stroke-2) solid var(--cb-accent);
-    outline-offset: calc(-1 * var(--cb-stroke-2));
+    outline: var(--cb-focus-ring-width) solid var(--cb-focus-ring-color);
+    outline-offset: calc(-1 * var(--cb-focus-ring-width));
   }
   .cb-dnsprobe-check.open .cb-fault-chev {
     transform: rotate(90deg);
@@ -635,8 +635,8 @@
     color: var(--cb-text);
   }
   .cb-dnsprobe-history-item:focus-visible {
-    outline: var(--cb-stroke-2) solid var(--cb-accent);
-    outline-offset: calc(-1 * var(--cb-stroke-2));
+    outline: var(--cb-focus-ring-width) solid var(--cb-focus-ring-color);
+    outline-offset: calc(-1 * var(--cb-focus-ring-width));
   }
   .cb-dnsprobe-history-verdict {
     margin-left: auto;

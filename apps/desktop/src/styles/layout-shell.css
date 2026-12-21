@@ -484,6 +484,7 @@
     *:before,
     *:after {
       animation-duration: var(--cb-duration-0_01) !important;
+      animation-iteration-count: 1 !important;
       transition-duration: var(--cb-duration-0_01) !important;
       scroll-behavior: auto !important;
     }

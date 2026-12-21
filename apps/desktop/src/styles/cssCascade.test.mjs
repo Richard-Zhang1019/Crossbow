@@ -366,8 +366,8 @@ test("unified focus-ring tokens and reduced-motion rules cover every animated st
   const layoutShell = read("styles/layout-shell.css");
   assert.match(
     layoutShell,
-    /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*animation-duration:\s*var\(--cb-duration-0_01\)\s*!important;/s,
-    "layout-shell.css must keep the global reduced-motion clamp",
+    /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*animation-duration:\s*var\(--cb-duration-0_01\)\s*!important;[^}]*animation-iteration-count:\s*1\s*!important;/s,
+    "layout-shell.css must keep the global reduced-motion clamp and single iteration count",
   );
 
   for (const file of walk(root)) {
@@ -375,7 +375,7 @@ test("unified focus-ring tokens and reduced-motion rules cover every animated st
     const source = stripComments(fs.readFileSync(file, "utf8"));
     const hasMotion =
       /(?:^|[;{\s])(?:animation|animation-name|transition|transition-duration)\s*:/.test(source) ||
-      /@keyframes/.test(source);
+      /@keyframes\b/.test(source);
     if (hasMotion) {
       assert(
         source.includes("@media (prefers-reduced-motion: reduce)"),
@@ -383,4 +383,19 @@ test("unified focus-ring tokens and reduced-motion rules cover every animated st
       );
     }
   }
+
+  let tightOffsetConsumers = 0;
+  for (const file of walk(root)) {
+    const relative = path.relative(root, file);
+    const source = stripComments(fs.readFileSync(file, "utf8"));
+    assert(
+      !/outline:\s*var\(--cb-stroke-2\)\s+solid\s+var\(--cb-accent\)/.test(source),
+      `${relative}: use --cb-focus-ring-width and --cb-focus-ring-color instead of raw stroke/accent outline`,
+    );
+    if (source.includes("var(--cb-focus-ring-offset-tight)")) tightOffsetConsumers += 1;
+  }
+  assert(
+    tightOffsetConsumers > 0,
+    "--cb-focus-ring-offset-tight must be used by at least one stylesheet",
+  );
 });

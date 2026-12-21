@@ -83,7 +83,10 @@
     .cb-progress-ring.is-indeterminate svg {
       animation: none;
     }
-    .cb-progress-ring-value {
+    .cb-progress-ring-value,
+    .cb-toggle,
+    .cb-toggle::after,
+    .cb-site-card {
       transition: none;
     }
   }
@@ -262,8 +265,8 @@
     background: var(--cb-accent-soft);
   }
   .cb-backup-menu-item:focus-visible {
-    outline: var(--cb-stroke-2) solid var(--cb-accent);
-    outline-offset: calc(-1 * var(--cb-stroke-2));
+    outline: var(--cb-focus-ring-width) solid var(--cb-focus-ring-color);
+    outline-offset: calc(-1 * var(--cb-focus-ring-width));
   }
   .cb-backup-menu-item:disabled {
     opacity: var(--cb-opacity-0_5);
