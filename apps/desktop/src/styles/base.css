@@ -49,9 +49,14 @@ input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
 [role="button"]:focus-visible,
+[role="tab"]:focus-visible,
+[role="menuitem"]:focus-visible,
+[role="option"]:focus-visible,
+[role="switch"]:focus-visible,
+[tabindex]:not([tabindex="-1"]):focus-visible,
 summary:focus-visible {
-  outline: var(--cb-stroke-2) solid var(--cb-accent);
-  outline-offset: var(--cb-stroke-3);
+  outline: var(--cb-focus-ring-width) solid var(--cb-focus-ring-color);
+  outline-offset: var(--cb-focus-ring-offset);
 }
 button:not(:disabled):hover {
   filter: none;
@@ -76,5 +81,11 @@ button:not(:disabled):hover {
   select:focus-visible {
     outline: var(--cb-stroke-2) solid Highlight;
     outline-offset: var(--cb-stroke-1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button {
+    transition: none;
   }
 }

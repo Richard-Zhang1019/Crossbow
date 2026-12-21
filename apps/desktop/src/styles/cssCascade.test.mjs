@@ -334,3 +334,68 @@ test("Button.css pressed state preserves semantic variables in forced-colors", (
   assert.match(pressedBlock, /--button-ink:\s*HighlightText;/);
   assert.match(pressedBlock, /--button-hover:\s*Highlight;/);
 });
+
+test("unified focus-ring tokens and reduced-motion rules cover every animated stylesheet", () => {
+  const tokens = read("styles/tokens.css");
+  for (const token of [
+    "--cb-focus-ring-width",
+    "--cb-focus-ring-offset",
+    "--cb-focus-ring-offset-tight",
+    "--cb-focus-ring-color",
+  ]) {
+    assert.match(tokens, new RegExp(`${token}:`), `tokens.css must define ${token}`);
+  }
+
+  const base = read("styles/base.css");
+  for (const selector of [
+    "button:focus-visible",
+    '[role="button"]:focus-visible',
+    '[role="tab"]:focus-visible',
+    '[role="menuitem"]:focus-visible',
+    '[role="option"]:focus-visible',
+    '[role="switch"]:focus-visible',
+    '[tabindex]:not([tabindex="-1"]):focus-visible',
+  ]) {
+    assert(base.includes(selector), `base.css must cover ${selector}`);
+  }
+  assert.match(
+    base,
+    /outline:\s*var\(--cb-focus-ring-width\)\s+solid\s+var\(--cb-focus-ring-color\)/,
+  );
+
+  const layoutShell = read("styles/layout-shell.css");
+  assert.match(
+    layoutShell,
+    /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*animation-duration:\s*var\(--cb-duration-0_01\)\s*!important;[^}]*animation-iteration-count:\s*1\s*!important;/s,
+    "layout-shell.css must keep the global reduced-motion clamp and single iteration count",
+  );
+
+  for (const file of walk(root)) {
+    const relative = path.relative(root, file);
+    const source = stripComments(fs.readFileSync(file, "utf8"));
+    const hasMotion =
+      /(?:^|[;{\s])(?:animation|animation-name|transition|transition-duration)\s*:/.test(source) ||
+      /@keyframes\b/.test(source);
+    if (hasMotion) {
+      assert(
+        source.includes("@media (prefers-reduced-motion: reduce)"),
+        `${relative}: stylesheets with animation/transition must include @media (prefers-reduced-motion: reduce)`,
+      );
+    }
+  }
+
+  let tightOffsetConsumers = 0;
+  for (const file of walk(root)) {
+    const relative = path.relative(root, file);
+    const source = stripComments(fs.readFileSync(file, "utf8"));
+    assert(
+      !/outline:\s*var\(--cb-stroke-2\)\s+solid\s+var\(--cb-accent\)/.test(source),
+      `${relative}: use --cb-focus-ring-width and --cb-focus-ring-color instead of raw stroke/accent outline`,
+    );
+    if (source.includes("var(--cb-focus-ring-offset-tight)")) tightOffsetConsumers += 1;
+  }
+  assert(
+    tightOffsetConsumers > 0,
+    "--cb-focus-ring-offset-tight must be used by at least one stylesheet",
+  );
+});

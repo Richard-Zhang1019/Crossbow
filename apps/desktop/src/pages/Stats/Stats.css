@@ -145,8 +145,8 @@
     opacity: var(--cb-opacity-0_65);
   }
   .cb-stats-day:focus-visible {
-    outline: var(--cb-stroke-2) solid var(--cb-accent);
-    outline-offset: var(--cb-stroke-3);
+    outline: var(--cb-focus-ring-width) solid var(--cb-focus-ring-color);
+    outline-offset: var(--cb-focus-ring-offset);
   }
   .cb-stats-stack {
     display: flex;

@@ -171,8 +171,8 @@
     transform: translateY(0.5px);
   }
   .cb-button:focus-visible {
-    outline: var(--cb-stroke-2) solid var(--cb-accent);
-    outline-offset: var(--cb-stroke-2);
+    outline: var(--cb-focus-ring-width) solid var(--cb-focus-ring-color);
+    outline-offset: var(--cb-focus-ring-offset-tight);
   }
   .cb-button-base:not(:disabled):not([aria-disabled="true"]) {
     cursor: pointer;

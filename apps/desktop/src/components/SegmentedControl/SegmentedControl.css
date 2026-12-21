@@ -49,8 +49,8 @@
     opacity: var(--cb-opacity-0_55);
   }
   .cb-segments > button:focus-visible {
-    outline: var(--cb-stroke-2) solid var(--cb-accent);
-    outline-offset: var(--cb-stroke-2);
+    outline: var(--cb-focus-ring-width) solid var(--cb-focus-ring-color);
+    outline-offset: var(--cb-focus-ring-offset-tight);
   }
   .cb-segments[data-size="compact"] {
     display: inline-grid;
