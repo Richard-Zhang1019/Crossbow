@@ -56,6 +56,7 @@ pub(crate) mod tray;
 
 // 跨域单件：进程管理、调度、服务端 IPC、应用更新、维护命令。
 mod deep_link;
+pub(crate) mod hash;
 pub(crate) mod process;
 pub(crate) mod scheduler;
 #[cfg(windows)]

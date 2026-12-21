@@ -25,7 +25,6 @@ use crossbow_core::singbox_convert::{
 };
 use flate2::read::ZlibDecoder;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::platform::fs_perms;
 
@@ -166,7 +165,7 @@ fn read_uvarint(input: &[u8]) -> Option<u64> {
 }
 
 fn sha256_hex_bytes(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    crate::hash::sha256_hex(bytes)
 }
 
 fn is_valid_sha256_hex(hex: &str) -> bool {

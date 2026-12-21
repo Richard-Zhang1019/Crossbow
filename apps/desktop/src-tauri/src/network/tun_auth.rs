@@ -105,7 +105,6 @@ fn safe_path_str(path: &Path) -> Result<&str, String> {
 }
 
 pub(super) fn sha256_file_nofollow(path: &Path) -> Result<String, String> {
-    use sha2::{Digest, Sha256};
     use std::os::unix::fs::OpenOptionsExt;
     let mut file = std::fs::OpenOptions::new()
         .read(true)
@@ -125,14 +124,12 @@ pub(super) fn sha256_file_nofollow(path: &Path) -> Result<String, String> {
         )
         .to_string());
     }
-    let mut hasher = Sha256::new();
-    std::io::copy(&mut file, &mut hasher).map_err(|e| {
+    crate::hash::sha256_hex_reader(&mut file).map_err(|e| {
         crate::trf!(
             "计算 TUN 内核 SHA-256 失败：{e}",
             "Failed to compute TUN core SHA-256: {e}"
         )
-    })?;
-    Ok(format!("{:x}", hasher.finalize()))
+    })
 }
 
 pub(super) fn validate_sha256_hex(hex: &str) -> Result<(), String> {

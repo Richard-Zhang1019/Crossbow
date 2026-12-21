@@ -97,11 +97,8 @@ fn expected_sha256(asset: &str) -> Result<&'static str, String> {
 }
 
 fn sha256_hex(path: &Path) -> Result<String, String> {
-    use sha2::{Digest, Sha256};
     let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut hasher = Sha256::new();
-    std::io::copy(&mut file, &mut hasher).map_err(|e| e.to_string())?;
-    Ok(format!("{:x}", hasher.finalize()))
+    crate::hash::sha256_hex_reader(&mut file).map_err(|e| e.to_string())
 }
 
 /// 内核引擎标识（下载/定位共用）。
@@ -761,15 +758,13 @@ mod tests {
 
     #[test]
     fn failed_install_preserves_existing_cache_and_removes_temporary_files() {
-        use sha2::{Digest, Sha256};
-
         let dir = tempfile::tempdir().unwrap();
         let kind = CoreKind::Mihomo;
         let dest = dir.path().join(kind.binary_name());
         std::fs::write(&dest, b"ORIGINAL-CORE-BYTES").unwrap();
 
         let truncated = [0x1f, 0x8b, 0x08, 0x00, 0xde, 0xad, 0xbe, 0xef];
-        let matching_digest = format!("{:x}", Sha256::digest(truncated));
+        let matching_digest = crate::hash::sha256_hex(&truncated);
         for (expected, stage) in [
             ("bad digest", "SHA-256 mismatch"),
             (

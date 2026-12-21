@@ -4,7 +4,6 @@ use crossbow_core::{
     StoreSchema,
 };
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 fn context(data: &StoreSchema, safe: bool) -> String {
     let value = serde_json::to_vec(&(
         &data.active_profile,
@@ -15,7 +14,7 @@ fn context(data: &StoreSchema, safe: bool) -> String {
         safe,
     ))
     .unwrap_or_default();
-    format!("{:x}", Sha256::digest(value))
+    crate::hash::sha256_hex(&value)
 }
 fn source(data: &StoreSchema, safe: bool) -> Result<serde_json::Value, String> {
     let mut source = data.clone();

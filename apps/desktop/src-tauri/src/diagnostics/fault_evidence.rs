@@ -17,8 +17,6 @@ use std::time::{Duration, Instant};
 #[cfg(any(target_os = "macos", test))]
 use serde::{Deserialize, Serialize};
 #[cfg(target_os = "macos")]
-use sha2::{Digest, Sha256};
-#[cfg(target_os = "macos")]
 use tauri::{Emitter, Manager};
 
 use crate::AppState;
@@ -318,7 +316,7 @@ fn network_context(deadline: Instant) -> Option<String> {
     reader.seek(SeekFrom::Start(0)).ok()?;
     let mut bytes = Vec::new();
     reader.take(MAX_RECORD_BYTES).read_to_end(&mut bytes).ok()?;
-    Some(format!("{:x}", Sha256::digest(bytes)))
+    Some(crate::hash::sha256_hex(&bytes))
 }
 
 #[cfg(target_os = "macos")]
@@ -353,7 +351,7 @@ fn generation(
         core_pid: core.pid(),
         tun_enabled: data.engine.tun_enable,
         sysproxy_enabled: proxy.enabled,
-        config_digest: format!("{:x}", Sha256::digest(encoded)),
+        config_digest: crate::hash::sha256_hex(&encoded),
         network_context,
     })
 }

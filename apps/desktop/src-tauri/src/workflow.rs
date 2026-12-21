@@ -210,8 +210,7 @@ fn rule_set_stamps(sets: &[crossbow_core::rule_sets::RuleSet]) -> Vec<RuleSetSta
 }
 
 fn package_target(data: &crossbow_core::StoreSchema) -> Result<[u8; 32], String> {
-    use sha2::{Digest, Sha256};
-    let mut hash = Sha256::new();
+    let mut hash = crate::hash::Sha256Writer::new();
     let rule_sets = rule_set_stamps(&data.rule_sets);
     serde_json::to_writer(
         &mut hash,
@@ -229,7 +228,7 @@ fn package_target(data: &crossbow_core::StoreSchema) -> Result<[u8; 32], String>
         ),
     )
     .map_err(|_| "pkg.errorCommit".to_owned())?;
-    Ok(hash.finalize().into())
+    Ok(hash.finalize_bytes())
 }
 
 fn read_config_package(path: &std::path::Path) -> Result<Vec<u8>, String> {
