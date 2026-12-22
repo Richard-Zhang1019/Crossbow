@@ -1787,7 +1787,10 @@ rules:
         "SECRET_DROP1",
         "SECRET_KEEP",
     ] {
-        assert!(!serialized.contains(leak), "diagnostic leaked {leak}: {serialized}");
+        assert!(
+            !serialized.contains(leak),
+            "diagnostic leaked {leak}: {serialized}"
+        );
     }
 }
 
@@ -1809,5 +1812,8 @@ rules:
   - MATCH,Keep
 "#;
     let err = convert_to_singbox_with_report(yaml, 7897, false, None);
-    assert!(err.is_err(), "rule targeting cascaded empty group must fail hard");
+    assert!(
+        err.is_err(),
+        "rule targeting cascaded empty group must fail hard"
+    );
 }

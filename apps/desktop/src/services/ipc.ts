@@ -415,7 +415,13 @@ export interface ConfigDiagnostic {
 export interface ImportInspection {
   engine: "mihomo" | "singbox";
   tested_version: string;
-  status: "empty" | "remote" | "invalid" | "compatible" | "compatible_with_warnings" | "unsupported";
+  status:
+    | "empty"
+    | "remote"
+    | "invalid"
+    | "compatible"
+    | "compatible_with_warnings"
+    | "unsupported";
   node_count: number;
   skipped_node_count?: number;
   protocols: string[];

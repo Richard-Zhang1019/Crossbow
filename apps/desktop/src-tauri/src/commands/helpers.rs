@@ -746,6 +746,9 @@ mod import_persistence_tests {
             format_render_warning_details(&diags, "remote."),
             "external-controller-unix"
         );
-        assert_eq!(format_render_warning_details(&diags, "singbox."), "snell ×2");
+        assert_eq!(
+            format_render_warning_details(&diags, "singbox."),
+            "snell ×2"
+        );
     }
 }

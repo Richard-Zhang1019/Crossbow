@@ -12,11 +12,7 @@ fn proxy_option_error(p: &ClashProxy, field: &'static str) -> ConvertError {
     }
 }
 
-fn proxy_option_error_with_label(
-    p: &ClashProxy,
-    field: &'static str,
-    label: &str,
-) -> ConvertError {
+fn proxy_option_error_with_label(p: &ClashProxy, field: &'static str, label: &str) -> ConvertError {
     ConvertError::UnsupportedProxyOption {
         field,
         detail: crate::trf!(
@@ -247,10 +243,7 @@ fn parse_alpn(p: &ClashProxy, tls_on: bool) -> Result<Option<Vec<String>>, Conve
     Ok(Some(parsed))
 }
 
-fn parse_bandwidth_mbps(
-    p: &ClashProxy,
-    field: &'static str,
-) -> Result<Option<u64>, ConvertError> {
+fn parse_bandwidth_mbps(p: &ClashProxy, field: &'static str) -> Result<Option<u64>, ConvertError> {
     let Some(raw) = p.extra.get(field) else {
         return Ok(None);
     };

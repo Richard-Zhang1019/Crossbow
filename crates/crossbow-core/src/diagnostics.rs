@@ -28,9 +28,9 @@ pub(crate) fn sanitize_subject(raw: &str) -> String {
     let trimmed = raw.trim().to_ascii_lowercase();
     if trimmed.is_empty()
         || trimmed.len() > 32
-        || !trimmed
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.'))
+        || !trimmed.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.')
+        })
     {
         return "other".into();
     }
@@ -74,18 +74,30 @@ mod tests {
         assert_eq!(sanitize_subject("HK-01 secret node"), "other");
         assert_eq!(sanitize_subject("https://example.com"), "other");
         assert_eq!(sanitize_subject(""), "other");
-        assert_eq!(
-            sanitize_subject("a".repeat(33).as_str()),
-            "other"
-        );
+        assert_eq!(sanitize_subject("a".repeat(33).as_str()), "other");
     }
 
     #[test]
     fn push_diagnostic_folds_duplicates() {
         let mut list = Vec::new();
-        push_diagnostic(&mut list, DiagnosticSeverity::Warning, "singbox.proxy_skipped", "snell");
-        push_diagnostic(&mut list, DiagnosticSeverity::Warning, "singbox.proxy_skipped", "snell");
-        push_diagnostic(&mut list, DiagnosticSeverity::Warning, "singbox.proxy_skipped", "reality-opts");
+        push_diagnostic(
+            &mut list,
+            DiagnosticSeverity::Warning,
+            "singbox.proxy_skipped",
+            "snell",
+        );
+        push_diagnostic(
+            &mut list,
+            DiagnosticSeverity::Warning,
+            "singbox.proxy_skipped",
+            "snell",
+        );
+        push_diagnostic(
+            &mut list,
+            DiagnosticSeverity::Warning,
+            "singbox.proxy_skipped",
+            "reality-opts",
+        );
         assert_eq!(list.len(), 2);
         assert_eq!(list[0].count, 2);
         assert_eq!(list[1].count, 1);

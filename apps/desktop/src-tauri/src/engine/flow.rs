@@ -255,11 +255,10 @@ fn start_core_locked_checked(
             if !state.sysproxy.status().enabled {
                 let _ = state.sysproxy.suspend_for_tun()?;
             }
-            let res = state.core().start_with_spawner_checked(
-                &rendered.config,
-                &rt,
-                Box::new(spawner),
-            );
+            let res =
+                state
+                    .core()
+                    .start_with_spawner_checked(&rendered.config, &rt, Box::new(spawner));
             if res.is_ok() && !is_candidate {
                 publish_render_diagnostics(&state.app, &rendered.diagnostics);
             }
@@ -292,11 +291,10 @@ fn start_core_locked_checked(
             )?;
             let spawner =
                 crate::network::linux_service::make_core_spawner(engine.linux_wireguard_coexist)?;
-            let res = state.core().start_with_spawner_checked(
-                &rendered.config,
-                &rt,
-                Box::new(spawner),
-            );
+            let res =
+                state
+                    .core()
+                    .start_with_spawner_checked(&rendered.config, &rt, Box::new(spawner));
             if res.is_ok() && !is_candidate {
                 publish_render_diagnostics(&state.app, &rendered.diagnostics);
             }

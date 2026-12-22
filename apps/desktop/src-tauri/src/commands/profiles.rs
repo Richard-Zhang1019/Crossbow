@@ -683,7 +683,13 @@ rules:
             .iter()
             .any(|d| d.code == "singbox.proxy_skipped" && d.subject == "snell"));
         let serialized = serde_json::to_string(&report).unwrap();
-        for leak in ["DROP-SNELL", "KEEP-SS", "drop.secret.test", "SECRET_DROP", "SECRET_KEEP"] {
+        for leak in [
+            "DROP-SNELL",
+            "KEEP-SS",
+            "drop.secret.test",
+            "SECRET_DROP",
+            "SECRET_KEEP",
+        ] {
             assert!(!serialized.contains(leak), "leaked {leak}: {serialized}");
         }
     }

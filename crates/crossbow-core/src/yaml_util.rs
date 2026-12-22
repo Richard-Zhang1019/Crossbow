@@ -51,7 +51,7 @@ pub(crate) fn yaml_to_json(value: &YamlValue) -> Result<serde_json::Value, Strin
     }
 }
 
-fn yaml_key_to_string(key: &YamlValue) -> Result<String, String> {
+pub(crate) fn yaml_key_to_string(key: &YamlValue) -> Result<String, String> {
     match key {
         YamlValue::String(s) => Ok(s.clone()),
         YamlValue::Number(n) => Ok(n.to_string()),

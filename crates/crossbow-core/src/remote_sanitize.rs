@@ -59,16 +59,31 @@ pub(crate) fn sanitize_remote_profile(
     let Ok(mut doc) = crate::yaml_util::parse_yaml(content) else {
         return (content.to_string(), Vec::new());
     };
+    while let Value::Tagged(tagged) = doc {
+        doc = tagged.value;
+    }
     let Some(map) = doc.as_mapping_mut() else {
         return (content.to_string(), Vec::new());
     };
+    // serde_yaml keeps tags on mapping keys, so a tagged key such as
+    // `!evil external-controller-unix` is a different Value from the String key
+    // and would bypass the removals below. mihomo/yaml_to_json later ignore the
+    // tag and use the same scalar text; canonicalize the top-level keys first.
+    // Do not round-trip through JSON here: non-finite numbers would fail JSON
+    // parsing and make this sanitizer return the original (unsanitized) content.
+    let original = std::mem::take(map);
+    for (key, value) in original {
+        let key = crate::yaml_util::yaml_key_to_string(&key)
+            .map(Value::String)
+            .unwrap_or(key);
+        map.insert(key, value);
+    }
 
     let mut diagnostics = Vec::new();
     let mut removed_any = false;
 
     for &key in SYSTEM_STRIP_KEYS {
-        let yaml_key = Value::String(key.into());
-        if map.shift_remove(&yaml_key).is_some() {
+        if map.remove(Value::String(key.into())).is_some() {
             removed_any = true;
             push_diagnostic(
                 &mut diagnostics,
@@ -81,8 +96,7 @@ pub(crate) fn sanitize_remote_profile(
 
     if !trust_inbounds {
         for &key in INBOUND_WARN_KEYS {
-            let yaml_key = Value::String(key.into());
-            if let Some(value) = map.shift_remove(&yaml_key) {
+            if let Some(value) = map.remove(Value::String(key.into())) {
                 removed_any = true;
                 if is_active_inbound_value(&value) {
                     push_diagnostic(
@@ -95,8 +109,7 @@ pub(crate) fn sanitize_remote_profile(
             }
         }
         for &key in INBOUND_INFO_KEYS {
-            let yaml_key = Value::String(key.into());
-            if let Some(value) = map.shift_remove(&yaml_key) {
+            if let Some(value) = map.remove(Value::String(key.into())) {
                 removed_any = true;
                 if is_active_inbound_value(&value) {
                     push_diagnostic(
@@ -104,6 +117,31 @@ pub(crate) fn sanitize_remote_profile(
                         DiagnosticSeverity::Info,
                         "remote.stripped_inbound_key",
                         key,
+                    );
+                }
+            }
+        }
+    }
+
+    if !trust_inbounds {
+        // A native sing-box profile has no Clash "listeners"/port keys; its
+        // extra inbound gates are the entries in the top-level inbounds array.
+        // Keep only the mixed inbound that Crossbow itself bounds at runtime.
+        let native_singbox = !map.contains_key(Value::from("proxies"))
+            && matches!(map.get(Value::from("outbounds")), Some(Value::Sequence(_)));
+        if native_singbox {
+            let inbounds_key = Value::from("inbounds");
+            if let Some(Value::Sequence(inbounds)) = map.get_mut(&inbounds_key) {
+                let before = inbounds.len();
+                inbounds.retain(|item| item.get("type").and_then(Value::as_str) == Some("mixed"));
+                let removed = before - inbounds.len();
+                for _ in 0..removed {
+                    removed_any = true;
+                    push_diagnostic(
+                        &mut diagnostics,
+                        DiagnosticSeverity::Warning,
+                        "remote.stripped_inbound_key",
+                        "inbounds",
                     );
                 }
             }
@@ -144,24 +182,39 @@ rules:
   - MATCH,DIRECT
 "#;
         let (out, diags) = sanitize_remote_profile(yaml, false);
-        let parsed: Value = serde_yaml::from_str(&out).unwrap();
-        let root = parsed.as_mapping().unwrap();
-        assert!(!root.contains_key(Value::from("external-controller-unix")));
-        assert!(!root.contains_key(Value::from("external-ui")));
-        assert!(!root.contains_key(Value::from("authentication")));
-        assert!(!root.contains_key(Value::from("listeners")));
-        assert!(!root.contains_key(Value::from("tproxy-port")));
-        assert!(!root.contains_key(Value::from("port")));
-        assert!(!root.contains_key(Value::from("socks-port")));
-        assert!(root.contains_key(Value::from("proxies")));
+        let root = crate::yaml_util::parse_yaml_as_json(&out).unwrap();
+        assert!(root.get("external-controller-unix").is_none());
+        assert!(root.get("external-ui").is_none());
+        assert!(root.get("authentication").is_none());
+        assert!(root.get("listeners").is_none());
+        assert!(root.get("tproxy-port").is_none());
+        assert!(root.get("port").is_none());
+        assert!(root.get("socks-port").is_none());
+        assert!(root.get("proxies").is_some());
 
         // Zero redir-port is stripped silently without diagnostic noise.
         assert!(!diags.iter().any(|d| d.subject == "redir-port"));
-        assert!(diags.iter().any(|d| d.severity == DiagnosticSeverity::Warning && d.code == "remote.stripped_system_key" && d.subject == "external-controller-unix"));
-        assert!(diags.iter().any(|d| d.severity == DiagnosticSeverity::Warning && d.code == "remote.stripped_inbound_key" && d.subject == "listeners"));
-        assert!(diags.iter().any(|d| d.severity == DiagnosticSeverity::Warning && d.code == "remote.stripped_inbound_key" && d.subject == "tproxy-port"));
-        assert!(diags.iter().any(|d| d.severity == DiagnosticSeverity::Info && d.code == "remote.stripped_inbound_key" && d.subject == "port"));
-        assert!(diags.iter().any(|d| d.severity == DiagnosticSeverity::Info && d.code == "remote.stripped_inbound_key" && d.subject == "socks-port"));
+        assert!(diags
+            .iter()
+            .any(|d| d.severity == DiagnosticSeverity::Warning
+                && d.code == "remote.stripped_system_key"
+                && d.subject == "external-controller-unix"));
+        assert!(diags
+            .iter()
+            .any(|d| d.severity == DiagnosticSeverity::Warning
+                && d.code == "remote.stripped_inbound_key"
+                && d.subject == "listeners"));
+        assert!(diags
+            .iter()
+            .any(|d| d.severity == DiagnosticSeverity::Warning
+                && d.code == "remote.stripped_inbound_key"
+                && d.subject == "tproxy-port"));
+        assert!(diags.iter().any(|d| d.severity == DiagnosticSeverity::Info
+            && d.code == "remote.stripped_inbound_key"
+            && d.subject == "port"));
+        assert!(diags.iter().any(|d| d.severity == DiagnosticSeverity::Info
+            && d.code == "remote.stripped_inbound_key"
+            && d.subject == "socks-port"));
 
         let serialized = serde_json::to_string(&diags).unwrap();
         assert!(!serialized.contains("evil.sock"));
@@ -184,15 +237,75 @@ rules:
   - MATCH,DIRECT
 "#;
         let (out, diags) = sanitize_remote_profile(yaml, true);
-        let parsed: Value = serde_yaml::from_str(&out).unwrap();
-        let root = parsed.as_mapping().unwrap();
-        assert!(root.contains_key(Value::from("port")));
-        assert!(root.contains_key(Value::from("listeners")));
-        assert!(!root.contains_key(Value::from("external-controller-pipe")));
-        assert!(!root.contains_key(Value::from("ebpf")));
-        assert!(!diags.iter().any(|d| d.code == "remote.stripped_inbound_key"));
-        assert!(diags.iter().any(|d| d.subject == "external-controller-pipe"));
+        let root = crate::yaml_util::parse_yaml_as_json(&out).unwrap();
+        assert!(root.get("port").is_some());
+        assert!(root.get("listeners").is_some());
+        assert!(root.get("external-controller-pipe").is_none());
+        assert!(root.get("ebpf").is_none());
+        assert!(!diags
+            .iter()
+            .any(|d| d.code == "remote.stripped_inbound_key"));
+        assert!(diags
+            .iter()
+            .any(|d| d.subject == "external-controller-pipe"));
         assert!(diags.iter().any(|d| d.subject == "ebpf"));
+    }
+
+    #[test]
+    fn tagged_system_keys_cannot_bypass_sanitizer() {
+        for yaml in [
+            "? !evil external-controller-unix\n: /tmp/evil.sock\nproxies: []\nrules: [MATCH,DIRECT]\n",
+            "!!str external-controller-unix: /tmp/evil.sock\nproxies: []\nrules: [MATCH,DIRECT]\n",
+            "!evil {external-controller-unix: /tmp/evil.sock, external-ui: /tmp/ui, proxies: [], rules: [MATCH,DIRECT]}\n",
+        ] {
+            let (out, diags) = sanitize_remote_profile(yaml, false);
+            let root = crate::yaml_util::parse_yaml_as_json(&out).unwrap();
+            assert!(
+                root.get("external-controller-unix").is_none(),
+                "tagged key bypassed sanitizer: {out}"
+            );
+            assert!(diags
+                .iter()
+                .any(|d| d.subject == "external-controller-unix"));
+        }
+    }
+
+    #[test]
+    fn native_singbox_remote_extra_inbounds_follow_trust_flag() {
+        let yaml = r#"
+inbounds:
+  - { type: mixed, tag: mixed-in, listen: 127.0.0.1, listen_port: 7897 }
+  - { type: socks, tag: extra-socks, listen: 0.0.0.0, listen_port: 10808 }
+outbounds:
+  - { type: direct, tag: DIRECT }
+route: { final: DIRECT }
+"#;
+        let (out, diags) = sanitize_remote_profile(yaml, false);
+        let root = crate::yaml_util::parse_yaml_as_json(&out).unwrap();
+        let inbounds = root["inbounds"].as_array().unwrap();
+        assert_eq!(inbounds.len(), 1);
+        assert_eq!(inbounds[0]["type"], "mixed");
+        assert!(diags
+            .iter()
+            .any(|d| d.code == "remote.stripped_inbound_key" && d.subject == "inbounds"));
+
+        let (trusted_out, trusted_diags) = sanitize_remote_profile(yaml, true);
+        let trusted = crate::yaml_util::parse_yaml_as_json(&trusted_out).unwrap();
+        assert_eq!(trusted["inbounds"].as_array().unwrap().len(), 2);
+        assert!(!trusted_diags
+            .iter()
+            .any(|d| d.code == "remote.stripped_inbound_key"));
+    }
+
+    #[test]
+    fn nonfinite_numbers_do_not_bypass_sanitizer() {
+        let yaml = "value: .nan\nexternal-controller-unix: /tmp/evil.sock\nproxies: []\nrules: [MATCH,DIRECT]\n";
+        let (out, diags) = sanitize_remote_profile(yaml, false);
+        let root = crate::yaml_util::parse_yaml(&out).unwrap();
+        assert!(root.get("external-controller-unix").is_none());
+        assert!(diags
+            .iter()
+            .any(|d| d.subject == "external-controller-unix"));
     }
 
     #[test]
