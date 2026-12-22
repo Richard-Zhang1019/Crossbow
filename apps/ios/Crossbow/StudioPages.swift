@@ -56,6 +56,7 @@ struct SiteCheckSheet: View {
                 }
             }
         }
+        .sheetNotificationHost(tunnel.notices)
     }
 
     @ViewBuilder
@@ -229,14 +230,17 @@ struct NetworkDiagnosticsSheet: View {
                 }
             }
         }
+        .sheetNotificationHost(tunnel.notices)
     }
 }
 
 struct ImportURLSheet: View {
+    private enum Field { case name, url }
     @ObservedObject var tunnel: TunnelManager
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var urlText = ""
+    @FocusState private var focusedField: Field?
 
     var body: some View {
         NavigationStack {
@@ -244,6 +248,7 @@ struct ImportURLSheet: View {
                 VStack(alignment: .leading, spacing: 8) {
                     StudioSectionTitle(text: "配置名称（可选）")
                     TextField("例如：主力配置", text: $name)
+                        .focused($focusedField, equals: .name)
                         .font(.subheadline)
                         .padding(12)
                         .background(Studio.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -253,6 +258,7 @@ struct ImportURLSheet: View {
                 VStack(alignment: .leading, spacing: 8) {
                     StudioSectionTitle(text: "配置链接 (HTTPS)")
                     TextField("https://example.com/config.json", text: $urlText, axis: .vertical)
+                        .focused($focusedField, equals: .url)
                         .font(.system(.caption, design: .monospaced))
                         .lineLimit(3...5)
                         .textInputAutocapitalization(.never)
@@ -268,6 +274,7 @@ struct ImportURLSheet: View {
                     .lineSpacing(3)
 
                 Button {
+                    focusedField = nil
                     Task {
                         let ok = await tunnel.importFromURL(urlText, name: name)
                         if ok {
@@ -296,6 +303,7 @@ struct ImportURLSheet: View {
                 }
             }
         }
+        .sheetNotificationHost(tunnel.notices)
     }
 }
 
@@ -348,6 +356,7 @@ struct CompatibilitySheet: View {
                 }
             }
         }
+        .sheetNotificationHost(tunnel.notices)
     }
 }
 

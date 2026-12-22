@@ -423,6 +423,7 @@ enum ConfigurationInspector {
         case "vmess": return "VMess"
         case "trojan": return "Trojan"
         case "shadowsocks", "ss": return "Shadowsocks"
+        case "anytls": return "AnyTLS"
         case "tuic": return "TUIC"
         case "wireguard": return "WireGuard"
         case "socks": return "SOCKS5"

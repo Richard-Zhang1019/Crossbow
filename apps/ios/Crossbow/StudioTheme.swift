@@ -69,6 +69,7 @@ struct StudioPage<Content: View>: View {
                 .padding(.vertical, 14)
                 .frame(maxWidth: .infinity)
         }
+        .scrollDismissesKeyboard(.interactively)
         .background(Studio.background.ignoresSafeArea())
         .foregroundStyle(Studio.ink)
     }

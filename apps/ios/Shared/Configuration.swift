@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import Darwin
 
 struct ConfigurationError: LocalizedError {
     let message: String
@@ -12,6 +13,22 @@ struct ConfigurationSnapshot: Codable {
     let name: String
     let config: String
     let digest: String
+    let compatWarnings: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case schemaVersion, coreVersion, revision, name, config, digest, compatWarnings
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
+        coreVersion = try container.decode(String.self, forKey: .coreVersion)
+        revision = try container.decode(UUID.self, forKey: .revision)
+        name = try container.decode(String.self, forKey: .name)
+        config = try container.decode(String.self, forKey: .config)
+        digest = try container.decode(String.self, forKey: .digest)
+        compatWarnings = try container.decodeIfPresent([String].self, forKey: .compatWarnings) ?? []
+    }
 
     static func tunInbound(ipv6Enabled: Bool = true, bypassLan: Bool = false) -> [String: Any] {
         var addresses = ["172.19.0.1/30"]
@@ -46,13 +63,43 @@ struct ConfigurationSnapshot: Codable {
 
     init(name: String, data: Data, ipv6Enabled: Bool = true, bypassLan: Bool = false) throws {
         guard data.count <= 1_048_576 else { throw ConfigurationError(message: "配置超过 1 MB，请精简后导入。") }
-        guard var object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let outbounds = object["outbounds"] as? [[String: Any]], !outbounds.isEmpty else {
+        let parsed: Any
+        do {
+            parsed = try JSONSerialization.jsonObject(with: data)
+        } catch {
+            throw ConfigurationError(message: "该配置不是有效的 sing-box JSON（可能为 Base64 节点列表或 Clash YAML）；当前版本仅支持 sing-box JSON。")
+        }
+        guard var object = parsed as? [String: Any] else {
+            throw ConfigurationError(message: "该配置不是有效的 sing-box JSON（可能为 Base64 节点列表或 Clash YAML）；当前版本仅支持 sing-box JSON。")
+        }
+        guard let outbounds = object["outbounds"] as? [[String: Any]], !outbounds.isEmpty else {
             throw ConfigurationError(message: "首个验证包需要包含 outbounds 的 sing-box JSON；Clash 订阅将在后续接入。")
         }
-        let allowed: Set<String> = ["log", "dns", "inbounds", "outbounds", "route"]
+        let allowed: Set<String> = ["log", "dns", "inbounds", "outbounds", "route", "experimental"]
         guard Set(object.keys).isSubset(of: allowed) else { throw ConfigurationError(message: "配置包含本验证包尚未支持的顶级字段。") }
         guard object["dns"] is [String: Any] else { throw ConfigurationError(message: "请提供完整的 DNS 配置。") }
+        var warnings: [String] = []
+        if let expValue = object["experimental"] {
+            guard var experimental = expValue as? [String: Any],
+                  Set(experimental.keys).isSubset(of: ["cache_file"]) else {
+                throw ConfigurationError(message: "配置包含 iOS 不支持的 experimental 字段（如 clash_api）。")
+            }
+            if let rawCacheFile = experimental["cache_file"] {
+                guard var cacheFile = rawCacheFile as? [String: Any] else {
+                    throw ConfigurationError(message: "配置中的 experimental.cache_file 格式无效。")
+                }
+                if let path = cacheFile["path"] as? String {
+                    let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.isEmpty || trimmed == "." || trimmed.hasPrefix("~") || !SharedFiles.isSafeProfileFileName(trimmed) {
+                        cacheFile["path"] = "cache.db"
+                    } else {
+                        cacheFile["path"] = trimmed
+                    }
+                }
+                experimental["cache_file"] = cacheFile
+            }
+            object["experimental"] = experimental
+        }
         if let route = object["route"] as? [String: Any] {
             if let rules = route["rules"] { try Self.rejectProcessRules(rules) }
             if let ruleSets = route["rule_set"] as? [[String: Any]] {
@@ -64,11 +111,25 @@ struct ConfigurationSnapshot: Codable {
         if let dns = object["dns"] as? [String: Any], let rules = dns["rules"] {
             try Self.rejectProcessRules(rules)
         }
-        if let inbounds = object["inbounds"] as? [[String: Any]], inbounds.contains(where: { ($0["type"] as? String) != "tun" }) {
-            throw ConfigurationError(message: "iOS 验证包不开放 HTTP/SOCKS 入站，请移除非 TUN inbounds。")
+        if let inbounds = object["inbounds"] as? [[String: Any]] {
+            let desktopClientInbounds: Set<String> = ["mixed", "socks", "http"]
+            var stripped: [String] = []
+            for inbound in inbounds {
+                let type = (inbound["type"] as? String)?.lowercased() ?? ""
+                if type == "tun" { continue }
+                if desktopClientInbounds.contains(type) {
+                    if !stripped.contains(type) { stripped.append(type) }
+                } else {
+                    throw ConfigurationError(message: "iOS 端不支持此配置中的入站类型。")
+                }
+            }
+            if !stripped.isEmpty {
+                warnings.append("已移除桌面端本地入站（\(stripped.joined(separator: " / "))），iOS 统一由系统 PacketTunnel TUN 接管。")
+            }
         }
         object["inbounds"] = [Self.tunInbound(ipv6Enabled: ipv6Enabled, bypassLan: bypassLan)]
         object["log"] = ["level": "info", "timestamp": true]
+        Self.migrateLegacySingBox(&object, warnings: &warnings)
         var route = object["route"] as? [String: Any] ?? [:]
         var rules = route["rules"] as? [[String: Any]] ?? []
         let hasLeadingHijackDNS = rules.first.map {
@@ -87,12 +148,357 @@ struct ConfigurationSnapshot: Codable {
         self.name = String(name.prefix(80))
         self.config = String(decoding: rendered, as: UTF8.self)
         self.digest = Self.hash(rendered)
+        self.compatWarnings = warnings
     }
     func validate() throws {
         guard schemaVersion == 1, coreVersion == CoreVersion.singBox, config.utf8.count <= 1_048_576,
               digest == Self.hash(Data(config.utf8)) else { throw ConfigurationError(message: "配置快照校验失败，请重新导入。") }
     }
     private static func hash(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+    private static func isIPLiteral(_ host: String) -> Bool {
+        var addr4 = in_addr()
+        if inet_pton(AF_INET, host, &addr4) == 1 { return true }
+        var addr6 = in6_addr()
+        let cleaned = host.hasPrefix("[") && host.hasSuffix("]") ? String(host.dropFirst().dropLast()) : host
+        return inet_pton(AF_INET6, cleaned, &addr6) == 1
+    }
+    private static func rcodeName(from address: String) -> String {
+        let lower = address.lowercased()
+        let code = lower.hasPrefix("rcode://") ? String(lower.dropFirst("rcode://".count)) : lower
+        switch code {
+        case "success", "noerror": return "NOERROR"
+        case "format_error", "formerr": return "FORMERR"
+        case "server_failure", "servfail": return "SERVFAIL"
+        case "name_error", "nxdomain": return "NXDOMAIN"
+        case "not_implemented", "notimp": return "NOTIMP"
+        case "refused": return "REFUSED"
+        default: return "NOERROR"
+        }
+    }
+    private static func parseLegacyServer(address: String, existing: [String: Any], fakeIPConfig: [String: Any]?, plainDirectTags: Set<String>) -> [String: Any]? {
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        var out: [String: Any] = [:]
+        if let tag = existing["tag"] as? String, !tag.isEmpty { out["tag"] = tag }
+        if let detour = existing["detour"] as? String, !detour.isEmpty, !plainDirectTags.contains(detour) {
+            out["detour"] = detour
+        }
+        if let resolver = existing["address_resolver"] as? String, !resolver.isEmpty {
+            out["domain_resolver"] = resolver
+        } else if let resolver = existing["domain_resolver"] {
+            out["domain_resolver"] = resolver
+        }
+
+        let lower = trimmed.lowercased()
+        if lower == "local" {
+            out["type"] = "local"
+            return out
+        }
+        if lower == "fakeip" {
+            out["type"] = "fakeip"
+            out.removeValue(forKey: "detour")
+            out.removeValue(forKey: "domain_resolver")
+            if let v4 = fakeIPConfig?["inet4_range"] as? String, !v4.isEmpty { out["inet4_range"] = v4 }
+            if let v6 = fakeIPConfig?["inet6_range"] as? String, !v6.isEmpty { out["inet6_range"] = v6 }
+            return out
+        }
+        if lower.hasPrefix("dhcp://") {
+            out["type"] = "dhcp"
+            let iface = String(trimmed.dropFirst("dhcp://".count))
+            if !iface.isEmpty && iface.lowercased() != "auto" { out["interface"] = iface }
+            return out
+        }
+        if lower.hasPrefix("https://") || lower.hasPrefix("h3://") || lower.hasPrefix("tls://")
+            || lower.hasPrefix("quic://") || lower.hasPrefix("tcp://") || lower.hasPrefix("udp://") {
+            guard let comps = URLComponents(string: trimmed),
+                  let scheme = comps.scheme?.lowercased(),
+                  let host = comps.host, !host.isEmpty else { return nil }
+            let cleanHost = host.hasPrefix("[") && host.hasSuffix("]") ? String(host.dropFirst().dropLast()) : host
+            out["type"] = scheme
+            out["server"] = cleanHost
+            if let port = comps.port { out["server_port"] = port }
+            if (scheme == "https" || scheme == "h3"), !comps.path.isEmpty, comps.path != "/dns-query" {
+                out["path"] = comps.path
+            } else if (scheme == "https" || scheme == "h3"), comps.path == "/dns-query" {
+                out["path"] = "/dns-query"
+            }
+            return out
+        }
+        let udpAddress = (isIPLiteral(trimmed) && trimmed.contains(":") && !trimmed.hasPrefix("["))
+            ? "udp://[\(trimmed)]"
+            : "udp://\(trimmed)"
+        if let comps = URLComponents(string: udpAddress), let host = comps.host, !host.isEmpty {
+            let cleanHost = host.hasPrefix("[") && host.hasSuffix("]") ? String(host.dropFirst().dropLast()) : host
+            out["type"] = "udp"
+            out["server"] = cleanHost
+            if let port = comps.port { out["server_port"] = port }
+            return out
+        }
+        return nil
+    }
+    private static func migrateLegacySingBox(_ object: inout [String: Any], warnings: inout [String]) {
+        var migrated = false
+        var outbounds = object["outbounds"] as? [[String: Any]] ?? []
+        var route = object["route"] as? [String: Any] ?? [:]
+        var routeRules = route["rules"] as? [[String: Any]] ?? []
+
+        // 1. Rewrite legacy block/dns route rules; always remove deprecated dns outbounds
+        //    and only remove block outbounds that are unreferenced outside route.rules.
+        var allBlockTags: Set<String> = []
+        var dnsOutboundTags: Set<String> = []
+        var plainDirectTags: Set<String> = []
+        var firstDirectTag: String?
+        for outbound in outbounds {
+            let type = (outbound["type"] as? String)?.lowercased() ?? ""
+            let tag = outbound["tag"] as? String ?? ""
+            if type == "block" {
+                if !tag.isEmpty { allBlockTags.insert(tag) }
+            } else if type == "dns" {
+                if !tag.isEmpty { dnsOutboundTags.insert(tag) }
+            } else if type == "direct" {
+                if firstDirectTag == nil && !tag.isEmpty { firstDirectTag = tag }
+                if Set(outbound.keys).isSubset(of: ["type", "tag"]), !tag.isEmpty {
+                    plainDirectTags.insert(tag)
+                }
+            }
+        }
+        if !allBlockTags.isEmpty || !dnsOutboundTags.isEmpty {
+            routeRules = routeRules.map { rule in
+                var updated = rule
+                if let target = rule["outbound"] as? String {
+                    if allBlockTags.contains(target) {
+                        updated.removeValue(forKey: "outbound")
+                        updated["action"] = "reject"
+                        migrated = true
+                    } else if dnsOutboundTags.contains(target) {
+                        updated.removeValue(forKey: "outbound")
+                        updated["action"] = "hijack-dns"
+                        migrated = true
+                    }
+                }
+                return updated
+            }
+        }
+
+        var referencedBlockTags: Set<String> = []
+        if !allBlockTags.isEmpty {
+            for outbound in outbounds {
+                let type = (outbound["type"] as? String)?.lowercased() ?? ""
+                guard type != "block" && type != "dns" else { continue }
+                if let members = outbound["outbounds"] as? [String] {
+                    for member in members where allBlockTags.contains(member) {
+                        referencedBlockTags.insert(member)
+                    }
+                }
+                if let def = outbound["default"] as? String, allBlockTags.contains(def) {
+                    referencedBlockTags.insert(def)
+                }
+                if let detour = outbound["detour"] as? String, allBlockTags.contains(detour) {
+                    referencedBlockTags.insert(detour)
+                }
+            }
+            if let finalTag = route["final"] as? String, allBlockTags.contains(finalTag) {
+                referencedBlockTags.insert(finalTag)
+            }
+            if let ruleSets = route["rule_set"] as? [[String: Any]] {
+                for set in ruleSets {
+                    if let detour = set["download_detour"] as? String, allBlockTags.contains(detour) {
+                        referencedBlockTags.insert(detour)
+                    }
+                }
+            }
+            if let dnsServers = (object["dns"] as? [String: Any])?["servers"] as? [[String: Any]] {
+                for server in dnsServers {
+                    if let detour = server["detour"] as? String, allBlockTags.contains(detour) {
+                        referencedBlockTags.insert(detour)
+                    }
+                }
+            }
+        }
+
+        outbounds = outbounds.filter { outbound in
+            let type = (outbound["type"] as? String)?.lowercased() ?? ""
+            let tag = outbound["tag"] as? String ?? ""
+            if type == "dns" {
+                migrated = true
+                return false
+            }
+            if type == "block" {
+                if tag.isEmpty || !referencedBlockTags.contains(tag) {
+                    migrated = true
+                    return false
+                }
+            }
+            return true
+        }
+
+        if !dnsOutboundTags.isEmpty {
+            outbounds = outbounds.compactMap { outbound in
+                let type = (outbound["type"] as? String)?.lowercased() ?? ""
+                guard type == "selector" || type == "urltest" else { return outbound }
+                var updated = outbound
+                if let members = updated["outbounds"] as? [String] {
+                    let filtered = members.filter { !dnsOutboundTags.contains($0) }
+                    if filtered.count != members.count {
+                        migrated = true
+                    }
+                    guard !filtered.isEmpty else { return nil }
+                    updated["outbounds"] = filtered
+                    if let def = updated["default"] as? String, dnsOutboundTags.contains(def) {
+                        updated["default"] = filtered.first
+                    }
+                }
+                return updated
+            }
+            if let finalTag = route["final"] as? String, dnsOutboundTags.contains(finalTag) {
+                if let firstDirectTag {
+                    route["final"] = firstDirectTag
+                } else {
+                    route.removeValue(forKey: "final")
+                }
+                migrated = true
+            }
+        }
+        object["outbounds"] = outbounds
+
+        // 2. Migrate legacy DNS server definitions and rules (removed in sing-box 1.14).
+        if var dns = object["dns"] as? [String: Any] {
+            let fakeIPConfig = dns.removeValue(forKey: "fakeip") as? [String: Any]
+            if fakeIPConfig != nil { migrated = true }
+            let rawServers = dns["servers"] as? [[String: Any]] ?? []
+            var newServers: [[String: Any]] = []
+            var rcodeServers: [String: String] = [:]
+
+            for server in rawServers {
+                if let type = server["type"] as? String, !type.isEmpty, type.lowercased() != "legacy" {
+                    var updated = server
+                    if let detour = updated["detour"] as? String, plainDirectTags.contains(detour) {
+                        updated.removeValue(forKey: "detour")
+                        migrated = true
+                    }
+                    newServers.append(updated)
+                    continue
+                }
+                guard let address = server["address"] as? String else {
+                    newServers.append(server)
+                    continue
+                }
+                migrated = true
+                if address.lowercased().hasPrefix("rcode://") {
+                    if let tag = server["tag"] as? String, !tag.isEmpty {
+                        rcodeServers[tag] = rcodeName(from: address)
+                    }
+                    continue
+                }
+                if let modern = parseLegacyServer(address: address, existing: server, fakeIPConfig: fakeIPConfig, plainDirectTags: plainDirectTags) {
+                    newServers.append(modern)
+                }
+            }
+
+            if let fakeIPConfig,
+               (fakeIPConfig["enabled"] as? Bool) == true,
+               !newServers.contains(where: { ($0["type"] as? String)?.lowercased() == "fakeip" }) {
+                var fakeIPServer: [String: Any] = ["type": "fakeip", "tag": "fakeip"]
+                if let v4 = fakeIPConfig["inet4_range"] as? String, !v4.isEmpty { fakeIPServer["inet4_range"] = v4 }
+                if let v6 = fakeIPConfig["inet6_range"] as? String, !v6.isEmpty { fakeIPServer["inet6_range"] = v6 }
+                newServers.append(fakeIPServer)
+            }
+
+            var bootstrapTag = newServers.first(where: { server in
+                let type = (server["type"] as? String)?.lowercased() ?? ""
+                guard server["detour"] == nil, let tag = server["tag"] as? String, !tag.isEmpty else { return false }
+                if type == "local" { return true }
+                guard ["udp", "tcp", "https", "tls"].contains(type), let host = server["server"] as? String else { return false }
+                return isIPLiteral(host)
+            })?["tag"] as? String
+
+            let needsBootstrap = newServers.contains { server in
+                guard let host = server["server"] as? String, !isIPLiteral(host) else { return false }
+                return server["domain_resolver"] == nil
+            }
+            if needsBootstrap && bootstrapTag == nil {
+                bootstrapTag = "crossbow-bootstrap"
+                newServers.append(["type": "local", "tag": "crossbow-bootstrap"])
+                migrated = true
+            }
+            if let bootstrapTag {
+                newServers = newServers.map { server in
+                    guard let host = server["server"] as? String, !isIPLiteral(host), server["domain_resolver"] == nil else {
+                        return server
+                    }
+                    var updated = server
+                    updated["domain_resolver"] = bootstrapTag
+                    return updated
+                }
+            }
+
+            var validServerTags = Set(newServers.compactMap { ($0["tag"] as? String).flatMap { $0.isEmpty ? nil : $0 } })
+            if let existingResolver = route["default_domain_resolver"] as? String, rcodeServers[existingResolver] != nil {
+                route.removeValue(forKey: "default_domain_resolver")
+                migrated = true
+            }
+
+            let rawDNSRules = dns["rules"] as? [[String: Any]] ?? []
+            var newDNSRules: [[String: Any]] = []
+            for rule in rawDNSRules {
+                if rule["outbound"] != nil {
+                    if route["default_domain_resolver"] == nil,
+                       let srv = rule["server"] as? String,
+                       validServerTags.contains(srv) {
+                        route["default_domain_resolver"] = srv
+                    }
+                    migrated = true
+                    continue
+                }
+                if let srv = rule["server"] as? String, let rcode = rcodeServers[srv] {
+                    var updated = rule
+                    for key in ["server", "speculative", "timeout", "strategy", "disable_cache", "disable_optimistic_cache", "rewrite_ttl", "client_subnet", "remove_client_subnet"] {
+                        updated.removeValue(forKey: key)
+                    }
+                    updated["action"] = "predefined"
+                    updated["rcode"] = rcode
+                    newDNSRules.append(updated)
+                    migrated = true
+                    continue
+                }
+                newDNSRules.append(rule)
+            }
+
+            if let final = dns["final"] as? String, rcodeServers[final] != nil {
+                if let fallback = newServers.first?["tag"] as? String {
+                    dns["final"] = fallback
+                } else {
+                    dns.removeValue(forKey: "final")
+                }
+                migrated = true
+            }
+
+            if route["default_domain_resolver"] == nil && (migrated || route["rule_set"] != nil) {
+                if let bootstrapTag {
+                    route["default_domain_resolver"] = bootstrapTag
+                } else {
+                    let fallbackTag = "crossbow-bootstrap"
+                    if !validServerTags.contains(fallbackTag) {
+                        newServers.append(["type": "local", "tag": fallbackTag])
+                        validServerTags.insert(fallbackTag)
+                        migrated = true
+                    }
+                    route["default_domain_resolver"] = fallbackTag
+                }
+            }
+
+            dns["servers"] = newServers
+            dns["rules"] = newDNSRules
+            object["dns"] = dns
+        }
+
+        route["rules"] = routeRules
+        object["route"] = route
+
+        if migrated {
+            warnings.append("已自动将旧版 sing-box DNS/路由配置迁移至 sing-box \(CoreVersion.singBox) 格式。")
+        }
+    }
     private static func rejectProcessRules(_ value: Any) throws {
         let blocked: Set<String> = ["process_name", "process_path", "process_path_regex", "package_name", "user", "user_id"]
         if let dict = value as? [String: Any] {

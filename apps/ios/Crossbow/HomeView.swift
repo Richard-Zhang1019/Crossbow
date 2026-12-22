@@ -250,16 +250,12 @@ struct HomeView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                HStack(spacing: 8) {
-                    Image("logo-glyph")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 24, height: 24)
-                        .accessibilityHidden(true)
-                    Text("Crossbow")
-                        .font(.headline.weight(.semibold))
-                        .foregroundStyle(Studio.ink)
-                }
+                Image("logo-glyph")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 22, height: 22)
+                    .frame(width: 36, height: 36)
+                    .accessibilityHidden(true)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {

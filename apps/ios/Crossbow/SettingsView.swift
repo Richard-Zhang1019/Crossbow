@@ -135,6 +135,7 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $showLicenses) {
             LicensesSheet()
+                .sheetNotificationHost(tunnel.notices)
         }
     }
 }
