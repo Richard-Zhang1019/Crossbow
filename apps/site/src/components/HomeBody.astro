@@ -170,7 +170,11 @@ const FAQS = [
   },
   {
     q: i18n("home.usageStatsQuestion"),
-    a: [{ text: i18n("home.usageStatsAnswer") }],
+    a: [
+      { text: i18n("home.usageStatsAnswer") },
+      { href: route("/guide/privacy"), label: i18n("home.usageStatsPrivacyLink") },
+      { text: lang === "en" ? "." : "。" },
+    ],
   },
 ];
 ---

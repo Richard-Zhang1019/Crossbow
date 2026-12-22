@@ -19,7 +19,8 @@ export default {
   "home.25": ". iOS is being tested on physical devices and is not publicly distributed yet.",
   "home.usageStatsQuestion": "What does anonymous usage reporting collect?",
   "home.usageStatsAnswer":
-    "On desktop versions that support usage statistics, reporting is on by default. It sends only the date, platform, app version, and a random ID that changes daily to prevent double counting. Reports contain no subscription URLs, proxy nodes, browsing history, account details, or hardware identifiers. The metrics database does not store IP addresses. Turn reporting off at any time in Settings → General → Anonymous usage statistics.",
+    "On desktop versions that support usage statistics, reporting is on by default. It sends only the date, platform, app version, and a random ID that changes daily to prevent double counting. Reports contain no subscription URLs, proxy nodes, browsing history, account details, or hardware identifiers. The metrics database does not store IP addresses. Turn reporting off at any time in Settings → General → Anonymous usage statistics. ",
+  "home.usageStatsPrivacyLink": "Read the full privacy disclosure",
   "home.ctaNote": "Open source (MIT) · macOS / Windows / Linux",
   "home.faqMoreLink": "troubleshooting docs →",
   "home.44": "A screenshot of the Crossbow desktop overview.",
@@ -416,6 +417,7 @@ export default {
   "footer.linux": "Linux preview",
   "footer.github": "GitHub repository ↗",
   "footer.license": "MIT License ↗",
+  "footer.privacy": "Privacy",
 
   "notfound.title": "Page not found · Crossbow",
   "notfound.desc": "This route isn't connected. Head to Crossbow downloads and the guide instead.",

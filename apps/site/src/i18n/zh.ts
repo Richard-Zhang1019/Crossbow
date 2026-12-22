@@ -19,6 +19,7 @@ export default {
   "home.usageStatsQuestion": "匿名使用统计会收集什么？",
   "home.usageStatsAnswer":
     "支持使用统计的桌面版本默认开启此功能，只上报日期、系统平台、应用版本和每天更换的随机标识。随机标识只用于当天去重。上报不包含订阅链接、代理节点、访问记录、账号信息或硬件标识，统计数据库不保存 IP 地址。你可以随时在「设置 → 常规 → 匿名使用统计」关闭。",
+  "home.usageStatsPrivacyLink": "查看完整隐私说明",
   "home.ctaNote": "开源（MIT）· macOS / Windows / Linux",
   "home.faqMoreLink": "排障文档 →",
   "home.44": "Crossbow 桌面端概览页界面截图。",
@@ -366,6 +367,7 @@ export default {
   "footer.linux": "Linux 支持范围",
   "footer.github": "GitHub 仓库 ↗",
   "footer.license": "MIT 协议 ↗",
+  "footer.privacy": "隐私说明",
 
   "notfound.title": "页面未找到 · Crossbow",
   "notfound.desc": "这条路由还未连接。前往 Crossbow 下载页与指南。",
