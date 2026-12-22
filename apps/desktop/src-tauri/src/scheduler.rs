@@ -246,6 +246,7 @@ mod tests {
             last_updated,
             traffic: None,
             last_update: None,
+            trust_inbounds: false,
         }
     }
 

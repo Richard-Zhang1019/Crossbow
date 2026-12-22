@@ -193,6 +193,7 @@ fn renders_unsupported_fields_error_distinct_from_yaml_error() {
         last_updated: None,
         traffic: None,
         last_update: None,
+        trust_inbounds: false,
     });
     store.active_profile = Some("p".into());
     let err = match crate::render::render_config(&store) {
@@ -249,6 +250,7 @@ fn native_singbox_dns_and_hosts_bypass_clash_conversion_gate() {
         last_updated: None,
         traffic: None,
         last_update: None,
+        trust_inbounds: false,
     });
     let rendered = crate::render::render_config(&store).unwrap();
     let document: Value = serde_json::from_str(&rendered.config).unwrap();
@@ -1701,4 +1703,111 @@ fn extract_and_localize_managed_srs_rule_sets_preserve_custom_entries() {
     let already = sets.iter().find(|s| s["tag"] == "already-local").unwrap();
     assert_eq!(already["type"], "local");
     assert_eq!(already["path"], "/tmp/already.srs");
+}
+
+#[test]
+fn mixed_subscription_isolates_unsupported_nodes_and_redacts_diagnostics() {
+    let yaml = r#"
+mode: rule
+log-level: debug
+proxies:
+  - { name: "US-SS-KEEP", type: ss, server: keep.secret.test, port: 8388, cipher: aes-128-gcm, password: SECRET_KEEP }
+  - { name: "HK-SNELL-DROP", type: snell, server: drop1.secret.test, port: 443, psk: SECRET_DROP1 }
+  - name: "JP-REALITY-DROP"
+    type: vless
+    server: drop2.secret.test
+    port: 443
+    uuid: 00000000-0000-4000-8000-000000000001
+    tls: true
+    reality-opts:
+      public-key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+proxy-groups:
+  - name: Main
+    type: select
+    proxies: [US-SS-KEEP, HK-SNELL-DROP, JP-REALITY-DROP]
+  - name: OnlyDropped
+    type: select
+    proxies: [HK-SNELL-DROP]
+rules:
+  - MATCH,Main
+"#;
+    let report = convert_to_singbox_with_report(yaml, 7897, false, None).unwrap();
+    assert_eq!(report.skipped_proxies, 2);
+    let doc: Value = serde_json::from_str(&report.config).unwrap();
+    let tags: Vec<&str> = doc["outbounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|o| o["tag"].as_str())
+        .collect();
+    assert!(tags.contains(&"US-SS-KEEP"));
+    assert!(!tags.contains(&"HK-SNELL-DROP"));
+    assert!(!tags.contains(&"JP-REALITY-DROP"));
+    assert!(!tags.contains(&"OnlyDropped"));
+
+    let main_group = doc["outbounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["tag"] == "Main")
+        .unwrap();
+    assert_eq!(main_group["outbounds"], json!(["US-SS-KEEP"]));
+
+    assert!(report.diagnostics.iter().any(|d| {
+        d.severity == DiagnosticSeverity::Warning
+            && d.code == "singbox.proxy_skipped"
+            && d.subject == "snell"
+    }));
+    assert!(report.diagnostics.iter().any(|d| {
+        d.severity == DiagnosticSeverity::Warning
+            && d.code == "singbox.proxy_skipped"
+            && d.subject == "reality-opts"
+    }));
+    assert!(report.diagnostics.iter().any(|d| {
+        d.severity == DiagnosticSeverity::Warning && d.code == "singbox.group_pruned"
+    }));
+    assert!(report.diagnostics.iter().any(|d| {
+        d.severity == DiagnosticSeverity::Warning && d.code == "singbox.group_emptied"
+    }));
+    assert!(report.diagnostics.iter().any(|d| {
+        d.severity == DiagnosticSeverity::Info
+            && d.code == "singbox.benign_field_ignored"
+            && d.subject == "mode"
+    }));
+
+    // Strict redaction check.
+    let serialized = serde_json::to_string(&report.diagnostics).unwrap();
+    for leak in [
+        "HK-SNELL-DROP",
+        "JP-REALITY-DROP",
+        "US-SS-KEEP",
+        "OnlyDropped",
+        "drop1.secret.test",
+        "drop2.secret.test",
+        "SECRET_DROP1",
+        "SECRET_KEEP",
+    ] {
+        assert!(!serialized.contains(leak), "diagnostic leaked {leak}: {serialized}");
+    }
+}
+
+#[test]
+fn cascading_empty_group_fails_hard_when_targeted_by_rule() {
+    let yaml = r#"
+proxies:
+  - { name: "Keep", type: ss, server: a.example.com, port: 8388, cipher: aes-128-gcm, password: pw }
+  - { name: "Bad", type: snell, server: b.example.com, port: 443 }
+proxy-groups:
+  - name: LeafEmpty
+    type: select
+    proxies: [Bad]
+  - name: WrapperEmpty
+    type: select
+    proxies: [LeafEmpty]
+rules:
+  - DOMAIN-SUFFIX,example.com,WrapperEmpty
+  - MATCH,Keep
+"#;
+    let err = convert_to_singbox_with_report(yaml, 7897, false, None);
+    assert!(err.is_err(), "rule targeting cascaded empty group must fail hard");
 }

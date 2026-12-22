@@ -161,13 +161,14 @@ export function stubSource() {
     "list_profiles": [
       {
         id: "p-a", name: "验证订阅A", kind: "remote", url: "https://stub.invalid/a", update_interval_min: 0,
-        override_ids: [], last_updated: null, traffic: null, last_update: null,
+        override_ids: [], last_updated: null, traffic: null, last_update: null, trust_inbounds: false,
       },
       {
         id: "p-b", name: "验证订阅B", kind: "remote", url: "https://stub.invalid/b", update_interval_min: 0,
-        override_ids: [], last_updated: null, traffic: null, last_update: null,
+        override_ids: [], last_updated: null, traffic: null, last_update: null, trust_inbounds: false,
       },
     ],
+    "set_profile_trust_inbounds": null,
     "active_profile_id": "p-a",
     "sysproxy_status": { enabled: false, port: 7897 },
     "tun_status": { enabled: false, ready: true, coreRunning: true },

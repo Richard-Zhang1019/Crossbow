@@ -134,6 +134,22 @@ const copy = {
     "已自动跳过失效节点或空组以完成更新。可在节点页「自定义组」查看并调整。",
     "Missing nodes or empty groups were skipped so the update could finish. Review them in Nodes → Custom groups.",
   ],
+  "profile.remoteSanitized": [
+    "已剥离远程订阅中的高风险字段",
+    "Stripped high-risk fields from remote subscription",
+  ],
+  "profile.remoteSanitized.hint": [
+    "系统级字段始终在覆写前剥离；如确实需要额外入站端口，可在订阅详情开启信任额外入站。",
+    "System keys are always stripped before overrides. Enable trust extra inbounds in the profile card if needed.",
+  ],
+  "singbox.partialCompatibility": [
+    "sing-box 已隔离部分不兼容节点",
+    "sing-box isolated incompatible nodes",
+  ],
+  "singbox.partialCompatibility.hint": [
+    "已跳过不支持的节点并裁剪对应策略组，未削弱任何节点的安全参数。",
+    "Unsupported nodes were skipped and pruned from groups without weakening any node's security settings.",
+  ],
   "profile.updateFailed": ["订阅自动更新失败", "Automatic subscription update failed"],
   "profile.outboundUnreachable": [
     "配置已切换，但当前默认代理出口不可达",

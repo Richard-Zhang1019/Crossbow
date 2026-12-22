@@ -11,14 +11,51 @@
 //!
 //! 未覆盖的类型会报错并标明类型名——宁缺勿错，避免静默生成坏配置。
 
+use crate::diagnostics::{push_diagnostic, ConfigDiagnostic, DiagnosticSeverity};
 use crate::i18n::tr;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Structured output from `convert_to_singbox_with_report`.
+pub struct SingboxConversion {
+    pub config: String,
+    pub diagnostics: Vec<ConfigDiagnostic>,
+    pub skipped_proxies: usize,
+}
+
+const BENIGN_TOP_LEVEL_KEYS: &[&str] = &[
+    "log-level",
+    "external-controller",
+    "external-ui",
+    "secret",
+    "mode",
+    "ipv6",
+    "tcp-concurrent",
+    "unified-delay",
+    "find-process-mode",
+    "global-client-fingerprint",
+    "geodata-mode",
+    "geodata-loader",
+    "geo-auto-update",
+    "geo-update-interval",
+    "geox-url",
+    "profile",
+    "keep-alive-idle",
+    "keep-alive-interval",
+    "port",
+    "socks-port",
+    "redir-port",
+    "tproxy-port",
+];
 
 #[derive(Debug)]
 pub enum ConvertError {
     UnsupportedProxy(String),
+    UnsupportedProxyOption {
+        field: &'static str,
+        detail: String,
+    },
     InvalidGroup(String),
     UnsupportedGroup(String),
     UnsupportedRule(String),
@@ -38,6 +75,11 @@ impl std::fmt::Display for ConvertError {
                 f,
                 "{}",
                 crate::trf!("不支持的代理类型：{kind}", "Unsupported proxy type: {kind}")
+            ),
+            Self::UnsupportedProxyOption { detail, .. } => write!(
+                f,
+                "{}",
+                crate::trf!("解析失败：{detail}", "Parse failed: {detail}")
             ),
             Self::InvalidGroup(msg) | Self::UnsupportedGroup(msg) => f.write_str(msg),
             Self::UnsupportedRule(rule) => write!(
@@ -226,10 +268,38 @@ pub fn convert_to_singbox(
     allow_lan: bool,
     dns: Option<&crate::dns_settings::DnsSettings>,
 ) -> Result<String, ConvertError> {
+    convert_to_singbox_with_report(clash_yaml, mixed_port, allow_lan, dns).map(|r| r.config)
+}
+
+/// Clash YAML → sing-box JSON（pretty）与分层脱敏诊断。
+///
+/// - 顶层 `dns`/`hosts`/`sniffer`/`tun` 仍维持 #593 硬门禁。
+/// - 遇到单个不支持的节点/选项时，**绝不剥离安全字段保留节点**，而是整节点隔离并记录
+///   `Warning`，随后从策略组中裁剪成员并级联移除空组；若所有节点均不可用，或有规则/`MATCH`
+///   仍引用被移除的节点/空组，则硬失败。
+/// - 对无语义风险的 mihomo 顶层键记录 `Info`。
+pub fn convert_to_singbox_with_report(
+    clash_yaml: &str,
+    mixed_port: u16,
+    allow_lan: bool,
+    dns: Option<&crate::dns_settings::DnsSettings>,
+) -> Result<SingboxConversion, ConvertError> {
     let doc: Value = crate::yaml_util::parse_yaml_as_json(clash_yaml)
         .map_err(|e| ConvertError::Parse(format!("yaml: {e}")))?;
 
     check_unsupported_top_level(&doc)?;
+
+    let mut diagnostics = Vec::new();
+    for &key in BENIGN_TOP_LEVEL_KEYS {
+        if doc.get(key).is_some_and(|v| !v.is_null()) {
+            push_diagnostic(
+                &mut diagnostics,
+                DiagnosticSeverity::Info,
+                "singbox.benign_field_ignored",
+                key,
+            );
+        }
+    }
 
     let proxies: Vec<ClashProxy> =
         serde_json::from_value(doc.get("proxies").cloned().ok_or(ConvertError::NoProxies)?)
@@ -245,8 +315,8 @@ pub fn convert_to_singbox(
 
     // 已声明的出站 tag = 内建 DIRECT + 不重复的节点 + 不重复的组；
     // 禁止空名、重复名或占用保留名 DIRECT/REJECT（避免 sing-box 重复 tag 启动失败）。
-    let mut declared: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    declared.insert("DIRECT".into());
+    let mut original_declared: BTreeSet<String> = BTreeSet::new();
+    original_declared.insert("DIRECT".into());
     for p in &proxies {
         if p.name.is_empty() || p.name == "REJECT" {
             return Err(ConvertError::Parse(crate::trf!(
@@ -255,7 +325,7 @@ pub fn convert_to_singbox(
                 p.name
             )));
         }
-        if !declared.insert(p.name.clone()) {
+        if !original_declared.insert(p.name.clone()) {
             return Err(ConvertError::Parse(crate::trf!(
                 "重复的节点名称或与保留出站重名「{}」",
                 "Duplicate or reserved proxy name \"{}\"",
@@ -271,12 +341,34 @@ pub fn convert_to_singbox(
                 g.name
             )));
         }
-        if !declared.insert(g.name.clone()) {
+        if !original_declared.insert(g.name.clone()) {
             return Err(ConvertError::InvalidGroup(crate::trf!(
                 "重复的策略组名「{}」",
                 "Duplicate policy group name \"{}\"",
                 g.name
             )));
+        }
+    }
+
+    // 在裁剪前先校验原始组定义不存在空组或拼写错误/未知成员。
+    let original_proxy_count = proxies.len();
+    for g in &groups {
+        if g.proxies.is_empty() && !g.include_all_proxies {
+            return Err(ConvertError::InvalidGroup(crate::trf!(
+                "策略组「{}」没有成员",
+                "Policy group \"{}\" has no members",
+                g.name
+            )));
+        }
+        for member in &g.proxies {
+            if !original_declared.contains(member) {
+                return Err(ConvertError::InvalidGroup(crate::trf!(
+                    "策略组「{}」引用了不存在的成员「{}」",
+                    "Policy group \"{}\" references unknown member \"{}\"",
+                    g.name,
+                    member
+                )));
+            }
         }
     }
 
@@ -291,18 +383,126 @@ pub fn convert_to_singbox(
             )));
         }
     };
-    let (route_rules, final_out, match_is_reject) = rules::convert_rules(rules, &declared)?;
 
-    // ---- outbounds ----
+    // ---- proxies（单节点隔离：不剥离安全字段保留节点） ----
     let mut outbounds: Vec<Value> = Vec::new();
+    let mut usable_proxy_names: Vec<String> = Vec::new();
+    let mut usable_proxy_set: BTreeSet<String> = BTreeSet::new();
+    let mut skipped_proxy_names: BTreeSet<String> = BTreeSet::new();
+    let mut first_proxy_error: Option<ConvertError> = None;
     for p in &proxies {
-        outbounds.push(proxies::convert_proxy(p)?);
+        match proxies::convert_proxy(p) {
+            Ok(outbound) => {
+                usable_proxy_names.push(p.name.clone());
+                usable_proxy_set.insert(p.name.clone());
+                outbounds.push(outbound);
+            }
+            Err(err) => {
+                let subject = match &err {
+                    ConvertError::UnsupportedProxy(kind) => kind.as_str(),
+                    ConvertError::UnsupportedProxyOption { field, .. } => *field,
+                    _ => p.kind.as_str(),
+                };
+                push_diagnostic(
+                    &mut diagnostics,
+                    DiagnosticSeverity::Warning,
+                    "singbox.proxy_skipped",
+                    subject,
+                );
+                skipped_proxy_names.insert(p.name.clone());
+                if first_proxy_error.is_none() {
+                    first_proxy_error = Some(err);
+                }
+            }
+        }
     }
+    let skipped_proxies = skipped_proxy_names.len();
+    if !proxies.is_empty() && usable_proxy_names.is_empty() {
+        return Err(first_proxy_error.unwrap_or(ConvertError::NoProxies));
+    }
+
     // mihomo v1.19.32 sorts the declared proxy names before expanding group members.
-    let mut all_proxy_names: Vec<_> = proxies.iter().map(|p| p.name.clone()).collect();
-    all_proxy_names.sort_unstable();
-    for g in &groups {
-        outbounds.push(groups::convert_group(g, &declared, &all_proxy_names)?);
+    usable_proxy_names.sort_unstable();
+
+    // ---- groups（裁剪失效节点并级联移除被掏空的策略组） ----
+    let mut emptied_groups: BTreeSet<String> = BTreeSet::new();
+    let mut active_indices: Vec<usize> = (0..groups.len()).collect();
+    loop {
+        let mut changed = false;
+        let mut still_active = Vec::with_capacity(active_indices.len());
+        for idx in active_indices {
+            let g = &groups[idx];
+            let explicit_kept = g
+                .proxies
+                .iter()
+                .filter(|m| !skipped_proxy_names.contains(*m) && !emptied_groups.contains(*m))
+                .count();
+            let effective_count = explicit_kept
+                + if g.include_all_proxies {
+                    usable_proxy_names.len()
+                } else {
+                    0
+                };
+            // 若原配置本身就是空的 include-all-proxies 组，保留给 convert_group 报原错。
+            let originally_empty_include_all =
+                g.include_all_proxies && g.proxies.is_empty() && original_proxy_count == 0;
+            if effective_count == 0 && !originally_empty_include_all {
+                emptied_groups.insert(g.name.clone());
+                push_diagnostic(
+                    &mut diagnostics,
+                    DiagnosticSeverity::Warning,
+                    "singbox.group_emptied",
+                    "proxy-group",
+                );
+                changed = true;
+            } else {
+                still_active.push(idx);
+            }
+        }
+        active_indices = still_active;
+        if !changed {
+            break;
+        }
+    }
+
+    let mut live_declared: BTreeSet<String> = BTreeSet::new();
+    live_declared.insert("DIRECT".into());
+    live_declared.extend(usable_proxy_set.iter().cloned());
+    for &idx in &active_indices {
+        live_declared.insert(groups[idx].name.clone());
+    }
+
+    // 规则在裁剪后校验：指向已跳过节点或已掏空组的规则/MATCH 必须硬失败。
+    let (route_rules, final_out, match_is_reject) = rules::convert_rules(rules, &live_declared)?;
+
+    let mut first_active_group: Option<&str> = None;
+    for &idx in &active_indices {
+        let g = &groups[idx];
+        let mut pruned = g.clone();
+        pruned.proxies = g
+            .proxies
+            .iter()
+            .filter(|m| !skipped_proxy_names.contains(*m) && !emptied_groups.contains(*m))
+            .cloned()
+            .collect();
+        let was_pruned = pruned.proxies.len() < g.proxies.len()
+            || (g.include_all_proxies && usable_proxy_names.len() < original_proxy_count);
+        if was_pruned {
+            push_diagnostic(
+                &mut diagnostics,
+                DiagnosticSeverity::Warning,
+                "singbox.group_pruned",
+                "proxy-group",
+            );
+        }
+        outbounds.push(groups::convert_group(
+            &pruned,
+            &live_declared,
+            &usable_proxy_names,
+        )?);
+        if first_active_group.is_none() {
+            first_active_group = Some(g.name.as_str());
+        }
     }
     outbounds.push(json!({
         "type": "direct", "tag": "DIRECT"
@@ -310,7 +510,7 @@ pub fn convert_to_singbox(
     // sing-box 1.13+ 已移除 legacy block 出站；所有 REJECT 改为路由规则的 `"action": "reject"`。
     // 当 MATCH,REJECT 时，DNS 代理上游与远程规则集下载不得绕行到 REJECT，回落首选策略组或 DIRECT。
     let detour_out = if match_is_reject {
-        groups.first().map(|g| g.name.as_str()).unwrap_or("DIRECT")
+        first_active_group.unwrap_or("DIRECT")
     } else {
         final_out.as_str()
     };
@@ -398,7 +598,11 @@ pub fn convert_to_singbox(
     if !rule_set_defs.is_empty() {
         cfg["route"]["rule_set"] = json!(rule_set_defs);
     }
-    Ok(serde_json::to_string_pretty(&cfg)?)
+    Ok(SingboxConversion {
+        config: serde_json::to_string_pretty(&cfg)?,
+        diagnostics,
+        skipped_proxies,
+    })
 }
 
 fn value_type(value: &Value) -> &'static str {

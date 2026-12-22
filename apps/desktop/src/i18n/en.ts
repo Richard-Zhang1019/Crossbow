@@ -622,8 +622,17 @@ export const en = {
     "Invalid format or unsupported parameters. The list will not be partially imported.",
   "importCaps.compatible":
     "Current configuration preflight passed · {count} nodes. Connectivity has not been tested.",
+  "importCaps.compatible_with_warnings":
+    "Partially compatible · keeping {kept}/{count} nodes ({skipped} skipped). Connectivity has not been tested.",
   "importCaps.unsupported":
     "The current engine cannot preserve this configuration. Change the engine or adjust the options.",
+  "importCaps.diagnosticsSummary": "Compatibility and safety notices ({count})",
+  "importCaps.diag.remote_stripped_system_key": "Stripped system key",
+  "importCaps.diag.remote_stripped_inbound_key": "Stripped extra inbound",
+  "importCaps.diag.singbox_proxy_skipped": "Isolated unsupported node",
+  "importCaps.diag.singbox_group_pruned": "Pruned group members",
+  "importCaps.diag.singbox_group_emptied": "Removed emptied group",
+  "importCaps.diag.singbox_benign_field_ignored": "Ignored benign key",
   "importCaps.baseline": "Validation baseline: {version}; other versions are not guaranteed",
   "importCaps.protocol": "Protocol / feature",
   "importCaps.subset": "Supported subset",
@@ -666,6 +675,9 @@ export const en = {
   "profiles.quotaUsage": "Used {used} / {total}",
   "profiles.syncPolicy": "Update policy",
   "profiles.autoUpdateHint": "Periodically fetch latest nodes and routing rules",
+  "profiles.security": "Source security",
+  "profiles.trustInbounds": "Trust extra inbounds",
+  "profiles.trustInboundsHint": "Keep listeners / port keys declared by this subscription",
   "profiles.dangerZone": "Danger zone",
   "profiles.removeHint": "Delete the locally stored profile copy",
   "profiles.removeConfirm": "The locally stored copy will be removed. This cannot be undone.",

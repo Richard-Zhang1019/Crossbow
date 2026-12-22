@@ -342,6 +342,7 @@ mod engine_selection_tests {
             last_updated: None,
             traffic: None,
             last_update: None,
+            trust_inbounds: false,
         });
         let before = serde_json::to_value(&data).unwrap();
         let error = select_engine(&mut data, crossbow_core::Engine::Mihomo, true).unwrap_err();
@@ -369,6 +370,7 @@ proxies: []
             last_updated: None,
             traffic: None,
             last_update: None,
+            trust_inbounds: false,
         });
         let before = serde_json::to_value(&data).unwrap();
         let error = preflight_engine(&data, crossbow_core::Engine::SingBox, true).unwrap_err();
@@ -408,6 +410,7 @@ proxies: []
             last_updated: None,
             traffic: None,
             last_update: None,
+            trust_inbounds: false,
         });
         let before = serde_json::to_value(&data).unwrap();
         let error = select_engine(&mut data, crossbow_core::Engine::SingBox, true).unwrap_err();

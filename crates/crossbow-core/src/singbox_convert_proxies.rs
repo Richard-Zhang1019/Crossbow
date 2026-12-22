@@ -1,12 +1,31 @@
 use super::*;
 
-fn proxy_option_error(p: &ClashProxy, field: &str) -> ConvertError {
-    ConvertError::Parse(crate::trf!(
-        "节点「{}」（{}）的 {field} 无法等价转换，请使用 mihomo 内核",
-        "Node \"{}\" ({}) field `{field}` cannot be converted equivalently; use mihomo",
-        p.name,
-        p.kind
-    ))
+fn proxy_option_error(p: &ClashProxy, field: &'static str) -> ConvertError {
+    ConvertError::UnsupportedProxyOption {
+        field,
+        detail: crate::trf!(
+            "节点「{}」（{}）的 {field} 无法等价转换，请使用 mihomo 内核",
+            "Node \"{}\" ({}) field `{field}` cannot be converted equivalently; use mihomo",
+            p.name,
+            p.kind
+        ),
+    }
+}
+
+fn proxy_option_error_with_label(
+    p: &ClashProxy,
+    field: &'static str,
+    label: &str,
+) -> ConvertError {
+    ConvertError::UnsupportedProxyOption {
+        field,
+        detail: crate::trf!(
+            "节点「{}」（{}）的 {label} 无法等价转换，请使用 mihomo 内核",
+            "Node \"{}\" ({}) field `{label}` cannot be converted equivalently; use mihomo",
+            p.name,
+            p.kind
+        ),
+    }
 }
 
 /// VLESS/VMess 的 WS 采用 mihomo 的默认路径和显式请求头。无法保留的扩展选项
@@ -47,11 +66,19 @@ fn ws_transport(p: &ClashProxy) -> Result<Value, ConvertError> {
                 | "early-data-header-name"
                 | "v2ray-http-upgrade"
                 | "v2ray-http-upgrade-fast-open" => {
-                    return Err(proxy_option_error(p, &format!("ws-opts.{key}")));
+                    let field = match key.as_str() {
+                        "max-early-data" => "ws-opts.max-early-data",
+                        "early-data-header-name" => "ws-opts.early-data-header-name",
+                        "v2ray-http-upgrade" => "ws-opts.v2ray-http-upgrade",
+                        "v2ray-http-upgrade-fast-open" => "ws-opts.v2ray-http-upgrade-fast-open",
+                        _ => "ws-opts",
+                    };
+                    return Err(proxy_option_error(p, field));
                 }
                 _ => {
-                    return Err(proxy_option_error(
+                    return Err(proxy_option_error_with_label(
                         p,
+                        "ws-opts",
                         tr("ws-opts（未知字段）", "ws-opts (unknown field)"),
                     ))
                 }
@@ -220,7 +247,10 @@ fn parse_alpn(p: &ClashProxy, tls_on: bool) -> Result<Option<Vec<String>>, Conve
     Ok(Some(parsed))
 }
 
-fn parse_bandwidth_mbps(p: &ClashProxy, field: &str) -> Result<Option<u64>, ConvertError> {
+fn parse_bandwidth_mbps(
+    p: &ClashProxy,
+    field: &'static str,
+) -> Result<Option<u64>, ConvertError> {
     let Some(raw) = p.extra.get(field) else {
         return Ok(None);
     };

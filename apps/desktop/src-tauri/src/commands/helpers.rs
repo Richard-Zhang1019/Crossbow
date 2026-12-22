@@ -17,6 +17,7 @@ pub(crate) fn make_profile(
         last_updated: None,
         traffic: None,
         last_update: None,
+        trust_inbounds: false,
     }
 }
 
@@ -179,6 +180,7 @@ fn persist_imported_profile(store: &mut Store, profile: &Profile) -> Result<(), 
 
 /// Validate against the engine inside the same Store transaction as publication.
 /// Preview is advisory: import rechecks after any concurrent engine change.
+#[cfg(test)]
 pub(crate) fn validate_import_candidate(
     data: &crossbow_core::StoreSchema,
     profile: &Profile,
@@ -191,24 +193,91 @@ pub(crate) fn validate_import_candidate_with(
     profile: &Profile,
     use_overrides: bool,
 ) -> Result<(), String> {
+    validate_import_candidate_report_with(data, profile, use_overrides).map(|_| ())
+}
+
+pub(crate) fn validate_import_candidate_report(
+    data: &crossbow_core::StoreSchema,
+    profile: &Profile,
+) -> Result<crossbow_core::Rendered, String> {
+    validate_import_candidate_report_with(data, profile, true)
+}
+
+pub(crate) fn validate_import_candidate_report_with(
+    data: &crossbow_core::StoreSchema,
+    profile: &Profile,
+    use_overrides: bool,
+) -> Result<crossbow_core::Rendered, String> {
     let mut candidate = data.clone();
     candidate.profiles.push(profile.clone());
     candidate.active_profile = Some(profile.id.clone());
-    crossbow_core::render_config_with(&candidate, use_overrides)
-        .map(|_| ())
-        .map_err(|_| {
-            match data.engine.engine {
-                crossbow_core::Engine::SingBox => tr_msg(
-                    "当前 sing-box 转换能力无法保留此配置；请使用 mihomo 或移除不支持的功能",
-                    "Current sing-box converter cannot preserve this profile; switch to mihomo or remove unsupported features",
-                ),
-                crossbow_core::Engine::Mihomo => tr_msg(
-                    "配置与当前 mihomo 设置不兼容，未导入；请检查配置和 DNS 设置",
-                    "Profile is incompatible with current mihomo settings and was not imported; check the profile and DNS settings",
-                ),
-            }
-            .to_string()
+    crossbow_core::render_config_with(&candidate, use_overrides).map_err(|_| {
+        match data.engine.engine {
+            crossbow_core::Engine::SingBox => tr_msg(
+                "当前 sing-box 转换能力无法保留此配置；请使用 mihomo 或移除不支持的功能",
+                "Current sing-box converter cannot preserve this profile; switch to mihomo or remove unsupported features",
+            ),
+            crossbow_core::Engine::Mihomo => tr_msg(
+                "配置与当前 mihomo 设置不兼容，未导入；请检查配置和 DNS 设置",
+                "Profile is incompatible with current mihomo settings and was not imported; check the profile and DNS settings",
+            ),
+        }
+        .to_string()
+    })
+}
+
+pub(crate) fn format_render_warning_details(
+    diagnostics: &[crossbow_core::ConfigDiagnostic],
+    prefix: &str,
+) -> String {
+    diagnostics
+        .iter()
+        .filter(|d| {
+            d.severity == crossbow_core::DiagnosticSeverity::Warning && d.code.starts_with(prefix)
         })
+        .map(|d| {
+            if d.count > 1 {
+                format!("{} ×{}", d.subject, d.count)
+            } else {
+                d.subject.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Publish or resolve unified notifications for applied render diagnostics.
+/// Info-level entries never raise toast notifications.
+pub(crate) fn publish_render_diagnostics(
+    app: &AppHandle,
+    diagnostics: &[crossbow_core::ConfigDiagnostic],
+) {
+    for (prefix, code, source) in [
+        (
+            "remote.",
+            "profile.remoteSanitized",
+            "profile-remote-sanitized",
+        ),
+        (
+            "singbox.",
+            "singbox.partialCompatibility",
+            "singbox-partial-compat",
+        ),
+    ] {
+        let details = format_render_warning_details(diagnostics, prefix);
+        if details.is_empty() {
+            crate::notifications::resolve(app, source);
+        } else {
+            let mut notice = crate::notifications::Notice::new(
+                crate::notifications::Kind::Warning,
+                code,
+                source,
+            );
+            notice.details = details;
+            notice.actions = vec![crate::notifications::Action::Profiles];
+            crate::notifications::publish(app, notice);
+        }
+    }
 }
 
 pub(crate) const PROFILE_REFRESH_SUPERSEDED: &str =
@@ -649,5 +718,34 @@ mod import_persistence_tests {
 
         assert!(validate_import_candidate_with(&schema, &profile, true).is_err());
         assert!(validate_import_candidate_with(&schema, &profile, false).is_ok());
+    }
+
+    #[test]
+    fn render_warning_details_filters_info_and_prefixes() {
+        let diags = vec![
+            crossbow_core::ConfigDiagnostic {
+                severity: crossbow_core::DiagnosticSeverity::Warning,
+                code: "remote.stripped_system_key".into(),
+                subject: "external-controller-unix".into(),
+                count: 1,
+            },
+            crossbow_core::ConfigDiagnostic {
+                severity: crossbow_core::DiagnosticSeverity::Info,
+                code: "remote.stripped_inbound_key".into(),
+                subject: "port".into(),
+                count: 1,
+            },
+            crossbow_core::ConfigDiagnostic {
+                severity: crossbow_core::DiagnosticSeverity::Warning,
+                code: "singbox.proxy_skipped".into(),
+                subject: "snell".into(),
+                count: 2,
+            },
+        ];
+        assert_eq!(
+            format_render_warning_details(&diags, "remote."),
+            "external-controller-unix"
+        );
+        assert_eq!(format_render_warning_details(&diags, "singbox."), "snell ×2");
     }
 }

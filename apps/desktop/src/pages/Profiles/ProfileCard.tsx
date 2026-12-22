@@ -1,7 +1,7 @@
 import { IconAction } from "@/components/IconAction";
-import { Input } from "@/components/Controls";
+import { Input, Switch } from "@/components/Controls";
 import { Button } from "@/components/Button";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { Profile, ProfileStatus } from "@/services/ipc";
 import Select from "@/components/Select";
 import { useT } from "@/i18n/i18n";
@@ -32,6 +32,7 @@ export function ProfileCard({
   onActivate,
   onRemove,
   onSetInterval,
+  onSetTrustInbounds,
   onRename,
 }: {
   profile: Profile;
@@ -42,9 +43,12 @@ export function ProfileCard({
   onActivate: () => void;
   onRemove: () => void;
   onSetInterval: (min: number) => void;
+  onSetTrustInbounds: (trust: boolean) => void;
   onRename: (name: string) => void;
 }) {
   const t = useT();
+  const trustLabelId = useId();
+  const trustHintId = useId();
   const [editing, setEditing] = useState(false);
   const cancelRename = useRef(false);
   const [nameDraft, setNameDraft] = useState(profile.name);
@@ -224,6 +228,27 @@ export function ProfileCard({
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {profile.kind === "remote" && (
+        <div className="cb-profile-section">
+          <h3>{t("profiles.security")}</h3>
+          <div className="cb-profile-section-card">
+            <div className="cb-profile-kv-row">
+              <div className="cb-profile-kv-copy">
+                <b id={trustLabelId}>{t("profiles.trustInbounds")}</b>
+                <p id={trustHintId}>{t("profiles.trustInboundsHint")}</p>
+              </div>
+              <Switch
+                checked={Boolean(profile.trust_inbounds)}
+                disabled={busy}
+                aria-labelledby={trustLabelId}
+                aria-describedby={trustHintId}
+                onChange={onSetTrustInbounds}
+              />
+            </div>
+          </div>
         </div>
       )}
 

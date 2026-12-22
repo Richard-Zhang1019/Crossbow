@@ -1,10 +1,33 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/Button";
-import { ipc, type ImportInspection } from "@/services/ipc";
+import { ipc, type ConfigDiagnostic, type ImportInspection } from "@/services/ipc";
 import { notify } from "@/notifications/service";
 import { subscriptionCleanup } from "@/lib/unlisten";
-import { useT } from "@/i18n/i18n";
+import { type TKey, useT } from "@/i18n/i18n";
 import "./ImportCompatibility.css";
+
+function diagLabelKey(code: string): TKey {
+  switch (code) {
+    case "remote.stripped_system_key":
+      return "importCaps.diag.remote_stripped_system_key";
+    case "remote.stripped_inbound_key":
+      return "importCaps.diag.remote_stripped_inbound_key";
+    case "singbox.proxy_skipped":
+      return "importCaps.diag.singbox_proxy_skipped";
+    case "singbox.group_pruned":
+      return "importCaps.diag.singbox_group_pruned";
+    case "singbox.group_emptied":
+      return "importCaps.diag.singbox_group_emptied";
+    case "singbox.benign_field_ignored":
+      return "importCaps.diag.singbox_benign_field_ignored";
+    default:
+      return "importCaps.title";
+  }
+}
+
+function diagnosticRowKey(d: ConfigDiagnostic): string {
+  return `${d.severity}:${d.code}:${d.subject}`;
+}
 
 export default function ImportCompatibility({
   content,
@@ -40,7 +63,11 @@ export default function ImportCompatibility({
           (value) => {
             if (!current) return;
             setReport(value);
-            onReady(value.status === "compatible" || value.status === "remote");
+            onReady(
+              value.status === "compatible" ||
+                value.status === "compatible_with_warnings" ||
+                value.status === "remote",
+            );
             void notify.resolve("import-inspection");
           },
           (error) => {
@@ -97,7 +124,11 @@ export default function ImportCompatibility({
             : !report
               ? "importCaps.checking"
               : `importCaps.${report.status}`,
-          { count: report?.node_count ?? 0 },
+          {
+            count: report?.node_count ?? 0,
+            skipped: report?.skipped_node_count ?? 0,
+            kept: Math.max(0, (report?.node_count ?? 0) - (report?.skipped_node_count ?? 0)),
+          },
         )}
       </p>
       {failed && (
@@ -107,6 +138,24 @@ export default function ImportCompatibility({
       )}
       {report && (
         <>
+          {report.diagnostics && report.diagnostics.length > 0 && (
+            <details className="cb-import-diagnostics">
+              <summary>
+                {t("importCaps.diagnosticsSummary", { count: report.diagnostics.length })}
+              </summary>
+              <ul className="cb-import-diagnostics-list">
+                {report.diagnostics.map((item) => (
+                  <li key={diagnosticRowKey(item)} data-severity={item.severity}>
+                    <span className="cb-import-diagnostic-label">{t(diagLabelKey(item.code))}</span>
+                    <span className="cb-mono cb-import-diagnostic-subject">
+                      {item.subject}
+                      {item.count > 1 ? ` ×${item.count}` : ""}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           <details>
             <summary>{t("importCaps.matrix")}</summary>
             <table>

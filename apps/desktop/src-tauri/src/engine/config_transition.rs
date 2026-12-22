@@ -451,6 +451,7 @@ mod staged_tests {
             last_updated: None,
             traffic: None,
             last_update: None,
+            trust_inbounds: false,
         }
     }
 

@@ -43,6 +43,10 @@ pub struct Profile {
     /// 最近一次（含自动）订阅更新结果；旧数据无此字段，缺省 None。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_update: Option<UpdateOutcome>,
+    /// 远程订阅是否信任并保留额外入站字段（listeners/tunnels/port 等）；默认 false。
+    /// 系统级危险键无论此开关为何值，均会在覆写前剥离。
+    #[serde(default)]
+    pub trust_inbounds: bool,
 }
 
 /// 一次订阅更新的结果（成功或失败）。
@@ -525,6 +529,7 @@ mod tests {
             last_updated: None,
             traffic: None,
             last_update: None,
+            trust_inbounds: false,
         }
     }
 
@@ -544,6 +549,17 @@ mod tests {
         let raw = r#"{"id":"a","name":"n","kind":"remote","content":""}"#;
         let p: Profile = serde_json::from_str(raw).unwrap();
         assert!(p.last_update.is_none());
+        assert!(!p.trust_inbounds);
+    }
+
+    #[test]
+    fn profile_trust_inbounds_roundtrips() {
+        let mut p = profile("trust");
+        assert!(!p.trust_inbounds);
+        p.trust_inbounds = true;
+        let json = serde_json::to_string(&p).unwrap();
+        let parsed: Profile = serde_json::from_str(&json).unwrap();
+        assert!(parsed.trust_inbounds);
     }
 
     #[test]

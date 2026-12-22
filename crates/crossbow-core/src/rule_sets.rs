@@ -504,6 +504,7 @@ mod tests {
             last_updated: None,
             traffic: None,
             last_update: None,
+            trust_inbounds: false,
         });
         store.active_profile = Some("p".into());
         store.process_rules.push(crate::ProcessRule {
