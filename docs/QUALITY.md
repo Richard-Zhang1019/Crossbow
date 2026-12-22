@@ -1,7 +1,7 @@
 # Crossbow 质量交付规范
 
 本规范适用于所有 Agent 的每次会话，与根目录 [AGENTS.md](../AGENTS.md)、
-[COORDINATION.md](../COORDINATION.md)共同执行。用户在当前会话中的明确要求与授权优先。
+[docs/internal/COORDINATION.md](internal/COORDINATION.md)共同执行。用户在当前会话中的明确要求与授权优先。
 
 目标是让完整操作流程可靠、界面规则一致、交付结论有证据，逐步减少用户亲自发现基础问题的负担。
 用户主要决定产品方向、审美取舍和发布时机；Agent 负责主动识别关联影响，完成可独立进行的实现、验证和结果说明。
