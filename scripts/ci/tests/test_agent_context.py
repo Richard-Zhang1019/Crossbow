@@ -17,15 +17,15 @@ class AgentContextCheckTest(unittest.TestCase):
     def test_rejects_oversized_root_instructions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "docs").mkdir()
+            (root / "docs" / "internal").mkdir(parents=True)
             (root / "AGENTS.md").write_text(
                 "scripts/coordination.py pnpm verify:desktop "
                 "[x](docs/QUALITY.md) [y](docs/RELEASE.md) [z](docs/NOTIFICATIONS.md) "
                 + "x" * 3000,
                 encoding="utf-8",
             )
-            (root / "COORDINATION.md").write_text(
-                "scripts/coordination.py [h](docs/VERIFICATION.md)", encoding="utf-8"
+            (root / "docs" / "internal" / "COORDINATION.md").write_text(
+                "scripts/coordination.py [h](../VERIFICATION.md)", encoding="utf-8"
             )
             for name in ("QUALITY", "RELEASE", "NOTIFICATIONS", "VERIFICATION"):
                 (root / "docs" / f"{name}.md").write_text("", encoding="utf-8")
@@ -35,13 +35,13 @@ class AgentContextCheckTest(unittest.TestCase):
     def test_rejects_broken_link(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "docs").mkdir()
+            (root / "docs" / "internal").mkdir(parents=True)
             (root / "AGENTS.md").write_text(
                 "scripts/coordination.py pnpm verify:desktop "
                 "[x](docs/QUALITY.md) [y](docs/RELEASE.md) [z](docs/NOTIFICATIONS.md)",
                 encoding="utf-8",
             )
-            (root / "COORDINATION.md").write_text(
+            (root / "docs" / "internal" / "COORDINATION.md").write_text(
                 "scripts/coordination.py", encoding="utf-8"
             )
             for name in ("QUALITY", "RELEASE", "NOTIFICATIONS"):

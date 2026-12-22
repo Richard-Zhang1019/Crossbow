@@ -52,3 +52,21 @@ IPC 使用脱敏替身。它不替代三平台原生打包验收：
 4. 重跑浏览器回归，并在受影响的原生平台检查实际响应策略与 CSP violation。
 
 参考：[Tauri CSP](https://v2.tauri.app/security/csp/)、[SecurityConfig](https://v2.tauri.app/reference/config/#securityconfig)。
+
+## CSP 内联样式豁免记录（#862）
+
+当前生产 CSP 保留 `style-src 'self' 'unsafe-inline'` 与 `style-src-attr 'unsafe-inline'`，属于**有边界的显式豁免**：
+
+- **`style-src 'self' 'unsafe-inline'`**：Tauri 在打包/运行时会为受控 `<style>` 标签注入 nonce/hash；现代 WebView 引擎在出现 nonce/hash 时会自动忽略 `style-src` 中的 `'unsafe-inline'`，该指令仅作为无 nonce/hash 场景的兼容回退。
+- **`style-src-attr 'unsafe-inline'`**：当前桌面端存在两类无法用静态 CSP hash 覆盖的内联 `style` 属性：
+  1. `apps/desktop/index.html` 启动骨架屏的 CSS 变量（`style="--i: 1..5"`，由 `scripts/dev/verify-csp.mjs` 与 `cssCascade.test.mjs` 回归验证）。
+  2. React 运行时计算的动态布局样式（如 `VirtualList` 的滚动容器总高度与行偏移、`SegmentedControl` 的滑块像素位置、`ProgressRing` 尺寸、`Modal` 多层 `zIndex`、`FitItems` 网格列宽与 `SiteConnectivity` 状态色）。
+- **安全边界**：`script-src 'self'` 严格禁止内联脚本、外部脚本与 `eval`；`style-src-attr 'unsafe-inline'` 仅作用于元素的 `style` 属性，不放宽脚本执行或外部资源加载。
+- **后续收紧路径**：当启动骨架迁至纯 CSS 类（如 `:nth-child`）且动态布局组件改为通过 CSSOM（`element.style.setProperty`）或预定义状态类驱动后，即可移除 `style-src-attr 'unsafe-inline'` 并重跑 `node scripts/dev/verify-csp.mjs` 验证。
+
+## `macOSPrivateApi: true` 使用原因与替代方案（#862）
+
+- **配置位置**：`apps/desktop/src-tauri/tauri.conf.json`（`"macOSPrivateApi": true`），随会话级通知服务引入（提交 `d9d16b33`）。
+- **使用原因**：`apps/desktop/src-tauri/src/notifications/overlay.rs` 创建的无边框、全透明悬浮通知窗口调用了 `.transparent(true)`；Tauri 2 在 macOS（WKWebView）上启用透明窗口必须开启 `macOSPrivateApi: true`（使用 WebKit 私有透明背景开关）。
+- **分发影响（有意选择）**：启用 `macOSPrivateApi: true` 会导致应用无法通过 Mac App Store（MAS）审核。Crossbow 桌面端当前通过 GitHub Releases 分发签名公证 DMG（不走 MAS，且侧载 `mihomo`/`sing-box` 内核与系统代理/TUN 接管本身也不适配 MAS 沙盒），因此该配置为有意启用。
+- **替代方案**：若未来需要面向 MAS 分发，可关闭 `macOSPrivateApi`，移除透明 WebView 悬浮通知窗口，改用 macOS 原生 `UNUserNotificationCenter` 通知或非透明原生 `NSPanel`。

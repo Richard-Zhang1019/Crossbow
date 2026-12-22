@@ -16,7 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 LIMITS = {
     "AGENTS.md": 2048,
-    "COORDINATION.md": 2048,
+    "docs/internal/COORDINATION.md": 2048,
     "docs/VERIFICATION.md": 6000,
     "docs/QUALITY.md": 12000,
 }
@@ -29,7 +29,7 @@ REQUIRED_LINKS = {
 }
 REQUIRED_TEXT = {
     "AGENTS.md": ("scripts/coordination.py", "pnpm verify:desktop"),
-    "COORDINATION.md": ("scripts/coordination.py",),
+    "docs/internal/COORDINATION.md": ("scripts/coordination.py",),
 }
 LINK = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 
