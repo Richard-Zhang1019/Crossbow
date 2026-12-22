@@ -250,14 +250,16 @@ impl CoreManager {
                 ));
             }
         }
-        // controller 端口避开 mixed，避免自相争抢
-        let mut port = free_port().ok_or("no free port for controller")?;
-        while port == engine_rt.mixed_port {
-            port = free_port().ok_or("no free port for controller")?;
-        }
+        let (endpoint, fallback) = allocate_controller_endpoint(
+            engine_rt.engine,
+            spawner.is_some(),
+            &self.shared.work_dir,
+            engine_rt.mixed_port,
+        )?;
         let secret = Uuid::new_v4().simple().to_string();
         let rt = RuntimeConfig {
-            controller_port: port,
+            controller: Some(endpoint.clone()),
+            controller_port: endpoint.tcp_port().unwrap_or(0),
             controller_secret: secret.clone(),
             ..engine_rt.clone()
         };
@@ -290,25 +292,36 @@ impl CoreManager {
             .config_cache
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(final_config.clone());
+        let generation = self.shared.next_generation();
+        let handle = ControllerHandle {
+            endpoint: endpoint.clone(),
+            secret: secret.clone(),
+            generation,
+        };
         append_decision(
             &self.shared.work_dir,
             &format!(
-                "start: bin={} engine={:?} mixed={} ctrl={} cfg_head={:?}",
+                "start: bin={} engine={:?} gen={generation} mixed={} ctrl={}{} cfg_head={:?}",
                 self.shared.binary_path.display(),
                 rt.engine,
                 rt.mixed_port,
-                port,
+                endpoint.display_label(),
+                fallback.map(|f| format!(" ({f})")).unwrap_or_default(),
                 final_config.chars().take(48).collect::<String>(),
             ),
         );
 
-        {
+        let previous_endpoint = {
             let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.stopping = false;
-            inner.controller = Some((port, secret.clone()));
+            let prev = inner.controller.replace(handle.clone()).map(|h| h.endpoint);
             inner.restarts.clear();
             // 显式启动换了一份配置：上一次崩溃留下的自动重启暂停到此为止。
             inner.restart_suspended = false;
+            prev
+        };
+        if let Some(prev) = previous_endpoint {
+            cleanup_unix_socket(&prev);
         }
         match spawner {
             None => spawn_and_watch(self.shared.clone(), None),
@@ -344,9 +357,9 @@ impl CoreManager {
                     inner.detached = true;
                     inner.external_binary = Some(actual_binary.clone());
                 }
-                if let Err(error) = self
-                    .shared
-                    .write_descriptor(pid, port, &secret, &actual_binary)
+                if let Err(error) =
+                    self.shared
+                        .write_descriptor(pid, &endpoint, &secret, &actual_binary)
                 {
                     eprintln!("could not persist core descriptor: {error}");
                 }
@@ -354,7 +367,7 @@ impl CoreManager {
                 // 可监视；死亡可感知性由 #20 健康监测的控制器探测兜底）
                 let shared = self.shared.clone();
                 crate::lifecycle::authorization::spawn_background(move || {
-                    probe_external_core(shared, pid, port, secret);
+                    probe_external_core(shared, pid, handle);
                 });
                 #[cfg(target_os = "linux")]
                 watch_linux_service(self.shared.clone(), pid);
@@ -392,8 +405,20 @@ impl CoreManager {
             let _ = std::fs::remove_file(Shared::descriptor_path(&self.shared.work_dir));
             return false;
         }
+        let Some(endpoint) = d.resolved_endpoint() else {
+            let _ = std::fs::remove_file(Shared::descriptor_path(&self.shared.work_dir));
+            return false;
+        };
+        #[cfg(unix)]
+        if let Some(path) = endpoint.unix_path() {
+            let parent_ok = path.parent().is_some_and(verify_private_socket_dir);
+            if !path.exists() || !parent_ok {
+                let _ = std::fs::remove_file(Shared::descriptor_path(&self.shared.work_dir));
+                return false;
+            }
+        }
         let probe = ControllerProbe {
-            port: d.port,
+            endpoint: endpoint.clone(),
             secret: d.secret.clone(),
         };
         let timeout = if cfg!(windows) {
@@ -403,6 +428,7 @@ impl CoreManager {
         };
         if !probe.wait_ready(timeout, || false, gone) {
             if kill_external_checked(d.pid, d.binary_path.as_deref(), Some(&self.shared.work_dir)) {
+                cleanup_unix_socket(&endpoint);
                 let _ = std::fs::remove_file(Shared::descriptor_path(&self.shared.work_dir));
             }
             return false;
@@ -416,12 +442,17 @@ impl CoreManager {
             .config_cache
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = config;
+        let generation = self.shared.next_generation();
         let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.stopping = false;
         inner.detached = true;
         inner.external_pid = Some(d.pid);
         inner.external_binary = d.binary_path.clone();
-        inner.controller = Some((d.port, d.secret));
+        inner.controller = Some(ControllerHandle {
+            endpoint,
+            secret: d.secret,
+            generation,
+        });
         inner.status = CoreStatus::Running;
         drop(inner);
         // 收养内核没有子进程句柄：死亡无人知晓，状态会永远停在「运行中」，
@@ -468,7 +499,7 @@ impl CoreManager {
                 "运行中的内核缺少进程信息，无法安全交接",
                 "Running core is missing process info for safe handoff",
             ))?;
-        let (port, secret) = inner.controller.as_ref().ok_or(crate::tr_msg(
+        let handle = inner.controller.as_ref().ok_or(crate::tr_msg(
             "内核缺少控制器信息，无法安全交接",
             "Core is missing controller info for safe handoff",
         ))?;
@@ -477,7 +508,7 @@ impl CoreManager {
             .as_deref()
             .unwrap_or(&self.shared.binary_path);
         self.shared
-            .write_descriptor(pid, *port, secret, binary)
+            .write_descriptor(pid, &handle.endpoint, &handle.secret, binary)
             .map_err(|error| {
                 crate::trf!(
                     "保存内核交接信息失败：{error}",
@@ -519,8 +550,8 @@ impl CoreManager {
     }
 
     /// 调用方已持有 lifecycle；只探测原进程，不再停止或授权。
-    pub(super) fn resume_after_failed_stop(&self, controller: Option<(u16, String)>) {
-        let Some((port, secret)) = controller else {
+    pub(super) fn resume_after_failed_stop(&self, controller: Option<ControllerHandle>) {
+        let Some(handle) = controller else {
             return;
         };
         let (pid, binary) = {
@@ -536,18 +567,23 @@ impl CoreManager {
         };
         let gone = || !pid_is_alive(pid) || process_matches_binary(pid, &binary) == Some(false);
         let probe = ControllerProbe {
-            port,
-            secret: secret.clone(),
+            endpoint: handle.endpoint.clone(),
+            secret: handle.secret.clone(),
         };
         if !probe.wait_ready(Duration::from_secs(2), || false, gone) {
             return;
         }
+        let generation = self.shared.next_generation();
         {
             let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
             if inner.external_pid != Some(pid) {
                 return;
             }
-            inner.controller = Some((port, secret));
+            inner.controller = Some(ControllerHandle {
+                endpoint: handle.endpoint,
+                secret: handle.secret,
+                generation,
+            });
             inner.stopping = false;
             inner.detached = false;
         }
@@ -652,13 +688,20 @@ impl CoreManager {
 
     /// 终止仍被跟踪的进程，确认退出才算停止。
     fn stop_tracked(&self) -> bool {
-        {
+        let prev_endpoint = {
             let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.stopping = true;
-            inner.controller = None;
+            let prev = inner.controller.take().map(|h| h.endpoint);
+            self.shared.next_generation();
             inner.detached = false;
-        }
+            prev
+        };
         let stopped = self.shared.kill_child();
+        if let Some(ep) = prev_endpoint {
+            if stopped {
+                cleanup_unix_socket(&ep);
+            }
+        }
         if stopped {
             self.shared.notify(CoreStatus::Stopped);
         } else {

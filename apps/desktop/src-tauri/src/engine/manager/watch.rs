@@ -23,9 +23,11 @@ pub(super) fn spawn_and_watch(shared: Arc<Shared>, previous: Option<u32>) {
             .as_ref()
             .map(|child| child.id());
         if let Err(error) = ensure_geo_files(&shared.work_dir, &shared.binary_path, exclude) {
+            let expected_gen = shared.current_generation();
             fail_batch(
                 &shared,
                 exclude,
+                expected_gen,
                 crate::trf!(
                     "GeoIP 数据库准备失败：{error}",
                     "Failed to prepare GeoIP database: {error}"
@@ -35,13 +37,11 @@ pub(super) fn spawn_and_watch(shared: Arc<Shared>, previous: Option<u32>) {
         }
     }
     match shared.spawn_child(previous) {
-        Ok(Some((pid, port, secret))) => {
+        Ok(Some((pid, handle))) => {
             if previous.is_some() {
                 shared.notify(CoreStatus::Starting);
             }
-            crate::lifecycle::authorization::spawn_background(move || {
-                watch(shared, pid, port, secret)
-            });
+            crate::lifecycle::authorization::spawn_background(move || watch(shared, pid, handle));
         }
         Ok(None) => {} // stop() 或另一条启动链已接管
         Err(error) => shared.notify(CoreStatus::Crashed(error)),
@@ -50,6 +50,9 @@ pub(super) fn spawn_and_watch(shared: Arc<Shared>, previous: Option<u32>) {
 
 #[derive(serde::Deserialize)]
 pub(super) struct CoreDescriptor {
+    #[serde(default)]
+    pub(super) endpoint: Option<ControllerEndpoint>,
+    #[serde(default)]
     pub(super) port: u16,
     pub(super) secret: String,
     pub(super) pid: u32,
@@ -60,6 +63,12 @@ pub(super) struct CoreDescriptor {
 }
 
 impl CoreDescriptor {
+    pub(super) fn resolved_endpoint(&self) -> Option<ControllerEndpoint> {
+        self.endpoint
+            .clone()
+            .or_else(|| (self.port != 0).then_some(ControllerEndpoint::Tcp { port: self.port }))
+    }
+
     pub(super) fn verified_config(&self, path: &Path) -> Option<String> {
         let snapshot = self.config.as_ref()?;
         (std::fs::read_to_string(path).ok().as_ref() == Some(snapshot)).then(|| snapshot.clone())
@@ -104,8 +113,12 @@ pub(super) fn watch_external(
         }
         inner.external_pid = None;
         inner.detached = false;
-        inner.controller = None;
+        let prev_endpoint = inner.controller.take().map(|h| h.endpoint);
+        shared.next_generation();
         drop(inner);
+        if let Some(ep) = prev_endpoint {
+            cleanup_unix_socket(&ep);
+        }
         // #518：内核已死，描述符随之失效；及时清理避免下次启动按死 pid 收养。
         let _ = std::fs::remove_file(Shared::descriptor_path(&shared.work_dir));
         append_decision(
@@ -167,7 +180,7 @@ pub(super) fn watch_linux_service(shared: Arc<Shared>, pid: u32) {
 }
 
 /// 服务托管内核的就绪探测（watch() 的无子进程变体）：置 Running 或 Crashed。
-pub(super) fn probe_external_core(shared: Arc<Shared>, pid: u32, port: u16, secret: String) {
+pub(super) fn probe_external_core(shared: Arc<Shared>, pid: u32, handle: ControllerHandle) {
     let timeout = Duration::from_secs(
         shared
             .opts
@@ -175,13 +188,17 @@ pub(super) fn probe_external_core(shared: Arc<Shared>, pid: u32, port: u16, secr
             .unwrap_or_else(|e| e.into_inner())
             .readiness_timeout_secs,
     );
-    let probe = ControllerProbe { port, secret };
+    let probe = ControllerProbe {
+        endpoint: handle.endpoint,
+        secret: handle.secret,
+    };
+    let generation = handle.generation;
     let ready = probe.wait_ready(
         timeout,
-        || !shared.external_start_is_current(pid, &probe),
+        || !shared.external_start_is_current(pid, &probe, generation),
         || false,
     );
-    finish_external_probe(&shared, pid, &probe, ready);
+    finish_external_probe(&shared, pid, &probe, generation, ready);
 }
 
 /// 等到 lifecycle 后再次核对本批次。探测取消、HTTP 迟到和服务停止回包
@@ -190,10 +207,11 @@ pub(super) fn finish_external_probe(
     shared: &Shared,
     pid: u32,
     probe: &ControllerProbe,
+    generation: u64,
     ready: bool,
 ) {
     let _lifecycle = shared.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
-    if !shared.external_start_is_current(pid, probe) {
+    if !shared.external_start_is_current(pid, probe, generation) {
         return;
     }
     if ready {
@@ -205,16 +223,23 @@ pub(super) fn finish_external_probe(
     }
 }
 
-pub(super) fn watch(shared: Arc<Shared>, pid: u32, port: u16, secret: String) {
+pub(super) fn watch(shared: Arc<Shared>, pid: u32, handle: ControllerHandle) {
     let opts = shared
         .opts
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
 
-    let probe = ControllerProbe { port, secret };
+    let expected_gen = handle.generation;
+    let probe = ControllerProbe {
+        endpoint: handle.endpoint,
+        secret: handle.secret,
+    };
     // 子进程在探测窗口内退出（如端口被占 FATAL）→ 立刻失败，不傻等满超时
     let child_gone = || {
+        if !shared.is_current_generation(expected_gen) {
+            return true;
+        }
         let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
         match inner.child.as_mut() {
             Some(c) if c.id() == pid => c.try_wait().ok().flatten().is_some(),
@@ -224,11 +249,12 @@ pub(super) fn watch(shared: Arc<Shared>, pid: u32, port: u16, secret: String) {
     if !probe.wait_ready(
         Duration::from_secs(opts.readiness_timeout_secs),
         || {
-            shared
-                .inner
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .stopping
+            !shared.is_current_generation(expected_gen)
+                || shared
+                    .inner
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .stopping
         },
         child_gone,
     ) {
@@ -243,6 +269,7 @@ pub(super) fn watch(shared: Arc<Shared>, pid: u32, port: u16, secret: String) {
         fail_batch(
             &shared,
             Some(pid),
+            expected_gen,
             crate::trf!(
                 "内核启动失败/超时：{summary}",
                 "Core failed to start or timed out: {summary}"
@@ -251,10 +278,13 @@ pub(super) fn watch(shared: Arc<Shared>, pid: u32, port: u16, secret: String) {
         return;
     }
     {
-        // 核对与置位在同一次持锁里完成：期间 stop() 已经开始的话，这里直接退场，
-        // 不会在它上报 Stopped 之后再写入一个 Running。
+        // 核对与置位在同一次持锁里完成：期间 stop()/换代 已经开始的话，这里直接退场，
+        // 不会在它上报 Stopped 或新批次状态之后再写入一个 Running。
         let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner.stopping || inner.child.as_ref().map(Child::id) != Some(pid) {
+        if !shared.is_current_generation(expected_gen)
+            || inner.stopping
+            || inner.child.as_ref().map(Child::id) != Some(pid)
+        {
             return;
         }
         inner.status = CoreStatus::Running;
@@ -276,6 +306,9 @@ pub(super) fn watch(shared: Arc<Shared>, pid: u32, port: u16, secret: String) {
 
     // 子进程始终留在共享状态（stop/pid 都依赖它）；这里只轮询退出状态。
     loop {
+        if !shared.is_current_generation(expected_gen) {
+            return;
+        }
         let exit = {
             let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
             match inner.child.as_mut() {
@@ -309,8 +342,8 @@ pub(super) fn watch(shared: Arc<Shared>, pid: u32, port: u16, secret: String) {
         };
         let (restart, reported) = {
             let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if inner.stopping {
-                return; // stop() 负责上报 Stopped
+            if !shared.is_current_generation(expected_gen) || inner.stopping {
+                return; // stop() 或新批次负责后续
             }
             #[cfg(target_os = "macos")]
             let planned = inner
@@ -337,9 +370,11 @@ pub(super) fn watch(shared: Arc<Shared>, pid: u32, port: u16, secret: String) {
             );
         }
 
-        if restart {
+        if restart && shared.is_current_generation(expected_gen) {
             std::thread::sleep(CORE_CRASH_RESTART_DELAY);
-            spawn_and_watch(shared, Some(pid));
+            if shared.is_current_generation(expected_gen) {
+                spawn_and_watch(shared, Some(pid));
+            }
         }
         return;
     }
@@ -369,10 +404,18 @@ pub(super) fn allow_restart(inner: &mut Inner, opts: &CoreOptions) -> bool {
 ///
 /// 返回 false 表示已被 stop/接管/换核，收尾由对方负责。回调在放锁之后投递：
 /// 安全模式的重启会再次获取 `core_op` 与 `lifecycle`。
-pub(super) fn fail_batch(shared: &Shared, expected: Option<u32>, message: String) -> bool {
+pub(super) fn fail_batch(
+    shared: &Shared,
+    expected: Option<u32>,
+    expected_gen: u64,
+    message: String,
+) -> bool {
     let child = {
         let mut inner = shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner.stopping || inner.child.as_ref().map(Child::id) != expected {
+        if !shared.is_current_generation(expected_gen)
+            || inner.stopping
+            || inner.child.as_ref().map(Child::id) != expected
+        {
             return false;
         }
         let child = inner.child.take();
@@ -385,16 +428,20 @@ pub(super) fn fail_batch(shared: &Shared, expected: Option<u32>, message: String
 }
 
 pub(super) struct ControllerProbe {
-    pub(super) port: u16,
+    pub(super) endpoint: ControllerEndpoint,
     pub(super) secret: String,
 }
 
-/// The detached guard probes only the recorded loopback controller, never the
+/// The detached guard probes only the recorded local controller, never the
 /// system proxy or a remote destination. A listener alone cannot detect a hang.
 #[cfg(target_os = "macos")]
-pub(crate) fn retained_controller_ready(pid: u32, port: u16, secret: &str) -> bool {
+pub(crate) fn retained_controller_ready(
+    pid: u32,
+    endpoint: &ControllerEndpoint,
+    secret: &str,
+) -> bool {
     ControllerProbe {
-        port,
+        endpoint: endpoint.clone(),
         secret: secret.to_owned(),
     }
     .wait_ready(Duration::from_secs(1), || false, || !pid_is_alive(pid))
@@ -402,31 +449,24 @@ pub(crate) fn retained_controller_ready(pid: u32, port: u16, secret: &str) -> bo
 
 impl ControllerProbe {
     /// 轮询 `/version` 直到就绪或超时；`cancelled` 返回 true 时立即放弃
-    /// （stop() 已接管收尾，本探测不再上报）。
+    /// （stop()/换代 已接管收尾，本探测不再上报）。
     pub(super) fn wait_ready(
         &self,
         timeout: Duration,
         cancelled: impl Fn() -> bool,
         child_gone: impl Fn() -> bool,
     ) -> bool {
-        let agent = ureq::AgentBuilder::new()
-            .try_proxy_from_env(false)
-            .timeout(Duration::from_millis(800))
-            .build();
-        let url = format!("http://127.0.0.1:{}/version", self.port);
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
             if cancelled() || child_gone() {
                 return false;
             }
-            if let Ok(resp) = agent
-                .get(&url)
-                .set("Authorization", &format!("Bearer {}", self.secret))
-                .call()
-            {
-                if resp.status() == 200 {
-                    return true;
-                }
+            if crate::engine::api::probe_controller_version(
+                &self.endpoint,
+                &self.secret,
+                Duration::from_millis(800),
+            ) {
+                return true;
             }
             // 短睡眠分片，保证 stop() 能及时打断长探测
             for _ in 0..6 {

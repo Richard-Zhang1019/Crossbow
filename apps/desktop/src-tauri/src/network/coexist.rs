@@ -147,8 +147,8 @@ fn foreign_tunnel(table: &str, own_device: Option<&str>) -> Option<String> {
 pub fn detect(state: &crate::AppState) -> Vec<CoexistFinding> {
     let core = state.core();
     let own_device = if core.status() == crate::CoreStatus::Running {
-        core.controller().and_then(|(port, secret)| {
-            crate::engine::api::Controller { port, secret }
+        core.controller().and_then(|handle| {
+            crate::engine::api::Controller::from_handle(&handle)
                 .active_tun_device()
                 .ok()
                 .flatten()

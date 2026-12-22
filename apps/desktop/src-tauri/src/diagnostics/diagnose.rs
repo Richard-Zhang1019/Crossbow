@@ -131,8 +131,8 @@ pub fn run(state: &AppState, run_id: &str, send: impl Fn(Progress)) -> Diagnosti
 
     // 2. 控制器 API
     results.start("controller");
-    if let Some((port, secret)) = state.core().controller() {
-        let c = crate::engine::api::Controller { port, secret };
+    if let Some(handle) = state.core().controller() {
+        let c = crate::engine::api::Controller::from_handle(&handle);
         match c.version() {
             Ok(v) => results.push(ok("controller", v)),
             Err(e) => results.push(bad("controller", e, Some("restart_core"))),
@@ -520,7 +520,7 @@ pub(crate) fn inspect_tun(state: &AppState, enabled: bool) -> &'static str {
     #[cfg(any(target_os = "macos", windows))]
     let ready =
         state.core().controller().and_then(
-            |(port, secret)| match (crate::engine::api::Controller { port, secret })
+            |handle| match crate::engine::api::Controller::from_handle(&handle)
                 .active_tun_device()
             {
                 Ok(Some(device)) => {

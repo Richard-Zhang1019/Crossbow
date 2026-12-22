@@ -636,11 +636,17 @@ impl crate::engine::config_transition::Transaction for ConfigChange<'_> {
         let rendered = render_schema(&mut self.staged.after, use_overrides)?;
         self.rendered = true;
         let controller = self.state.core().controller();
-        let (port, secret) = controller.unwrap_or((0, String::new()));
-        let final_config = crossbow_core::apply_runtime(
-            &rendered.config,
-            &runtime_from(&self.staged.after.engine, port, secret),
-        )?;
+        let (endpoint, secret) = match controller {
+            Some(handle) => (Some(handle.endpoint), handle.secret),
+            None => (None, String::new()),
+        };
+        let mut rt = runtime_from(
+            &self.staged.after.engine,
+            endpoint.as_ref().and_then(|ep| ep.tcp_port()).unwrap_or(0),
+            secret,
+        );
+        rt.controller = endpoint;
+        let final_config = crossbow_core::apply_runtime(&rendered.config, &rt)?;
         if self.plan == crate::engine::config_transition::Plan::HotReload {
             self.touched_core = true;
             if let Err(error) = reload_final_config(self.state, &final_config) {
@@ -715,7 +721,7 @@ impl crate::engine::config_transition::Transaction for ConfigChange<'_> {
 }
 
 pub(crate) fn reload_final_config(state: &AppState, config: &str) -> Result<(), String> {
-    let (port, secret) = state.core().controller().ok_or_else(|| {
+    let handle = state.core().controller().ok_or_else(|| {
         tr_msg(
             "控制器不可用，无法热重载",
             "Controller unavailable; cannot hot-reload",
@@ -723,7 +729,14 @@ pub(crate) fn reload_final_config(state: &AppState, config: &str) -> Result<(), 
     })?;
     let core = state.core();
     core.write_config_file(config)?;
-    crate::engine::api::Controller { port, secret }.reload_config(&core.config_path())?;
+    crate::engine::api::Controller::from_handle(&handle).reload_config(&core.config_path())?;
+    if !core.is_current_generation(handle.generation) {
+        return Err(tr_msg(
+            "热重载期间内核会话已切换，已放弃写入旧配置缓存",
+            "Core session changed during hot reload; skipped stale config cache update",
+        )
+        .into());
+    }
     core.replace_cached_config(config.to_string());
     Ok(())
 }
@@ -776,6 +789,7 @@ fn runtime_from_engine(
         engine: engine.engine,
         mixed_port: engine.mixed_port,
         allow_lan: engine.allow_lan,
+        controller: None,
         controller_port,
         controller_secret,
         log_level: "info".into(),
@@ -832,7 +846,9 @@ pub(crate) struct TunStatus {
 
 // ---------- WS 数据桥命令（页面挂载订阅、卸载退订） ----------
 
-pub(crate) fn require_controller(state: &AppState) -> Result<(u16, String), String> {
+pub(crate) fn require_controller(
+    state: &AppState,
+) -> Result<crate::engine::api::ControllerHandle, String> {
     state
         .core()
         .controller()
@@ -918,11 +934,11 @@ pub(crate) fn core_version_of(bin: &PathBuf) -> Option<String> {
 pub(crate) fn controller_client(
     state: &AppState,
 ) -> Result<crate::engine::api::Controller, String> {
-    let (port, secret) = state
+    let handle = state
         .core()
         .controller()
         .ok_or_else(|| tr_msg("内核未运行", "Core is not running").to_string())?;
-    Ok(crate::engine::api::Controller { port, secret })
+    Ok(crate::engine::api::Controller::from_handle(&handle))
 }
 
 /// 同 profile_group_order，但直接吃配置文本。
@@ -957,12 +973,12 @@ pub(crate) const CORE_RESTARTING_MARKER: &str = "core:restarting";
 /// 控制接口是否应答。走 127.0.0.1，不需要系统网络，因此内核重启期间
 /// （状态仍可能是 Running）也能分辨「还没起来」与「真的失败了」。
 pub(crate) fn controller_answers(state: &AppState) -> bool {
-    let Some((port, secret)) = state.core().controller() else {
+    let Some(handle) = state.core().controller() else {
         return false;
     };
     crate::engine::api::probe_controller_version(
-        port,
-        &secret,
+        &handle.endpoint,
+        &handle.secret,
         std::time::Duration::from_millis(800),
     )
 }

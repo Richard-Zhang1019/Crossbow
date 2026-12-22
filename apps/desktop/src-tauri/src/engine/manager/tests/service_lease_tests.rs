@@ -24,10 +24,12 @@ fn stale_service_probe_cannot_stop_or_publish_over_a_new_start() {
     }));
 
     // 分别覆盖 PID 改变、PID 复用，以及 PID/端口同时复用。
-    for (old_pid, old_port, old_secret) in [
-        (pid + 1, 18080, "new-start"),
-        (pid, 18081, "new-start"),
-        (pid, 18080, "old-start"),
+    let current_gen = manager.current_generation();
+    for (old_pid, old_port, old_secret, old_gen) in [
+        (pid + 1, 18080, "new-start", current_gen),
+        (pid, 18081, "new-start", current_gen),
+        (pid, 18080, "old-start", current_gen),
+        (pid, 18080, "new-start", current_gen.saturating_sub(1)),
     ] {
         for status in [CoreStatus::Starting, CoreStatus::Running] {
             manager
@@ -37,14 +39,14 @@ fn stale_service_probe_cannot_stop_or_publish_over_a_new_start() {
                 .unwrap_or_else(|e| e.into_inner())
                 .status = status.clone();
             let old_probe = ControllerProbe {
-                port: old_port,
+                endpoint: ControllerEndpoint::Tcp { port: old_port },
                 secret: old_secret.into(),
             };
             assert!(!manager
                 .shared
-                .external_start_is_current(old_pid, &old_probe));
+                .external_start_is_current(old_pid, &old_probe, old_gen));
             for ready in [false, true] {
-                finish_external_probe(&manager.shared, old_pid, &old_probe, ready);
+                finish_external_probe(&manager.shared, old_pid, &old_probe, old_gen, ready);
                 assert_eq!(manager.status(), status);
                 assert_eq!(manager.pid(), Some(pid));
                 assert_eq!(
@@ -59,10 +61,10 @@ fn stale_service_probe_cannot_stop_or_publish_over_a_new_start() {
 
     // 当前批次成功仍然正常上报，而旧批次连等待窗口也不再消耗。
     let current = ControllerProbe {
-        port: 18080,
+        endpoint: ControllerEndpoint::Tcp { port: 18080 },
         secret: "new-start".into(),
     };
-    finish_external_probe(&manager.shared, pid, &current, true);
+    finish_external_probe(&manager.shared, pid, &current, current_gen, true);
     assert_eq!(manager.status(), CoreStatus::Running);
     assert_eq!(notices.load(Ordering::SeqCst), 1);
     manager.set_options(CoreOptions {
@@ -72,7 +74,11 @@ fn stale_service_probe_cannot_stop_or_publish_over_a_new_start() {
     let shared = manager.shared.clone();
     let (done_tx, done_rx) = std::sync::mpsc::channel();
     let obsolete = std::thread::spawn(move || {
-        probe_external_core(shared, pid, 18080, "old-start".into());
+        probe_external_core(
+            shared,
+            pid,
+            ControllerHandle::tcp(18080, "old-start", current_gen),
+        );
         done_tx.send(()).unwrap();
     });
     done_rx
@@ -92,13 +98,15 @@ fn service_probe_timeout_preserves_lease_when_service_stop_fails() {
     record_test_external_start(&manager, pid, 18080, "current-start");
     let descriptor = std::fs::read(Shared::descriptor_path(dir.path())).unwrap();
     manager.set_service_stop_hook(|| Err("service stop failed".into()));
+    let current_gen = manager.current_generation();
     finish_external_probe(
         &manager.shared,
         pid,
         &ControllerProbe {
-            port: 18080,
+            endpoint: ControllerEndpoint::Tcp { port: 18080 },
             secret: "current-start".into(),
         },
+        current_gen,
         false,
     );
     assert!(matches!(manager.status(), CoreStatus::Crashed(_)));
@@ -143,14 +151,16 @@ fn service_probe_cleanup_finishes_before_stop_and_replacement_start() {
         Ok(())
     });
     let shared = manager.shared.clone();
+    let current_gen = manager.current_generation();
     let cleanup = std::thread::spawn(move || {
         finish_external_probe(
             &shared,
             pid,
             &ControllerProbe {
-                port: 18080,
+                endpoint: ControllerEndpoint::Tcp { port: 18080 },
                 secret: "old-start".into(),
             },
+            current_gen,
             false,
         );
     });
@@ -192,10 +202,9 @@ fn service_probe_cleanup_finishes_before_stop_and_replacement_start() {
         Shared::read_descriptor(dir.path()).expect("new descriptor must survive old cleanup");
     assert_eq!(descriptor.pid, pid);
     assert_ne!(descriptor.secret, "old-start");
-    assert_eq!(
-        manager.controller(),
-        Some((descriptor.port, descriptor.secret))
-    );
+    let current = manager.controller().unwrap();
+    assert_eq!(current.endpoint, descriptor.resolved_endpoint().unwrap());
+    assert_eq!(current.secret, descriptor.secret);
     assert!(manager.stop());
 }
 
@@ -379,11 +388,8 @@ fn real_core_reload_preserves_pid_and_restores_rejected_config() {
         std::thread::sleep(Duration::from_millis(50));
     }
     let pid = mgr.pid();
-    let (port, secret) = mgr.controller().unwrap();
-    let controller = crate::engine::api::Controller {
-        port,
-        secret: secret.clone(),
-    };
+    let handle = mgr.controller().unwrap();
+    let controller = crate::engine::api::Controller::from_handle(&handle);
     let old = mgr.current_config().unwrap();
     let new_config = old.replace("mode: rule", "mode: direct");
     assert_ne!(old, new_config);
@@ -391,7 +397,7 @@ fn real_core_reload_preserves_pid_and_restores_rejected_config() {
     controller.reload_config(&mgr.config_path()).unwrap();
     mgr.replace_cached_config(new_config.clone());
     assert_eq!(mgr.pid(), pid);
-    assert_eq!(mgr.controller(), Some((port, secret)));
+    assert_eq!(mgr.controller(), Some(handle));
     assert_eq!(mgr.current_config(), Some(new_config.clone()));
     mgr.write_config_file("proxies: [invalid-proxy-entry]")
         .unwrap();

@@ -16,7 +16,7 @@ fn stop_kills_adopted_external_core() {
         let mut inner = mgr.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.detached = true;
         inner.status = CoreStatus::Running;
-        inner.controller = Some((1, "x".into()));
+        inner.controller = Some(ControllerHandle::tcp(1, "x", 0));
         inner.external_pid = Some(sleeper.id());
         inner.external_binary = Some(PathBuf::from("/bin/sleep"));
     }
@@ -46,7 +46,7 @@ fn detach_survives_manager_drop() {
         let mut inner = mgr.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.detached = true;
         inner.status = CoreStatus::Running;
-        inner.controller = Some((19099, "sec".into()));
+        inner.controller = Some(ControllerHandle::tcp(19099, "sec", 0));
         inner.child = Some(sleeper); // 所有权交给管理器
     }
     mgr.detach();
@@ -81,7 +81,7 @@ fn resume_ownership_restores_restart_and_tun_watch_after_handoff() {
     {
         let mut inner = mgr.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.status = CoreStatus::Running;
-        inner.controller = Some((19099, "sec".into()));
+        inner.controller = Some(ControllerHandle::tcp(19099, "sec", 0));
         inner.child = Some(sleeper);
     }
     assert!(mgr.shared.inner.lock().unwrap().restartable(Some(pid)));
@@ -151,6 +151,7 @@ fn failed_start_cleanup_leaves_a_replacement_core_alone() {
     assert!(!fail_batch(
         &mgr.shared,
         Some(old_pid),
+        mgr.current_generation(),
         "old batch failed".into()
     ));
     {
@@ -189,7 +190,12 @@ fn failed_start_cleanup_kills_and_reports_the_failed_core() {
         inner.status = CoreStatus::Starting;
         inner.child = Some(sleeper);
     }
-    assert!(fail_batch(&mgr.shared, Some(pid), "boom".into()));
+    assert!(fail_batch(
+        &mgr.shared,
+        Some(pid),
+        mgr.current_generation(),
+        "boom".into()
+    ));
     {
         let inner = mgr.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
         assert!(inner.child.is_none(), "失败的子进程已被收走");
@@ -220,7 +226,12 @@ fn failed_start_cleanup_yields_to_an_in_progress_stop() {
         inner.stopping = true;
         inner.child = Some(sleeper);
     }
-    assert!(!fail_batch(&mgr.shared, Some(pid), "late failure".into()));
+    assert!(!fail_batch(
+        &mgr.shared,
+        Some(pid),
+        mgr.current_generation(),
+        "late failure".into()
+    ));
     assert!(kill_pid_probe(pid), "由 stop() 负责终止");
     assert!(statuses.lock().unwrap().is_empty());
     let mut child = mgr
@@ -350,7 +361,7 @@ fn update_handoff_adopts_and_preserves_actual_binary_across_generations() {
             .unwrap_or_else(|e| e.into_inner());
         inner.child = Some(sleeper);
         inner.status = CoreStatus::Running;
-        inner.controller = Some((port, "test-secret".into()));
+        inner.controller = Some(ControllerHandle::tcp(port, "test-secret", 0));
     }
     assert_eq!(previous.prepare_handoff().unwrap(), Some(pid));
     let replacement = CoreManager::new(PathBuf::from("/bin/false"), dir.path().to_path_buf());
@@ -419,9 +430,10 @@ fn failed_exit_resume_preserves_unverified_service_lease() {
             .lifecycle
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        manager.resume_after_failed_stop(Some((
+        manager.resume_after_failed_stop(Some(ControllerHandle::tcp(
             listener.local_addr().unwrap().port(),
-            "secret".into(),
+            "secret",
+            0,
         )));
     }
     assert!(
@@ -483,10 +495,12 @@ fn failed_exit_stop_resumes_authenticated_core_without_another_kill() {
             .lifecycle
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        manager.resume_after_failed_stop(Some((port, "test-secret".into())));
+        manager.resume_after_failed_stop(Some(ControllerHandle::tcp(port, "test-secret", 0)));
     }
     server.join().unwrap();
-    assert_eq!(manager.controller(), Some((port, "test-secret".into())));
+    let resumed = manager.controller().unwrap();
+    assert_eq!(resumed.endpoint, ControllerEndpoint::Tcp { port });
+    assert_eq!(resumed.secret, "test-secret");
     assert_eq!(manager.status(), CoreStatus::Running);
     assert!(
         !manager
@@ -515,7 +529,7 @@ fn failed_handoff_keeps_core_owned() {
             .unwrap_or_else(|e| e.into_inner());
         inner.child = Some(sleeper);
         inner.status = CoreStatus::Running;
-        inner.controller = Some((19099, "test-secret".into()));
+        inner.controller = Some(ControllerHandle::tcp(19099, "test-secret", 0));
     }
     std::fs::create_dir(Shared::descriptor_path(dir.path())).unwrap();
     assert!(manager.prepare_handoff().is_err());
@@ -544,7 +558,12 @@ fn unknown_live_identity_is_not_reported_as_cleaned() {
     let missing = dir.path().join("unavailable-identity");
     manager
         .shared
-        .write_descriptor(sleeper.id(), 19099, "test-secret", &missing)
+        .write_descriptor(
+            sleeper.id(),
+            &ControllerEndpoint::Tcp { port: 19099 },
+            "test-secret",
+            &missing,
+        )
         .unwrap();
     {
         let mut inner = manager

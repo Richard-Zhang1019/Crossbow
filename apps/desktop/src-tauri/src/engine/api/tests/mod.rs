@@ -75,10 +75,7 @@ pub(super) fn scripted_controller(
         }
     });
     (
-        Controller {
-            port,
-            secret: "test-secret".into(),
-        },
+        Controller::tcp(port, "test-secret"),
         server,
     )
 }

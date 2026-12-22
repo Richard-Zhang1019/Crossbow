@@ -575,17 +575,40 @@ fn run_round(
     let controller = state
         .core()
         .controller()
-        .and_then(|(port, secret)| {
-            let timeout = budget(deadline)?;
-            Some(request_outcome(
-                ureq::AgentBuilder::new()
-                    .try_proxy_from_env(false)
-                    .timeout(timeout.min(PROBE_TIMEOUT))
-                    .build()
-                    .get(&format!("http://127.0.0.1:{port}/version"))
-                    .set("Authorization", &format!("Bearer {secret}")),
-                200,
-            ))
+        .and_then(|handle| {
+            let timeout = budget(deadline)?.min(PROBE_TIMEOUT);
+            Some(match &handle.endpoint {
+                crossbow_core::ControllerEndpoint::Tcp { port } => request_outcome(
+                    ureq::AgentBuilder::new()
+                        .try_proxy_from_env(false)
+                        .timeout(timeout)
+                        .build()
+                        .get(&format!("http://127.0.0.1:{port}/version"))
+                        .set("Authorization", &format!("Bearer {}", handle.secret)),
+                    200,
+                ),
+                crossbow_core::ControllerEndpoint::Unix { .. }
+                | crossbow_core::ControllerEndpoint::NamedPipe { .. } => {
+                    match crate::engine::api::transport::http_request(
+                        &handle.endpoint,
+                        "",
+                        "GET",
+                        "/version",
+                        None,
+                        timeout,
+                        64 * 1024,
+                    ) {
+                        Ok(resp) => ProbeOutcome {
+                            class: classify_status(resp.status, 200).into(),
+                            http_status: Some(resp.status),
+                        },
+                        Err(err) => ProbeOutcome {
+                            class: classify_transport(&err.to_string()).into(),
+                            http_status: None,
+                        },
+                    }
+                }
+            })
         })
         .unwrap_or_else(ProbeOutcome::unknown);
     let direct_cn = probe_with_review(None, &DIRECT_CN, deadline);

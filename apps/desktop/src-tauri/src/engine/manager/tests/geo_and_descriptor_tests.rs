@@ -221,7 +221,9 @@ fn dead_descriptor_is_removed_without_waiting_for_controller_timeout() {
         .shared
         .write_descriptor(
             pid,
-            free_port().unwrap(),
+            &ControllerEndpoint::Tcp {
+                port: free_port().unwrap(),
+            },
             "test-secret",
             Path::new("missing-core"),
         )
@@ -230,6 +232,16 @@ fn dead_descriptor_is_removed_without_waiting_for_controller_timeout() {
     assert!(!manager.adopt_external(noop_death()));
     assert!(started.elapsed() < Duration::from_secs(1));
     assert!(!Shared::descriptor_path(dir.path()).exists());
+}
+
+#[test]
+fn legacy_tcp_descriptor_decodes_to_tcp_endpoint() {
+    let raw = r#"{"port":19090,"secret":"legacy-sec","pid":42}"#;
+    let desc: CoreDescriptor = serde_json::from_str(raw).unwrap();
+    assert_eq!(
+        desc.resolved_endpoint(),
+        Some(ControllerEndpoint::Tcp { port: 19090 })
+    );
 }
 
 #[cfg(windows)]
@@ -414,8 +426,8 @@ fn real_handoff_keeps_reload_snapshot_and_process() {
     assert_eq!(replacement.current_config(), original);
     let config = original.unwrap().replace("mode: rule", "mode: direct");
     replacement.write_config_file(&config).unwrap();
-    let (port, secret) = replacement.controller().unwrap();
-    crate::engine::api::Controller { port, secret }
+    let handle = replacement.controller().unwrap();
+    crate::engine::api::Controller::from_handle(&handle)
         .reload_config(&replacement.config_path())
         .unwrap();
     replacement.replace_cached_config(config.clone());

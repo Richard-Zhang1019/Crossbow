@@ -32,9 +32,20 @@ struct Journal {
 #[derive(Deserialize)]
 struct Descriptor {
     pid: u32,
+    #[serde(default)]
+    endpoint: Option<crossbow_core::ControllerEndpoint>,
+    #[serde(default)]
     port: u16,
     secret: String,
     binary_path: PathBuf,
+}
+
+impl Descriptor {
+    fn resolved_endpoint(&self) -> Option<crossbow_core::ControllerEndpoint> {
+        self.endpoint
+            .clone()
+            .or_else(|| (self.port != 0).then_some(crossbow_core::ControllerEndpoint::Tcp { port: self.port }))
+    }
 }
 #[derive(Debug, PartialEq, Eq)]
 enum Health {
@@ -95,7 +106,10 @@ fn core_health(dir: &Path) -> Health {
     else {
         return Health::Unknown;
     };
-    if d.pid == 0 || d.pid > i32::MAX as u32 || d.port == 0 || !d.binary_path.is_absolute() {
+    let Some(endpoint) = d.resolved_endpoint() else {
+        return Health::Unknown;
+    };
+    if d.pid == 0 || d.pid > i32::MAX as u32 || !d.binary_path.is_absolute() {
         return Health::Unknown;
     }
     if !crate::engine::manager::pid_is_alive(d.pid) {
@@ -110,7 +124,7 @@ fn core_health(dir: &Path) -> Health {
                 .and_then(|raw| valid_journal(&raw))
                 .map(|j| j.port);
             if port.is_some_and(crate::lifecycle::exit_flow::port_has_listener)
-                && crate::engine::manager::retained_controller_ready(d.pid, d.port, &d.secret)
+                && crate::engine::manager::retained_controller_ready(d.pid, &endpoint, &d.secret)
             {
                 Health::Healthy
             } else {

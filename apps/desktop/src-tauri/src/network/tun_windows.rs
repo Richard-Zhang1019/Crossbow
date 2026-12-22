@@ -356,8 +356,8 @@ fn wait_tun_active(state: &AppState) -> Result<(), String> {
     loop {
         match state.core().status() {
             crate::CoreStatus::Running => {
-                if let Some((port, secret)) = state.core().controller() {
-                    let client = crate::engine::api::Controller { port, secret };
+                if let Some(handle) = state.core().controller() {
+                    let client = crate::engine::api::Controller::from_handle(&handle);
                     if let Ok(Some(device)) = client.active_tun_device() {
                         if adapter_captures_public_ipv4(&device) == Some(true) {
                             return Ok(());

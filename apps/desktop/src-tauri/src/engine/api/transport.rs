@@ -1,0 +1,752 @@
+//! 本地控制器传输层：统一 Tcp / Unix Domain Socket / Windows Named Pipe 流与轻量 HTTP/1.1 客户端。
+//!
+//! 仅用于回环控制面（无 TLS、无重定向、体量小），零新增依赖。
+
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
+use std::time::{Duration, Instant};
+
+use crossbow_core::ControllerEndpoint;
+
+const MAX_HEADER_BYTES: usize = 64 * 1024;
+const READ_CHUNK: usize = 8 * 1024;
+pub(crate) const DEFAULT_MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Debug)]
+pub(crate) struct HttpResponse {
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+#[derive(Debug)]
+pub(crate) enum HttpError {
+    Timeout(String),
+    Transport(String),
+    ResponseTooLarge,
+}
+
+impl std::fmt::Display for HttpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Timeout(msg) | Self::Transport(msg) => f.write_str(msg),
+            Self::ResponseTooLarge => f.write_str("response body exceeded limit"),
+        }
+    }
+}
+
+pub(crate) enum LocalStream {
+    Tcp(TcpStream),
+    #[cfg(unix)]
+    Unix(std::os::unix::net::UnixStream),
+    #[cfg(windows)]
+    Pipe(WindowsPipeStream),
+}
+
+impl LocalStream {
+    pub(crate) fn connect(endpoint: &ControllerEndpoint, timeout: Duration) -> io::Result<Self> {
+        let deadline = Instant::now() + timeout;
+        match endpoint {
+            ControllerEndpoint::Tcp { port } => {
+                let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), *port);
+                let stream = TcpStream::connect_timeout(&addr, timeout)?;
+                let _ = stream.set_nodelay(true);
+                Ok(Self::Tcp(stream))
+            }
+            #[cfg(unix)]
+            ControllerEndpoint::Unix { path } => loop {
+                match std::os::unix::net::UnixStream::connect(path) {
+                    Ok(stream) => return Ok(Self::Unix(stream)),
+                    Err(err)
+                        if matches!(
+                            err.kind(),
+                            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                        ) && Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(err) => return Err(err),
+                }
+            },
+            #[cfg(not(unix))]
+            ControllerEndpoint::Unix { .. } => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Unix domain sockets are not supported on this platform",
+            )),
+            #[cfg(windows)]
+            ControllerEndpoint::NamedPipe { name } => {
+                WindowsPipeStream::connect(name, deadline).map(Self::Pipe)
+            }
+            #[cfg(not(windows))]
+            ControllerEndpoint::NamedPipe { .. } => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Windows named pipes are not supported on this platform",
+            )),
+        }
+    }
+
+    pub(crate) fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        match self {
+            Self::Tcp(s) => s.set_read_timeout(timeout),
+            #[cfg(unix)]
+            Self::Unix(s) => s.set_read_timeout(timeout),
+            #[cfg(windows)]
+            Self::Pipe(s) => {
+                s.set_read_timeout(timeout);
+                Ok(())
+            }
+        }
+    }
+
+    pub(crate) fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        match self {
+            Self::Tcp(s) => s.set_write_timeout(timeout),
+            #[cfg(unix)]
+            Self::Unix(s) => s.set_write_timeout(timeout),
+            #[cfg(windows)]
+            Self::Pipe(s) => {
+                s.set_write_timeout(timeout);
+                Ok(())
+            }
+        }
+    }
+}
+
+impl Read for LocalStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Tcp(s) => s.read(buf),
+            #[cfg(unix)]
+            Self::Unix(s) => s.read(buf),
+            #[cfg(windows)]
+            Self::Pipe(s) => s.read(buf),
+        }
+    }
+}
+
+impl Write for LocalStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Tcp(s) => s.write(buf),
+            #[cfg(unix)]
+            Self::Unix(s) => s.write(buf),
+            #[cfg(windows)]
+            Self::Pipe(s) => s.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Tcp(s) => s.flush(),
+            #[cfg(unix)]
+            Self::Unix(s) => s.flush(),
+            #[cfg(windows)]
+            Self::Pipe(s) => s.flush(),
+        }
+    }
+}
+
+#[cfg(windows)]
+pub(crate) struct WindowsPipeStream {
+    handle: windows_sys::Win32::Foundation::HANDLE,
+    read_timeout: std::sync::Mutex<Option<Duration>>,
+    write_timeout: std::sync::Mutex<Option<Duration>>,
+}
+
+#[cfg(windows)]
+unsafe impl Send for WindowsPipeStream {}
+
+#[cfg(windows)]
+impl Drop for WindowsPipeStream {
+    fn drop(&mut self) {
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.handle);
+        }
+    }
+}
+
+#[cfg(windows)]
+impl WindowsPipeStream {
+    fn connect(name: &str, deadline: Instant) -> io::Result<Self> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Foundation::{
+            ERROR_PIPE_BUSY, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE,
+        };
+        use windows_sys::Win32::Storage::FileSystem::{
+            CreateFileW, FILE_FLAG_OVERLAPPED, OPEN_EXISTING,
+        };
+        use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
+
+        let wide: Vec<u16> = std::ffi::OsStr::new(name)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        loop {
+            let handle = unsafe {
+                CreateFileW(
+                    wide.as_ptr(),
+                    GENERIC_READ | GENERIC_WRITE,
+                    0,
+                    std::ptr::null(),
+                    OPEN_EXISTING,
+                    FILE_FLAG_OVERLAPPED,
+                    std::ptr::null_mut(),
+                )
+            };
+            if handle != INVALID_HANDLE_VALUE {
+                return Ok(Self {
+                    handle,
+                    read_timeout: std::sync::Mutex::new(None),
+                    write_timeout: std::sync::Mutex::new(None),
+                });
+            }
+            let err = io::Error::last_os_error();
+            if err.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "timed out waiting for busy named pipe",
+                    ));
+                }
+                let wait_ms = remaining.as_millis().clamp(1, u32::MAX as u128) as u32;
+                let ok = unsafe { WaitNamedPipeW(wide.as_ptr(), wait_ms) };
+                if ok == 0 {
+                    let wait_err = io::Error::last_os_error();
+                    if wait_err.kind() == io::ErrorKind::TimedOut {
+                        return Err(wait_err);
+                    }
+                    if Instant::now() >= deadline {
+                        return Err(wait_err);
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                continue;
+            }
+            return Err(err);
+        }
+    }
+
+    fn set_read_timeout(&self, timeout: Option<Duration>) {
+        *self.read_timeout.lock().unwrap_or_else(|e| e.into_inner()) = timeout;
+    }
+
+    fn set_write_timeout(&self, timeout: Option<Duration>) {
+        *self.write_timeout.lock().unwrap_or_else(|e| e.into_inner()) = timeout;
+    }
+
+    fn timeout_ms(slot: &std::sync::Mutex<Option<Duration>>) -> u32 {
+        match *slot.lock().unwrap_or_else(|e| e.into_inner()) {
+            Some(d) => d.as_millis().clamp(1, (u32::MAX - 1) as u128) as u32,
+            None => windows_sys::Win32::System::Threading::INFINITE,
+        }
+    }
+
+    fn finish_overlapped(
+        &self,
+        event: windows_sys::Win32::Foundation::HANDLE,
+        overlapped: &mut windows_sys::Win32::System::IO::OVERLAPPED,
+        timeout_ms: u32,
+        eof_on_broken_pipe: bool,
+    ) -> io::Result<usize> {
+        use windows_sys::Win32::Foundation::{
+            ERROR_BROKEN_PIPE, ERROR_PIPE_NOT_CONNECTED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+        };
+        use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult};
+        use windows_sys::Win32::System::Threading::WaitForSingleObject;
+
+        let wait = unsafe { WaitForSingleObject(event, timeout_ms) };
+        let mut transferred: u32 = 0;
+        if wait == WAIT_OBJECT_0 {
+            let ok = unsafe { GetOverlappedResult(self.handle, overlapped, &mut transferred, 0) };
+            if ok != 0 {
+                return Ok(transferred as usize);
+            }
+            let err = io::Error::last_os_error();
+            if eof_on_broken_pipe
+                && matches!(
+                    err.raw_os_error(),
+                    Some(x) if x == ERROR_BROKEN_PIPE as i32 || x == ERROR_PIPE_NOT_CONNECTED as i32
+                )
+            {
+                return Ok(0);
+            }
+            return Err(err);
+        }
+        unsafe {
+            CancelIoEx(self.handle, overlapped);
+            let _ = GetOverlappedResult(self.handle, overlapped, &mut transferred, 1);
+        }
+        if wait == WAIT_TIMEOUT {
+            Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "named pipe I/O timed out",
+            ))
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Read for WindowsPipeStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        use windows_sys::Win32::Foundation::{
+            CloseHandle, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_PIPE_NOT_CONNECTED,
+        };
+        use windows_sys::Win32::Storage::FileSystem::ReadFile;
+        use windows_sys::Win32::System::IO::OVERLAPPED;
+        use windows_sys::Win32::System::Threading::CreateEventW;
+
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+        if event.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+        overlapped.hEvent = event;
+        let len = buf.len().min(u32::MAX as usize) as u32;
+        let mut read_bytes: u32 = 0;
+        let ok = unsafe { ReadFile(self.handle, buf.as_mut_ptr(), len, &mut read_bytes, &mut overlapped) };
+        let result = if ok != 0 {
+            Ok(read_bytes as usize)
+        } else {
+            let err = io::Error::last_os_error();
+            match err.raw_os_error() {
+                Some(x) if x == ERROR_IO_PENDING as i32 => {
+                    self.finish_overlapped(event, &mut overlapped, Self::timeout_ms(&self.read_timeout), true)
+                }
+                Some(x)
+                    if x == ERROR_BROKEN_PIPE as i32 || x == ERROR_PIPE_NOT_CONNECTED as i32 =>
+                {
+                    Ok(0)
+                }
+                _ => Err(err),
+            }
+        };
+        unsafe {
+            CloseHandle(event);
+        }
+        result
+    }
+}
+
+#[cfg(windows)]
+impl Write for WindowsPipeStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        use windows_sys::Win32::Foundation::{CloseHandle, ERROR_IO_PENDING};
+        use windows_sys::Win32::Storage::FileSystem::WriteFile;
+        use windows_sys::Win32::System::IO::OVERLAPPED;
+        use windows_sys::Win32::System::Threading::CreateEventW;
+
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+        if event.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+        overlapped.hEvent = event;
+        let len = buf.len().min(u32::MAX as usize) as u32;
+        let mut written: u32 = 0;
+        let ok = unsafe { WriteFile(self.handle, buf.as_ptr(), len, &mut written, &mut overlapped) };
+        let result = if ok != 0 {
+            Ok(written as usize)
+        } else {
+            let err = io::Error::last_os_error();
+            if err.raw_os_error() == Some(ERROR_IO_PENDING as i32) {
+                self.finish_overlapped(event, &mut overlapped, Self::timeout_ms(&self.write_timeout), false)
+            } else {
+                Err(err)
+            }
+        };
+        unsafe {
+            CloseHandle(event);
+        }
+        result
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn remaining_budget(deadline: Instant) -> Result<Duration, HttpError> {
+    let rem = deadline.saturating_duration_since(Instant::now());
+    if rem.is_zero() {
+        Err(HttpError::Timeout("timed out".into()))
+    } else {
+        Ok(rem)
+    }
+}
+
+fn map_io_error(err: io::Error) -> HttpError {
+    if matches!(err.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) {
+        HttpError::Timeout(err.to_string())
+    } else {
+        HttpError::Transport(err.to_string())
+    }
+}
+
+pub(crate) fn http_request(
+    endpoint: &ControllerEndpoint,
+    secret: &str,
+    method: &str,
+    path: &str,
+    body: Option<&[u8]>,
+    timeout: Duration,
+    max_bytes: usize,
+) -> Result<HttpResponse, HttpError> {
+    let deadline = Instant::now() + timeout;
+    let connect_timeout = remaining_budget(deadline)?;
+    let mut stream = LocalStream::connect(endpoint, connect_timeout).map_err(map_io_error)?;
+    let write_timeout = remaining_budget(deadline)?;
+    stream.set_write_timeout(Some(write_timeout)).map_err(map_io_error)?;
+
+    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n");
+    if !secret.is_empty() {
+        req.push_str(&format!("Authorization: Bearer {secret}\r\n"));
+    }
+    if let Some(payload) = body {
+        req.push_str(&format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            payload.len()
+        ));
+    }
+    req.push_str("\r\n");
+
+    stream.write_all(req.as_bytes()).map_err(map_io_error)?;
+    if let Some(payload) = body {
+        let write_timeout = remaining_budget(deadline)?;
+        stream.set_write_timeout(Some(write_timeout)).map_err(map_io_error)?;
+        stream.write_all(payload).map_err(map_io_error)?;
+    }
+    stream.flush().map_err(map_io_error)?;
+
+    let mut buf = Vec::with_capacity(2048);
+    let mut scratch = [0u8; READ_CHUNK];
+    let header_end = loop {
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos;
+        }
+        if buf.len() >= MAX_HEADER_BYTES {
+            return Err(HttpError::Transport("HTTP response headers too large".into()));
+        }
+        let read_timeout = remaining_budget(deadline)?;
+        stream.set_read_timeout(Some(read_timeout)).map_err(map_io_error)?;
+        let n = stream.read(&mut scratch).map_err(map_io_error)?;
+        if n == 0 {
+            return Err(HttpError::Transport("unexpected EOF reading HTTP headers".into()));
+        }
+        buf.extend_from_slice(&scratch[..n]);
+    };
+
+    let header_bytes = &buf[..header_end];
+    let header_str = std::str::from_utf8(header_bytes)
+        .map_err(|_| HttpError::Transport("invalid UTF-8 in HTTP headers".into()))?;
+    let mut lines = header_str.split("\r\n");
+    let status_line = lines
+        .next()
+        .ok_or_else(|| HttpError::Transport("missing HTTP status line".into()))?;
+    let status: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .ok_or_else(|| HttpError::Transport(format!("malformed HTTP status line: {status_line}")))?
+        .parse()
+        .map_err(|_| HttpError::Transport(format!("invalid HTTP status code: {status_line}")))?;
+
+    let mut content_length: Option<usize> = None;
+    let mut chunked = false;
+    for line in lines {
+        if let Some((name, value)) = line.split_once(':') {
+            let name = name.trim();
+            let value = value.trim();
+            if name.eq_ignore_ascii_case("content-length") {
+                content_length = Some(
+                    value
+                        .parse::<usize>()
+                        .map_err(|_| HttpError::Transport("invalid Content-Length header".into()))?,
+                );
+            } else if name.eq_ignore_ascii_case("transfer-encoding")
+                && value.to_ascii_lowercase().contains("chunked")
+            {
+                chunked = true;
+            }
+        }
+    }
+
+    if method.eq_ignore_ascii_case("HEAD")
+        || status == 204
+        || status == 304
+        || (100..200).contains(&status)
+    {
+        return Ok(HttpResponse {
+            status,
+            body: Vec::new(),
+        });
+    }
+
+    let initial = buf.split_off(header_end + 4);
+    let body = if chunked {
+        read_chunked(&mut stream, initial, deadline, max_bytes)?
+    } else if let Some(expected) = content_length {
+        if expected > max_bytes {
+            return Err(HttpError::ResponseTooLarge);
+        }
+        read_exact_len(&mut stream, initial, expected, deadline)?
+    } else {
+        read_to_eof_capped(&mut stream, initial, deadline, max_bytes)?
+    };
+
+    Ok(HttpResponse { status, body })
+}
+
+fn read_more(
+    stream: &mut LocalStream,
+    buf: &mut Vec<u8>,
+    deadline: Instant,
+) -> Result<usize, HttpError> {
+    let mut scratch = [0u8; READ_CHUNK];
+    let read_timeout = remaining_budget(deadline)?;
+    stream.set_read_timeout(Some(read_timeout)).map_err(map_io_error)?;
+    let n = stream.read(&mut scratch).map_err(map_io_error)?;
+    buf.extend_from_slice(&scratch[..n]);
+    Ok(n)
+}
+
+fn read_exact_len(
+    stream: &mut LocalStream,
+    mut buf: Vec<u8>,
+    expected: usize,
+    deadline: Instant,
+) -> Result<Vec<u8>, HttpError> {
+    while buf.len() < expected {
+        let n = read_more(stream, &mut buf, deadline)?;
+        if n == 0 {
+            return Err(HttpError::Transport("unexpected EOF reading HTTP body".into()));
+        }
+    }
+    buf.truncate(expected);
+    Ok(buf)
+}
+
+fn read_to_eof_capped(
+    stream: &mut LocalStream,
+    mut buf: Vec<u8>,
+    deadline: Instant,
+    max_bytes: usize,
+) -> Result<Vec<u8>, HttpError> {
+    if buf.len() > max_bytes {
+        return Err(HttpError::ResponseTooLarge);
+    }
+    loop {
+        let n = read_more(stream, &mut buf, deadline)?;
+        if buf.len() > max_bytes {
+            return Err(HttpError::ResponseTooLarge);
+        }
+        if n == 0 {
+            return Ok(buf);
+        }
+    }
+}
+
+fn read_chunked(
+    stream: &mut LocalStream,
+    mut pending: Vec<u8>,
+    deadline: Instant,
+    max_bytes: usize,
+) -> Result<Vec<u8>, HttpError> {
+    let mut out = Vec::new();
+    let mut cursor = 0usize;
+    loop {
+        let line_end = loop {
+            if let Some(rel) = pending[cursor..].windows(2).position(|w| w == b"\r\n") {
+                break cursor + rel;
+            }
+            if pending.len() - cursor > 1024 {
+                return Err(HttpError::Transport("HTTP chunk header too long".into()));
+            }
+            let n = read_more(stream, &mut pending, deadline)?;
+            if n == 0 {
+                return Err(HttpError::Transport("unexpected EOF in HTTP chunk header".into()));
+            }
+        };
+        let size_line = std::str::from_utf8(&pending[cursor..line_end])
+            .map_err(|_| HttpError::Transport("invalid UTF-8 in HTTP chunk size".into()))?;
+        let size_hex = size_line.split(';').next().unwrap_or("").trim();
+        let chunk_len = usize::from_str_radix(size_hex, 16)
+            .map_err(|_| HttpError::Transport(format!("invalid HTTP chunk size: {size_hex}")))?;
+        cursor = line_end + 2;
+        if chunk_len == 0 {
+            // Drain trailing CRLF/trailers minimally if available; connection is closed anyway.
+            return Ok(out);
+        }
+        if out.len().saturating_add(chunk_len) > max_bytes {
+            return Err(HttpError::ResponseTooLarge);
+        }
+        let needed = cursor.saturating_add(chunk_len).saturating_add(2);
+        while pending.len() < needed {
+            let n = read_more(stream, &mut pending, deadline)?;
+            if n == 0 {
+                return Err(HttpError::Transport("unexpected EOF in HTTP chunk body".into()));
+            }
+        }
+        out.extend_from_slice(&pending[cursor..cursor + chunk_len]);
+        if &pending[cursor + chunk_len..cursor + chunk_len + 2] != b"\r\n" {
+            return Err(HttpError::Transport("missing CRLF after HTTP chunk body".into()));
+        }
+        cursor = needed;
+        if cursor > 64 * 1024 {
+            pending.drain(..cursor);
+            cursor = 0;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    fn short_unix_dir() -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix("cb")
+            .tempdir_in("/tmp")
+            .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_http_supports_get_put_patch_delete_chunked_and_204() {
+        use std::os::unix::net::UnixListener;
+
+        let dir = short_unix_dir();
+        let sock = dir.path().join("ctrl.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let server = std::thread::spawn(move || {
+            for idx in 0..5 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut req = Vec::new();
+                let mut buf = [0u8; 2048];
+                loop {
+                    let n = stream.read(&mut buf).unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                    if let Some(end) = req.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let headers = String::from_utf8_lossy(&req[..end]).to_ascii_lowercase();
+                        let len = headers
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length: "))
+                            .and_then(|s| s.parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if req.len() >= end + 4 + len {
+                            break;
+                        }
+                    }
+                }
+                let text = String::from_utf8(req).unwrap();
+                match idx {
+                    0 => {
+                        assert!(text.starts_with("GET /version HTTP/1.1"));
+                        let body = r#"{"version":"v1.19.32"}"#;
+                        write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+                    }
+                    1 => {
+                        assert!(text.starts_with("PUT /proxies/A HTTP/1.1"));
+                        assert!(text.contains(r#"{"name":"node1"}"#));
+                        write!(stream, "HTTP/1.1 204 No Content\r\n\r\n").unwrap();
+                    }
+                    2 => {
+                        assert!(text.starts_with("PATCH /configs HTTP/1.1"));
+                        assert!(text.contains(r#"{"mode":"global"}"#));
+                        write!(stream, "HTTP/1.1 204 No Content\r\n\r\n").unwrap();
+                    }
+                    3 => {
+                        assert!(text.starts_with("DELETE /connections/1 HTTP/1.1"));
+                        write!(stream, "HTTP/1.1 204 No Content\r\n\r\n").unwrap();
+                    }
+                    _ => {
+                        assert!(text.starts_with("GET /proxies HTTP/1.1"));
+                        let resp = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n7\r\n{\"ok\":t\r\n4\r\nrue}\r\n0\r\n\r\n";
+                        stream.write_all(resp.as_bytes()).unwrap();
+                    }
+                }
+            }
+        });
+
+        let endpoint = ControllerEndpoint::Unix {
+            path: sock.to_string_lossy().into_owned(),
+        };
+        let r0 = http_request(&endpoint, "", "GET", "/version", None, Duration::from_secs(2), 4096).unwrap();
+        assert_eq!(r0.status, 200);
+        assert_eq!(String::from_utf8(r0.body).unwrap(), r#"{"version":"v1.19.32"}"#);
+
+        let r1 = http_request(&endpoint, "", "PUT", "/proxies/A", Some(br#"{"name":"node1"}"#), Duration::from_secs(2), 4096).unwrap();
+        assert_eq!(r1.status, 204);
+        assert!(r1.body.is_empty());
+
+        let r2 = http_request(&endpoint, "", "PATCH", "/configs", Some(br#"{"mode":"global"}"#), Duration::from_secs(2), 4096).unwrap();
+        assert_eq!(r2.status, 204);
+
+        let r3 = http_request(&endpoint, "", "DELETE", "/connections/1", None, Duration::from_secs(2), 4096).unwrap();
+        assert_eq!(r3.status, 204);
+
+        let r4 = http_request(&endpoint, "", "GET", "/proxies", None, Duration::from_secs(2), 4096).unwrap();
+        assert_eq!(r4.status, 200);
+        assert_eq!(String::from_utf8(r4.body).unwrap(), r#"{"ok":true}"#);
+
+        server.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_http_enforces_timeout_and_size_limit() {
+        use std::os::unix::net::UnixListener;
+
+        let dir = short_unix_dir();
+        let sock = dir.path().join("slow.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let server = std::thread::spawn(move || {
+            let (_s1, _) = listener.accept().unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            let (mut s2, _) = listener.accept().unwrap();
+            let _ = write!(s2, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{}", "x".repeat(100));
+        });
+
+        let endpoint = ControllerEndpoint::Unix {
+            path: sock.to_string_lossy().into_owned(),
+        };
+        let timeout_err = http_request(&endpoint, "", "GET", "/version", None, Duration::from_millis(80), 4096).unwrap_err();
+        assert!(matches!(timeout_err, HttpError::Timeout(_)), "{timeout_err:?}");
+
+        let size_err = http_request(&endpoint, "", "GET", "/big", None, Duration::from_secs(2), 16).unwrap_err();
+        assert!(matches!(size_err, HttpError::ResponseTooLarge), "{size_err:?}");
+
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn tcp_http_roundtrip_and_chunked_decoding() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut req = [0u8; 512];
+            let n = stream.read(&mut req).unwrap();
+            let text = String::from_utf8_lossy(&req[..n]);
+            assert!(text.to_ascii_lowercase().contains("authorization: bearer sec"));
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5;ext=1\r\nhello\r\n6\r\n world\r\n0\r\n\r\n")
+                .unwrap();
+        });
+        let ep = ControllerEndpoint::Tcp { port };
+        let resp = http_request(&ep, "sec", "GET", "/version", None, Duration::from_secs(2), 1024).unwrap();
+        assert_eq!(resp.status, 200);
+        assert_eq!(resp.body, b"hello world");
+        server.join().unwrap();
+    }
+}

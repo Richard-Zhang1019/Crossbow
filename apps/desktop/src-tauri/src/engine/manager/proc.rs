@@ -396,30 +396,54 @@ fn verified_updated_core(pid: u32, expected: &Path, work_dir: &Path) -> bool {
     if !text.status.success() || !mapped {
         return false;
     }
-    let Ok(listener) = crate::process::command("/usr/sbin/lsof")
-        .args([
-            "-nP",
-            "-a",
-            "-p",
-            &pid.to_string(),
-            "-i",
-            &format!("TCP:{}", d.port),
-            "-sTCP:LISTEN",
-            "-Fp",
-        ])
-        .output()
-    else {
+    let Some(endpoint) = d.resolved_endpoint() else {
         return false;
     };
-    if !listener.status.success()
-        || !String::from_utf8_lossy(&listener.stdout)
-            .lines()
-            .any(|line| line == format!("p{pid}"))
-    {
+    let listener = match &endpoint {
+        ControllerEndpoint::Tcp { port } => crate::process::command("/usr/sbin/lsof")
+            .args([
+                "-nP",
+                "-a",
+                "-p",
+                &pid.to_string(),
+                "-i",
+                &format!("TCP:{port}"),
+                "-sTCP:LISTEN",
+                "-Fp",
+            ])
+            .output(),
+        ControllerEndpoint::Unix { path } => {
+            let parent_ok = Path::new(path)
+                .parent()
+                .is_some_and(verify_private_socket_dir);
+            if !parent_ok {
+                return false;
+            }
+            crate::process::command("/usr/sbin/lsof")
+                .args(["-nP", "-a", "-p", &pid.to_string(), "-U", "-Fpn"])
+                .output()
+        }
+        ControllerEndpoint::NamedPipe { .. } => return false,
+    };
+    let Ok(listener) = listener else {
+        return false;
+    };
+    let stdout = String::from_utf8_lossy(&listener.stdout);
+    let owns_endpoint = match &endpoint {
+        ControllerEndpoint::Tcp { .. } => stdout.lines().any(|line| line == format!("p{pid}")),
+        ControllerEndpoint::Unix { path } => {
+            stdout.lines().any(|line| line == format!("p{pid}"))
+                && stdout
+                    .lines()
+                    .any(|line| line.strip_prefix('n') == Some(path.as_str()))
+        }
+        ControllerEndpoint::NamedPipe { .. } => false,
+    };
+    if !listener.status.success() || !owns_endpoint {
         return false;
     }
     let probe = ControllerProbe {
-        port: d.port,
+        endpoint,
         secret: d.secret,
     };
     probe.wait_ready(Duration::from_secs(2), || false, || !pid_is_alive(pid))

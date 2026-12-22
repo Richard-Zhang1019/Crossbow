@@ -1,18 +1,21 @@
 # Crossbow 与 mihomo 内核的交互协议
 
-桌面端通过 YAML 文件和 CLI 参数启动 mihomo。运行时，壳层通过 `127.0.0.1` 上的
-HTTP REST（External Controller）和 WebSocket 与内核交换 JSON。实现文件见 §9。
+桌面端通过 YAML 文件和 CLI 参数启动 mihomo。运行时，壳层默认通过本地私有 IPC
+（macOS/Linux 为 Unix Domain Socket，Windows 为 Named Pipe）以 HTTP REST
+（External Controller）和 WebSocket 与内核交换 JSON；`sing-box` 以及
+Windows/Linux 特权服务托管内核保留 `127.0.0.1` TCP + Bearer secret。实现文件见 §9。
 
 ## 1. 交互模型
 
-mihomo 作为独立进程运行。`CoreManager` 管理启动、就绪探测、崩溃重启和停止。
+mihomo 作为独立进程运行。`CoreManager` 管理启动、就绪探测、崩溃重启和停止，
+并为每次会话分配单调递增的 `session_generation`。
 Windows 和 Linux 的 TUN 内核可由平台服务拉起。
 
 | 通道 | 载体 | 位置 | 用途 |
 |---|---|---|---|
 | 启动配置 | YAML 文件 + CLI 参数 | 普通 sidecar 使用 `<workdir>/config.yaml`，TUN 服务可生成自己的运行配置 | 订阅渲染结果 + 运行时参数注入 |
-| 控制面 | HTTP REST（JSON） | `127.0.0.1:<controller_port>` | 模式切换、代理组快照、节点选择、测速、连接管理、配置热重载 |
-| 数据面 | WebSocket（JSON） | `127.0.0.1:<controller_port>` | traffic / connections / logs 三路实时推送 |
+| 控制面 | HTTP REST（JSON） | macOS/Linux：`external-controller-unix`（`0700` 私有目录）；Windows：`external-controller-pipe`（限定当前用户 SID）；`sing-box` 与特权服务：`127.0.0.1:<controller_port>` | 模式切换、代理组快照、节点选择、测速、连接管理、配置热重载 |
+| 数据面 | WebSocket（JSON） | 同控制面端点 | traffic / connections / logs 三路实时推送 |
 | 数据平面 | HTTP + SOCKS5 混合代理 | 默认 `127.0.0.1:<mixed_port>`，启用局域网接入时可监听所有接口 | 应用与系统代理的实际流量入口 |
 
 前端 UI 不直连内核：UI → Tauri 命令 → Rust 壳 → 控制 API。WS 数据由 Rust 侧
@@ -20,24 +23,20 @@ Windows 和 Linux 的 TUN 内核可由平台服务拉起。
 `logs://data`）转发给页面——连接页 ≥1s 一帧、最多 1000 行，日志 300ms / 20 条批量，
 避免大快照刷爆 webview。
 
-## 2. 控制通道与鉴权
+## 2. 控制通道、鉴权与会话代次
 
-- **监听**：`external-controller: 127.0.0.1:<controller_port>`，随 `config.yaml` 注入；
-  `controller_port` 为 0 时不注入控制器（测试/无头场景）。
-- **端口**：运行时用 `free_port()` 分配（先 `bind 127.0.0.1:0` 拿空闲端口再释放），
-  并显式避开 `mixed_port`，防止自相争抢。
-- **密钥**：`Uuid::new_v4().simple()`（32 位 hex），随 `secret` 字段写入配置；每次启动链恒定。
-- **REST 鉴权**：请求头 `Authorization: Bearer <secret>`。
-- **WS 鉴权**：查询参数 `token=<secret>`。[`ws_url`](../apps/desktop/src-tauri/src/engine/bridge_ws.rs)
-  对普通路径使用 `?token=`，对已有查询串的路径使用 `&token=`，例如 `/logs?level=info&token=…`。
-  `ws_url_includes_token` 覆盖这两种拼接方式。
+- **端点选择**：
+  - **macOS / Linux（普通与 macOS setuid TUN mihomo）**：注入 `external-controller-unix: <dir>/c-<12hex>.sock`，并显式移除订阅自带的 `external-controller` / `external-controller-pipe` / `external-controller-tls` / `secret`。上游 mihomo `v1.19.32` 会将 socket 设为 `0666` 且跳过 secret 鉴权，因此访问边界依赖父目录为用户独占 `0700` 且非符号链接（`sun_path` 上限按 100 字节保护，超长或目录校验失败时回退 TCP）。
+  - **Windows（用户态 mihomo）**：注入 `external-controller-pipe: \\.\pipe\crossbow-ctrl-<32hex>`，并显式移除其他控制器键。启动子进程时注入 `LISTEN_NAMEDPIPE_SDDL=D:PAI(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;<CURRENT_USER_SID>)`，拒绝其他普通用户访问；无法获取 SID 时回退 TCP。
+  - **`sing-box` 与 Windows/Linux 特权服务托管 mihomo**：保留 `external-controller: 127.0.0.1:<controller_port>` + 随机 `secret`（`sing-box v1.14.2` `clash_api` 仅支持 TCP；特权服务保留 `ControllerProxy` 白名单代理）。
+  - 无有效控制器端点（测试/无头场景）时不注入控制器键。
+- **TCP 端口与密钥**：回退 TCP 路径由 `free_port()` 分配（先 `bind 127.0.0.1:0` 拿空闲端口再释放）并避开 `mixed_port`；密钥为 `Uuid::new_v4().simple()`（32 位 hex）。
+- **REST 鉴权与传输**：TCP 走 `ureq` + `Authorization: Bearer <secret>`（关闭 env 代理）；Unix/Named Pipe 走 `engine/api/transport.rs` 的轻量本地 HTTP/1.1 客户端（支持 `Content-Length`、`Transfer-Encoding: chunked`、`204`、超时与响应体上限）。
+- **WS 鉴权与传输**：`LocalStream` 统一 Tcp/Unix/Named Pipe 供 `tungstenite` 复用。TCP 使用 `ws://127.0.0.1:<port><path>?token=<secret>`（已有查询串用 `&token=`）；Unix/Pipe 使用 `ws://localhost<path>...`。`ws_url_includes_token` 覆盖两种拼接方式。
+- **会话代次（`session_generation`）**：`CoreManager` 维护单调递增 `AtomicU64`，在启动、收养、崩溃重拉、停止与外部进程死亡时递增。就绪探测、`fail_batch`、`WsHub`（拒绝过期订阅并在 `<=50ms` 内终止旧读线程）以及热重载缓存写回（`reload_final_config`）均校验代次，杜绝重启竞态。
+- **描述符兼容**：`core-descriptor.json` 写入 `endpoint` 同时保留 `port` 兼容字段；读取时若无 `endpoint` 且 `port != 0`，自动兼容为 `ControllerEndpoint::Tcp { port }`，支持从旧版本轻量交接无缝收养。
 - **路径编码**：组名/节点名常含中文、空格、emoji，路径段按 RFC 3986 百分号编码
   （字母数字与 `-_.~` 保留），例：`/proxies/%E9%A6%99%E6%B8%AF%20%E8%87%AA%E5%8A%A8`。
-- **环境代理隔离**：客户端构造时关闭 env 代理（`try_proxy_from_env(false)`），
-  防止回环控制请求被系统代理劫持。
-
-早期的 [总体设计](DESIGN.md#34-各平台系统能力) 规划过 macOS Unix socket 和 Windows 命名管道。
-桌面壳访问 mihomo 控制器使用 loopback TCP。Windows 和 Linux 的 TUN 服务另有本地 IPC。
 
 ## 3. 协议清单
 

@@ -25,6 +25,8 @@ pub(super) fn wait_test_core(manager: &CoreManager) {
 }
 
 pub(super) fn record_test_external_start(manager: &CoreManager, pid: u32, port: u16, secret: &str) {
+    let endpoint = ControllerEndpoint::Tcp { port };
+    let generation = manager.shared.next_generation();
     {
         let mut inner = manager
             .shared
@@ -36,11 +38,15 @@ pub(super) fn record_test_external_start(manager: &CoreManager, pid: u32, port: 
         inner.external_pid = Some(pid);
         inner.external_binary = Some(manager.shared.binary_path.clone());
         inner.detached = true;
-        inner.controller = Some((port, secret.into()));
+        inner.controller = Some(ControllerHandle {
+            endpoint: endpoint.clone(),
+            secret: secret.into(),
+            generation,
+        });
     }
     manager
         .shared
-        .write_descriptor(pid, port, secret, &manager.shared.binary_path)
+        .write_descriptor(pid, &endpoint, secret, &manager.shared.binary_path)
         .unwrap();
 }
 

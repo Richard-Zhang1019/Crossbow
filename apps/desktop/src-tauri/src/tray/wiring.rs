@@ -248,21 +248,20 @@ pub(crate) fn sync_tray_traffic(handle: &AppHandle) {
     let Some(state) = handle.try_state::<AppState>() else {
         return;
     };
+    state.ws.set_generation(state.core().current_generation());
     if state.core().status() == CoreStatus::Running {
-        if let Some((port, secret)) = state.core().controller() {
+        if let Some(ctrl) = state.core().controller() {
             let h = handle.clone();
-            let _ = state
-                .ws
-                .subscribe_traffic_tray(port, &secret, move |up, down| {
-                    // 速率历史环形缓冲（#181）：托盘通道常驻每秒必推，与页面
-                    // 存亡无关，切页期间也持续采样
-                    if let Some(state) = h.try_state::<AppState>() {
-                        state.traffic_history_push(up, down);
-                    }
-                    // macOS：富文本双行速率（借道底层 NSStatusItem）；其余平台无操作
-                    #[cfg(target_os = "macos")]
-                    crate::tray::speed::set_speed(&h, up, down);
-                });
+            let _ = state.ws.subscribe_traffic_tray(&ctrl, move |up, down| {
+                // 速率历史环形缓冲（#181）：托盘通道常驻每秒必推，与页面
+                // 存亡无关，切页期间也持续采样
+                if let Some(state) = h.try_state::<AppState>() {
+                    state.traffic_history_push(up, down);
+                }
+                // macOS：富文本双行速率（借道底层 NSStatusItem）；其余平台无操作
+                #[cfg(target_os = "macos")]
+                crate::tray::speed::set_speed(&h, up, down);
+            });
             #[cfg(target_os = "macos")]
             ensure_tray_speed_watchdog(handle);
             resubscribe_page_channels(handle);
@@ -281,16 +280,15 @@ pub(crate) fn sync_traffic_stats(handle: &AppHandle) {
     let Some(state) = handle.try_state::<AppState>() else {
         return;
     };
+    state.ws.set_generation(state.core().current_generation());
     if state.core().status() == CoreStatus::Running {
-        if let Some((port, secret)) = state.core().controller() {
+        if let Some(ctrl) = state.core().controller() {
             let h = handle.clone();
-            let _ = state
-                .ws
-                .subscribe_stats_connections(port, &secret, move |txt| {
-                    if let Some(state) = h.try_state::<AppState>() {
-                        state.traffic_stats_ingest(txt);
-                    }
-                });
+            let _ = state.ws.subscribe_stats_connections(&ctrl, move |txt| {
+                if let Some(state) = h.try_state::<AppState>() {
+                    state.traffic_stats_ingest(txt);
+                }
+            });
         }
         return;
     }
@@ -307,13 +305,14 @@ pub(crate) fn resubscribe_page_channels(app: &AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
+    state.ws.set_generation(state.core().current_generation());
     if state.core().status() != CoreStatus::Running {
         return;
     }
     if !state.ws.any_page_channel_wanted() {
         return;
     }
-    let Some((port, secret)) = state.core().controller() else {
+    let Some(ctrl) = state.core().controller() else {
         return;
     };
     ensure_page_channel_watchdog(app);
@@ -321,9 +320,9 @@ pub(crate) fn resubscribe_page_channels(app: &AppHandle) {
     let emit = move |ev: &'static str, payload: serde_json::Value| {
         let _ = h.emit(ev, payload);
     };
-    let _ = state.ws.subscribe_traffic(port, &secret, emit.clone());
-    let _ = state.ws.subscribe_connections(port, &secret, emit.clone());
-    let _ = state.ws.subscribe_logs(port, &secret, emit);
+    let _ = state.ws.subscribe_traffic(&ctrl, emit.clone());
+    let _ = state.ws.subscribe_connections(&ctrl, emit.clone());
+    let _ = state.ws.subscribe_logs(&ctrl, emit);
 }
 
 /// 页面通道冻结看门狗：内核 Running 但页面 traffic/connections 通道静默
@@ -362,14 +361,13 @@ pub(crate) fn update_logs_persistence(app: &AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
+    state.ws.set_generation(state.core().current_generation());
     if state.core().status() == CoreStatus::Running {
-        if let Some((port, secret)) = state.core().controller() {
+        if let Some(ctrl) = state.core().controller() {
             let h = app.clone();
-            let _ = state
-                .ws
-                .subscribe_logs(port, &secret, move |event, payload| {
-                    let _ = h.emit(event, payload);
-                });
+            let _ = state.ws.subscribe_logs(&ctrl, move |event, payload| {
+                let _ = h.emit(event, payload);
+            });
         }
     } else {
         state.ws.stop_logs();
@@ -382,17 +380,15 @@ pub(crate) fn update_logs_persistence(app: &AppHandle) {
         state.ws.unsubscribe("logs-file");
         return;
     }
-    let Some((port, secret)) = state.core().controller() else {
+    let Some(ctrl) = state.core().controller() else {
         return;
     };
     let mut writer = crate::diagnostics::log_files::DailyWriter::new(
         crate::diagnostics::log_files::logs_dir(&state.data_dir),
     );
-    let _ = state
-        .ws
-        .subscribe_logs_file(port, &secret, move |level, payload| {
-            writer.write(level, payload);
-        });
+    let _ = state.ws.subscribe_logs_file(&ctrl, move |level, payload| {
+        writer.write(level, payload);
+    });
 }
 
 /// 保留期清理：启动时与每 6 小时各跑一次（按当前设置的天数）。

@@ -54,13 +54,19 @@ impl Controller {
         }))
         .map_err(|e| e.to_string())?;
         let resp = self
-            .write_req("PATCH", "/configs")
-            .send_bytes(&body)
+            .call_raw(
+                Self::write_agent(),
+                "PATCH",
+                "/configs",
+                Some(&body),
+                None,
+                transport::DEFAULT_MAX_RESPONSE_BYTES,
+            )
             .map_err(|e| format!("patch tun: {e}"))?;
-        if resp.status() < 300 {
+        if resp.status < 300 {
             Ok(())
         } else {
-            Err(format!("patch tun: HTTP {}", resp.status()))
+            Err(format!("patch tun: HTTP {}", resp.status))
         }
     }
 
@@ -74,20 +80,20 @@ impl Controller {
             "payload": ""
         }))
         .map_err(|e| e.to_string())?;
-        let resp = Self::req_on(
-            Self::reload_agent(),
-            self.port,
-            &self.secret,
-            "PUT",
-            "/configs?force=true",
-        )
-        .set("Connection", "close")
-        .send_bytes(&body)
-        .map_err(|e| format!("reload config: {e}"))?;
-        if resp.status() < 300 {
+        let resp = self
+            .call_raw(
+                Self::reload_agent(),
+                "PUT",
+                "/configs?force=true",
+                Some(&body),
+                Some(Duration::from_secs(60)),
+                transport::DEFAULT_MAX_RESPONSE_BYTES,
+            )
+            .map_err(|e| format!("reload config: {e}"))?;
+        if resp.status < 300 {
             Ok(())
         } else {
-            Err(format!("reload config: HTTP {}", resp.status()))
+            Err(format!("reload config: HTTP {}", resp.status))
         }
     }
 
@@ -109,13 +115,19 @@ impl Controller {
         let body =
             serde_json::to_vec(&serde_json::json!({ "mode": mode })).map_err(|e| e.to_string())?;
         let resp = self
-            .write_req("PATCH", "/configs")
-            .send_bytes(&body)
+            .call_raw(
+                Self::write_agent(),
+                "PATCH",
+                "/configs",
+                Some(&body),
+                None,
+                transport::DEFAULT_MAX_RESPONSE_BYTES,
+            )
             .map_err(|e| format!("patch mode: {e}"))?;
-        if resp.status() < 300 {
+        if resp.status < 300 {
             Ok(())
         } else {
-            Err(format!("patch mode: HTTP {}", resp.status()))
+            Err(format!("patch mode: HTTP {}", resp.status))
         }
     }
 
@@ -133,43 +145,44 @@ impl Controller {
     /// 返回 DNS 报文 JSON（Status/Answer），不含上游与缓存字段——调用方不得
     /// 从 TTL 反推缓存命中。
     pub fn dns_query(&self, name: &str, record_type: &str) -> Result<serde_json::Value, String> {
-        use std::io::Read;
-        const LIMIT: u64 = 256 * 1024;
-        let response = self
-            .req("GET", &dns_query_path(name, record_type))
-            .call()
-            .map_err(|error| {
-                if matches!(&error, ureq::Error::Transport(_))
-                    && error.to_string().to_ascii_lowercase().contains("timed out")
-                {
+        const LIMIT: usize = 256 * 1024;
+        let resp = self
+            .call_raw(
+                Self::agent(),
+                "GET",
+                &dns_query_path(name, record_type),
+                None,
+                Some(Duration::from_secs(5)),
+                LIMIT,
+            )
+            .map_err(|error| match error {
+                HttpCallError::Timeout(_) => {
                     "DNS query timeout: controller round trip exceeded its budget".to_string()
-                } else {
-                    "DNS query failed: controller request failed".to_string()
                 }
+                HttpCallError::TooLarge => "DNS query response too large".to_string(),
+                _ => "DNS query failed: controller request failed".to_string(),
             })?;
-        let mut bytes = Vec::new();
-        response
-            .into_reader()
-            .take(LIMIT + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| "DNS query response read failed".to_string())?;
-        if bytes.len() as u64 > LIMIT {
-            return Err("DNS query response too large".into());
-        }
-        serde_json::from_slice(&bytes).map_err(|_| "DNS query response is not valid JSON".into())
+        serde_json::from_slice(&resp.body)
+            .map_err(|_| "DNS query response is not valid JSON".into())
     }
 
     /// 断开单条连接。
     pub fn close_connection(&self, id: &str) -> Result<(), String> {
         let path = connection_delete_path(id)?;
         let resp = self
-            .req("DELETE", &path)
-            .call()
+            .call_raw(
+                Self::agent(),
+                "DELETE",
+                &path,
+                None,
+                None,
+                transport::DEFAULT_MAX_RESPONSE_BYTES,
+            )
             .map_err(|e| format!("close connection: {e}"))?;
-        if resp.status() < 300 {
+        if resp.status < 300 {
             Ok(())
         } else {
-            Err(format!("close connection: HTTP {}", resp.status()))
+            Err(format!("close connection: HTTP {}", resp.status))
         }
     }
 }

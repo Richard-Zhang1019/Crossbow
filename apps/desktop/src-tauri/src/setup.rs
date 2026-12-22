@@ -127,8 +127,8 @@ pub(crate) fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::
     // upgrade cleared the preference. Reconcile from the live API.
     #[cfg(target_os = "macos")]
     if adopted && crate::engine::download::is_core_bin(&core.binary_path(), "mihomo") {
-        if let Some((port, secret)) = core.controller() {
-            match (crate::engine::api::Controller { port, secret }).tun_enabled() {
+        if let Some(handle) = core.controller() {
+            match crate::engine::api::Controller::from_handle(&handle).tun_enabled() {
                 Ok(Some(enabled)) if store.data().engine.tun_enable != enabled => {
                     store.data_mut().engine.tun_enable = enabled;
                     store.save()?;
@@ -163,8 +163,8 @@ pub(crate) fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::
     // rule（与冷启动默认一致），不阻塞启动。
     let adopted_mode = if adopted {
         core.controller()
-            .and_then(|(port, secret)| {
-                crate::engine::api::Controller { port, secret }
+            .and_then(|handle| {
+                crate::engine::api::Controller::from_handle(&handle)
                     .live_mode()
                     .ok()
                     .flatten()

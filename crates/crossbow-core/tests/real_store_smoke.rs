@@ -27,6 +27,7 @@ fn real_store_singbox_e2e() {
             engine: Engine::SingBox,
             mixed_port: mixed,
             allow_lan: false,
+            controller: None,
             controller_port: ctrl,
             controller_secret: secret.into(),
             log_level: "info".into(),

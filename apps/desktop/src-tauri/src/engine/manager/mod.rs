@@ -9,13 +9,15 @@ use std::path::{Path, PathBuf};
 use std::process::Child;
 #[cfg(test)]
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crossbow_core::{apply_runtime, RuntimeConfig};
+use crossbow_core::{apply_runtime, ControllerEndpoint, RuntimeConfig};
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::engine::api::ControllerHandle;
 use crate::platform::fs_perms;
 
 /// 内核退出后到自动重启前的等待时间（#331）。
@@ -104,8 +106,8 @@ struct Inner {
     restart_suspended: bool,
     #[cfg(target_os = "macos")]
     tun_health_restart: Option<(u32, Instant)>,
-    /// (port, secret)
-    controller: Option<(u16, String)>,
+    /// 当前控制器会话（endpoint, secret, generation）
+    controller: Option<ControllerHandle>,
     /// 轻量交接中：内核不再归本进程所有（退出时不杀；交接期间也不拉起替代进程、
     /// 不做 TUN 自检）。主窗口回来后由 `CoreManager::resume_ownership` 解除。
     detached: bool,
@@ -142,6 +144,8 @@ struct Shared {
     /// 本次启动链的最终配置内容；spawn（含崩溃重启）每次都据此重写
     /// config.yaml，避免换引擎后旧管理器复用新引擎的配置文件。
     config_cache: Mutex<Option<String>>,
+    /// 单调递增会话代次：启动、收养、崩溃重拉、停止/死亡均递增。
+    generation: AtomicU64,
     /// 测试注入服务停止。生产构建不带这个钩子，避免测试替身进入发布二进制。
     #[cfg(test)]
     service_stop_hook: Mutex<Option<ServiceStopHook>>,
@@ -154,14 +158,30 @@ pub(crate) type CoreSpawner = Box<dyn FnOnce(&Path, &Path) -> Result<u32, String
 type ServiceStopHook = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 
 impl Shared {
-    fn external_start_is_current(&self, pid: u32, probe: &ControllerProbe) -> bool {
+    fn next_generation(&self) -> u64 {
+        self.generation.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    fn current_generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    fn is_current_generation(&self, generation: u64) -> bool {
+        self.generation.load(Ordering::Acquire) == generation
+    }
+
+    fn external_start_is_current(&self, pid: u32, probe: &ControllerProbe, generation: u64) -> bool {
+        if !self.is_current_generation(generation) {
+            return false;
+        }
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         !inner.stopping
             && inner.external_pid == Some(pid)
-            && inner
-                .controller
-                .as_ref()
-                .is_some_and(|(port, secret)| *port == probe.port && secret == &probe.secret)
+            && inner.controller.as_ref().is_some_and(|handle| {
+                handle.generation == generation
+                    && handle.endpoint == probe.endpoint
+                    && handle.secret == probe.secret
+            })
     }
 
     /// 生产路径请 Windows 服务停内核。测试可注入替身，避免连到本机真实管道。
@@ -260,17 +280,20 @@ impl Shared {
         work_dir.join("core-descriptor.json")
     }
 
-    /// 写轻量交接描述符（port/secret/pid），下次 GUI 启动据此收养。
+    /// 写轻量交接描述符（endpoint/port/secret/pid），下次 GUI 启动据此收养。
     /// 不获取 inner 锁，允许调用方在状态锁内完成原子交接。
     fn write_descriptor(
         &self,
         pid: u32,
-        port: u16,
+        endpoint: &ControllerEndpoint,
         secret: &str,
         binary: &Path,
     ) -> Result<(), String> {
         let record = serde_json::json!({
-            "port": port, "secret": secret, "pid": pid,
+            "endpoint": endpoint,
+            "port": endpoint.tcp_port().unwrap_or(0),
+            "secret": secret,
+            "pid": pid,
             "binary_path": binary.display().to_string(),
             "config": self.config_cache.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         });
@@ -303,12 +326,18 @@ impl Shared {
         }
     }
 
-    fn spawn_child(&self, previous: Option<u32>) -> Result<Option<(u32, u16, String)>, String> {
+    fn spawn_child(&self, previous: Option<u32>) -> Result<Option<(u32, ControllerHandle)>, String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if !inner.restartable(previous) {
             return Ok(None);
         }
-        let (port, secret) = inner.controller.clone().ok_or("controller state missing")?;
+        let mut handle = inner.controller.clone().ok_or("controller state missing")?;
+        if previous.is_some() {
+            // 崩溃自愈重拉视为新会话：推进 generation 并清理旧 socket 文件以便重新绑定。
+            handle.generation = self.next_generation();
+            cleanup_unix_socket(&handle.endpoint);
+            inner.controller = Some(handle.clone());
+        }
         let config_path = self.work_dir.join("config.yaml");
         // 每次拉起（含崩溃自动重启）都重写配置：内容来自本次启动链的缓存，
         // 保证磁盘文件与当前管理的内核/引擎严格一致。
@@ -333,6 +362,12 @@ impl Shared {
                 .arg(&self.work_dir)
                 .arg("-f")
                 .arg(&config_path);
+            #[cfg(windows)]
+            if matches!(handle.endpoint, ControllerEndpoint::NamedPipe { .. }) {
+                let sddl = current_user_pipe_sddl()
+                    .ok_or("current user SID unavailable for named pipe SDDL")?;
+                cmd.env("LISTEN_NAMEDPIPE_SDDL", sddl);
+            }
         }
         // 内核输出落到文件：崩溃诊断（yaml 错误等）靠它，不再丢弃。
         let log_file = fs_perms::open_private_truncate(&self.work_dir.join("core-stdio.log"))
@@ -346,21 +381,25 @@ impl Shared {
         inner.external_pid = None;
         inner.detached = false;
         inner.child = Some(child);
-        if let Err(error) = self.write_descriptor(pid, port, &secret, &self.binary_path) {
+        if let Err(error) =
+            self.write_descriptor(pid, &handle.endpoint, &handle.secret, &self.binary_path)
+        {
             eprintln!("could not persist core descriptor: {error}");
         }
         drop(inner);
         append_decision(
             &self.work_dir,
             &format!(
-                "spawned: pid={pid} bin={} cfg_head={:?}",
+                "spawned: pid={pid} gen={} ctrl={} bin={} cfg_head={:?}",
+                handle.generation,
+                handle.endpoint.display_label(),
                 self.binary_path.display(),
                 std::fs::read_to_string(&config_path)
                     .map(|c| c.chars().take(40).collect::<String>())
                     .unwrap_or_default(),
             ),
         );
-        Ok(Some((pid, port, secret)))
+        Ok(Some((pid, handle)))
     }
 
     fn defer_reap(&self, child: Child) {
@@ -542,6 +581,7 @@ impl CoreManager {
                 callback: Mutex::new(None),
                 lifecycle: Mutex::new(()),
                 config_cache: Mutex::new(None),
+                generation: AtomicU64::new(0),
                 #[cfg(test)]
                 service_stop_hook: Mutex::new(None),
                 inner: Mutex::new(Inner {
@@ -607,14 +647,22 @@ impl CoreManager {
             .clone()
     }
 
-    /// 当前控制器 (port, secret)；S3 的 traffic/logs WS 订阅会用到。
-    pub fn controller(&self) -> Option<(u16, String)> {
+    /// 当前控制器会话句柄（endpoint, secret, generation）。
+    pub fn controller(&self) -> Option<ControllerHandle> {
         self.shared
             .inner
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .controller
             .clone()
+    }
+
+    pub fn current_generation(&self) -> u64 {
+        self.shared.current_generation()
+    }
+
+    pub fn is_current_generation(&self, generation: u64) -> bool {
+        self.shared.is_current_generation(generation)
     }
 
     /// 内核二进制路径（诊断与版本查询用）。
@@ -656,7 +704,7 @@ impl CoreManager {
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(content);
         let inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if let (Some(pid), Some((port, secret))) = (
+        if let (Some(pid), Some(handle)) = (
             inner
                 .child
                 .as_ref()
@@ -668,7 +716,10 @@ impl CoreManager {
                 .external_binary
                 .as_deref()
                 .unwrap_or(&self.shared.binary_path);
-            if let Err(error) = self.shared.write_descriptor(pid, *port, secret, binary) {
+            if let Err(error) =
+                self.shared
+                    .write_descriptor(pid, &handle.endpoint, &handle.secret, binary)
+            {
                 eprintln!("could not persist updated core descriptor: {error}");
             }
         }
@@ -719,12 +770,16 @@ pub fn free_port() -> Option<u16> {
     l.local_addr().ok().map(|a| a.port())
 }
 
+mod endpoint;
 mod geo;
 mod lifecycle;
 mod proc;
 mod process;
 mod tun;
 mod watch;
+
+#[allow(unused_imports)]
+use endpoint::*;
 
 #[allow(unused_imports)]
 pub use geo::GEO_FILES;
