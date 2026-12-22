@@ -3,6 +3,18 @@ import XCTest
 
 @MainActor
 final class NotificationsTests: XCTestCase {
+    private func waitUntil(timeout: Duration = .seconds(2), _ condition: @MainActor () -> Bool) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while !condition() {
+            guard clock.now < deadline else {
+                XCTFail("Timed out waiting for notification state")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
     func testSuccessAndInfoAutoDismissWhileErrorAndProgressPersist() async throws {
         let notices = Notifications(
             successDelay: .milliseconds(30),
@@ -17,7 +29,7 @@ final class NotificationsTests: XCTestCase {
         notices.publish(successID, kind: .success, title: "ok")
         notices.publish(infoID, kind: .info, title: "info")
         XCTAssertEqual(notices.active.count, 2)
-        try await Task.sleep(for: .milliseconds(120))
+        try await waitUntil { notices.active.isEmpty }
         XCTAssertTrue(notices.active.isEmpty)
         XCTAssertEqual(notices.history.count, 2)
 

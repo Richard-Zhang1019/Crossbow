@@ -70,6 +70,17 @@ final class TunnelLifecycleTests: XCTestCase {
         XCTAssertEqual(feedback.last?.kind, .info)
         XCTAssertFalse(feedback.contains { $0.message.contains("private-value") })
     }
+    private func waitUntil(timeout: Duration = .seconds(2), _ condition: @MainActor () -> Bool) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while !condition() {
+            guard clock.now < deadline else {
+                XCTFail("Timed out waiting for async lifecycle condition")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
     func testStopTimeoutKeepsActualConnectedStatus() async throws {
         let backend = ControlledVPN(); backend.confirmStop = false
         let lifecycle = TunnelLifecycle(controller: backend, stopTimeout: .milliseconds(20)) {}
@@ -77,7 +88,7 @@ final class TunnelLifecycleTests: XCTestCase {
         await lifecycle.connect(); backend.send(.connected)
         lifecycle.disconnect()
         XCTAssertEqual(lifecycle.phase, .disconnecting)
-        try await Task.sleep(for: .milliseconds(80))
+        try await waitUntil { feedback.contains { $0.kind == .error } }
         XCTAssertTrue(lifecycle.connected)
         XCTAssertEqual(feedback.last?.title, "尚未确认断开")
         XCTAssertEqual(feedback.last?.kind, .error)
@@ -92,7 +103,7 @@ final class TunnelLifecycleTests: XCTestCase {
         var feedback: [TunnelFeedback] = []; lifecycle.onFeedback = { feedback.append($0) }
         await lifecycle.connect(); backend.send(.connecting)
         let id = lifecycle.operationID
-        try await Task.sleep(for: .milliseconds(80))
+        try await waitUntil { backend.stops == 1 && feedback.contains { $0.kind == .error } }
         XCTAssertEqual(backend.stops, 1)
         XCTAssertFalse(lifecycle.connected)
         XCTAssertEqual(feedback.filter { $0.kind == .error }.count, 1)

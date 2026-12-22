@@ -1,182 +1,384 @@
 import SwiftUI
 import UIKit
 
-struct ConnectionView: View {
+struct SiteCheckSheet: View {
     @ObservedObject var tunnel: TunnelManager
-    let showConfiguration: () -> Void
-    let showDiagnostics: () -> Void
-    private var headline: String { tunnel.pending ? (tunnel.cancelling ? "正在断开…" : "正在连接…") : tunnel.connected ? "连接已建立" : tunnel.profileName == nil ? "准备第一次连接" : "让连接就绪" }
+    @Environment(\.dismiss) private var dismiss
+
     var body: some View {
-        StudioPage {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack(spacing: 8) {
-                    Circle().fill(tunnel.connected ? Studio.success : Studio.secondary).frame(width: 6, height: 6)
-                    Text(tunnel.label).font(.subheadline).foregroundStyle(tunnel.connected ? Studio.success : Studio.secondary)
-                }
-                HStack(spacing: 16) {
-                    Text(headline).font(.system(.largeTitle, design: .default).weight(.semibold)).tracking(-0.6).frame(maxWidth: .infinity, alignment: .leading)
-                    Button {
-                        if tunnel.connected || tunnel.pending { tunnel.disconnect() }
-                        else { Task { await tunnel.connect() } }
-                    } label: {
-                        Group {
-                            if tunnel.pending { ProgressView().tint(tunnel.connected ? Studio.onPrimary : Studio.ink) }
-                            else { Image(systemName: "power").font(.system(size: 28, weight: .medium)) }
-                        }.frame(width: 60, height: 60)
-                            .foregroundStyle(tunnel.connected ? Studio.onPrimary : Studio.ink)
-                            .background(tunnel.connected ? Studio.primary : Studio.surface, in: Circle())
-                            .overlay(Circle().stroke(tunnel.connected ? Studio.primary : Studio.line))
-                    }.buttonStyle(.plain).disabled(tunnel.cancelling)
-                        .accessibilityLabel(tunnel.pending ? "取消连接" : tunnel.connected ? "断开 VPN" : "连接 VPN")
-                }
-                Text(tunnel.connected ? "隧道由系统接管，离开 App 后仍会运行。" : "选择本地配置，连接后由系统 VPN 接管流量。")
-                    .font(.subheadline).foregroundStyle(Studio.secondary).lineSpacing(4)
-            }.padding(.vertical, 12)
-            Divider().overlay(Studio.line)
-            HStack(spacing: 16) {
-                Image(systemName: "iphone").font(.title3)
-                Text("这台设备").font(.caption).foregroundStyle(Studio.secondary)
-                Rectangle().fill(Studio.line).frame(height: 1)
-                Image(systemName: "globe").font(.title3)
-                Text("系统隧道").font(.caption).foregroundStyle(Studio.secondary)
-            }.padding(.vertical, 4).accessibilityElement(children: .combine)
-            Divider().overlay(Studio.line)
-            VStack(alignment: .leading, spacing: 12) {
-                StudioSectionTitle(text: "当前配置")
+        NavigationStack {
+            StudioPage {
+                Text("隧道连接与站点访问为独立状态：单个站点返回 403 或超时，仅代表当前出口节点受限，不代表系统 VPN 断开。")
+                    .font(.caption)
+                    .foregroundStyle(Studio.secondary)
+                    .lineSpacing(3)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Studio.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
                 StudioCard {
-                    Button(action: showConfiguration) {
-                        StudioRow(title: tunnel.profileName ?? "选择配置", symbol: "doc", subtitle: tunnel.profileName == nil ? "从本地文件导入" : "sing-box JSON", chevron: true)
-                    }.buttonStyle(.plain)
-                    Divider().overlay(Studio.line)
-                    StudioRow(title: "内核", value: "sing-box \(CoreVersion.singBox)")
+                    ForEach(Array(tunnel.siteChecks.enumerated()), id: \.element.id) { index, item in
+                        if index > 0 { Divider().overlay(Studio.line) }
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.name).font(.subheadline.weight(.medium))
+                                Text(item.host).font(.system(.caption2, design: .monospaced)).foregroundStyle(Studio.faint)
+                            }
+                            Spacer()
+                            siteStateLabel(item.state)
+                        }
+                        .padding(.vertical, 14)
+                        .frame(minHeight: 54)
+                    }
+                }
+
+                Button {
+                    Task { await tunnel.probeSites() }
+                } label: {
+                    HStack(spacing: 8) {
+                        if tunnel.isProbingSites { ProgressView().tint(Studio.onPrimary) }
+                        Text(tunnel.isProbingSites ? "正在探测…" : "开始探测全部站点")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 46)
+                    .foregroundStyle(Studio.onPrimary)
+                    .background(Studio.primary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(tunnel.isProbingSites)
+            }
+            .navigationTitle("站点连通性探测")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
                 }
             }
-            VStack(alignment: .leading, spacing: 10) {
-                Text("想确认连接情况？").font(.body.weight(.medium))
-                Text("用浏览器访问你常用的站点，诊断页可以查看系统状态。")
-                    .font(.subheadline).foregroundStyle(Studio.secondary).lineSpacing(4)
-                Button(action: showDiagnostics) { Label("查看诊断", systemImage: "chevron.right").foregroundStyle(Studio.accent).font(.subheadline).frame(minHeight: 44) }
+        }
+    }
+
+    @ViewBuilder
+    private func siteStateLabel(_ state: SiteCheckResult.State) -> some View {
+        switch state {
+        case .idle:
+            Text("未探测").font(.caption).foregroundStyle(Studio.faint)
+        case .testing:
+            HStack(spacing: 4) {
+                ProgressView().controlSize(.mini)
+                Text("探测中").font(.caption).foregroundStyle(Studio.secondary)
             }
-        }.navigationTitle("Crossbow")
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Image("logo-glyph").resizable().scaledToFit().frame(width: 28, height: 28).accessibilityHidden(true) } }
+        case .reachable(let code, let ms):
+            Text("HTTP \(code) · \(ms) ms")
+                .font(.caption.weight(.medium))
+                .monospacedDigit()
+                .foregroundStyle(Studio.success)
+        case .restricted(let code, let ms):
+            Text("HTTP \(code) · \(ms) ms")
+                .font(.caption.weight(.medium))
+                .monospacedDigit()
+                .foregroundStyle(Studio.warn)
+        case .failed(let reason):
+            Text(reason)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(Studio.error)
+        }
     }
 }
 
-struct ConfigurationView: View {
+struct NetworkDiagnosticsSheet: View {
     @ObservedObject var tunnel: TunnelManager
-    let importFile: () -> Void
-    var body: some View {
-        StudioPage {
-            VStack(alignment: .leading, spacing: 12) {
-                StudioSectionTitle(text: "当前使用")
-                VStack(alignment: .leading, spacing: 18) {
-                    HStack {
-                        Text("本地配置").font(.caption).foregroundStyle(Studio.secondary)
-                        Spacer()
-                        if tunnel.profileName != nil { Label("已就绪", systemImage: "checkmark").font(.caption).foregroundStyle(Studio.success) }
-                    }
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(tunnel.profileName ?? "尚未导入配置").font(.title2.weight(.semibold))
-                        Text("sing-box JSON").font(.subheadline).foregroundStyle(Studio.secondary)
-                    }
-                    Divider().overlay(Studio.line)
-                    Label(tunnel.connected ? "用于当前连接" : "在本机保存", systemImage: "circle.fill")
-                        .font(.caption).foregroundStyle(Studio.secondary)
-                }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Studio.surface, in: RoundedRectangle(cornerRadius: 14))
-            }
-            VStack(alignment: .leading, spacing: 12) {
-                StudioSectionTitle(text: "替换配置")
-                StudioCard {
-                    Button(action: importFile) { StudioRow(title: "从文件导入", symbol: "doc.badge.plus", chevron: true) }
-                        .buttonStyle(.plain).disabled(tunnel.connected || tunnel.pending)
-                }
-                Text("sing-box JSON · 最大 1 MB\n" + (tunnel.connected || tunnel.pending ? "请先断开连接，再替换当前配置。" : "请提供完整的 DNS 与 outbounds 配置。"))
-                    .font(.caption).foregroundStyle(Studio.secondary).lineSpacing(4)
-            }
-            Divider().overlay(Studio.line)
-            DisclosureGroup("隧道基础验证") {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("仅验证 VPN 授权、路由和 DNS，不提供代理访问能力。")
-                        .font(.caption).foregroundStyle(Studio.secondary)
-                    Button("使用直连验证配置") {
-                        tunnel.importConfiguration(data: ConfigurationSnapshot.directExample, name: "直连验证（不提供代理）")
-                    }.font(.subheadline).frame(minHeight: 44).disabled(tunnel.connected || tunnel.pending)
-                }.padding(.top, 12)
-            }.font(.subheadline)
-            HStack {
-                Text("本地保存")
-                Spacer()
-                Text("不会上传配置文件")
-            }.font(.caption).foregroundStyle(Studio.secondary).padding(.top, 12)
-        }.navigationTitle("配置")
-    }
-}
+    @Environment(\.dismiss) private var dismiss
+    @State private var copied = false
 
-struct TunnelDiagnosticsView: View {
-    @ObservedObject var tunnel: TunnelManager
-    @State private var licenses = false
-    @State private var showNotices = false
-    private var version: String {
-        let number = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
-        return "\(number) (\(build))"
+    private var firstBlocker: DiagnosticStep? {
+        tunnel.diagnostics.first(where: { $0.status != .ok })
     }
+
+    private func statusColor(_ status: DiagnosticStep.Status) -> Color {
+        switch status {
+        case .ok: return Studio.success
+        case .warn: return Studio.warn
+        case .error: return Studio.error
+        }
+    }
+
+    private func statusSoftColor(_ status: DiagnosticStep.Status) -> Color {
+        switch status {
+        case .ok: return Studio.successSoft
+        case .warn: return Studio.warnSoft
+        case .error: return Studio.errorSoft
+        }
+    }
+
     var body: some View {
-        StudioPage {
-            HStack(alignment: .top, spacing: 14) {
-                Image(systemName: tunnel.connected ? "checkmark.circle.fill" : "info.circle")
-                    .font(.title).foregroundStyle(tunnel.connected ? Studio.success : Studio.secondary)
+        NavigationStack {
+            StudioPage {
+                // Summary Banner
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: firstBlocker == nil ? "checkmark.circle.fill" : (firstBlocker?.status == .error ? "xmark.circle.fill" : "exclamationmark.circle.fill"))
+                        .font(.title3)
+                        .padding(.top, 1)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(firstBlocker.map { "首个关注项：第 \($0.step) 步 · \($0.title)" } ?? "全部 7 步依赖校验通过")
+                            .font(.subheadline.weight(.semibold))
+                        Text(firstBlocker?.detail ?? "系统隧道、配置快照与 DNS 解析均处于健康状态。")
+                            .font(.caption)
+                            .opacity(0.9)
+                    }
+                    Spacer()
+                }
+                .padding(14)
+                .foregroundStyle(firstBlocker.map { statusColor($0.status) } ?? Studio.success)
+                .background(
+                    firstBlocker.map { statusSoftColor($0.status) } ?? Studio.successSoft,
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+
+                // 7-Step Dependency Chain
+                StudioCard {
+                    ForEach(Array(tunnel.diagnostics.enumerated()), id: \.element.id) { index, item in
+                        if index > 0 { Divider().overlay(Studio.line) }
+                        HStack(alignment: .top, spacing: 12) {
+                            Text("\(item.step)")
+                                .font(.caption2.weight(.semibold))
+                                .frame(width: 22, height: 22)
+                                .foregroundStyle(statusColor(item.status))
+                                .background(
+                                    statusSoftColor(item.status),
+                                    in: Circle()
+                                )
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.title).font(.subheadline.weight(.medium))
+                                Text(item.detail).font(.caption).foregroundStyle(Studio.secondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(.vertical, 12)
+                    }
+                }
+
+                // Recent Tunnel Record
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(tunnel.connected ? "系统连接正常" : tunnel.label).font(.title2.weight(.semibold))
-                    Text("VPN 状态由 iOS 系统报告。\n站点访问情况请以实际使用为准。")
-                        .font(.subheadline).foregroundStyle(Studio.secondary).lineSpacing(4)
+                    StudioSectionTitle(text: "最近运行记录")
+                    StudioCard {
+                        HStack(alignment: .top, spacing: 10) {
+                            Text(tunnel.lastRecord)
+                                .font(.system(.caption, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button {
+                                Task { await tunnel.reload() }
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .frame(width: 40, height: 40)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("刷新状态")
+                        }
+                        .padding(.vertical, 12)
+                    }
                 }
-            }.padding(.vertical, 12)
-            Divider().overlay(Studio.line)
-            VStack(alignment: .leading, spacing: 12) {
-                StudioSectionTitle(text: "最近运行记录")
-                StudioCard {
-                    HStack(alignment: .top, spacing: 12) {
-                        Text(tunnel.lastRecord).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Button { Task { await tunnel.reload() } } label: { Image(systemName: "arrow.clockwise").frame(width: 44, height: 44) }
-                            .buttonStyle(.plain).accessibilityLabel("刷新状态")
-                    }.padding(.vertical, 16)
+
+                HStack(spacing: 10) {
+                    Button {
+                        copied = false
+                        Task {
+                            await tunnel.reload()
+                            tunnel.rebuildDiagnostics()
+                        }
+                    } label: {
+                        Text("重新诊断")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 44)
+                            .foregroundStyle(Studio.ink)
+                            .background(Studio.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Studio.lineStrong, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        UIPasteboard.general.string = tunnel.sanitizedDiagnosticReport()
+                        copied = true
+                        Task {
+                            try? await Task.sleep(for: .seconds(2))
+                            copied = false
+                        }
+                    } label: {
+                        Text(copied ? "已复制脱敏报告" : "复制脱敏日志")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 44)
+                            .foregroundStyle(Studio.onPrimary)
+                            .background(Studio.primary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
                 }
-                Text("状态码不包含节点地址、密码或配置内容。")
-                    .font(.caption).foregroundStyle(Studio.secondary)
+
+                Text("导出内容已自动脱敏，不包含节点地址、密码或订阅 Token。")
+                    .font(.caption2)
+                    .foregroundStyle(Studio.faint)
+                    .frame(maxWidth: .infinity, alignment: .center)
             }
-            VStack(alignment: .leading, spacing: 12) {
-                StudioSectionTitle(text: "应用与内核")
-                StudioCard {
-                    StudioRow(title: "Crossbow", value: version)
-                    Divider().overlay(Studio.line)
-                    StudioRow(title: "sing-box", value: CoreVersion.singBox)
-                    Divider().overlay(Studio.line)
-                    Button { showNotices = true } label: {
-                        StudioRow(title: "最近通知", value: "\(tunnel.notices.history.count)", chevron: true)
-                    }.buttonStyle(.plain)
-                    Divider().overlay(Studio.line)
-                    Button { licenses = true } label: { StudioRow(title: "开源许可", chevron: true) }.buttonStyle(.plain)
+            .navigationTitle("7 步网络诊断")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
                 }
             }
-        }.navigationTitle("诊断")
-            .sheet(isPresented: $showNotices) { NotificationHistorySheet(notices: tunnel.notices) }
-            .sheet(isPresented: $licenses) {
-                NavigationStack {
-                    ScrollView {
-                        Text(licenseText).font(.caption).textSelection(.enabled).padding(24)
-                    }.background(Studio.background).navigationTitle("开源许可")
-                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { licenses = false } } }
-                }
-            }
+        }
     }
+}
+
+struct ImportURLSheet: View {
+    @ObservedObject var tunnel: TunnelManager
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var urlText = ""
+
+    var body: some View {
+        NavigationStack {
+            StudioPage {
+                VStack(alignment: .leading, spacing: 8) {
+                    StudioSectionTitle(text: "配置名称（可选）")
+                    TextField("例如：主力配置", text: $name)
+                        .font(.subheadline)
+                        .padding(12)
+                        .background(Studio.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Studio.lineStrong, lineWidth: 1))
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    StudioSectionTitle(text: "配置链接 (HTTPS)")
+                    TextField("https://example.com/config.json", text: $urlText, axis: .vertical)
+                        .font(.system(.caption, design: .monospaced))
+                        .lineLimit(3...5)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(12)
+                        .background(Studio.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Studio.lineStrong, lineWidth: 1))
+                }
+
+                Text("导入时会自动校验 sing-box \(CoreVersion.singBox) 结构并拒绝不支持的进程规则。最大支持 1 MB。")
+                    .font(.caption)
+                    .foregroundStyle(Studio.secondary)
+                    .lineSpacing(3)
+
+                Button {
+                    Task {
+                        let ok = await tunnel.importFromURL(urlText, name: name)
+                        if ok {
+                            dismiss()
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        if tunnel.isImportingRemote { ProgressView().tint(Studio.onPrimary) }
+                        Text(tunnel.isImportingRemote ? "正在下载并校验…" : "校验并导入")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 46)
+                    .foregroundStyle(Studio.onPrimary)
+                    .background(Studio.primary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || tunnel.isImportingRemote)
+            }
+            .navigationTitle("粘贴配置链接")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+struct CompatibilitySheet: View {
+    @ObservedObject var tunnel: TunnelManager
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            StudioPage {
+                let warnings = tunnel.activeProfile?.compatWarnings ?? []
+                Text(warnings.isEmpty
+                     ? "当前配置与 Crossbow iOS（sing-box \(CoreVersion.singBox)）兼容。"
+                     : "检测到 \(warnings.count) 项桌面端特性在 iOS 端受限，已显式说明：")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(warnings.isEmpty ? Studio.success : Studio.warn)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        (warnings.isEmpty ? Studio.successSoft : Studio.warnSoft),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+
+                if !warnings.isEmpty {
+                    StudioCard {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(warnings, id: \.self) { warning in
+                                Text("• \(warning)").font(.caption).foregroundStyle(Studio.ink)
+                            }
+                        }
+                        .padding(.vertical, 14)
+                    }
+                }
+
+                StudioCard {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("iOS 首版支持边界").font(.subheadline.weight(.semibold))
+                        Text("• 协议：VLESS / Hysteria 2 / Trojan / Shadowsocks / VMess / TUIC").font(.caption).foregroundStyle(Studio.secondary)
+                        Text("• 策略：Selector、URLTest、域名与 IP 规则").font(.caption).foregroundStyle(Studio.secondary)
+                        Text("• 暂不支持：按 App 进程名（PROCESS-NAME）分流、JS 脚本覆写").font(.caption).foregroundStyle(Studio.secondary)
+                    }
+                    .padding(.vertical, 14)
+                }
+            }
+            .navigationTitle("配置兼容检查")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+struct LicensesSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
     private var licenseText: String {
         let notices = Bundle.main.url(forResource: "THIRD-PARTY-NOTICES", withExtension: "txt")
-            .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "内嵌 sing-box/libbox 来自 SagerNet；不代表上游官方关联。"
+            .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+            ?? "内嵌 sing-box/libbox 来自 SagerNet；不代表上游官方关联。"
         let coreLicense = Bundle.main.url(forResource: "sing-box-LICENSE", withExtension: "txt")
             .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
-        return "Crossbow · GPL-3.0\n\n" + notices + "\n\n" + coreLicense
+        return "Crossbow iOS · GPL-3.0-or-later\n\n" + notices + "\n\n" + coreLicense
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(licenseText)
+                    .font(.caption)
+                    .textSelection(.enabled)
+                    .padding(20)
+            }
+            .background(Studio.background)
+            .navigationTitle("开源许可")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
     }
 }

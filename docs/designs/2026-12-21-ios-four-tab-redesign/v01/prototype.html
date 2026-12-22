@@ -1,0 +1,2114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Crossbow iOS · 交互式界面设计预览</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <style>
+    /* Crossbow Frame Studio Design Tokens (Light & Dark) */
+    :root {
+      --stage-bg: #e7ebf2;
+      --stage-panel: #ffffff;
+      --stage-border: #d5dce7;
+      --stage-text: #1f2733;
+      --stage-dim: #586575;
+
+      --cb-chrome: #eef0f5;
+      --cb-bg: #ffffff;
+      --cb-surface: #f7f8fb;
+      --cb-surface-2: #f0f2f7;
+      --cb-floating: #ffffff;
+      --cb-line: #e4e7ee;
+      --cb-line-strong: #cdd2df;
+      --cb-text: #242b37;
+      --cb-text-dim: #596777;
+      --cb-faint: #626e7d;
+      --cb-accent: #455ab5;
+      --cb-accent-soft: #eff2fc;
+      --cb-accent-line: #8592c9;
+      --cb-ok: #267659;
+      --cb-ok-soft: rgba(38, 118, 89, 0.11);
+      --cb-warn: #93651a;
+      --cb-warn-soft: rgba(147, 101, 26, 0.12);
+      --cb-bad: #a94850;
+      --cb-bad-soft: rgba(169, 72, 80, 0.11);
+      --cb-up: #8a939f;
+      --cb-down: #546abf;
+      --cb-primary: #293345;
+      --cb-on-primary: #ffffff;
+      --cb-overlay: rgba(24, 30, 42, 0.36);
+      --cb-tab-bg: rgba(255, 255, 255, 0.88);
+      --cb-font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+      --cb-mono: "SF Mono", ui-monospace, Menlo, monospace;
+    }
+
+    html.dark {
+      --stage-bg: #0e1014;
+      --stage-panel: #17191f;
+      --stage-border: #2a2e38;
+      --stage-text: #e9ebf1;
+      --stage-dim: #9aa2b1;
+
+      --cb-chrome: #121317;
+      --cb-bg: #1a1c21;
+      --cb-surface: #23262d;
+      --cb-surface-2: #30343d;
+      --cb-floating: #2a2e36;
+      --cb-line: #343840;
+      --cb-line-strong: #4b5260;
+      --cb-text: #e9ebf1;
+      --cb-text-dim: #adb2be;
+      --cb-faint: #989fac;
+      --cb-accent: #b7b4ed;
+      --cb-accent-soft: #2d2d40;
+      --cb-accent-line: #8e88bb;
+      --cb-ok: #8acdaf;
+      --cb-ok-soft: rgba(138, 205, 175, 0.14);
+      --cb-warn: #dfbe83;
+      --cb-warn-soft: rgba(223, 190, 131, 0.14);
+      --cb-bad: #f4a5ad;
+      --cb-bad-soft: rgba(244, 165, 173, 0.14);
+      --cb-up: #adb2be;
+      --cb-down: #b7b4ed;
+      --cb-primary: #e7eaf2;
+      --cb-on-primary: #20232b;
+      --cb-overlay: rgba(6, 8, 12, 0.62);
+      --cb-tab-bg: rgba(26, 28, 33, 0.88);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--cb-font-ui);
+      background: var(--stage-bg);
+      color: var(--stage-text);
+      min-height: 100vh;
+      transition: background-color 180ms ease, color 180ms ease;
+    }
+
+    .tabular {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .mono {
+      font-family: var(--cb-mono);
+    }
+
+    /* iPhone 17 Device Frame */
+    .iphone-shell {
+      width: 393px;
+      max-width: 100%;
+      height: 820px;
+      max-height: calc(100vh - 36px);
+      background: #14161a;
+      border-radius: 52px;
+      padding: 11px;
+      box-shadow:
+        0 28px 64px rgba(15, 20, 32, 0.28),
+        0 2px 10px rgba(15, 20, 32, 0.14),
+        inset 0 0 0 2px rgba(255, 255, 255, 0.12);
+      position: relative;
+      flex-shrink: 0;
+    }
+
+    @media (max-width: 440px) {
+      .iphone-shell {
+        width: 100%;
+        height: calc(100vh - 76px);
+        max-height: none;
+        border-radius: 28px;
+        padding: 6px;
+      }
+    }
+
+    .iphone-screen {
+      width: 100%;
+      height: 100%;
+      background: var(--cb-bg);
+      color: var(--cb-text);
+      border-radius: 42px;
+      overflow: hidden;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      transition: background-color 180ms ease, color 180ms ease;
+    }
+
+    @media (max-width: 440px) {
+      .iphone-screen {
+        border-radius: 22px;
+      }
+    }
+
+    /* Dynamic Type AX mode */
+    .iphone-screen.ax-large {
+      font-size: 115%;
+    }
+    .iphone-screen.ax-large .ios-title {
+      font-size: 28px;
+    }
+    .iphone-screen.ax-large .ios-body {
+      font-size: 16px;
+    }
+    .iphone-screen.ax-large .ios-sub {
+      font-size: 14px;
+    }
+
+    /* Custom subtle scrollbar inside iOS viewport */
+    .ios-scroll {
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+    }
+    .ios-scroll::-webkit-scrollbar {
+      display: none;
+    }
+
+    /* Studio Surfaces */
+    .cb-card {
+      background: var(--cb-surface);
+      border: 1px solid var(--cb-line);
+      border-radius: 14px;
+    }
+
+    .cb-divider {
+      height: 1px;
+      background: var(--cb-line);
+      width: 100%;
+    }
+
+    /* Segmented control */
+    .cb-seg {
+      background: var(--cb-surface-2);
+      border-radius: 10px;
+      padding: 3px;
+      display: grid;
+      gap: 2px;
+    }
+    .cb-seg-btn {
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      padding: 7px 8px;
+      color: var(--cb-text-dim);
+      transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+      cursor: pointer;
+      border: none;
+      background: transparent;
+      min-height: 36px;
+    }
+    .cb-seg-btn.active {
+      background: var(--cb-primary);
+      color: var(--cb-on-primary);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+    }
+
+    /* iOS Toggle Switch */
+    .ios-switch {
+      width: 46px;
+      height: 28px;
+      border-radius: 999px;
+      background: var(--cb-line-strong);
+      position: relative;
+      cursor: pointer;
+      transition: background-color 160ms ease;
+      flex-shrink: 0;
+      border: none;
+      padding: 0;
+    }
+    .ios-switch.on {
+      background: var(--cb-primary);
+    }
+    .ios-switch::after {
+      content: "";
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+      transition: transform 160ms ease;
+    }
+    html.dark .ios-switch.on::after {
+      background: #1a1c21;
+    }
+    .ios-switch.on::after {
+      transform: translateX(18px);
+    }
+
+    /* Pulse animation for active path line */
+    @keyframes dashFlow {
+      to {
+        stroke-dashoffset: -24;
+      }
+    }
+    .path-animated {
+      stroke-dasharray: 5 7;
+      animation: dashFlow 1.2s linear infinite;
+    }
+
+    /* Spinner */
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    .cb-spin {
+      animation: spin 0.75s linear infinite;
+    }
+
+    /* Sheet & Toast transitions */
+    @keyframes sheetUp {
+      from { transform: translateY(28px); opacity: 0; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+    .sheet-enter {
+      animation: sheetUp 180ms ease-out forwards;
+    }
+
+    @keyframes toastDrop {
+      from { transform: translate(-50%, -14px); opacity: 0; }
+      to { transform: translate(-50%, 0); opacity: 1; }
+    }
+    .toast-enter {
+      animation: toastDrop 180ms ease-out forwards;
+    }
+
+    /* Node row selected state */
+    .node-row {
+      border-radius: 12px;
+      border: 1px solid transparent;
+      transition: background-color 120ms ease, border-color 120ms ease;
+      cursor: pointer;
+    }
+    .node-row:hover {
+      background: var(--cb-surface-2);
+    }
+    .node-row.selected {
+      background: var(--cb-accent-soft);
+      border-color: var(--cb-accent-line);
+    }
+
+    /* Tab bar blur */
+    .ios-tabbar {
+      background: var(--cb-tab-bg);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border-top: 1px solid var(--cb-line);
+    }
+
+    /* Stage inspector card */
+    .stage-card {
+      background: var(--stage-panel);
+      border: 1px solid var(--stage-border);
+      border-radius: 16px;
+    }
+  </style>
+</head>
+<body>
+  <div class="min-h-screen flex flex-col lg:flex-row items-center lg:items-start justify-center gap-6 p-3 sm:p-5 lg:py-6 lg:px-8 max-w-[1220px] mx-auto">
+
+    <!-- Left / Main: Interactive iPhone 17 Preview -->
+    <div class="flex flex-col items-center w-full lg:w-auto">
+      <!-- Compact mobile control strip (visible below lg) -->
+      <div class="flex lg:hidden items-center justify-between w-full max-w-[393px] mb-2.5 px-1 gap-2">
+        <div class="flex items-center gap-2">
+          <span class="font-semibold text-sm">Crossbow iOS 预览</span>
+          <span class="text-xs px-2 py-0.5 rounded-full" style="background: var(--cb-accent-soft); color: var(--cb-accent);">MVP 4-Tab</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button id="mobileThemeBtn" class="text-xs px-2.5 py-1.5 rounded-lg border font-medium cursor-pointer" style="background: var(--stage-panel); border-color: var(--stage-border);">深色/浅色</button>
+          <button id="mobileAuthBtn" class="text-xs px-2.5 py-1.5 rounded-lg border font-medium cursor-pointer" style="background: var(--stage-panel); border-color: var(--stage-border);">模拟授权</button>
+        </div>
+      </div>
+
+      <div class="iphone-shell">
+        <div id="iosScreen" class="iphone-screen">
+          <!-- iOS Status Bar + Dynamic Island -->
+          <div class="relative flex items-center justify-between px-6 pt-3 pb-2 shrink-0 select-none z-20" style="background: var(--cb-bg);">
+            <span class="text-[13px] font-semibold tabular">09:41</span>
+            <!-- Dynamic Island -->
+            <div class="absolute left-1/2 -translate-x-1/2 top-2.5 w-[108px] h-[28px] bg-black rounded-full flex items-center justify-end px-2.5">
+              <span id="islandDot" class="w-2 h-2 rounded-full transition-colors duration-200" style="background: #30343d;"></span>
+            </div>
+            <div class="flex items-center gap-1.5 text-[11px] font-semibold">
+              <span id="statusVpnBadge" class="hidden px-1.5 py-0.5 rounded text-[9px] font-bold tracking-tight border" style="border-color: var(--cb-text); line-height: 1;">VPN</span>
+              <i data-lucide="wifi" class="w-3.5 h-3.5"></i>
+              <div class="w-5 h-2.5 rounded-[3px] border border-current p-[1.5px] flex items-center">
+                <div class="w-full h-full bg-current rounded-[1px]"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Unified Top In-App Notification Banner (docs/NOTIFICATIONS.md) -->
+          <div id="inAppToast" class="hidden absolute top-[50px] left-1/2 -translate-x-1/2 w-[calc(100%-24px)] z-50 rounded-2xl px-3.5 py-2.5 shadow-lg border cursor-pointer" style="background: var(--cb-floating); border-color: var(--cb-line-strong);">
+            <div class="flex items-start gap-2.5">
+              <span id="toastDot" class="w-2 h-2 rounded-full mt-1.5 shrink-0"></span>
+              <div class="flex-1 min-w-0">
+                <div id="toastTitle" class="text-[13px] font-semibold leading-snug"></div>
+                <div id="toastBody" class="text-[11.5px] leading-snug mt-0.5" style="color: var(--cb-text-dim);"></div>
+              </div>
+              <button id="toastCloseBtn" class="p-1 -mr-1 rounded-md opacity-70 hover:opacity-100 cursor-pointer border-0 bg-transparent text-current" aria-label="关闭通知">
+                <i data-lucide="x" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+          </div>
+
+          <!-- Scrollable Page Content -->
+          <main id="iosMain" class="flex-1 ios-scroll px-5 pb-6"></main>
+
+          <!-- Bottom 4-Tab Bar (首页 / 代理 / 配置 / 设置) -->
+          <nav class="ios-tabbar shrink-0 px-2 pt-1.5 pb-5 z-20" aria-label="主导航">
+            <div class="grid grid-cols-4 gap-1" id="iosTabBar"></div>
+            <div class="w-[124px] h-[4px] rounded-full mx-auto mt-2.5 opacity-25" style="background: var(--cb-text);"></div>
+          </nav>
+
+          <!-- Modal / Bottom Sheet Overlay -->
+          <div id="sheetBackdrop" class="hidden absolute inset-0 z-40 flex flex-col justify-end" style="background: var(--cb-overlay);">
+            <div id="sheetContainer" class="sheet-enter w-full max-h-[84%] rounded-t-[24px] flex flex-col overflow-hidden border-t" style="background: var(--cb-bg); border-color: var(--cb-line);">
+              <div class="w-9 h-1 rounded-full mx-auto mt-2.5 mb-1 shrink-0 opacity-30" style="background: var(--cb-text);"></div>
+              <div class="flex items-center justify-between px-5 py-2.5 border-b shrink-0" style="border-color: var(--cb-line);">
+                <h3 id="sheetTitle" class="text-[16px] font-semibold"></h3>
+                <button id="sheetCloseBtn" class="px-2.5 py-1 rounded-lg text-[13px] font-medium cursor-pointer border-0" style="background: var(--cb-surface-2); color: var(--cb-text);">完成</button>
+              </div>
+              <div id="sheetBody" class="ios-scroll p-5 flex-1"></div>
+            </div>
+          </div>
+
+          <!-- iOS System VPN Permission Alert Overlay -->
+          <div id="vpnAlertBackdrop" class="hidden absolute inset-0 z-50 flex items-center justify-center p-6" style="background: var(--cb-overlay);">
+            <div class="sheet-enter w-full max-w-[280px] rounded-[16px] overflow-hidden text-center shadow-2xl border" style="background: var(--cb-floating); border-color: var(--cb-line);">
+              <div class="px-4 pt-5 pb-4">
+                <div class="text-[15px] font-semibold leading-snug">“Crossbow”想添加 VPN 配置</div>
+                <p class="text-[12.5px] leading-relaxed mt-2" style="color: var(--cb-text-dim);">
+                  添加后，Crossbow 可通过 iOS PacketTunnel 接管并路由设备网络流量。你可以随时在系统设置中关闭。
+                </p>
+              </div>
+              <div class="grid grid-cols-2 border-t text-[15px]" style="border-color: var(--cb-line);">
+                <button id="vpnDenyBtn" class="py-3 font-normal border-r cursor-pointer bg-transparent border-t-0 border-b-0 border-l-0" style="border-color: var(--cb-line); color: var(--cb-accent);">不允许</button>
+                <button id="vpnAllowBtn" class="py-3 font-semibold cursor-pointer bg-transparent border-0" style="color: var(--cb-accent);">允许</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right: Design Spec & Interactive Scenario Inspector (Desktop) -->
+    <aside class="hidden lg:flex flex-col gap-4 w-[410px] shrink-0">
+      <div class="stage-card p-5">
+        <div class="flex items-center gap-3 mb-3">
+          <div class="w-10 h-10 rounded-[11px] flex items-center justify-center border" style="background: var(--cb-surface); border-color: var(--cb-line);">
+            <svg width="24" height="24" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+              <path d="M41.5 18.5C37.8 15.1 32.8 13.5 27.3 14.3C18.6 15.6 12.5 23.6 13.5 32.4C14.5 41.2 22.1 47.7 31 47.5C35.1 47.4 38.8 45.9 41.6 43.3" stroke="var(--cb-text)" stroke-width="6.2" stroke-linecap="round"/>
+              <path d="M29 31H49M49 31L40.5 22.5M49 31L40.5 39.5" stroke="var(--cb-text)" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+          <div>
+            <h1 class="text-base font-semibold leading-tight">Crossbow iOS · 设计预览台</h1>
+            <p class="text-xs mt-0.5" style="color: var(--stage-dim);">基于 Frame Studio 视觉规范与 iOS MVP 边界</p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5 mt-4">
+          <div>
+            <div class="text-[11px] font-medium mb-1.5" style="color: var(--stage-dim);">外观主题</div>
+            <div class="cb-seg grid-cols-2">
+              <button class="cb-seg-btn" id="stageLightBtn">浅色</button>
+              <button class="cb-seg-btn" id="stageDarkBtn">深色</button>
+            </div>
+          </div>
+          <div>
+            <div class="text-[11px] font-medium mb-1.5" style="color: var(--stage-dim);">动态字体</div>
+            <div class="cb-seg grid-cols-2">
+              <button class="cb-seg-btn" id="stageFontStdBtn">标准</button>
+              <button class="cb-seg-btn" id="stageFontAxBtn">大字体</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Scenario Simulator -->
+      <div class="stage-card p-5">
+        <div class="text-xs font-semibold mb-1">真实状态流转模拟</div>
+        <p class="text-[12px] leading-relaxed mb-3" style="color: var(--stage-dim);">
+          验证 iOS 独有的系统 VPN 授权、隧道与站点状态解耦，以及异常通知语义。
+        </p>
+        <div class="grid grid-cols-2 gap-2">
+          <button id="scenConnectedBtn" class="text-left px-3 py-2.5 rounded-xl border text-xs font-medium cursor-pointer transition-colors" style="background: var(--cb-surface); border-color: var(--cb-line); color: var(--cb-text);">
+            <div class="font-semibold">已连接 · 正常</div>
+            <div class="text-[11px] mt-0.5" style="color: var(--cb-text-dim);">实时速率与链路动画</div>
+          </button>
+          <button id="scenAuthBtn" class="text-left px-3 py-2.5 rounded-xl border text-xs font-medium cursor-pointer transition-colors" style="background: var(--cb-surface); border-color: var(--cb-line); color: var(--cb-text);">
+            <div class="font-semibold">首次 VPN 授权</div>
+            <div class="text-[11px] mt-0.5" style="color: var(--cb-text-dim);">触发系统弹窗与拒绝态</div>
+          </button>
+          <button id="scenSite403Btn" class="text-left px-3 py-2.5 rounded-xl border text-xs font-medium cursor-pointer transition-colors" style="background: var(--cb-surface); border-color: var(--cb-line); color: var(--cb-text);">
+            <div class="font-semibold">站点受限 (403)</div>
+            <div class="text-[11px] mt-0.5" style="color: var(--cb-text-dim);">隧道保活，不误判断网</div>
+          </button>
+          <button id="scenCompatWarnBtn" class="text-left px-3 py-2.5 rounded-xl border text-xs font-medium cursor-pointer transition-colors" style="background: var(--cb-surface); border-color: var(--cb-line); color: var(--cb-text);">
+            <div class="font-semibold">Clash 兼容告警</div>
+            <div class="text-[11px] mt-0.5" style="color: var(--cb-text-dim);">显式提示不支持的规则</div>
+          </button>
+        </div>
+      </div>
+
+      <!-- Architecture & Design Decisions -->
+      <div class="stage-card p-5">
+        <div class="flex items-center justify-between mb-2.5">
+          <span class="text-xs font-semibold">当前页面设计说明</span>
+          <span id="specBadge" class="text-[11px] px-2 py-0.5 rounded-full font-medium" style="background: var(--cb-accent-soft); color: var(--cb-accent);">首页</span>
+        </div>
+        <div id="specContent" class="text-[12.5px] leading-relaxed space-y-2" style="color: var(--stage-dim);"></div>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    // =========================================================================
+    // Crossbow iOS Prototype State & Data (Grounded in IOS-MVP.md & Desktop UI)
+    // =========================================================================
+    const state = {
+      theme: 'light', // 'light' | 'dark'
+      fontScale: 'std', // 'std' | 'ax'
+      activeTab: 'home', // 'home' | 'proxies' | 'profiles' | 'settings'
+      tunnelStatus: 'connected', // 'disconnected' | 'preparing' | 'authorizing' | 'connecting' | 'connected' | 'disconnecting'
+      vpnAuthorized: true,
+      routeMode: 'rule', // 'direct' | 'rule' | 'global'
+      activeGroupId: 'proxy',
+      nodeSearch: '',
+      nodeFilter: 'all', // 'all' | 'available'
+      isTestingAll: false,
+      testingNodeIds: new Set(),
+      testAbortToken: 0,
+      speedHistoryDown: [120, 210, 180, 420, 680, 540, 890, 760, 620, 490, 710, 840, 920, 610, 480, 530, 690, 810, 740, 650],
+      speedHistoryUp: [18, 24, 21, 35, 42, 31, 48, 39, 29, 26, 38, 45, 51, 33, 28, 30, 37, 41, 36, 34],
+      currentDownKB: 650.4,
+      currentUpKB: 34.2,
+      sessionDownMB: 412.6,
+      sessionUpMB: 58.3,
+      activeProfileId: 'sub-main',
+      updatingProfileId: null,
+      directVerifyOpen: false,
+      tunnelOpts: {
+        ipv6: true,
+        bypassLan: true,
+        strictRoute: false,
+        dnsMode: 'fakeip', // 'fakeip' | 'redir'
+        autoRecover: true
+      },
+      siteChecks: [
+        { id: 'google', name: 'Google', host: 'www.google.com', status: 'ok', code: '200', ms: 118 },
+        { id: 'github', name: 'GitHub', host: 'github.com', status: 'ok', code: '200', ms: 146 },
+        { id: 'youtube', name: 'YouTube', host: 'www.youtube.com', status: 'ok', code: '200', ms: 132 },
+        { id: 'x', name: 'X (Twitter)', host: 'x.com', status: 'ok', code: '200', ms: 164 }
+      ],
+      diagnostics: [
+        { step: 1, title: '内核状态', detail: 'sing-box / libbox 1.14.9 进程内运行', status: 'ok' },
+        { step: 2, title: 'App Group 配置快照', detail: 'schema v2 · 校验和一致 · last-known-good 已就绪', status: 'ok' },
+        { step: 3, title: '系统 VPN 权限', detail: 'NETunnelProviderManager 已授权并启用', status: 'ok' },
+        { step: 4, title: 'PacketTunnel 扩展', detail: 'NEVPNStatus = connected · 内存 18.4 MB', status: 'ok' },
+        { step: 5, title: 'DNS 解析', detail: 'FakeIP 池正常 · 远程 DoH 响应 34 ms', status: 'ok' },
+        { step: 6, title: '出口连通性', detail: 'YouTube / Google / GitHub 可达', status: 'ok' },
+        { step: 7, title: 'IPv6 与网络切换', detail: 'IPv4/IPv6 双栈正常 · Wi-Fi 接口活跃', status: 'ok' }
+      ],
+      notifications: [
+        {
+          id: 'n1',
+          level: 'ok',
+          title: '系统隧道已建立',
+          body: '出口节点：🇯🇵 | 东京 01（Hysteria 2）· 规则模式',
+          time: '09:38',
+          detail: 'operationId: op-8491 · PacketTunnel 启动耗时 420ms · 快照摘要 sha256:9f2c…a14e（已脱敏）'
+        },
+        {
+          id: 'n2',
+          level: 'info',
+          title: '订阅「主用全球订阅」已更新',
+          body: '共导入 12 个可用节点，已完成 Clash → sing-box 转换',
+          time: '昨天 22:14',
+          detail: 'operationId: op-8410 · 支持协议：VLESS / Hysteria 2 / Trojan / SS / TUIC / VMess'
+        }
+      ],
+      unreadNotifications: 1,
+      groups: [
+        { id: 'proxy', name: '节点选择', type: 'Selector', selectedNodeId: 'jp-01' },
+        { id: 'auto', name: '自动测速', type: 'URLTest', selectedNodeId: 'auto' },
+        { id: 'ai', name: 'AI 服务', type: 'Selector', selectedNodeId: 'us-01' },
+        { id: 'stream', name: '流媒体', type: 'Selector', selectedNodeId: 'sg-01' }
+      ],
+      nodes: [
+        { id: 'hk-01', region: '香港', flag: '🇭🇰', name: '香港 01', protocol: 'VLESS', ms: 28, status: 'ok' },
+        { id: 'hk-02', region: '香港', flag: '🇭🇰', name: '香港 02', protocol: 'Hysteria 2', ms: 35, status: 'ok' },
+        { id: 'hk-03', region: '香港', flag: '🇭🇰', name: '香港 03', protocol: 'Shadowsocks', ms: 31, status: 'ok' },
+        { id: 'jp-01', region: '日本', flag: '🇯🇵', name: '东京 01', protocol: 'Hysteria 2', ms: 42, status: 'ok' },
+        { id: 'jp-02', region: '日本', flag: '🇯🇵', name: '东京 02', protocol: 'Trojan', ms: 68, status: 'ok' },
+        { id: 'jp-03', region: '日本', flag: '🇯🇵', name: '大阪 01', protocol: 'VLESS', ms: 71, status: 'ok' },
+        { id: 'sg-01', region: '新加坡', flag: '🇸🇬', name: '新加坡 01', protocol: 'VLESS', ms: 52, status: 'ok' },
+        { id: 'sg-02', region: '新加坡', flag: '🇸🇬', name: '新加坡 02', protocol: 'TUIC', ms: 58, status: 'ok' },
+        { id: 'us-01', region: '美国', flag: '🇺🇸', name: '圣何塞 01', protocol: 'Hysteria 2', ms: 148, status: 'warn' },
+        { id: 'us-02', region: '美国', flag: '🇺🇸', name: '洛杉矶 01', protocol: 'Trojan', ms: 162, status: 'warn' },
+        { id: 'eu-01', region: '欧洲', flag: '🇩🇪', name: '法兰克福 01', protocol: 'VMess', ms: null, status: 'timeout' },
+        { id: 'eu-02', region: '欧洲', flag: '🇬🇧', name: '伦敦 01', protocol: 'VLESS', ms: null, status: 'untested' }
+      ],
+      profiles: [
+        {
+          id: 'sub-main',
+          name: '主用全球订阅',
+          source: '远程订阅',
+          format: 'Clash YAML → sing-box 1.14.9',
+          nodesCount: 12,
+          updatedAt: '今天 08:30',
+          usedGB: 128.4,
+          totalGB: 500,
+          daysLeft: 24,
+          compatWarnings: []
+        },
+        {
+          id: 'sub-backup',
+          name: '备用 Hy2 专线',
+          source: '远程订阅',
+          format: 'Clash YAML → sing-box 1.14.9',
+          nodesCount: 6,
+          updatedAt: '3 天前',
+          usedGB: 14.2,
+          totalGB: 100,
+          daysLeft: 18,
+          compatWarnings: [
+            '发现 2 条 PROCESS-NAME 按进程分流规则（iOS 沙盒不支持，已显式忽略并保留其余域名/IP 规则）',
+            '原订阅包含桌面 JS 覆写脚本，iOS 首版已安全跳过'
+          ]
+        },
+        {
+          id: 'local-json',
+          name: '自建节点配置.json',
+          source: '本地配置',
+          format: 'sing-box JSON',
+          nodesCount: 2,
+          updatedAt: '12 月 18 日',
+          usedGB: null,
+          totalGB: null,
+          daysLeft: null,
+          compatWarnings: []
+        }
+      ]
+    };
+
+    const pageSpecs = {
+      home: [
+        '• <b>单一连接入口</b>：遵循 iOS NetworkExtension 架构，取消桌面端「系统代理 + TUN」双开关，保留 60pt 圆形主按钮与真实 NEVPNStatus 状态反馈。',
+        '• <b>连接路径可视化</b>：延续桌面端「这台 iPhone → 规则分流 → 出口节点」视觉心智，一眼确认当前出口与延迟。',
+        '• <b>诚实状态与实时观测</b>：仅在已连接时展示实时速率波形，断开即归零；站点探测与隧道状态解耦，单站 403 不误判 VPN 断开。'
+      ],
+      proxies: [
+        '• <b>自动选择置顶 + 地区分组</b>：自动选择固定第一项（副标题显示 URLTest 最快节点），其下按国家/地区分组，统一使用 <code>🇯🇵 | 名称</code> 格式。',
+        '• <b>可取消测速与诚实延迟</b>：测速支持随时取消，单节点也可点延迟单独重测；失败/超时标红，绝不出现绿色 <code>0ms</code>。',
+        '• <b>点选留页</b>：选中行全宽蓝紫淡底 + 加粗系统 ✓，点击后留在当前列表，方便连续切换与对比。'
+      ],
+      profiles: [
+        '• <b>订阅与本地配置统一管理</b>：支持粘贴订阅 URL 或导入本地 sing-box JSON / Clash YAML，展示用量进度与更新时间。',
+        '• <b>显式兼容诊断</b>：针对桌面端常见的 <code>PROCESS-NAME</code> 与 <code>JS 覆写</code>，明确告警提示而不悄悄丢弃或假装生效。',
+        '• <b>隧道基础验证</b>：延续现有 SwiftUI 骨架中的「直连验证配置」折叠区，方便排查首次授权与路由。'
+      ],
+      settings: [
+        '• <b>高频外露、高级下钻</b>：一级页保持克制，只放外观、隧道与网络、诊断/日志、通知历史与关于/开源许可；复杂参数收纳至子页。',
+        '• <b>7 步依赖诊断</b>：将桌面端核心卖点适配为 iOS 依赖链（libbox 内核 → App Group 快照 → VPN 权限 → PacketTunnel → DNS → 连通性 → IPv6），优先高亮首个阻塞项。',
+        '• <b>合规与透明</b>：完整保留 sing-box/libbox（GPL-3.0-or-later）第三方声明与脱敏日志导出。'
+      ]
+    };
+
+    let toastTimer = null;
+    let speedTimer = null;
+    let connectTimers = [];
+
+    // =========================================================================
+    // Helper Functions
+    // =========================================================================
+    function getFastestNode() {
+      const valid = state.nodes.filter(n => n.status === 'ok' || n.status === 'warn').filter(n => typeof n.ms === 'number' && n.ms > 0);
+      if (!valid.length) return null;
+      return valid.reduce((a, b) => (a.ms <= b.ms ? a : b));
+    }
+
+    function getActiveGroup() {
+      return state.groups.find(g => g.id === state.activeGroupId) || state.groups[0];
+    }
+
+    function getPrimaryExitNode() {
+      const mainGroup = state.groups[0];
+      if (mainGroup.selectedNodeId === 'auto') {
+        const fastest = getFastestNode();
+        return fastest ? { ...fastest, viaAuto: true } : { flag: '⚡', name: '自动选择（无可用）', protocol: 'URLTest', ms: null, status: 'timeout', viaAuto: true };
+      }
+      return state.nodes.find(n => n.id === mainGroup.selectedNodeId) || state.nodes[0];
+    }
+
+    function getActiveProfile() {
+      return state.profiles.find(p => p.id === state.activeProfileId) || state.profiles[0];
+    }
+
+    function formatSpeed(kb) {
+      if (kb >= 1024) return `${(kb / 1024).toFixed(2)} MB/s`;
+      return `${kb.toFixed(1)} KB/s`;
+    }
+
+    function routeModeLabel(mode) {
+      return mode === 'direct' ? '直连模式' : mode === 'global' ? '全局代理' : '规则分流';
+    }
+
+    function showToast(title, body, level = 'info', detail = '') {
+      const toast = document.getElementById('inAppToast');
+      const dot = document.getElementById('toastDot');
+      const titleEl = document.getElementById('toastTitle');
+      const bodyEl = document.getElementById('toastBody');
+
+      const colorMap = {
+        ok: 'var(--cb-ok)',
+        warn: 'var(--cb-warn)',
+        bad: 'var(--cb-bad)',
+        info: 'var(--cb-accent)'
+      };
+      dot.style.background = colorMap[level] || colorMap.info;
+      titleEl.textContent = title;
+      bodyEl.textContent = body;
+
+      // Record into notification history
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      state.notifications.unshift({
+        id: 'n-' + Date.now(),
+        level,
+        title,
+        body,
+        time: `${hh}:${mm}`,
+        detail: detail || `operationId: op-${Math.floor(1000 + Math.random() * 9000)} · 已自动脱敏`
+      });
+      if (state.notifications.length > 20) state.notifications.pop();
+      state.unreadNotifications += 1;
+
+      toast.classList.remove('hidden', 'toast-enter');
+      void toast.offsetWidth;
+      toast.classList.add('toast-enter');
+
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.add('hidden');
+      }, 3600);
+    }
+
+    function clearConnectTimers() {
+      connectTimers.forEach(t => clearTimeout(t));
+      connectTimers = [];
+    }
+
+    function applyTheme() {
+      document.documentElement.classList.toggle('dark', state.theme === 'dark');
+      const lightBtn = document.getElementById('stageLightBtn');
+      const darkBtn = document.getElementById('stageDarkBtn');
+      if (lightBtn && darkBtn) {
+        lightBtn.classList.toggle('active', state.theme === 'light');
+        darkBtn.classList.toggle('active', state.theme === 'dark');
+      }
+    }
+
+    function applyFontScale() {
+      const screen = document.getElementById('iosScreen');
+      screen.classList.toggle('ax-large', state.fontScale === 'ax');
+      const stdBtn = document.getElementById('stageFontStdBtn');
+      const axBtn = document.getElementById('stageFontAxBtn');
+      if (stdBtn && axBtn) {
+        stdBtn.classList.toggle('active', state.fontScale === 'std');
+        axBtn.classList.toggle('active', state.fontScale === 'ax');
+      }
+    }
+
+    function updateStatusBar() {
+      const vpnBadge = document.getElementById('statusVpnBadge');
+      const islandDot = document.getElementById('islandDot');
+      const isConn = state.tunnelStatus === 'connected';
+      const isPend = ['preparing', 'authorizing', 'connecting', 'disconnecting'].includes(state.tunnelStatus);
+      vpnBadge.classList.toggle('hidden', !isConn);
+      if (isConn) {
+        islandDot.style.background = '#34c759';
+      } else if (isPend) {
+        islandDot.style.background = '#f59e0b';
+      } else {
+        islandDot.style.background = '#30343d';
+      }
+    }
+
+    // =========================================================================
+    // Connection Lifecycle (Honest State Machine)
+    // =========================================================================
+    function startConnectionFlow() {
+      clearConnectTimers();
+      state.tunnelStatus = 'preparing';
+      renderAll();
+
+      connectTimers.push(setTimeout(() => {
+        if (!state.vpnAuthorized) {
+          state.tunnelStatus = 'authorizing';
+          renderAll();
+          document.getElementById('vpnAlertBackdrop').classList.remove('hidden');
+          return;
+        }
+        proceedToConnecting();
+      }, 450));
+    }
+
+    function proceedToConnecting() {
+      state.tunnelStatus = 'connecting';
+      renderAll();
+      connectTimers.push(setTimeout(() => {
+        state.tunnelStatus = 'connected';
+        state.diagnostics[2] = { step: 3, title: '系统 VPN 权限', detail: 'NETunnelProviderManager 已授权并启用', status: 'ok' };
+        state.diagnostics[3] = { step: 4, title: 'PacketTunnel 扩展', detail: 'NEVPNStatus = connected · 内存 18.4 MB', status: 'ok' };
+        const exitNode = getPrimaryExitNode();
+        showToast('系统隧道已建立', `当前出口：${exitNode.flag} | ${exitNode.name} · ${routeModeLabel(state.routeMode)}`, 'ok');
+        renderAll();
+      }, 650));
+    }
+
+    function disconnectTunnel() {
+      clearConnectTimers();
+      state.tunnelStatus = 'disconnecting';
+      renderAll();
+      connectTimers.push(setTimeout(() => {
+        state.tunnelStatus = 'disconnected';
+        state.currentDownKB = 0;
+        state.currentUpKB = 0;
+        state.diagnostics[3] = { step: 4, title: 'PacketTunnel 扩展', detail: 'NEVPNStatus = disconnected（已停止）', status: 'warn' };
+        showToast('已断开连接', '系统 VPN 已关闭，流量已恢复直连', 'info');
+        renderAll();
+      }, 420));
+    }
+
+    function toggleTunnel() {
+      if (state.tunnelStatus === 'connected') {
+        disconnectTunnel();
+      } else if (state.tunnelStatus === 'disconnected') {
+        startConnectionFlow();
+      } else if (['preparing', 'authorizing', 'connecting'].includes(state.tunnelStatus)) {
+        clearConnectTimers();
+        document.getElementById('vpnAlertBackdrop').classList.add('hidden');
+        state.tunnelStatus = 'disconnected';
+        showToast('已取消连接', '中断了本次隧道启动请求', 'info');
+        renderAll();
+      }
+    }
+
+    // =========================================================================
+    // Live Traffic Sparkline Loop (Only runs when connected!)
+    // =========================================================================
+    function startSpeedLoop() {
+      if (speedTimer) clearInterval(speedTimer);
+      speedTimer = setInterval(() => {
+        if (state.tunnelStatus === 'connected') {
+          const nextDown = Math.max(40, state.currentDownKB * 0.55 + (Math.random() * 980));
+          const nextUp = Math.max(6, state.currentUpKB * 0.5 + (Math.random() * 75));
+          state.currentDownKB = nextDown;
+          state.currentUpKB = nextUp;
+          state.sessionDownMB += nextDown / 1024;
+          state.sessionUpMB += nextUp / 1024;
+          state.speedHistoryDown.push(nextDown);
+          state.speedHistoryUp.push(nextUp);
+          if (state.speedHistoryDown.length > 24) state.speedHistoryDown.shift();
+          if (state.speedHistoryUp.length > 24) state.speedHistoryUp.shift();
+
+          if (state.activeTab === 'home') {
+            updateHomeTrafficDOM();
+          }
+        }
+      }, 1200);
+    }
+
+    function buildSparklineSVG() {
+      const w = 310, h = 64;
+      const isConn = state.tunnelStatus === 'connected';
+      const downArr = isConn ? state.speedHistoryDown : state.speedHistoryDown.map(() => 0);
+      const upArr = isConn ? state.speedHistoryUp : state.speedHistoryUp.map(() => 0);
+      const maxVal = Math.max(200, ...downArr, ...upArr) * 1.15;
+
+      const toPoints = (arr) => arr.map((v, i) => {
+        const x = (i / (arr.length - 1)) * w;
+        const y = h - 4 - (v / maxVal) * (h - 10);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(' ');
+
+      const downPts = toPoints(downArr);
+      const upPts = toPoints(upArr);
+      const areaPts = `0,${h - 2} ${downPts} ${w},${h - 2}`;
+
+      return `
+        <svg viewBox="0 0 ${w} ${h}" class="w-full h-[64px] overflow-visible" aria-hidden="true">
+          <defs>
+            <linearGradient id="downGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="var(--cb-down)" stop-opacity="${isConn ? '0.24' : '0.04'}" />
+              <stop offset="100%" stop-color="var(--cb-down)" stop-opacity="0" />
+            </linearGradient>
+          </defs>
+          <line x1="0" y1="${h - 2}" x2="${w}" y2="${h - 2}" stroke="var(--cb-line)" stroke-width="1" />
+          <line x1="0" y1="${h / 2}" x2="${w}" y2="${h / 2}" stroke="var(--cb-line)" stroke-width="1" stroke-dasharray="3 3" opacity="0.6" />
+          <polygon points="${areaPts}" fill="url(#downGrad)" />
+          <polyline points="${upPts}" fill="none" stroke="var(--cb-up)" stroke-width="1.5" stroke-linejoin="round" opacity="${isConn ? '0.75' : '0.35'}" />
+          <polyline points="${downPts}" fill="none" stroke="var(--cb-down)" stroke-width="2" stroke-linejoin="round" opacity="${isConn ? '1' : '0.35'}" />
+        </svg>
+      `;
+    }
+
+    function updateHomeTrafficDOM() {
+      const downEl = document.getElementById('liveDownVal');
+      const upEl = document.getElementById('liveUpVal');
+      const totDownEl = document.getElementById('sessionDownVal');
+      const totUpEl = document.getElementById('sessionUpVal');
+      const chartBox = document.getElementById('sparklineContainer');
+      if (downEl) downEl.textContent = formatSpeed(state.currentDownKB);
+      if (upEl) upEl.textContent = formatSpeed(state.currentUpKB);
+      if (totDownEl) totDownEl.textContent = `${state.sessionDownMB.toFixed(1)} MB`;
+      if (totUpEl) totUpEl.textContent = `${state.sessionUpMB.toFixed(1)} MB`;
+      if (chartBox) chartBox.innerHTML = buildSparklineSVG();
+    }
+
+    // =========================================================================
+    // Render: Tab 1 · 首页 (Overview)
+    // =========================================================================
+    function renderHome() {
+      const isConn = state.tunnelStatus === 'connected';
+      const isPend = ['preparing', 'authorizing', 'connecting', 'disconnecting'].includes(state.tunnelStatus);
+      const exitNode = getPrimaryExitNode();
+      const profile = getActiveProfile();
+
+      const statusMeta = {
+        disconnected: { dot: 'var(--cb-text-dim)', text: '未连接 · 系统流量直连', headline: '让连接就绪', sub: '点击右侧按钮由 iOS PacketTunnel 接管流量，切到后台仍会保持运行。' },
+        preparing: { dot: 'var(--cb-warn)', text: '准备配置快照…', headline: '正在连接…', sub: '正在校验 App Group 配置快照与 sing-box 1.14.9 兼容性。' },
+        authorizing: { dot: 'var(--cb-warn)', text: '等待系统 VPN 授权…', headline: '等待授权', sub: '请在系统弹窗中点击“允许”以启用 Crossbow 隧道。' },
+        connecting: { dot: 'var(--cb-warn)', text: '正在启动系统隧道…', headline: '正在连接…', sub: '正在初始化 PacketTunnel 路由与 DNS 设置。' },
+        connected: { dot: 'var(--cb-ok)', text: '已连接 · 系统隧道运行中', headline: '连接已建立', sub: '隧道由 iOS 系统接管，锁屏或切换 Wi-Fi / 蜂窝时自动保持。' },
+        disconnecting: { dot: 'var(--cb-text-dim)', text: '正在断开系统隧道…', headline: '正在断开…', sub: '正在释放虚拟网卡并还原系统路由。' }
+      }[state.tunnelStatus];
+
+      const hasSiteWarn = state.siteChecks.some(s => s.status !== 'ok');
+
+      return `
+        <div class="pt-1 space-y-5">
+          <!-- Top Bar -->
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2.5">
+              <svg width="24" height="24" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                <path d="M41.5 18.5C37.8 15.1 32.8 13.5 27.3 14.3C18.6 15.6 12.5 23.6 13.5 32.4C14.5 41.2 22.1 47.7 31 47.5C35.1 47.4 38.8 45.9 41.6 43.3" stroke="var(--cb-text)" stroke-width="6.5" stroke-linecap="round"/>
+                <path d="M29 31H49M49 31L40.5 22.5M49 31L40.5 39.5" stroke="var(--cb-text)" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span class="text-[20px] font-semibold tracking-tight">Crossbow</span>
+            </div>
+            <button id="openNoticeBellBtn" class="relative w-10 h-10 rounded-full flex items-center justify-center border-0 bg-transparent cursor-pointer" style="color: var(--cb-text-dim);" aria-label="通知历史">
+              <i data-lucide="bell" class="w-[19px] h-[19px]"></i>
+              ${state.unreadNotifications > 0 ? `<span class="absolute top-2 right-2 w-2 h-2 rounded-full" style="background: var(--cb-accent);"></span>` : ''}
+            </button>
+          </div>
+
+          <!-- Hero Status & Single Power Button -->
+          <section class="pt-1 pb-1">
+            <div class="flex items-center gap-2 mb-2">
+              <span class="w-2 h-2 rounded-full shrink-0" style="background: ${statusMeta.dot};"></span>
+              <span class="text-[13px] font-medium" style="color: ${isConn ? 'var(--cb-ok)' : 'var(--cb-text-dim)'};">${statusMeta.text}</span>
+            </div>
+            <div class="flex items-center justify-between gap-4">
+              <h1 class="ios-title text-[30px] font-semibold tracking-tight leading-tight">${statusMeta.headline}</h1>
+              <button id="powerToggleBtn"
+                class="w-[62px] h-[62px] rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-all active:scale-95 border"
+                style="background: ${isConn ? 'var(--cb-primary)' : 'var(--cb-surface)'}; color: ${isConn ? 'var(--cb-on-primary)' : 'var(--cb-text)'}; border-color: ${isConn ? 'var(--cb-primary)' : 'var(--cb-line-strong)'};"
+                aria-label="${isPend ? '取消连接' : isConn ? '断开 VPN' : '连接 VPN'}">
+                ${isPend
+                  ? `<i data-lucide="loader-2" class="w-7 h-7 cb-spin"></i>`
+                  : `<i data-lucide="power" class="w-7 h-7"></i>`}
+              </button>
+            </div>
+            <p class="ios-sub text-[13px] leading-relaxed mt-2.5" style="color: var(--cb-text-dim);">${statusMeta.sub}</p>
+          </section>
+
+          <!-- Connection Path Strip (Signature Crossbow Visual) -->
+          <section class="cb-card px-4 py-3.5">
+            <div class="flex items-center justify-between gap-1.5">
+              <div class="flex flex-col items-center text-center w-[72px] shrink-0">
+                <i data-lucide="smartphone" class="w-5 h-5 mb-1.5" style="color: var(--cb-text);"></i>
+                <span class="text-[11.5px] font-medium leading-tight">这台 iPhone</span>
+                <span class="text-[10.5px] mt-0.5" style="color: var(--cb-faint);">iOS</span>
+              </div>
+
+              <svg viewBox="0 0 48 16" class="flex-1 h-4 max-w-[48px]" aria-hidden="true">
+                <line x1="2" y1="8" x2="46" y2="8" stroke="${isConn ? 'var(--cb-accent)' : 'var(--cb-line-strong)'}" stroke-width="1.5" class="${isConn ? 'path-animated' : ''}" />
+              </svg>
+
+              <div class="flex flex-col items-center text-center min-w-[78px]">
+                <i data-lucide="sliders-horizontal" class="w-5 h-5 mb-1.5" style="color: ${isConn ? 'var(--cb-accent)' : 'var(--cb-text-dim)'};"></i>
+                <span class="text-[11.5px] font-medium leading-tight">${routeModeLabel(state.routeMode)}</span>
+                <span class="text-[10.5px] mt-0.5" style="color: ${isConn ? 'var(--cb-ok)' : 'var(--cb-faint)'};">${isConn ? 'sing-box' : '待机'}</span>
+              </div>
+
+              <svg viewBox="0 0 48 16" class="flex-1 h-4 max-w-[48px]" aria-hidden="true">
+                <line x1="2" y1="8" x2="46" y2="8" stroke="${isConn && state.routeMode !== 'direct' ? 'var(--cb-accent)' : 'var(--cb-line-strong)'}" stroke-width="1.5" class="${isConn && state.routeMode !== 'direct' ? 'path-animated' : ''}" />
+              </svg>
+
+              <div class="flex flex-col items-center text-center w-[84px] shrink-0">
+                <i data-lucide="globe" class="w-5 h-5 mb-1.5" style="color: ${isConn ? 'var(--cb-text)' : 'var(--cb-text-dim)'};"></i>
+                <span class="text-[11.5px] font-medium leading-tight truncate max-w-[84px]">${state.routeMode === 'direct' ? '本地直连' : exitNode.name}</span>
+                <span class="text-[10.5px] mt-0.5 tabular" style="color: ${exitNode.ms ? 'var(--cb-ok)' : 'var(--cb-faint)'};">
+                  ${state.routeMode === 'direct' ? '不经代理' : (exitNode.ms ? `${exitNode.ms} ms` : '未测速')}
+                </span>
+              </div>
+            </div>
+          </section>
+
+          <!-- Routing Mode Segmented Control -->
+          <section>
+            <div class="flex items-center justify-between mb-1.5 px-0.5">
+              <span class="text-[12px] font-medium" style="color: var(--cb-text-dim);">路由模式</span>
+              <span class="text-[11px]" style="color: var(--cb-faint);">PacketTunnel 实时生效</span>
+            </div>
+            <div class="cb-seg grid-cols-3" id="routeModeSeg">
+              <button class="cb-seg-btn ${state.routeMode === 'direct' ? 'active' : ''}" data-mode="direct">直连</button>
+              <button class="cb-seg-btn ${state.routeMode === 'rule' ? 'active' : ''}" data-mode="rule">规则</button>
+              <button class="cb-seg-btn ${state.routeMode === 'global' ? 'active' : ''}" data-mode="global">全局</button>
+            </div>
+          </section>
+
+          <!-- Current Node & Profile Quick Card -->
+          <section class="cb-card overflow-hidden">
+            <button id="homeGoProxiesBtn" class="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left bg-transparent border-0 cursor-pointer min-h-[56px]">
+              <div class="flex items-center gap-3 min-w-0">
+                <span class="text-lg leading-none">${exitNode.flag}</span>
+                <div class="min-w-0">
+                  <div class="ios-body text-[14px] font-medium truncate" style="color: var(--cb-text);">${exitNode.viaAuto ? `自动选择 · ${exitNode.name}` : exitNode.name}</div>
+                  <div class="text-[11.5px] mt-0.5" style="color: var(--cb-text-dim);">${exitNode.protocol} · 点击切换出口节点</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span class="text-[12.5px] font-medium tabular" style="color: ${exitNode.status === 'ok' ? 'var(--cb-ok)' : exitNode.status === 'warn' ? 'var(--cb-warn)' : 'var(--cb-text-dim)'};">
+                  ${exitNode.ms ? `${exitNode.ms} ms` : '—'}
+                </span>
+                <i data-lucide="chevron-right" class="w-4 h-4" style="color: var(--cb-faint);"></i>
+              </div>
+            </button>
+            <div class="cb-divider"></div>
+            <button id="homeGoProfilesBtn" class="w-full px-4 py-3 flex items-center justify-between gap-3 text-left bg-transparent border-0 cursor-pointer min-h-[52px]">
+              <div class="flex items-center gap-3 min-w-0">
+                <i data-lucide="file-text" class="w-[18px] h-[18px] shrink-0" style="color: var(--cb-text-dim);"></i>
+                <div class="min-w-0">
+                  <div class="ios-body text-[13.5px] font-medium truncate" style="color: var(--cb-text);">${profile.name}</div>
+                  <div class="text-[11.5px] mt-0.5" style="color: var(--cb-text-dim);">${profile.source} · ${profile.nodesCount} 个节点</div>
+                </div>
+              </div>
+              <i data-lucide="chevron-right" class="w-4 h-4 shrink-0" style="color: var(--cb-faint);"></i>
+            </button>
+          </section>
+
+          <!-- Real-Time Traffic & Quick Diagnostics Card -->
+          <section class="cb-card p-4">
+            <div class="flex items-center justify-between mb-2.5">
+              <span class="text-[12.5px] font-medium" style="color: var(--cb-text-dim);">实时速率</span>
+              <span class="text-[11px] tabular" style="color: var(--cb-faint);">${isConn ? '最近 60 秒' : '未连接 · 已暂停采样'}</span>
+            </div>
+            <div class="grid grid-cols-2 gap-3 mb-2">
+              <div>
+                <div class="flex items-center gap-1.5 text-[11px]" style="color: var(--cb-text-dim);">
+                  <span class="w-1.5 h-1.5 rounded-full" style="background: var(--cb-down);"></span>下载
+                </div>
+                <div id="liveDownVal" class="text-[18px] font-semibold tabular mt-0.5">${isConn ? formatSpeed(state.currentDownKB) : '0.0 KB/s'}</div>
+              </div>
+              <div>
+                <div class="flex items-center gap-1.5 text-[11px]" style="color: var(--cb-text-dim);">
+                  <span class="w-1.5 h-1.5 rounded-full" style="background: var(--cb-up);"></span>上传
+                </div>
+                <div id="liveUpVal" class="text-[18px] font-semibold tabular mt-0.5">${isConn ? formatSpeed(state.currentUpKB) : '0.0 KB/s'}</div>
+              </div>
+            </div>
+            <div id="sparklineContainer" class="my-1">${buildSparklineSVG()}</div>
+            <div class="flex items-center justify-between text-[11.5px] pt-2 mt-1 border-t tabular" style="border-color: var(--cb-line); color: var(--cb-text-dim);">
+              <span>本次累计 ↓ <strong id="sessionDownVal" style="color: var(--cb-text);">${state.sessionDownMB.toFixed(1)} MB</strong></span>
+              <span>↑ <strong id="sessionUpVal" style="color: var(--cb-text);">${state.sessionUpMB.toFixed(1)} MB</strong></span>
+            </div>
+            <div class="grid grid-cols-2 gap-2 mt-3 pt-3 border-t" style="border-color: var(--cb-line);">
+              <button id="homeSiteCheckBtn" class="flex items-center justify-center gap-1.5 py-2 rounded-xl text-[12.5px] font-medium border cursor-pointer min-h-[40px]" style="background: var(--cb-bg); border-color: var(--cb-line); color: ${hasSiteWarn ? 'var(--cb-warn)' : 'var(--cb-accent)'};">
+                <i data-lucide="globe" class="w-3.5 h-3.5"></i>
+                <span>${hasSiteWarn ? '站点受限' : '站点探测'}</span>
+              </button>
+              <button id="homeDiagBtn" class="flex items-center justify-center gap-1.5 py-2 rounded-xl text-[12.5px] font-medium border cursor-pointer min-h-[40px]" style="background: var(--cb-bg); border-color: var(--cb-line); color: var(--cb-text);">
+                <i data-lucide="activity" class="w-3.5 h-3.5"></i>
+                <span>网络诊断</span>
+              </button>
+            </div>
+          </section>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // Render: Tab 2 · 代理 (Proxies / Nodes)
+    // =========================================================================
+    function renderLatencyBadge(node) {
+      if (state.testingNodeIds.has(node.id)) {
+        return `<span class="inline-flex items-center gap-1 text-[12px]" style="color: var(--cb-text-dim);"><i data-lucide="loader-2" class="w-3 h-3 cb-spin"></i>测速中</span>`;
+      }
+      if (node.status === 'timeout') {
+        return `<span class="text-[12px] font-medium" style="color: var(--cb-bad);">超时</span>`;
+      }
+      if (node.status === 'untested' || !node.ms) {
+        return `<span class="text-[12px]" style="color: var(--cb-faint);">—</span>`;
+      }
+      const color = node.ms < 100 ? 'var(--cb-ok)' : node.ms < 200 ? 'var(--cb-warn)' : 'var(--cb-bad)';
+      return `<span class="text-[12.5px] font-medium tabular" style="color: ${color};">${node.ms} ms</span>`;
+    }
+
+    function renderProxies() {
+      const group = getActiveGroup();
+      const fastest = getFastestNode();
+      const q = state.nodeSearch.trim().toLowerCase();
+
+      const filtered = state.nodes.filter(n => {
+        if (state.nodeFilter === 'available' && (n.status === 'timeout' || n.status === 'untested')) return false;
+        if (q) {
+          return n.name.toLowerCase().includes(q) || n.region.toLowerCase().includes(q) || n.protocol.toLowerCase().includes(q);
+        }
+        return true;
+      });
+
+      // Group by region
+      const regionOrder = ['香港', '日本', '新加坡', '美国', '欧洲'];
+      const grouped = {};
+      filtered.forEach(n => {
+        if (!grouped[n.region]) grouped[n.region] = [];
+        grouped[n.region].push(n);
+      });
+
+      const autoSelected = group.selectedNodeId === 'auto';
+
+      let groupsHtml = '';
+      regionOrder.forEach(reg => {
+        const list = grouped[reg];
+        if (!list || !list.length) return;
+        groupsHtml += `
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between px-1 pt-2">
+              <span class="text-[12px] font-medium" style="color: var(--cb-text-dim);">${reg}</span>
+              <span class="text-[11px] tabular" style="color: var(--cb-faint);">${list.length} 个节点</span>
+            </div>
+            <div class="cb-card p-1.5 space-y-1">
+              ${list.map(n => {
+                const isSel = group.selectedNodeId === n.id;
+                return `
+                  <div class="node-row ${isSel ? 'selected' : ''} px-3 py-2.5 flex items-center justify-between gap-2 min-h-[52px]" data-node-id="${n.id}">
+                    <div class="min-w-0 flex-1">
+                      <div class="flex items-center gap-1.5">
+                        <span class="ios-body text-[14px] font-medium leading-snug" style="color: var(--cb-text);">${n.flag} | ${n.name}</span>
+                      </div>
+                      <div class="flex items-center gap-2 mt-1">
+                        <span class="text-[10.5px] px-1.5 py-0.5 rounded font-medium" style="background: var(--cb-surface-2); color: var(--cb-text-dim);">${n.protocol}</span>
+                      </div>
+                    </div>
+                    <div class="flex items-center gap-2.5 shrink-0">
+                      <button class="ping-single-btn px-2 py-1 rounded-lg bg-transparent border-0 cursor-pointer min-h-[36px] flex items-center" data-ping-id="${n.id}" title="测试该节点延迟">
+                        ${renderLatencyBadge(n)}
+                      </button>
+                      <span class="w-5 flex items-center justify-center">
+                        ${isSel ? `<i data-lucide="check" class="w-4 h-4 stroke-[2.7]" style="color: var(--cb-accent);"></i>` : ''}
+                      </span>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      });
+
+      if (!groupsHtml) {
+        groupsHtml = `
+          <div class="cb-card p-8 text-center">
+            <div class="text-[14px] font-medium">没有匹配的节点</div>
+            <p class="text-[12px] mt-1" style="color: var(--cb-text-dim);">尝试清空搜索词或切换为“全部”筛选。</p>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="pt-1 space-y-3.5">
+          <!-- Title & Actions -->
+          <div class="flex items-center justify-between">
+            <h1 class="ios-title text-[24px] font-semibold tracking-tight">代理</h1>
+            <div class="flex items-center gap-1.5">
+              <button id="proxySiteCheckBtn" class="px-2.5 py-1.5 rounded-xl text-[12px] font-medium border cursor-pointer flex items-center gap-1 min-h-[36px]" style="background: var(--cb-surface); border-color: var(--cb-line); color: var(--cb-text);">
+                <i data-lucide="globe" class="w-3.5 h-3.5"></i>站点
+              </button>
+              <button id="testAllBtn" class="px-3 py-1.5 rounded-xl text-[12px] font-medium border-0 cursor-pointer flex items-center gap-1.5 min-h-[36px]" style="background: ${state.isTestingAll ? 'var(--cb-bad-soft)' : 'var(--cb-primary)'}; color: ${state.isTestingAll ? 'var(--cb-bad)' : 'var(--cb-on-primary)'};">
+                ${state.isTestingAll
+                  ? `<i data-lucide="loader-2" class="w-3.5 h-3.5 cb-spin"></i>取消测速`
+                  : `<i data-lucide="zap" class="w-3.5 h-3.5"></i>测速`}
+              </button>
+            </div>
+          </div>
+
+          <!-- Policy Group Pills -->
+          <div class="flex items-center gap-1.5 overflow-x-auto ios-scroll pb-0.5">
+            ${state.groups.map(g => {
+              const active = g.id === state.activeGroupId;
+              return `
+                <button class="group-pill px-3 py-1.5 rounded-full text-[12.5px] font-medium shrink-0 cursor-pointer border transition-colors min-h-[36px]"
+                  data-group-id="${g.id}"
+                  style="background: ${active ? 'var(--cb-accent-soft)' : 'var(--cb-surface)'}; border-color: ${active ? 'var(--cb-accent-line)' : 'var(--cb-line)'}; color: ${active ? 'var(--cb-accent)' : 'var(--cb-text-dim)'};">
+                  ${g.name}
+                </button>
+              `;
+            }).join('')}
+          </div>
+
+          <!-- Search & Availability Filter -->
+          <div class="flex items-center gap-2">
+            <div class="flex-1 flex items-center gap-2 px-3 rounded-xl border min-h-[40px]" style="background: var(--cb-surface); border-color: var(--cb-line);">
+              <i data-lucide="search" class="w-4 h-4 shrink-0" style="color: var(--cb-faint);"></i>
+              <input id="nodeSearchInput" type="text" value="${state.nodeSearch}" placeholder="搜索地区、节点或协议"
+                class="w-full bg-transparent border-0 outline-none text-[13px]" style="color: var(--cb-text);" />
+              ${state.nodeSearch ? `<button id="clearSearchBtn" class="bg-transparent border-0 p-0.5 cursor-pointer" style="color: var(--cb-faint);"><i data-lucide="x-circle" class="w-4 h-4"></i></button>` : ''}
+            </div>
+            <div class="cb-seg grid-cols-2 shrink-0" style="width: 104px;">
+              <button class="cb-seg-btn !py-1 !text-[12px] !min-h-[32px] ${state.nodeFilter === 'all' ? 'active' : ''}" data-filter="all">全部</button>
+              <button class="cb-seg-btn !py-1 !text-[12px] !min-h-[32px] ${state.nodeFilter === 'available' ? 'active' : ''}" data-filter="available">可用</button>
+            </div>
+          </div>
+
+          <!-- Pinned First Item: Auto Select (URLTest) -->
+          <div class="cb-card p-1.5">
+            <div class="node-row ${autoSelected ? 'selected' : ''} px-3 py-2.5 flex items-center justify-between gap-2 min-h-[56px]" data-node-id="auto">
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5">
+                  <i data-lucide="sparkles" class="w-4 h-4 shrink-0" style="color: var(--cb-accent);"></i>
+                  <span class="ios-body text-[14px] font-semibold">自动选择</span>
+                  <span class="text-[10.5px] px-1.5 py-0.5 rounded font-medium" style="background: var(--cb-surface-2); color: var(--cb-text-dim);">URLTest</span>
+                </div>
+                <div class="text-[11.5px] mt-1 truncate" style="color: var(--cb-text-dim);">
+                  ${fastest ? `当前最快：${fastest.flag} | ${fastest.name}` : '暂无可用测速结果'}
+                </div>
+              </div>
+              <div class="flex items-center gap-2.5 shrink-0">
+                <span class="text-[12.5px] font-medium tabular" style="color: ${fastest ? 'var(--cb-ok)' : 'var(--cb-bad)'};">
+                  ${fastest ? `${fastest.ms} ms` : '不可用'}
+                </span>
+                <span class="w-5 flex items-center justify-center">
+                  ${autoSelected ? `<i data-lucide="check" class="w-4 h-4 stroke-[2.7]" style="color: var(--cb-accent);"></i>` : ''}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Region Grouped Nodes -->
+          <div class="space-y-2 pb-2">${groupsHtml}</div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // Render: Tab 3 · 配置 (Profiles)
+    // =========================================================================
+    function renderProfiles() {
+      const active = getActiveProfile();
+      const isConn = state.tunnelStatus === 'connected';
+      const usagePct = active.totalGB ? Math.min(100, Math.round((active.usedGB / active.totalGB) * 100)) : 0;
+
+      return `
+        <div class="pt-1 space-y-5">
+          <div class="flex items-center justify-between">
+            <h1 class="ios-title text-[24px] font-semibold tracking-tight">配置</h1>
+            <button id="openImportUrlBtn" class="px-3 py-1.5 rounded-xl text-[12.5px] font-medium border-0 cursor-pointer flex items-center gap-1.5 min-h-[36px]" style="background: var(--cb-primary); color: var(--cb-on-primary);">
+              <i data-lucide="plus" class="w-4 h-4"></i>导入
+            </button>
+          </div>
+
+          <!-- Active Profile Hero Card -->
+          <section class="space-y-2">
+            <div class="text-[12px] font-medium px-0.5" style="color: var(--cb-text-dim);">当前使用</div>
+            <div class="cb-card p-4 space-y-3.5">
+              <div class="flex items-center justify-between">
+                <span class="text-[11.5px] px-2 py-0.5 rounded-md font-medium" style="background: var(--cb-surface-2); color: var(--cb-text-dim);">${active.source}</span>
+                <span class="inline-flex items-center gap-1 text-[12px] font-medium" style="color: var(--cb-ok);">
+                  <i data-lucide="check" class="w-3.5 h-3.5"></i>${isConn ? '用于当前连接' : '已就绪'}
+                </span>
+              </div>
+              <div>
+                <div class="text-[18px] font-semibold leading-snug">${active.name}</div>
+                <div class="text-[12px] mt-1" style="color: var(--cb-text-dim);">${active.format} · ${active.nodesCount} 个节点</div>
+              </div>
+
+              ${active.totalGB ? `
+                <div class="space-y-1.5">
+                  <div class="flex items-center justify-between text-[11.5px] tabular" style="color: var(--cb-text-dim);">
+                    <span>已用 ${active.usedGB} GB / ${active.totalGB} GB</span>
+                    <span>剩余 ${active.daysLeft} 天</span>
+                  </div>
+                  <div class="w-full h-1.5 rounded-full overflow-hidden" style="background: var(--cb-surface-2);">
+                    <div class="h-full rounded-full" style="width: ${usagePct}%; background: var(--cb-accent);"></div>
+                  </div>
+                </div>
+              ` : ''}
+
+              ${active.compatWarnings.length ? `
+                <button id="openCompatWarnBtn" class="w-full text-left px-3 py-2.5 rounded-xl flex items-start gap-2 border-0 cursor-pointer" style="background: var(--cb-warn-soft); color: var(--cb-warn);">
+                  <i data-lucide="alert-triangle" class="w-4 h-4 shrink-0 mt-0.5"></i>
+                  <div class="text-[12px] leading-snug">
+                    <div class="font-semibold">发现 ${active.compatWarnings.length} 项 iOS 兼容提示</div>
+                    <div class="opacity-90 mt-0.5">点击查看详细说明（未静默丢弃规则）</div>
+                  </div>
+                </button>
+              ` : ''}
+
+              <div class="cb-divider"></div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[11.5px]" style="color: var(--cb-faint);">更新于 ${active.updatedAt}</span>
+                <div class="flex items-center gap-2">
+                  <button id="compatCheckBtn" class="px-2.5 py-1.5 rounded-lg text-[12px] font-medium border cursor-pointer min-h-[34px]" style="background: var(--cb-bg); border-color: var(--cb-line); color: var(--cb-text);">
+                    兼容检查
+                  </button>
+                  ${active.source === '远程订阅' ? `
+                    <button id="updateActiveProfileBtn" class="px-3 py-1.5 rounded-lg text-[12px] font-medium border-0 cursor-pointer flex items-center gap-1.5 min-h-[34px]" style="background: var(--cb-accent-soft); color: var(--cb-accent);">
+                      ${state.updatingProfileId === active.id
+                        ? `<i data-lucide="loader-2" class="w-3.5 h-3.5 cb-spin"></i>更新中`
+                        : `<i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>更新`}
+                    </button>
+                  ` : ''}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- All Saved Profiles -->
+          <section class="space-y-2">
+            <div class="text-[12px] font-medium px-0.5" style="color: var(--cb-text-dim);">全部配置 (${state.profiles.length})</div>
+            <div class="cb-card p-1.5 space-y-1">
+              ${state.profiles.map(p => {
+                const isSel = p.id === state.activeProfileId;
+                return `
+                  <div class="node-row ${isSel ? 'selected' : ''} px-3 py-2.5 flex items-center justify-between gap-2 min-h-[54px]" data-profile-id="${p.id}">
+                    <div class="min-w-0 flex-1">
+                      <div class="flex items-center gap-1.5">
+                        <span class="text-[13.5px] font-medium truncate">${p.name}</span>
+                        ${p.compatWarnings.length ? `<span class="w-1.5 h-1.5 rounded-full shrink-0" style="background: var(--cb-warn);"></span>` : ''}
+                      </div>
+                      <div class="text-[11.5px] mt-0.5" style="color: var(--cb-text-dim);">${p.source} · ${p.nodesCount} 节点 · ${p.updatedAt}</div>
+                    </div>
+                    <span class="w-5 flex items-center justify-center shrink-0">
+                      ${isSel ? `<i data-lucide="check" class="w-4 h-4 stroke-[2.7]" style="color: var(--cb-accent);"></i>` : ''}
+                    </span>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </section>
+
+          <!-- Import Methods -->
+          <section class="space-y-2">
+            <div class="text-[12px] font-medium px-0.5" style="color: var(--cb-text-dim);">添加或替换配置</div>
+            <div class="cb-card overflow-hidden">
+              <button id="importUrlRowBtn" class="w-full px-4 py-3.5 flex items-center justify-between bg-transparent border-0 cursor-pointer min-h-[54px] text-left">
+                <div class="flex items-center gap-3">
+                  <i data-lucide="link" class="w-[18px] h-[18px]" style="color: var(--cb-accent);"></i>
+                  <div>
+                    <div class="text-[13.5px] font-medium" style="color: var(--cb-text);">粘贴订阅链接</div>
+                    <div class="text-[11.5px]" style="color: var(--cb-text-dim);">支持 Clash YAML 与 sing-box 订阅</div>
+                  </div>
+                </div>
+                <i data-lucide="chevron-right" class="w-4 h-4" style="color: var(--cb-faint);"></i>
+              </button>
+              <div class="cb-divider"></div>
+              <button id="importFileRowBtn" class="w-full px-4 py-3.5 flex items-center justify-between bg-transparent border-0 cursor-pointer min-h-[54px] text-left">
+                <div class="flex items-center gap-3">
+                  <i data-lucide="file-plus-2" class="w-[18px] h-[18px]" style="color: var(--cb-text-dim);"></i>
+                  <div>
+                    <div class="text-[13.5px] font-medium" style="color: var(--cb-text);">从「文件」App 导入</div>
+                    <div class="text-[11.5px]" style="color: var(--cb-text-dim);">sing-box JSON / Clash YAML · 最大 1 MB</div>
+                  </div>
+                </div>
+                <i data-lucide="chevron-right" class="w-4 h-4" style="color: var(--cb-faint);"></i>
+              </button>
+            </div>
+          </section>
+
+          <!-- Direct Verification Disclosure (Matches StudioPages.swift) -->
+          <section class="cb-card overflow-hidden">
+            <button id="toggleDirectVerifyBtn" class="w-full px-4 py-3 flex items-center justify-between bg-transparent border-0 cursor-pointer min-h-[48px] text-left">
+              <span class="text-[13px] font-medium" style="color: var(--cb-text);">隧道基础验证</span>
+              <i data-lucide="${state.directVerifyOpen ? 'chevron-up' : 'chevron-down'}" class="w-4 h-4" style="color: var(--cb-faint);"></i>
+            </button>
+            ${state.directVerifyOpen ? `
+              <div class="px-4 pb-4 pt-1 space-y-2.5 border-t" style="border-color: var(--cb-line);">
+                <p class="text-[12px] leading-relaxed" style="color: var(--cb-text-dim);">
+                  仅验证 iOS VPN 授权、路由与 DNS 接管，不提供代理访问能力。
+                </p>
+                <button id="useDirectVerifyBtn" class="px-3 py-2 rounded-xl text-[12.5px] font-medium border cursor-pointer min-h-[40px]" style="background: var(--cb-bg); border-color: var(--cb-line-strong); color: var(--cb-accent);">
+                  加载直连验证配置
+                </button>
+              </div>
+            ` : ''}
+          </section>
+
+          <div class="flex items-center justify-between text-[11.5px] px-1 pb-2" style="color: var(--cb-faint);">
+            <span>凭据受 Keychain 保护</span>
+            <span>仅本地保存，不上传配置</span>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // Render: Tab 4 · 设置 (Settings)
+    // =========================================================================
+    function renderSettings() {
+      const diagIssueCount = state.diagnostics.filter(d => d.status !== 'ok').length;
+      return `
+        <div class="pt-1 space-y-5">
+          <h1 class="ios-title text-[24px] font-semibold tracking-tight">设置</h1>
+
+          <!-- Appearance -->
+          <section class="space-y-2">
+            <div class="text-[12px] font-medium px-0.5" style="color: var(--cb-text-dim);">外观</div>
+            <div class="cb-card p-3.5">
+              <div class="cb-seg grid-cols-2" id="settingsThemeSeg">
+                <button class="cb-seg-btn ${state.theme === 'light' ? 'active' : ''}" data-theme="light">浅色</button>
+                <button class="cb-seg-btn ${state.theme === 'dark' ? 'active' : ''}" data-theme="dark">深色</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Tunnel & Network -->
+          <section class="space-y-2">
+            <div class="text-[12px] font-medium px-0.5" style="color: var(--cb-text-dim);">隧道与网络</div>
+            <div class="cb-card overflow-hidden">
+              <button id="openTunnelOptsBtn" class="w-full px-4 py-3.5 flex items-center justify-between bg-transparent border-0 cursor-pointer min-h-[54px] text-left">
+                <div class="flex items-center gap-3">
+                  <i data-lucide="network" class="w-[18px] h-[18px]" style="color: var(--cb-text-dim);"></i>
+                  <div>
+                    <div class="text-[13.5px] font-medium" style="color: var(--cb-text);">隧道选项与 DNS</div>
+                    <div class="text-[11.5px]" style="color: var(--cb-text-dim);">${state.tunnelOpts.dnsMode === 'fakeip' ? 'FakeIP' : 'Redir-Host'} · IPv6 ${state.tunnelOpts.ipv6 ? '开' : '关'} · 绕过局域网</div>
+                  </div>
+                </div>
+                <i data-lucide="chevron-right" class="w-4 h-4" style="color: var(--cb-faint);"></i>
+              </button>
+            </div>
+          </section>
+
+          <!-- Diagnostics & Logs -->
+          <section class="space-y-2">
+            <div class="text-[12px] font-medium px-0.5" style="color: var(--cb-text-dim);">诊断与记录</div>
+            <div class="cb-card overflow-hidden">
+              <button id="settingsDiagBtn" class="w-full px-4 py-3.5 flex items-center justify-between bg-transparent border-0 cursor-pointer min-h-[54px] text-left">
+                <div class="flex items-center gap-3">
+                  <i data-lucide="activity" class="w-[18px] h-[18px]" style="color: ${diagIssueCount ? 'var(--cb-warn)' : 'var(--cb-ok)'};"></i>
+                  <div>
+                    <div class="text-[13.5px] font-medium" style="color: var(--cb-text);">7 步网络诊断</div>
+                    <div class="text-[11.5px]" style="color: var(--cb-text-dim);">${diagIssueCount ? `发现 ${diagIssueCount} 项需关注` : '全部依赖链校验正常'}</div>
+                  </div>
+                </div>
+                <i data-lucide="chevron-right" class="w-4 h-4" style="color: var(--cb-faint);"></i>
+              </button>
+              <div class="cb-divider"></div>
+              <button id="settingsSiteBtn" class="w-full px-4 py-3.5 flex items-center justify-between bg-transparent border-0 cursor-pointer min-h-[54px] text-left">
+                <div class="flex items-center gap-3">
+                  <i data-lucide="globe" class="w-[18px] h-[18px]" style="color: var(--cb-text-dim);"></i>
+                  <div>
+                    <div class="text-[13.5px] font-medium" style="color: var(--cb-text);">站点连通性探测</div>
+                    <div class="text-[11.5px]" style="color: var(--cb-text-dim);">YouTube / X / Google / GitHub</div>
+                  </div>
+                </div>
+                <i data-lucide="chevron-right" class="w-4 h-4" style="color: var(--cb-faint);"></i>
+              </button>
+              <div class="cb-divider"></div>
+              <button id="settingsNoticesBtn" class="w-full px-4 py-3.5 flex items-center justify-between bg-transparent border-0 cursor-pointer min-h-[54px] text-left">
+                <div class="flex items-center gap-3">
+                  <i data-lucide="bell" class="w-[18px] h-[18px]" style="color: var(--cb-text-dim);"></i>
+                  <div class="text-[13.5px] font-medium" style="color: var(--cb-text);">通知历史</div>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <span class="text-[12.5px] tabular" style="color: var(--cb-text-dim);">${state.notifications.length}</span>
+                  <i data-lucide="chevron-right" class="w-4 h-4" style="color: var(--cb-faint);"></i>
+                </div>
+              </button>
+            </div>
+          </section>
+
+          <!-- About & Licenses -->
+          <section class="space-y-2 pb-2">
+            <div class="text-[12px] font-medium px-0.5" style="color: var(--cb-text-dim);">应用与内核</div>
+            <div class="cb-card overflow-hidden">
+              <div class="px-4 py-3 flex items-center justify-between min-h-[48px]">
+                <span class="text-[13.5px] font-medium">Crossbow iOS</span>
+                <span class="text-[12.5px] tabular" style="color: var(--cb-text-dim);">v0.16.2 (MVP)</span>
+              </div>
+              <div class="cb-divider"></div>
+              <div class="px-4 py-3 flex items-center justify-between min-h-[48px]">
+                <span class="text-[13.5px] font-medium">内核</span>
+                <span class="text-[12.5px] mono" style="color: var(--cb-text-dim);">sing-box 1.14.9</span>
+              </div>
+              <div class="cb-divider"></div>
+              <button id="openLicenseBtn" class="w-full px-4 py-3.5 flex items-center justify-between bg-transparent border-0 cursor-pointer min-h-[50px] text-left">
+                <span class="text-[13.5px] font-medium" style="color: var(--cb-text);">开源许可与第三方声明</span>
+                <i data-lucide="chevron-right" class="w-4 h-4" style="color: var(--cb-faint);"></i>
+              </button>
+            </div>
+          </section>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // Sheets (Site Check, 7-Step Diagnostics, Import URL, Tunnel Opts, Notices, License)
+    // =========================================================================
+    function openSheet(title, html, onBind) {
+      document.getElementById('sheetTitle').textContent = title;
+      document.getElementById('sheetBody').innerHTML = html;
+      document.getElementById('sheetBackdrop').classList.remove('hidden');
+      lucide.createIcons();
+      if (onBind) onBind();
+    }
+
+    function closeSheet() {
+      document.getElementById('sheetBackdrop').classList.add('hidden');
+    }
+
+    function openSiteCheckSheet() {
+      const renderContent = () => `
+        <div class="space-y-4">
+          <div class="px-3.5 py-2.5 rounded-xl text-[12px] leading-relaxed" style="background: var(--cb-surface); color: var(--cb-text-dim);">
+            隧道连接与站点访问为独立状态：单个站点返回 403 或超时，仅代表当前出口节点受限，不代表系统 VPN 断开。
+          </div>
+          <div class="cb-card overflow-hidden">
+            ${state.siteChecks.map((s, idx) => `
+              ${idx > 0 ? '<div class="cb-divider"></div>' : ''}
+              <div class="px-4 py-3 flex items-center justify-between min-h-[54px]">
+                <div>
+                  <div class="text-[13.5px] font-medium">${s.name}</div>
+                  <div class="text-[11.5px] mono" style="color: var(--cb-faint);">${s.host}</div>
+                </div>
+                <div class="text-right">
+                  ${s.status === 'testing'
+                    ? `<span class="inline-flex items-center gap-1 text-[12px]" style="color: var(--cb-text-dim);"><i data-lucide="loader-2" class="w-3.5 h-3.5 cb-spin"></i>探测中</span>`
+                    : s.status === 'ok'
+                      ? `<div class="text-[12.5px] font-medium tabular" style="color: var(--cb-ok);">HTTP ${s.code} · ${s.ms} ms</div>`
+                      : `<div class="text-[12.5px] font-medium" style="color: var(--cb-warn);">HTTP ${s.code} · 受限</div>`
+                  }
+                </div>
+              </div>
+            `).join('')}
+          </div>
+          <button id="reprobeSitesBtn" class="w-full py-3 rounded-xl text-[13.5px] font-medium border-0 cursor-pointer" style="background: var(--cb-primary); color: var(--cb-on-primary);">
+            重新探测全部站点
+          </button>
+        </div>
+      `;
+
+      openSheet('站点连通性探测', renderContent(), () => {
+        document.getElementById('reprobeSitesBtn').addEventListener('click', () => {
+          state.siteChecks.forEach(s => { s.status = 'testing'; });
+          openSiteCheckSheet();
+          setTimeout(() => {
+            state.siteChecks.forEach(s => {
+              s.status = 'ok';
+              s.code = '200';
+              s.ms = Math.floor(85 + Math.random() * 110);
+            });
+            openSiteCheckSheet();
+            renderAll();
+          }, 700);
+        });
+      });
+    }
+
+    function openDiagnosticsSheet() {
+      const firstBlocker = state.diagnostics.find(d => d.status !== 'ok');
+      const html = `
+        <div class="space-y-4">
+          <div class="px-3.5 py-3 rounded-xl flex items-start gap-2.5" style="background: ${firstBlocker ? 'var(--cb-warn-soft)' : 'var(--cb-ok-soft)'}; color: ${firstBlocker ? 'var(--cb-warn)' : 'var(--cb-ok)'};">
+            <i data-lucide="${firstBlocker ? 'alert-circle' : 'check-circle-2'}" class="w-5 h-5 shrink-0 mt-0.5"></i>
+            <div class="text-[12.5px] leading-snug">
+              <div class="font-semibold">${firstBlocker ? `首个阻塞项：第 ${firstBlocker.step} 步 · ${firstBlocker.title}` : '全部 7 步依赖校验通过'}</div>
+              <div class="opacity-90 mt-0.5">${firstBlocker ? firstBlocker.detail : '系统隧道、配置快照与 DNS 解析均处于健康状态。'}</div>
+            </div>
+          </div>
+
+          <div class="cb-card overflow-hidden">
+            ${state.diagnostics.map((d, i) => `
+              ${i > 0 ? '<div class="cb-divider"></div>' : ''}
+              <div class="px-4 py-3 flex items-start gap-3">
+                <span class="w-5 h-5 rounded-full text-[11px] font-semibold flex items-center justify-center shrink-0 mt-0.5"
+                  style="background: ${d.status === 'ok' ? 'var(--cb-ok-soft)' : 'var(--cb-warn-soft)'}; color: ${d.status === 'ok' ? 'var(--cb-ok)' : 'var(--cb-warn)'};">
+                  ${d.step}
+                </span>
+                <div class="flex-1 min-w-0">
+                  <div class="text-[13px] font-medium">${d.title}</div>
+                  <div class="text-[11.5px] mt-0.5" style="color: var(--cb-text-dim);">${d.detail}</div>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5">
+            <button id="rerunDiagBtn" class="py-2.5 rounded-xl text-[13px] font-medium border cursor-pointer" style="background: var(--cb-surface); border-color: var(--cb-line-strong); color: var(--cb-text);">
+              重新诊断
+            </button>
+            <button id="exportLogBtn" class="py-2.5 rounded-xl text-[13px] font-medium border-0 cursor-pointer" style="background: var(--cb-primary); color: var(--cb-on-primary);">
+              复制脱敏日志
+            </button>
+          </div>
+          <p class="text-[11px] text-center" style="color: var(--cb-faint);">导出内容已自动移除订阅 URL、密码与节点认证信息。</p>
+        </div>
+      `;
+
+      openSheet('7 步网络诊断', html, () => {
+        document.getElementById('rerunDiagBtn').addEventListener('click', () => {
+          showToast('诊断已完成', state.tunnelStatus === 'connected' ? '7 项检查全部通过' : '当前隧道未连接（第 4 步）', state.tunnelStatus === 'connected' ? 'ok' : 'warn');
+          openDiagnosticsSheet();
+        });
+        document.getElementById('exportLogBtn').addEventListener('click', () => {
+          showToast('已复制脱敏诊断报告', '不包含密码、订阅 Token 与完整节点地址', 'ok');
+        });
+      });
+    }
+
+    function openImportUrlSheet() {
+      const html = `
+        <div class="space-y-4">
+          <div class="space-y-1.5">
+            <label class="text-[12px] font-medium block" style="color: var(--cb-text-dim);">配置名称</label>
+            <input id="importNameInput" type="text" placeholder="例如：工作常用订阅"
+              class="w-full px-3.5 py-2.5 rounded-xl border text-[13.5px] outline-none"
+              style="background: var(--cb-surface); border-color: var(--cb-line-strong); color: var(--cb-text);" />
+          </div>
+          <div class="space-y-1.5">
+            <label class="text-[12px] font-medium block" style="color: var(--cb-text-dim);">订阅链接 (HTTPS)</label>
+            <textarea id="importUrlInput" rows="3" placeholder="https://example.com/sub?token=..."
+              class="w-full px-3.5 py-2.5 rounded-xl border text-[12.5px] mono outline-none resize-none"
+              style="background: var(--cb-surface); border-color: var(--cb-line-strong); color: var(--cb-text);"></textarea>
+          </div>
+          <div class="px-3.5 py-2.5 rounded-xl text-[12px] leading-relaxed" style="background: var(--cb-surface); color: var(--cb-text-dim);">
+            导入时会自动执行 Clash → sing-box 1.14.9 兼容检查。若包含 iOS 不支持的 <code>PROCESS-NAME</code> 或 <code>JS 覆写</code>，将显式提示。
+          </div>
+          <button id="confirmImportBtn" class="w-full py-3 rounded-xl text-[13.5px] font-medium border-0 cursor-pointer" style="background: var(--cb-primary); color: var(--cb-on-primary);">
+            校验并导入
+          </button>
+        </div>
+      `;
+
+      openSheet('粘贴订阅链接', html, () => {
+        document.getElementById('confirmImportBtn').addEventListener('click', () => {
+          const name = (document.getElementById('importNameInput').value || '').trim() || '新导入订阅';
+          const url = (document.getElementById('importUrlInput').value || '').trim();
+          if (url && !url.startsWith('http')) {
+            showToast('链接格式无效', '请输入以 https:// 开头的订阅地址', 'bad');
+            return;
+          }
+          const newId = 'sub-' + Date.now();
+          state.profiles.unshift({
+            id: newId,
+            name,
+            source: '远程订阅',
+            format: 'Clash YAML → sing-box 1.14.9',
+            nodesCount: 8,
+            updatedAt: '刚刚',
+            usedGB: 0.4,
+            totalGB: 200,
+            daysLeft: 30,
+            compatWarnings: []
+          });
+          state.activeProfileId = newId;
+          closeSheet();
+          showToast('订阅导入成功', `已切换到「${name}」（8 个节点）`, 'ok');
+          renderAll();
+        });
+      });
+    }
+
+    function openCompatSheet(profile) {
+      const hasWarn = profile.compatWarnings.length > 0;
+      const html = `
+        <div class="space-y-4">
+          <div class="px-3.5 py-3 rounded-xl text-[12.5px] leading-relaxed" style="background: ${hasWarn ? 'var(--cb-warn-soft)' : 'var(--cb-ok-soft)'}; color: ${hasWarn ? 'var(--cb-warn)' : 'var(--cb-ok)'};">
+            ${hasWarn
+              ? `「${profile.name}」可正常连接，但存在 ${profile.compatWarnings.length} 项桌面特性在 iOS 端受限：`
+              : `「${profile.name}」完全兼容 Crossbow iOS（sing-box 1.14.9）。`}
+          </div>
+          ${hasWarn ? `
+            <div class="cb-card p-4 space-y-2.5 text-[12.5px] leading-relaxed">
+              ${profile.compatWarnings.map(w => `<div class="flex items-start gap-2"><span style="color: var(--cb-warn);">•</span><span>${w}</span></div>`).join('')}
+            </div>
+          ` : ''}
+          <div class="cb-card p-4 space-y-1.5 text-[12px]" style="color: var(--cb-text-dim);">
+            <div class="font-semibold" style="color: var(--cb-text);">iOS 首版支持边界</div>
+            <div>• 协议：VLESS / Hysteria 2 / Trojan / Shadowsocks / VMess / TUIC</div>
+            <div>• 策略：Selector、URLTest、域名与 IP 规则</div>
+            <div>• 暂不支持：按 App 进程名分流、JS 脚本覆写</div>
+          </div>
+        </div>
+      `;
+      openSheet('配置兼容检查', html);
+    }
+
+    function openTunnelOptionsSheet() {
+      const renderContent = () => `
+        <div class="space-y-4">
+          <div class="cb-card overflow-hidden">
+            <div class="px-4 py-3.5 flex items-center justify-between gap-3">
+              <div>
+                <div class="text-[13.5px] font-medium">IPv6 路由</div>
+                <div class="text-[11.5px]" style="color: var(--cb-text-dim);">支持双栈与蜂窝 NAT64/DNS64 网络</div>
+              </div>
+              <button class="ios-switch ${state.tunnelOpts.ipv6 ? 'on' : ''}" data-opt="ipv6" aria-label="切换 IPv6"></button>
+            </div>
+            <div class="cb-divider"></div>
+            <div class="px-4 py-3.5 flex items-center justify-between gap-3">
+              <div>
+                <div class="text-[13.5px] font-medium">绕过局域网地址</div>
+                <div class="text-[11.5px]" style="color: var(--cb-text-dim);">不接管 192.168.x.x / 10.x.x.x 等私网段</div>
+              </div>
+              <button class="ios-switch ${state.tunnelOpts.bypassLan ? 'on' : ''}" data-opt="bypassLan" aria-label="切换绕过局域网"></button>
+            </div>
+            <div class="cb-divider"></div>
+            <div class="px-4 py-3.5 flex items-center justify-between gap-3">
+              <div>
+                <div class="text-[13.5px] font-medium">网络切换自动恢复</div>
+                <div class="text-[11.5px]" style="color: var(--cb-text-dim);">Wi-Fi 与蜂窝切换后自动重建底层连接</div>
+              </div>
+              <button class="ios-switch ${state.tunnelOpts.autoRecover ? 'on' : ''}" data-opt="autoRecover" aria-label="切换自动恢复"></button>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <div class="text-[12px] font-medium px-0.5" style="color: var(--cb-text-dim);">DNS 接管模式</div>
+            <div class="cb-seg grid-cols-2" id="dnsModeSeg">
+              <button class="cb-seg-btn ${state.tunnelOpts.dnsMode === 'fakeip' ? 'active' : ''}" data-dns="fakeip">FakeIP（推荐）</button>
+              <button class="cb-seg-btn ${state.tunnelOpts.dnsMode === 'redir' ? 'active' : ''}" data-dns="redir">Redir-Host</button>
+            </div>
+          </div>
+          <p class="text-[11.5px] leading-relaxed" style="color: var(--cb-faint);">
+            修改隧道参数后，将在下次连接或原子重载快照时生效。
+          </p>
+        </div>
+      `;
+
+      openSheet('隧道选项与 DNS', renderContent(), () => {
+        document.querySelectorAll('[data-opt]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const key = btn.getAttribute('data-opt');
+            state.tunnelOpts[key] = !state.tunnelOpts[key];
+            openTunnelOptionsSheet();
+            renderAll();
+          });
+        });
+        document.querySelectorAll('[data-dns]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.tunnelOpts.dnsMode = btn.getAttribute('data-dns');
+            openTunnelOptionsSheet();
+            renderAll();
+          });
+        });
+      });
+    }
+
+    function openNotificationsSheet() {
+      state.unreadNotifications = 0;
+      const html = `
+        <div class="space-y-3">
+          ${state.notifications.map(n => {
+            const dotColor = n.level === 'ok' ? 'var(--cb-ok)' : n.level === 'warn' ? 'var(--cb-warn)' : n.level === 'bad' ? 'var(--cb-bad)' : 'var(--cb-accent)';
+            return `
+              <div class="cb-card p-3.5 space-y-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="w-2 h-2 rounded-full shrink-0" style="background: ${dotColor};"></span>
+                    <span class="text-[13px] font-semibold truncate">${n.title}</span>
+                  </div>
+                  <span class="text-[11px] tabular shrink-0" style="color: var(--cb-faint);">${n.time}</span>
+                </div>
+                <p class="text-[12px] leading-relaxed" style="color: var(--cb-text-dim);">${n.body}</p>
+                <div class="text-[11px] mono px-2.5 py-1.5 rounded-lg" style="background: var(--cb-surface-2); color: var(--cb-faint);">${n.detail}</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+      openSheet('通知历史', html);
+      renderAll();
+    }
+
+    function openLicenseSheet() {
+      const html = `
+        <div class="space-y-3 text-[12.5px] leading-relaxed" style="color: var(--cb-text-dim);">
+          <div class="cb-card p-4 space-y-2">
+            <div class="font-semibold" style="color: var(--cb-text);">Crossbow iOS · GPL-3.0-or-later</div>
+            <p>iOS 应用静态链接来自 SagerNet 的 sing-box / libbox（固定版本 1.14.9），遵循 GPL-3.0-or-later 许可证。</p>
+            <p>本客户端为独立开源项目，不代表 SagerNet 或 sing-box 上游官方关联。</p>
+          </div>
+          <div class="cb-card p-4 space-y-1.5 mono text-[11px]">
+            <div>Core: sing-box / libbox v1.14.9</div>
+            <div>Build: gomobile/gobind 0.1.13</div>
+            <div>Shared Logic: crossbow-core (UniFFI)</div>
+          </div>
+        </div>
+      `;
+      openSheet('开源许可与第三方声明', html);
+    }
+
+    // =========================================================================
+    // Latency Testing (Cancelable + Honest Values, Never 0ms Green)
+    // =========================================================================
+    function runTestAll() {
+      if (state.isTestingAll) {
+        state.testAbortToken += 1;
+        state.isTestingAll = false;
+        state.testingNodeIds.clear();
+        showToast('已取消测速', '保留已完成的节点延迟结果', 'info');
+        renderAll();
+        return;
+      }
+
+      const token = ++state.testAbortToken;
+      state.isTestingAll = true;
+      state.nodes.forEach(n => state.testingNodeIds.add(n.id));
+      renderAll();
+
+      state.nodes.forEach((n, idx) => {
+        setTimeout(() => {
+          if (state.testAbortToken !== token) return;
+          state.testingNodeIds.delete(n.id);
+          if (n.id === 'eu-01' && Math.random() < 0.65) {
+            n.ms = null;
+            n.status = 'timeout';
+          } else {
+            const base = n.region === '香港' ? 24 : n.region === '日本' ? 42 : n.region === '新加坡' ? 50 : n.region === '美国' ? 140 : 175;
+            n.ms = base + Math.floor(Math.random() * 26);
+            n.status = n.ms < 120 ? 'ok' : 'warn';
+          }
+          if (state.testingNodeIds.size === 0) {
+            state.isTestingAll = false;
+            const fastest = getFastestNode();
+            showToast('延迟测速完成', fastest ? `最快节点：${fastest.flag} | ${fastest.name} (${fastest.ms} ms)` : '未测到可用节点', fastest ? 'ok' : 'warn');
+          }
+          renderAll();
+        }, 220 + idx * 110);
+      });
+    }
+
+    function runSinglePing(nodeId) {
+      const node = state.nodes.find(n => n.id === nodeId);
+      if (!node || state.testingNodeIds.has(nodeId)) return;
+      state.testingNodeIds.add(nodeId);
+      renderAll();
+      setTimeout(() => {
+        state.testingNodeIds.delete(nodeId);
+        const base = node.region === '香港' ? 25 : node.region === '日本' ? 40 : node.region === '新加坡' ? 52 : node.region === '美国' ? 142 : 170;
+        node.ms = base + Math.floor(Math.random() * 24);
+        node.status = node.ms < 120 ? 'ok' : 'warn';
+        renderAll();
+      }, 480);
+    }
+
+    // =========================================================================
+    // Render Tab Bar & Bind Page Events
+    // =========================================================================
+    function renderTabBar() {
+      const tabs = [
+        { id: 'home', label: '首页', icon: 'compass' },
+        { id: 'proxies', label: '代理', icon: 'globe' },
+        { id: 'profiles', label: '配置', icon: 'layers' },
+        { id: 'settings', label: '设置', icon: 'sliders-horizontal' }
+      ];
+      document.getElementById('iosTabBar').innerHTML = tabs.map(t => {
+        const active = state.activeTab === t.id;
+        return `
+          <button class="tab-btn flex flex-col items-center justify-center py-1 gap-0.5 border-0 bg-transparent cursor-pointer min-h-[44px]"
+            data-tab="${t.id}"
+            style="color: ${active ? 'var(--cb-accent)' : 'var(--cb-faint)'};">
+            <i data-lucide="${t.icon}" class="w-[21px] h-[21px] ${active ? 'stroke-[2.3]' : 'stroke-[1.8]'}"></i>
+            <span class="text-[10.5px] font-medium">${t.label}</span>
+          </button>
+        `;
+      }).join('');
+
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.activeTab = btn.getAttribute('data-tab');
+          renderAll();
+        });
+      });
+    }
+
+    function updateSpecPanel() {
+      const labels = { home: '首页 · Overview', proxies: '代理 · Proxies', profiles: '配置 · Profiles', settings: '设置 · Settings' };
+      const badge = document.getElementById('specBadge');
+      const box = document.getElementById('specContent');
+      if (badge) badge.textContent = labels[state.activeTab];
+      if (box) {
+        box.innerHTML = pageSpecs[state.activeTab].map(line => `<p>${line}</p>`).join('');
+      }
+    }
+
+    function bindPageEvents() {
+      if (state.activeTab === 'home') {
+        document.getElementById('powerToggleBtn')?.addEventListener('click', toggleTunnel);
+        document.getElementById('openNoticeBellBtn')?.addEventListener('click', openNotificationsSheet);
+        document.getElementById('homeGoProxiesBtn')?.addEventListener('click', () => { state.activeTab = 'proxies'; renderAll(); });
+        document.getElementById('homeGoProfilesBtn')?.addEventListener('click', () => { state.activeTab = 'profiles'; renderAll(); });
+        document.getElementById('homeSiteCheckBtn')?.addEventListener('click', openSiteCheckSheet);
+        document.getElementById('homeDiagBtn')?.addEventListener('click', openDiagnosticsSheet);
+        document.querySelectorAll('#routeModeSeg [data-mode]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.routeMode = btn.getAttribute('data-mode');
+            showToast('路由模式已切换', `当前为「${routeModeLabel(state.routeMode)}」`, 'info');
+            renderAll();
+          });
+        });
+      }
+
+      if (state.activeTab === 'proxies') {
+        document.getElementById('testAllBtn')?.addEventListener('click', runTestAll);
+        document.getElementById('proxySiteCheckBtn')?.addEventListener('click', openSiteCheckSheet);
+        document.querySelectorAll('.group-pill').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.activeGroupId = btn.getAttribute('data-group-id');
+            renderAll();
+          });
+        });
+        const searchInput = document.getElementById('nodeSearchInput');
+        if (searchInput) {
+          searchInput.addEventListener('input', (e) => {
+            state.nodeSearch = e.target.value;
+            const pos = e.target.selectionStart;
+            renderAll();
+            const nextInput = document.getElementById('nodeSearchInput');
+            if (nextInput) {
+              nextInput.focus();
+              nextInput.setSelectionRange(pos, pos);
+            }
+          });
+        }
+        document.getElementById('clearSearchBtn')?.addEventListener('click', () => {
+          state.nodeSearch = '';
+          renderAll();
+        });
+        document.querySelectorAll('[data-filter]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.nodeFilter = btn.getAttribute('data-filter');
+            renderAll();
+          });
+        });
+        document.querySelectorAll('.node-row[data-node-id]').forEach(row => {
+          row.addEventListener('click', (e) => {
+            if (e.target.closest('.ping-single-btn')) return;
+            const id = row.getAttribute('data-node-id');
+            const grp = getActiveGroup();
+            grp.selectedNodeId = id;
+            const node = id === 'auto' ? { flag: '⚡', name: '自动选择' } : state.nodes.find(n => n.id === id);
+            showToast(`已切换「${grp.name}」`, `${node.flag} | ${node.name}（留在当前列表）`, 'ok');
+            renderAll();
+          });
+        });
+        document.querySelectorAll('.ping-single-btn').forEach(btn => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            runSinglePing(btn.getAttribute('data-ping-id'));
+          });
+        });
+      }
+
+      if (state.activeTab === 'profiles') {
+        document.getElementById('openImportUrlBtn')?.addEventListener('click', openImportUrlSheet);
+        document.getElementById('importUrlRowBtn')?.addEventListener('click', openImportUrlSheet);
+        document.getElementById('importFileRowBtn')?.addEventListener('click', () => {
+          const newId = 'local-' + Date.now();
+          state.profiles.unshift({
+            id: newId,
+            name: 'imported-singbox.json',
+            source: '本地配置',
+            format: 'sing-box JSON',
+            nodesCount: 4,
+            updatedAt: '刚刚',
+            usedGB: null,
+            totalGB: null,
+            daysLeft: null,
+            compatWarnings: []
+          });
+          state.activeProfileId = newId;
+          showToast('本地配置已导入', '已通过 sing-box 1.14.9 schema 校验', 'ok');
+          renderAll();
+        });
+        document.getElementById('compatCheckBtn')?.addEventListener('click', () => openCompatSheet(getActiveProfile()));
+        document.getElementById('openCompatWarnBtn')?.addEventListener('click', () => openCompatSheet(getActiveProfile()));
+        document.getElementById('updateActiveProfileBtn')?.addEventListener('click', () => {
+          const p = getActiveProfile();
+          if (state.updatingProfileId) return;
+          state.updatingProfileId = p.id;
+          renderAll();
+          setTimeout(() => {
+            state.updatingProfileId = null;
+            p.updatedAt = '刚刚';
+            showToast('订阅更新完成', `「${p.name}」已写入新快照并保持连接`, 'ok');
+            renderAll();
+          }, 700);
+        });
+        document.querySelectorAll('.node-row[data-profile-id]').forEach(row => {
+          row.addEventListener('click', () => {
+            const id = row.getAttribute('data-profile-id');
+            if (state.activeProfileId === id) return;
+            state.activeProfileId = id;
+            const p = getActiveProfile();
+            showToast('已切换配置', state.tunnelStatus === 'connected' ? `已热重载「${p.name}」快照` : `当前选中「${p.name}」`, p.compatWarnings.length ? 'warn' : 'ok');
+            renderAll();
+          });
+        });
+        document.getElementById('toggleDirectVerifyBtn')?.addEventListener('click', () => {
+          state.directVerifyOpen = !state.directVerifyOpen;
+          renderAll();
+        });
+        document.getElementById('useDirectVerifyBtn')?.addEventListener('click', () => {
+          if (!state.profiles.find(p => p.id === 'direct-verify')) {
+            state.profiles.push({
+              id: 'direct-verify',
+              name: '直连验证（不提供代理）',
+              source: '本地配置',
+              format: 'sing-box JSON',
+              nodesCount: 0,
+              updatedAt: '内置',
+              usedGB: null,
+              totalGB: null,
+              daysLeft: null,
+              compatWarnings: []
+            });
+          }
+          state.activeProfileId = 'direct-verify';
+          showToast('已加载直连验证配置', '仅用于测试 VPN 授权与 DNS 接管', 'info');
+          renderAll();
+        });
+      }
+
+      if (state.activeTab === 'settings') {
+        document.querySelectorAll('#settingsThemeSeg [data-theme]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.theme = btn.getAttribute('data-theme');
+            applyTheme();
+            renderAll();
+          });
+        });
+        document.getElementById('openTunnelOptsBtn')?.addEventListener('click', openTunnelOptionsSheet);
+        document.getElementById('settingsDiagBtn')?.addEventListener('click', openDiagnosticsSheet);
+        document.getElementById('settingsSiteBtn')?.addEventListener('click', openSiteCheckSheet);
+        document.getElementById('settingsNoticesBtn')?.addEventListener('click', openNotificationsSheet);
+        document.getElementById('openLicenseBtn')?.addEventListener('click', openLicenseSheet);
+      }
+    }
+
+    function renderAll() {
+      const main = document.getElementById('iosMain');
+      if (state.activeTab === 'home') main.innerHTML = renderHome();
+      else if (state.activeTab === 'proxies') main.innerHTML = renderProxies();
+      else if (state.activeTab === 'profiles') main.innerHTML = renderProfiles();
+      else if (state.activeTab === 'settings') main.innerHTML = renderSettings();
+
+      renderTabBar();
+      updateStatusBar();
+      updateSpecPanel();
+      bindPageEvents();
+      lucide.createIcons();
+    }
+
+    // =========================================================================
+    // Global Controls & Scenario Simulator Bindings
+    // =========================================================================
+    document.getElementById('sheetCloseBtn').addEventListener('click', closeSheet);
+    document.getElementById('sheetBackdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'sheetBackdrop') closeSheet();
+    });
+    document.getElementById('toastCloseBtn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      document.getElementById('inAppToast').classList.add('hidden');
+    });
+    document.getElementById('inAppToast').addEventListener('click', () => {
+      document.getElementById('inAppToast').classList.add('hidden');
+      openNotificationsSheet();
+    });
+
+    // iOS VPN System Alert
+    document.getElementById('vpnAllowBtn').addEventListener('click', () => {
+      document.getElementById('vpnAlertBackdrop').classList.add('hidden');
+      state.vpnAuthorized = true;
+      proceedToConnecting();
+    });
+    document.getElementById('vpnDenyBtn').addEventListener('click', () => {
+      document.getElementById('vpnAlertBackdrop').classList.add('hidden');
+      state.vpnAuthorized = false;
+      state.tunnelStatus = 'disconnected';
+      state.diagnostics[2] = { step: 3, title: '系统 VPN 权限', detail: '用户拒绝了 VPN 配置授权，请重新点击连接或前往系统设置允许', status: 'warn' };
+      showToast('未获得系统 VPN 权限', '请在系统弹窗中点击“允许”以启用隧道', 'warn');
+      renderAll();
+    });
+
+    // Stage Controls
+    document.getElementById('stageLightBtn')?.addEventListener('click', () => { state.theme = 'light'; applyTheme(); renderAll(); });
+    document.getElementById('stageDarkBtn')?.addEventListener('click', () => { state.theme = 'dark'; applyTheme(); renderAll(); });
+    document.getElementById('stageFontStdBtn')?.addEventListener('click', () => { state.fontScale = 'std'; applyFontScale(); });
+    document.getElementById('stageFontAxBtn')?.addEventListener('click', () => { state.fontScale = 'ax'; applyFontScale(); });
+    document.getElementById('mobileThemeBtn')?.addEventListener('click', () => { state.theme = state.theme === 'light' ? 'dark' : 'light'; applyTheme(); renderAll(); });
+    document.getElementById('mobileAuthBtn')?.addEventListener('click', () => {
+      state.activeTab = 'home';
+      state.vpnAuthorized = false;
+      state.tunnelStatus = 'disconnected';
+      startConnectionFlow();
+    });
+
+    // Scenarios
+    document.getElementById('scenConnectedBtn')?.addEventListener('click', () => {
+      clearConnectTimers();
+      state.vpnAuthorized = true;
+      state.tunnelStatus = 'connected';
+      state.siteChecks.forEach(s => { s.status = 'ok'; s.code = '200'; });
+      state.diagnostics[2].status = 'ok';
+      state.diagnostics[3] = { step: 4, title: 'PacketTunnel 扩展', detail: 'NEVPNStatus = connected · 内存 18.4 MB', status: 'ok' };
+      state.activeTab = 'home';
+      showToast('已恢复正常连接状态', '系统隧道与全部站点可达', 'ok');
+      renderAll();
+    });
+
+    document.getElementById('scenAuthBtn')?.addEventListener('click', () => {
+      state.activeTab = 'home';
+      state.vpnAuthorized = false;
+      state.tunnelStatus = 'disconnected';
+      startConnectionFlow();
+    });
+
+    document.getElementById('scenSite403Btn')?.addEventListener('click', () => {
+      state.vpnAuthorized = true;
+      state.tunnelStatus = 'connected';
+      state.siteChecks[2] = { id: 'youtube', name: 'YouTube', host: 'www.youtube.com', status: 'warn', code: '403', ms: 142 };
+      state.activeTab = 'home';
+      showToast('YouTube 返回 403（出口受限）', '系统隧道仍保持连接，建议在代理页切换其他节点', 'warn');
+      renderAll();
+      setTimeout(() => openSiteCheckSheet(), 260);
+    });
+
+    document.getElementById('scenCompatWarnBtn')?.addEventListener('click', () => {
+      state.activeTab = 'profiles';
+      state.activeProfileId = 'sub-backup';
+      showToast('发现 2 项 iOS 兼容提示', 'PROCESS-NAME 与 JS 覆写已显式跳过', 'warn');
+      renderAll();
+    });
+
+    // Init
+    applyTheme();
+    applyFontScale();
+    renderAll();
+    startSpeedLoop();
+  </script>
+</body>
+</html>
