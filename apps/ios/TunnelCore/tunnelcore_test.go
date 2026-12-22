@@ -160,6 +160,14 @@ func TestPinnedConfigValidation(t *testing.T) {
 	if err := Check(good); err != nil {
 		t.Fatal(err)
 	}
+	ipv4OnlyExclude := `{"dns":{"servers":[{"type":"udp","tag":"local","server":"223.5.5.5"}],"final":"local"},"inbounds":[{"type":"tun","tag":"crossbow-tun","address":["172.19.0.1/30"],"route_exclude_address":["10.0.0.0/8","100.64.0.0/10","127.0.0.0/8","169.254.0.0/16","172.16.0.0/12","192.168.0.0/16"],"auto_route":true,"strict_route":true,"mtu":1500,"stack":"gvisor"}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{"auto_detect_interface":true,"rules":[{"protocol":"dns","action":"hijack-dns"}],"final":"direct"}}`
+	if err := Check(ipv4OnlyExclude); err != nil {
+		t.Fatalf("IPv4-only route_exclude_address rejected: %v", err)
+	}
+	dualStackExclude := `{"dns":{"servers":[{"type":"udp","tag":"local","server":"223.5.5.5"}],"final":"local"},"inbounds":[{"type":"tun","tag":"crossbow-tun","address":["172.19.0.1/30","fdfe:dcba:9876::1/126"],"route_exclude_address":["10.0.0.0/8","100.64.0.0/10","127.0.0.0/8","169.254.0.0/16","172.16.0.0/12","192.168.0.0/16","fc00::/7","fe80::/10"],"auto_route":true,"strict_route":true,"mtu":1500,"stack":"gvisor"}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{"auto_detect_interface":true,"rules":[{"protocol":"dns","action":"hijack-dns"}],"final":"direct"}}`
+	if err := Check(dualStackExclude); err != nil {
+		t.Fatalf("dual-stack route_exclude_address rejected: %v", err)
+	}
 	if err := Check(`{"outbounds":[{"type":"not-a-protocol"}]}`); err == nil {
 		t.Fatal("unknown protocol accepted")
 	}

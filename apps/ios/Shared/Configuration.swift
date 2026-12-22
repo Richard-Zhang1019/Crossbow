@@ -13,7 +13,38 @@ struct ConfigurationSnapshot: Codable {
     let config: String
     let digest: String
 
-    init(name: String, data: Data) throws {
+    static func tunInbound(ipv6Enabled: Bool = true, bypassLan: Bool = false) -> [String: Any] {
+        var addresses = ["172.19.0.1/30"]
+        if ipv6Enabled {
+            addresses.append("fdfe:dcba:9876::1/126")
+        }
+        var inbound: [String: Any] = [
+            "type": "tun",
+            "tag": "crossbow-tun",
+            "address": addresses,
+            "mtu": 1500,
+            "auto_route": true,
+            "strict_route": true,
+            "stack": "gvisor"
+        ]
+        if bypassLan {
+            var excluded = [
+                "10.0.0.0/8",
+                "100.64.0.0/10",
+                "127.0.0.0/8",
+                "169.254.0.0/16",
+                "172.16.0.0/12",
+                "192.168.0.0/16"
+            ]
+            if ipv6Enabled {
+                excluded.append(contentsOf: ["fc00::/7", "fe80::/10"])
+            }
+            inbound["route_exclude_address"] = excluded
+        }
+        return inbound
+    }
+
+    init(name: String, data: Data, ipv6Enabled: Bool = true, bypassLan: Bool = false) throws {
         guard data.count <= 1_048_576 else { throw ConfigurationError(message: "配置超过 1 MB，请精简后导入。") }
         guard var object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let outbounds = object["outbounds"] as? [[String: Any]], !outbounds.isEmpty else {
@@ -36,11 +67,16 @@ struct ConfigurationSnapshot: Codable {
         if let inbounds = object["inbounds"] as? [[String: Any]], inbounds.contains(where: { ($0["type"] as? String) != "tun" }) {
             throw ConfigurationError(message: "iOS 验证包不开放 HTTP/SOCKS 入站，请移除非 TUN inbounds。")
         }
-        object["inbounds"] = [["type": "tun", "tag": "crossbow-tun", "address": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"], "mtu": 1500, "auto_route": true, "strict_route": true, "stack": "gvisor"]]
+        object["inbounds"] = [Self.tunInbound(ipv6Enabled: ipv6Enabled, bypassLan: bypassLan)]
         object["log"] = ["level": "info", "timestamp": true]
         var route = object["route"] as? [String: Any] ?? [:]
         var rules = route["rules"] as? [[String: Any]] ?? []
-        rules.insert(["protocol": "dns", "action": "hijack-dns"], at: 0)
+        let hasLeadingHijackDNS = rules.first.map {
+            ($0["protocol"] as? String) == "dns" && ($0["action"] as? String) == "hijack-dns"
+        } ?? false
+        if !hasLeadingHijackDNS {
+            rules.insert(["protocol": "dns", "action": "hijack-dns"], at: 0)
+        }
         route["rules"] = rules
         route["auto_detect_interface"] = true
         object["route"] = route

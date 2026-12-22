@@ -204,7 +204,7 @@ struct HomeView: View {
                                     .foregroundStyle(tunnel.connected ? Studio.success : Studio.ink)
                             }
                             Spacer()
-                            Text(tunnel.tunnelOptions.dnsMode == .fakeip ? "FakeIP" : "Redir-Host")
+                            Text(tunnel.dnsMode.label)
                                 .font(.caption2.weight(.medium))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)

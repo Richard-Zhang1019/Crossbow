@@ -51,7 +51,7 @@ struct SettingsView: View {
                         StudioRow(
                             title: "隧道选项与 DNS",
                             symbol: "network",
-                            subtitle: "\(tunnel.tunnelOptions.dnsMode == .fakeip ? "FakeIP" : "Redir-Host") · IPv6 \(tunnel.tunnelOptions.ipv6Enabled ? "开" : "关") · 绕过局域网",
+                            subtitle: "\(tunnel.dnsMode.label) · IPv6 \(tunnel.tunnelOptions.ipv6Enabled ? "开" : "关") · 局域网绕过 \(tunnel.tunnelOptions.bypassLan ? "开" : "关")",
                             chevron: true
                         )
                     }
@@ -169,28 +169,24 @@ struct TunnelOptionsView: View {
 
                     Divider().overlay(Studio.line)
 
-                    Toggle(isOn: $tunnel.tunnelOptions.autoRecover) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("网络切换自动恢复").font(.subheadline.weight(.medium))
-                            Text("Wi-Fi 与蜂窝切换后自动重建底层连接").font(.caption).foregroundStyle(Studio.secondary)
-                        }
-                    }
-                    .tint(Studio.primary)
-                    .padding(.vertical, 12)
+                    StudioRow(
+                        title: "网络切换自动恢复",
+                        value: "始终开启",
+                        subtitle: "由系统 PacketTunnel 与 NWPathMonitor 自动处理"
+                    )
                 }
             }
 
             VStack(alignment: .leading, spacing: 8) {
                 StudioSectionTitle(text: "DNS 接管模式")
                 StudioCard {
-                    StudioSegmentedControl(
-                        options: TunnelOptions.DNSMode.allCases,
-                        selection: $tunnel.tunnelOptions.dnsMode,
-                        label: \.title
+                    StudioRow(
+                        title: "当前配置 DNS 模式",
+                        value: tunnel.dnsMode.label,
+                        subtitle: "由当前 sing-box 配置的 dns 段决定，隧道自动启用 DNS 劫持"
                     )
-                    .padding(.vertical, 12)
                 }
-                Text("修改隧道参数后，将在下次连接或重载配置快照时生效。")
+                Text("修改 IPv6 或局域网绕过参数后，将在下次连接或重载配置快照时生效。")
                     .font(.caption)
                     .foregroundStyle(Studio.faint)
                     .padding(.horizontal, 2)

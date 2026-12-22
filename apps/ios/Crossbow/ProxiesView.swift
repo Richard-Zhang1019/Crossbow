@@ -102,68 +102,90 @@ struct ProxiesView: View {
                     .frame(width: 108)
                 }
 
-                // Pinned First Row: Auto Select (URLTest)
+                // Pinned First Row: Auto Select (Selector) or URLTest Info Banner
                 if let group = currentGroup {
-                    let isAutoSelected = group.selectedTag == "auto"
-                    StudioCard(horizontalPadding: 6) {
-                        Button {
-                            tunnel.selectNode("auto", in: group.id)
-                        } label: {
-                            HStack(spacing: 12) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "sparkles")
-                                            .font(.subheadline)
-                                            .foregroundStyle(Studio.accent)
-                                        Text("自动选择")
-                                            .font(.subheadline.weight(.semibold))
-                                            .foregroundStyle(Studio.ink)
-                                        Text("URLTest")
-                                            .font(.caption2.weight(.medium))
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(Studio.raised, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    if group.isSelectable {
+                        let isAutoSelected = tunnel.isAutoSelection(group.selectedTag, in: group)
+                        let groupFastest = tunnel.fastestNode(in: group)
+                        StudioCard(horizontalPadding: 6) {
+                            Button {
+                                tunnel.selectNode("auto", in: group.id)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: "sparkles")
+                                                .font(.subheadline)
+                                                .foregroundStyle(Studio.accent)
+                                            Text("自动选择")
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundStyle(Studio.ink)
+                                            Text("URLTest")
+                                                .font(.caption2.weight(.medium))
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(Studio.raised, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                                .foregroundStyle(Studio.secondary)
+                                        }
+                                        Text(groupFastest.map { "当前最快：\($0.formattedTitle)" } ?? "点击右上角测速以选取最低可用延迟")
+                                            .font(.caption)
                                             .foregroundStyle(Studio.secondary)
+                                            .lineLimit(1)
                                     }
-                                    Text(tunnel.fastestNode.map { "当前最快：\($0.formattedTitle)" } ?? "点击右上角测速以选取最低可用延迟")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                                    if let fastest = groupFastest, let ms = fastest.probe.latencyMs {
+                                        Text("\(ms) ms")
+                                            .font(.caption.weight(.medium))
+                                            .monospacedDigit()
+                                            .foregroundStyle(ms < 120 ? Studio.success : Studio.warn)
+                                    } else {
+                                        Text("—")
+                                            .font(.caption)
+                                            .foregroundStyle(Studio.faint)
+                                    }
+
+                                    Image(systemName: "checkmark")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(Studio.accent)
+                                        .opacity(isAutoSelected ? 1 : 0)
+                                        .frame(width: 18)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 12)
+                                .frame(minHeight: 56)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(isAutoSelected ? Studio.accentSoft : Color.clear)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(isAutoSelected ? Studio.accentLine : Color.clear, lineWidth: 1)
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.vertical, 6)
+                        }
+                    } else {
+                        StudioCard {
+                            HStack(alignment: .top, spacing: 10) {
+                                Image(systemName: "sparkles")
+                                    .font(.subheadline)
+                                    .foregroundStyle(Studio.accent)
+                                    .padding(.top, 2)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("URLTest 自动策略组")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(Studio.ink)
+                                    Text("由内核 URLTest 自动测速择优，节点列表仅供查看与单节点测速。")
                                         .font(.caption)
                                         .foregroundStyle(Studio.secondary)
-                                        .lineLimit(1)
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-
-                                if let fastest = tunnel.fastestNode, let ms = fastest.probe.latencyMs {
-                                    Text("\(ms) ms")
-                                        .font(.caption.weight(.medium))
-                                        .monospacedDigit()
-                                        .foregroundStyle(ms < 120 ? Studio.success : Studio.warn)
-                                } else {
-                                    Text("—")
-                                        .font(.caption)
-                                        .foregroundStyle(Studio.faint)
-                                }
-
-                                Image(systemName: "checkmark")
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(Studio.accent)
-                                    .opacity(isAutoSelected ? 1 : 0)
-                                    .frame(width: 18)
+                                Spacer()
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 12)
-                            .frame(minHeight: 56)
-                            .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(isAutoSelected ? Studio.accentSoft : Color.clear)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .stroke(isAutoSelected ? Studio.accentLine : Color.clear, lineWidth: 1)
-                            )
-                            .contentShape(Rectangle())
+                            .padding(.vertical, 14)
                         }
-                        .buttonStyle(.plain)
-                        .padding(.vertical, 6)
                     }
                 }
 
@@ -233,29 +255,23 @@ struct ProxiesView: View {
     }
 
     private func nodeRow(_ node: ProxyNode) -> some View {
-        let isSelected = currentGroup?.selectedTag == node.id
+        let isSelectable = currentGroup?.isSelectable ?? false
+        let isSelected = isSelectable && currentGroup?.selectedTag == node.id
         return HStack(spacing: 10) {
-            Button {
-                if let groupID = currentGroup?.id {
-                    tunnel.selectNode(node.id, in: groupID)
+            Group {
+                if isSelectable {
+                    Button {
+                        if let groupID = currentGroup?.id {
+                            tunnel.selectNode(node.id, in: groupID)
+                        }
+                    } label: {
+                        nodeRowLabel(node)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    nodeRowLabel(node)
                 }
-            } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(node.formattedTitle)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(Studio.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(node.protocolType)
-                        .font(.caption2.weight(.medium))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Studio.raised, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        .foregroundStyle(Studio.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
 
             Button {
                 tunnel.testSingleNode(node.id)
@@ -267,11 +283,13 @@ struct ProxiesView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("测试 \(node.displayName) 延迟")
 
-            Image(systemName: "checkmark")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(Studio.accent)
-                .opacity(isSelected ? 1 : 0)
-                .frame(width: 18)
+            if isSelectable {
+                Image(systemName: "checkmark")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(Studio.accent)
+                    .opacity(isSelected ? 1 : 0)
+                    .frame(width: 18)
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
@@ -284,6 +302,23 @@ struct ProxiesView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(isSelected ? Studio.accentLine : Color.clear, lineWidth: 1)
         )
+    }
+
+    private func nodeRowLabel(_ node: ProxyNode) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(node.formattedTitle)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Studio.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(node.protocolType)
+                .font(.caption2.weight(.medium))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Studio.raised, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .foregroundStyle(Studio.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     @ViewBuilder

@@ -95,12 +95,28 @@ struct NetworkDiagnosticsSheet: View {
         tunnel.diagnostics.first(where: { $0.status != .ok })
     }
 
+    private func statusColor(_ status: DiagnosticStep.Status) -> Color {
+        switch status {
+        case .ok: return Studio.success
+        case .warn: return Studio.warn
+        case .error: return Studio.error
+        }
+    }
+
+    private func statusSoftColor(_ status: DiagnosticStep.Status) -> Color {
+        switch status {
+        case .ok: return Studio.successSoft
+        case .warn: return Studio.warnSoft
+        case .error: return Studio.errorSoft
+        }
+    }
+
     var body: some View {
         NavigationStack {
             StudioPage {
                 // Summary Banner
                 HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: firstBlocker == nil ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                    Image(systemName: firstBlocker == nil ? "checkmark.circle.fill" : (firstBlocker?.status == .error ? "xmark.circle.fill" : "exclamationmark.circle.fill"))
                         .font(.title3)
                         .padding(.top, 1)
                     VStack(alignment: .leading, spacing: 3) {
@@ -113,9 +129,9 @@ struct NetworkDiagnosticsSheet: View {
                     Spacer()
                 }
                 .padding(14)
-                .foregroundStyle(firstBlocker == nil ? Studio.success : Studio.warn)
+                .foregroundStyle(firstBlocker.map { statusColor($0.status) } ?? Studio.success)
                 .background(
-                    (firstBlocker == nil ? Studio.successSoft : Studio.warnSoft),
+                    firstBlocker.map { statusSoftColor($0.status) } ?? Studio.successSoft,
                     in: RoundedRectangle(cornerRadius: 12, style: .continuous)
                 )
 
@@ -127,9 +143,9 @@ struct NetworkDiagnosticsSheet: View {
                             Text("\(item.step)")
                                 .font(.caption2.weight(.semibold))
                                 .frame(width: 22, height: 22)
-                                .foregroundStyle(item.status == .ok ? Studio.success : Studio.warn)
+                                .foregroundStyle(statusColor(item.status))
                                 .background(
-                                    (item.status == .ok ? Studio.successSoft : Studio.warnSoft),
+                                    statusSoftColor(item.status),
                                     in: Circle()
                                 )
                             VStack(alignment: .leading, spacing: 3) {
@@ -166,6 +182,7 @@ struct NetworkDiagnosticsSheet: View {
 
                 HStack(spacing: 10) {
                     Button {
+                        copied = false
                         Task {
                             await tunnel.reload()
                             tunnel.rebuildDiagnostics()
@@ -184,6 +201,10 @@ struct NetworkDiagnosticsSheet: View {
                     Button {
                         UIPasteboard.general.string = tunnel.sanitizedDiagnosticReport()
                         copied = true
+                        Task {
+                            try? await Task.sleep(for: .seconds(2))
+                            copied = false
+                        }
                     } label: {
                         Text(copied ? "已复制脱敏报告" : "复制脱敏日志")
                             .font(.subheadline.weight(.medium))
@@ -248,8 +269,8 @@ struct ImportURLSheet: View {
 
                 Button {
                     Task {
-                        await tunnel.importFromURL(urlText, name: name)
-                        if !tunnel.isImportingRemote {
+                        let ok = await tunnel.importFromURL(urlText, name: name)
+                        if ok {
                             dismiss()
                         }
                     }

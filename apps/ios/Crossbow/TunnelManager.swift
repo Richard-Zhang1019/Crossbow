@@ -63,34 +63,76 @@ private final class SystemTunnelController: TunnelControlling {
     }
 }
 
-struct TunnelOptions: Equatable {
-    enum DNSMode: String, CaseIterable, Identifiable {
-        case fakeip
-        case redir
-        var id: String { rawValue }
-        var title: String { self == .fakeip ? "FakeIP（推荐）" : "Redir-Host" }
+private final class HTTPSRedirectGuard: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var redirectCounts: [Int: Int] = [:]
+    private let maxRedirects = 5
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        guard let url = request.url,
+              url.scheme?.lowercased() == "https",
+              let host = url.host, !host.isEmpty else {
+            completionHandler(nil)
+            return
+        }
+        let allowed: Bool
+        lock.lock()
+        let count = redirectCounts[task.taskIdentifier, default: 0] + 1
+        redirectCounts[task.taskIdentifier] = count
+        allowed = count <= maxRedirects
+        lock.unlock()
+        completionHandler(allowed ? request : nil)
     }
 
-    var ipv6Enabled: Bool
-    var bypassLan: Bool
-    var autoRecover: Bool
-    var dnsMode: DNSMode
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        lock.lock()
+        redirectCounts.removeValue(forKey: task.taskIdentifier)
+        lock.unlock()
+    }
+}
 
-    static func load(from defaults: UserDefaults = .standard) -> TunnelOptions {
-        TunnelOptions(
-            ipv6Enabled: defaults.object(forKey: "cb.opt.ipv6") as? Bool ?? true,
-            bypassLan: defaults.object(forKey: "cb.opt.bypassLan") as? Bool ?? true,
-            autoRecover: defaults.object(forKey: "cb.opt.autoRecover") as? Bool ?? true,
-            dnsMode: DNSMode(rawValue: defaults.string(forKey: "cb.opt.dnsMode") ?? "") ?? .fakeip
-        )
+private final class ProbeGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var finished = false
+    private let connection: NWConnection
+    private var continuation: CheckedContinuation<NodeProbeState, Never>?
+
+    init(connection: NWConnection, continuation: CheckedContinuation<NodeProbeState, Never>) {
+        self.connection = connection
+        self.continuation = continuation
     }
 
-    func save(to defaults: UserDefaults = .standard) {
-        defaults.set(ipv6Enabled, forKey: "cb.opt.ipv6")
-        defaults.set(bypassLan, forKey: "cb.opt.bypassLan")
-        defaults.set(autoRecover, forKey: "cb.opt.autoRecover")
-        defaults.set(dnsMode.rawValue, forKey: "cb.opt.dnsMode")
+    func finish(_ state: NodeProbeState) {
+        let cont: CheckedContinuation<NodeProbeState, Never>?
+        lock.lock()
+        if finished {
+            cont = nil
+        } else {
+            finished = true
+            cont = continuation
+            continuation = nil
+        }
+        lock.unlock()
+        guard let cont else { return }
+        connection.cancel()
+        cont.resume(returning: state)
     }
+}
+
+private func makeEphemeralSession(timeout: TimeInterval, delegate: (any URLSessionDelegate)? = nil) -> URLSession {
+    let config = URLSessionConfiguration.ephemeral
+    config.urlCache = nil
+    config.httpCookieStorage = nil
+    config.requestCachePolicy = .reloadIgnoringLocalCacheData
+    config.timeoutIntervalForRequest = timeout
+    config.timeoutIntervalForResource = timeout
+    return URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
 }
 
 @MainActor
@@ -98,6 +140,7 @@ final class TunnelManager: ObservableObject {
     @Published private(set) var profileName: String?
     @Published private(set) var lastRecord = "暂无隧道运行记录"
     @Published var routeMode: RoutingMode = .rule
+    @Published private(set) var dnsMode: DNSInspectionMode = .none
     @Published private(set) var groups: [ProxyGroup] = []
     @Published private(set) var nodes: [ProxyNode] = []
     @Published var activeGroupID: String = ""
@@ -107,7 +150,12 @@ final class TunnelManager: ObservableObject {
     @Published private(set) var isProbingSites = false
     @Published private(set) var isImportingRemote = false
     @Published var tunnelOptions: TunnelOptions = TunnelOptions.load() {
-        didSet { tunnelOptions.save() }
+        didSet {
+            guard tunnelOptions != oldValue else { return }
+            tunnelOptions.save()
+            persistEffectiveConfiguration(notify: true)
+            rebuildDiagnostics()
+        }
     }
     @Published private(set) var siteChecks: [SiteCheckResult] = [
         SiteCheckResult(id: "google", name: "Google", host: "www.google.com", urlString: "https://www.google.com/generate_204"),
@@ -120,9 +168,13 @@ final class TunnelManager: ObservableObject {
     let notices = Notifications()
     private let lifecycle: TunnelLifecycle
     private var changes: AnyCancellable?
+    private var statusChanges: AnyCancellable?
     private var noticeChanges: AnyCancellable?
+    private var baseSnapshot: ConfigurationSnapshot?
     private var activeSnapshot: ConfigurationSnapshot?
     private var latencyTask: Task<Void, Never>?
+    private var singleNodeTasks: [String: Task<Void, Never>] = [:]
+    private var latencyGeneration: UInt64 = 0
 
     var connected: Bool { lifecycle.connected }
     var pending: Bool { lifecycle.pending }
@@ -134,23 +186,45 @@ final class TunnelManager: ObservableObject {
         groups.first(where: { $0.id == activeGroupID }) ?? groups.first
     }
 
-    var fastestNode: ProxyNode? {
-        nodes.compactMap { node -> (ProxyNode, Int)? in
+    var primaryGroup: ProxyGroup? {
+        groups.first(where: { $0.isSelectable }) ?? groups.first
+    }
+
+    func fastestNode(in group: ProxyGroup?) -> ProxyNode? {
+        let candidates: [ProxyNode]
+        if let group, !group.memberTags.isEmpty {
+            let memberSet = Set(group.memberTags)
+            let directMembers = nodes.filter { memberSet.contains($0.id) }
+            candidates = directMembers.isEmpty ? nodes : directMembers
+        } else {
+            candidates = nodes
+        }
+        return candidates.compactMap { node -> (ProxyNode, Int)? in
             guard let ms = node.probe.latencyMs else { return nil }
             return (node, ms)
         }.min(by: { $0.1 < $1.1 })?.0
     }
 
+    var fastestNode: ProxyNode? {
+        fastestNode(in: primaryGroup)
+    }
+
+    func isAutoSelection(_ tag: String, in group: ProxyGroup?) -> Bool {
+        if tag == "auto" { return true }
+        return groups.contains(where: { $0.id == tag && $0.type == "URLTest" })
+    }
+
     var primaryExitNode: ProxyNode? {
-        guard let group = groups.first else { return nodes.first }
-        if group.selectedTag == "auto" {
-            return fastestNode ?? nodes.first
+        guard let group = primaryGroup else { return nodes.first }
+        if isAutoSelection(group.selectedTag, in: group) {
+            return fastestNode(in: group) ?? nodes.first
         }
         return nodes.first(where: { $0.id == group.selectedTag }) ?? nodes.first
     }
 
     var isAutoSelectedInPrimary: Bool {
-        groups.first?.selectedTag == "auto"
+        guard let group = primaryGroup else { return false }
+        return isAutoSelection(group.selectedTag, in: group)
     }
 
     var activeProfile: SavedProfileRecord? {
@@ -178,8 +252,15 @@ final class TunnelManager: ObservableObject {
         ) { _ = try SharedFiles.appGroup().load() }
         changes = lifecycle.objectWillChange.sink { [weak self] in
             self?.objectWillChange.send()
-            self?.rebuildDiagnostics()
         }
+        statusChanges = lifecycle.$status
+            .combineLatest(lifecycle.$phase)
+            .dropFirst()
+            .sink { [weak self] _, _ in
+                Task { @MainActor [weak self] in
+                    self?.rebuildDiagnostics()
+                }
+            }
         noticeChanges = notices.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         lifecycle.onFeedback = { [weak self] event in
             guard let self else { return }
@@ -206,60 +287,90 @@ final class TunnelManager: ObservableObject {
         }
     }
 
-    func importConfiguration(data: Data, name: String, source: ProfileSourceKind = .local, sourceURL: String? = nil) {
+    @discardableResult
+    func importConfiguration(data: Data, name: String, source: ProfileSourceKind = .local, sourceURL: String? = nil) -> Bool {
         let id = UUID()
         guard !connected && !pending else {
             notices.publish(id, kind: .info, title: "请先断开连接再导入配置")
-            return
+            return false
         }
         do {
-            let snapshot = try ConfigurationSnapshot(name: name, data: data)
+            cancelAllProbesSilently()
+            let snapshot = try ConfigurationSnapshot(
+                name: name,
+                data: data,
+                ipv6Enabled: tunnelOptions.ipv6Enabled,
+                bypassLan: tunnelOptions.bypassLan
+            )
             let files = try SharedFiles.appGroup()
             let record = try files.saveProfileSnapshot(snapshot, source: source, sourceURL: sourceURL)
             activeProfileID = record.id
-            applyLoadedSnapshot(snapshot)
+            baseSnapshot = snapshot
+            applyLoadedSnapshot(snapshot, preserveProbes: false)
+            persistEffectiveConfiguration(notify: false)
             profiles = files.listProfiles()
             rebuildDiagnostics()
             notices.publish(id, kind: .success, title: "配置已导入", description: "共识别 \(nodes.count) 个代理节点；连接时由固定版本内核完成最终校验。")
+            return true
         } catch let error as ConfigurationError {
             notices.publish(id, kind: .error, title: "配置导入失败", description: error.message)
+            return false
         } catch {
             notices.publish(id, kind: .error, title: "配置导入失败", description: "请检查 JSON 格式及文件权限。")
+            return false
         }
     }
 
-    func importFromURL(_ rawURL: String, name: String) async {
+    @discardableResult
+    func importFromURL(_ rawURL: String, name: String) async -> Bool {
         let id = UUID()
         guard !connected && !pending else {
             notices.publish(id, kind: .info, title: "请先断开连接再导入订阅")
-            return
+            return false
         }
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(), scheme == "https" else {
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(), scheme == "https",
+              let host = url.host, !host.isEmpty else {
             notices.publish(id, kind: .error, title: "订阅链接无效", description: "请输入以 https:// 开头的配置链接。")
-            return
+            return false
         }
         isImportingRemote = true
         defer { isImportingRemote = false }
 
+        let session = makeEphemeralSession(timeout: 15, delegate: HTTPSRedirectGuard())
+        defer { session.finishTasksAndInvalidate() }
+
         do {
-            var request = URLRequest(url: url, timeoutInterval: 15)
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
             request.setValue("Crossbow-iOS/\(CoreVersion.singBox)", forHTTPHeaderField: "User-Agent")
-            let (data, response) = try await URLSession.shared.data(for: request)
-            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                notices.publish(id, kind: .error, title: "订阅下载失败", description: "服务器返回状态码 HTTP \(http.statusCode)。")
-                return
+            let (bytes, response) = try await session.bytes(for: request)
+            if let http = response as? HTTPURLResponse {
+                guard (200...299).contains(http.statusCode) else {
+                    notices.publish(id, kind: .error, title: "订阅下载失败", description: "服务器返回状态码 HTTP \(http.statusCode)。")
+                    return false
+                }
+                if http.expectedContentLength > 1_048_576 {
+                    notices.publish(id, kind: .error, title: "配置文件过大", description: "远程配置超过 1 MB 限制，请精简后重试。")
+                    return false
+                }
             }
-            guard data.count <= 1_048_576 else {
-                notices.publish(id, kind: .error, title: "配置文件过大", description: "远程配置超过 1 MB 限制，请精简后重试。")
-                return
+            var data = Data()
+            data.reserveCapacity(min(Int(max(0, response.expectedContentLength)), 65_536))
+            for try await byte in bytes {
+                if data.count >= 1_048_576 {
+                    notices.publish(id, kind: .error, title: "配置文件过大", description: "远程配置超过 1 MB 限制，请精简后重试。")
+                    return false
+                }
+                data.append(byte)
             }
             let finalName = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? (url.host ?? "远程配置")
+                ? host
                 : name.trimmingCharacters(in: .whitespacesAndNewlines)
-            importConfiguration(data: data, name: finalName, source: .remote, sourceURL: trimmed)
+            return importConfiguration(data: data, name: finalName, source: .remote, sourceURL: trimmed)
         } catch {
-            notices.publish(id, kind: .error, title: "无法获取远程配置", description: "请检查网络连接或确认链接返回 sing-box JSON 格式。")
+            notices.publish(id, kind: .error, title: "无法获取远程配置", description: "请检查网络连接、HTTPS 证书或确认链接返回 sing-box JSON 格式。")
+            return false
         }
     }
 
@@ -270,10 +381,13 @@ final class TunnelManager: ObservableObject {
             return
         }
         do {
+            cancelAllProbesSilently()
             let files = try SharedFiles.appGroup()
             let snapshot = try files.activateProfile(record)
             activeProfileID = record.id
-            applyLoadedSnapshot(snapshot)
+            baseSnapshot = snapshot
+            applyLoadedSnapshot(snapshot, preserveProbes: false)
+            persistEffectiveConfiguration(notify: false)
             rebuildDiagnostics()
             notices.publish(id, kind: .success, title: "已切换配置", description: "当前选中「\(record.name)」。")
         } catch let error as ConfigurationError {
@@ -287,24 +401,25 @@ final class TunnelManager: ObservableObject {
         guard routeMode != mode else { return }
         routeMode = mode
         let id = UUID()
-        if let snapshot = activeSnapshot, !connected && !pending {
-            if let updated = try? ConfigurationInspector.rewriteRoute(
-                in: snapshot,
-                mode: mode,
-                selectedOutboundTag: groups.first?.selectedTag
-            ) {
-                try? SharedFiles.appGroup().save(updated)
-                activeSnapshot = updated
+        let saved = persistEffectiveConfiguration(notify: false)
+        if activeSnapshot != nil {
+            if saved {
+                notices.publish(
+                    id,
+                    kind: .info,
+                    title: "路由模式已设为「\(mode.pathLabel)」",
+                    description: connected ? "已保存，断开重连后按新模式生效。" : "已保存，下次连接时立即生效。"
+                )
+            } else {
+                notices.publish(id, kind: .warning, title: "路由模式切换未保存", description: "无法写入配置快照，请检查 App Group 权限。")
             }
-            notices.publish(id, kind: .info, title: "路由模式已设为「\(mode.pathLabel)」", description: "下次连接时立即生效。")
-        } else if connected {
-            notices.publish(id, kind: .info, title: "路由模式已切换为「\(mode.pathLabel)」", description: "当前版本需断开后重新连接以重载隧道规则。")
         }
         rebuildDiagnostics()
     }
 
     func selectNode(_ nodeID: String, in groupID: String) {
         guard let idx = groups.firstIndex(where: { $0.id == groupID }) else { return }
+        guard groups[idx].isSelectable else { return }
         groups[idx].selectedTag = nodeID
 
         let titleName: String
@@ -316,22 +431,17 @@ final class TunnelManager: ObservableObject {
             titleName = nodeID
         }
 
-        if let snapshot = activeSnapshot, !connected && !pending {
-            if let updated = try? ConfigurationInspector.rewriteRoute(
-                in: snapshot,
-                mode: routeMode,
-                selectedOutboundTag: nodeID == "auto" ? fastestNode?.id : nodeID
-            ) {
-                try? SharedFiles.appGroup().save(updated)
-                activeSnapshot = updated
-            }
+        let saved = persistEffectiveConfiguration(notify: false)
+        if activeSnapshot != nil && !saved {
+            notices.publish(UUID(), kind: .warning, title: "节点选择未保存", description: "无法写入配置快照，请检查 App Group 权限。")
+            return
         }
 
         notices.publish(
             UUID(),
             kind: .success,
             title: "已选择 \(titleName)",
-            description: connected ? "已更新策略组选择，重连后将按新出口生效。" : "已保存为当前出口节点。"
+            description: connected ? "已保存，断开重连后将按新出口生效。" : "已保存为当前出口节点。"
         )
     }
 
@@ -345,23 +455,49 @@ final class TunnelManager: ObservableObject {
             return
         }
 
+        cancelSingleNodeProbes()
+        latencyGeneration &+= 1
+        let generation = latencyGeneration
         isTestingAll = true
         for idx in nodes.indices {
             nodes[idx].probe = .testing
         }
 
+        let snapshotNodes = nodes
         latencyTask = Task { [weak self] in
-            guard let self else { return }
-            let snapshotNodes = self.nodes
-            for node in snapshotNodes {
-                if Task.isCancelled { break }
-                let result = await Self.measureTCPReachability(host: node.serverHost, port: node.serverPort)
-                if Task.isCancelled { break }
-                if let idx = self.nodes.firstIndex(where: { $0.id == node.id }) {
-                    self.nodes[idx].probe = result
+            let maxConcurrency = 6
+            await withTaskGroup(of: (String, NodeProbeState).self) { group in
+                var iterator = snapshotNodes.makeIterator()
+                for _ in 0..<min(maxConcurrency, snapshotNodes.count) {
+                    if let node = iterator.next() {
+                        group.addTask {
+                            let result = await Self.measureTCPReachability(host: node.serverHost, port: node.serverPort)
+                            return (node.id, result)
+                        }
+                    }
+                }
+                while let (nodeID, result) = await group.next() {
+                    if Task.isCancelled {
+                        group.cancelAll()
+                        break
+                    }
+                    await MainActor.run {
+                        guard let self, self.latencyGeneration == generation else { return }
+                        if let idx = self.nodes.firstIndex(where: { $0.id == nodeID }) {
+                            self.nodes[idx].probe = result
+                        }
+                    }
+                    if let nextNode = iterator.next(), !Task.isCancelled {
+                        group.addTask {
+                            let res = await Self.measureTCPReachability(host: nextNode.serverHost, port: nextNode.serverPort)
+                            return (nextNode.id, res)
+                        }
+                    }
                 }
             }
+            guard let self, self.latencyGeneration == generation else { return }
             self.isTestingAll = false
+            self.latencyTask = nil
             if !Task.isCancelled {
                 if let fastest = self.fastestNode, let ms = fastest.probe.latencyMs {
                     self.notices.publish(UUID(), kind: .success, title: "节点测速完成", description: "最快节点：\(fastest.formattedTitle)（\(ms) ms）")
@@ -373,8 +509,10 @@ final class TunnelManager: ObservableObject {
     }
 
     func cancelLatencyTest() {
+        latencyGeneration &+= 1
         latencyTask?.cancel()
         latencyTask = nil
+        cancelSingleNodeProbes()
         isTestingAll = false
         for idx in nodes.indices where nodes[idx].probe == .testing {
             nodes[idx].probe = .untested
@@ -383,17 +521,38 @@ final class TunnelManager: ObservableObject {
     }
 
     func testSingleNode(_ nodeID: String) {
+        guard !isTestingAll else { return }
         guard let idx = nodes.firstIndex(where: { $0.id == nodeID }) else { return }
         guard nodes[idx].probe != .testing else { return }
         let host = nodes[idx].serverHost
         let port = nodes[idx].serverPort
+        let generation = latencyGeneration
         nodes[idx].probe = .testing
 
-        Task { [weak self] in
+        singleNodeTasks[nodeID]?.cancel()
+        singleNodeTasks[nodeID] = Task { [weak self] in
             let result = await Self.measureTCPReachability(host: host, port: port)
-            guard let self, let currentIdx = self.nodes.firstIndex(where: { $0.id == nodeID }) else { return }
-            self.nodes[currentIdx].probe = result
+            guard let self, !Task.isCancelled, self.latencyGeneration == generation else { return }
+            self.singleNodeTasks.removeValue(forKey: nodeID)
+            if let currentIdx = self.nodes.firstIndex(where: { $0.id == nodeID }) {
+                self.nodes[currentIdx].probe = result
+            }
         }
+    }
+
+    private func cancelSingleNodeProbes() {
+        for task in singleNodeTasks.values {
+            task.cancel()
+        }
+        singleNodeTasks.removeAll()
+    }
+
+    private func cancelAllProbesSilently() {
+        latencyGeneration &+= 1
+        latencyTask?.cancel()
+        latencyTask = nil
+        cancelSingleNodeProbes()
+        isTestingAll = false
     }
 
     func probeSites() async {
@@ -428,7 +587,13 @@ final class TunnelManager: ObservableObject {
     func sanitizedDiagnosticReport() -> String {
         let lines = diagnostics.map { step in
             let tag = step.status == .ok ? "OK" : step.status == .warn ? "WARN" : "ERR"
-            return "[\(step.step)] [\(tag)] \(step.title): \(step.detail)"
+            let sanitizedDetail: String
+            if step.step == 2 {
+                sanitizedDetail = activeSnapshot != nil ? "已校验当前配置快照 · 摘要一致" : "尚未导入配置"
+            } else {
+                sanitizedDetail = step.detail
+            }
+            return "[\(step.step)] [\(tag)] \(step.title): \(sanitizedDetail)"
         }
         return """
         Crossbow iOS Diagnostic Report (Sanitized)
@@ -440,6 +605,54 @@ final class TunnelManager: ObservableObject {
         """
     }
 
+    @discardableResult
+    private func persistEffectiveConfiguration(notify: Bool) -> Bool {
+        guard let base = baseSnapshot else { return false }
+        var groupSelections: [String: String] = [:]
+        var fastestByGroup: [String: String] = [:]
+        for group in groups where group.isSelectable {
+            groupSelections[group.id] = group.selectedTag
+            if let fastest = fastestNode(in: group) {
+                fastestByGroup[group.id] = fastest.id
+            }
+        }
+        do {
+            let updated = try ConfigurationInspector.rewriteRoute(
+                from: base,
+                mode: routeMode,
+                groupSelections: groupSelections,
+                primaryGroupID: primaryGroup?.id,
+                fastestTagByGroup: fastestByGroup,
+                ipv6Enabled: tunnelOptions.ipv6Enabled,
+                bypassLan: tunnelOptions.bypassLan
+            )
+            let files = try SharedFiles.appGroup()
+            try files.save(updated)
+            let state = ActiveRoutingState(
+                baseRevision: base.revision,
+                mode: routeMode,
+                groupSelections: groupSelections,
+                activeProfileID: activeProfileID
+            )
+            try files.saveRoutingState(state)
+            activeSnapshot = updated
+            if notify {
+                notices.publish(
+                    UUID(),
+                    kind: .info,
+                    title: "隧道选项已保存",
+                    description: connected ? "断开后重新连接以应用新参数。" : "下次连接时自动生效。"
+                )
+            }
+            return true
+        } catch {
+            if notify {
+                notices.publish(UUID(), kind: .warning, title: "隧道选项未保存", description: "无法写入配置快照，请检查 App Group 权限。")
+            }
+            return false
+        }
+    }
+
     private func refreshRecord() {
         guard let files = try? SharedFiles.appGroup() else {
             rebuildDiagnostics()
@@ -448,26 +661,53 @@ final class TunnelManager: ObservableObject {
         profiles = files.listProfiles()
         lastRecord = files.status()
         if let snapshot = try? files.load() {
-            applyLoadedSnapshot(snapshot)
+            let base = files.loadBaseSnapshot() ?? snapshot
+            baseSnapshot = base
+            if activeSnapshot == nil || activeSnapshot?.revision != snapshot.revision {
+                applyLoadedSnapshot(snapshot, preserveProbes: true)
+                if let savedState = files.loadRoutingState(), savedState.baseRevision == base.revision {
+                    routeMode = savedState.mode
+                    if let savedProfileID = savedState.activeProfileID {
+                        activeProfileID = savedProfileID
+                    }
+                    for idx in groups.indices where groups[idx].isSelectable {
+                        if let savedSelection = savedState.groupSelections[groups[idx].id], !savedSelection.isEmpty {
+                            groups[idx].selectedTag = savedSelection
+                        }
+                    }
+                }
+            }
             if activeProfileID == nil {
                 activeProfileID = profiles.first(where: { $0.name == snapshot.name })?.id
             }
         } else {
             profileName = nil
+            baseSnapshot = nil
             activeSnapshot = nil
+            dnsMode = .none
             groups = []
             nodes = []
         }
         rebuildDiagnostics()
     }
 
-    private func applyLoadedSnapshot(_ snapshot: ConfigurationSnapshot) {
+    private func applyLoadedSnapshot(_ snapshot: ConfigurationSnapshot, preserveProbes: Bool) {
+        let existingProbes = preserveProbes
+            ? Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0.probe) })
+            : [:]
         activeSnapshot = snapshot
         profileName = snapshot.name
         let parsed = ConfigurationInspector.inspect(snapshot: snapshot)
         groups = parsed.groups
-        nodes = parsed.nodes
+        nodes = parsed.nodes.map { node in
+            var copy = node
+            if let probe = existingProbes[node.id] {
+                copy.probe = probe
+            }
+            return copy
+        }
         routeMode = parsed.routeMode
+        dnsMode = parsed.dnsMode
         if !groups.contains(where: { $0.id == activeGroupID }) {
             activeGroupID = groups.first?.id ?? ""
         }
@@ -476,7 +716,7 @@ final class TunnelManager: ObservableObject {
     func rebuildDiagnostics() {
         let hasSnapshot = activeSnapshot != nil
         let isAuthorized = status != .invalid
-        let dnsDetail = tunnelOptions.dnsMode == .fakeip ? "FakeIP 模式 · 启用 DNS 劫持" : "Redir-Host 模式 · 启用 DNS 劫持"
+        let dnsDetail = "\(dnsMode.label) · 启用 DNS 劫持"
 
         let reachableSites = siteChecks.filter {
             if case .reachable = $0.state { return true }
@@ -486,17 +726,26 @@ final class TunnelManager: ObservableObject {
             if case .restricted = $0.state { return true }
             return false
         }.count
+        let failedSites = siteChecks.filter {
+            if case .failed = $0.state { return true }
+            return false
+        }.count
+        let testedSites = reachableSites + restrictedSites + failedSites
+
         let siteStatus: DiagnosticStep.Status
         let siteDetail: String
-        if reachableSites > 0 && restrictedSites == 0 {
-            siteStatus = .ok
-            siteDetail = "已探测 \(reachableSites)/\(siteChecks.count) 个常用站点可达"
-        } else if restrictedSites > 0 {
-            siteStatus = .warn
-            siteDetail = "部分站点返回 HTTP 受限（不影响隧道在线状态）"
-        } else {
+        if testedSites == 0 {
             siteStatus = connected ? .ok : .warn
             siteDetail = connected ? "尚未执行站点探测，可点下方站点探测验证" : "未连接隧道，连接后可探测出口连通性"
+        } else if failedSites > 0 && reachableSites == 0 && restrictedSites == 0 {
+            siteStatus = .error
+            siteDetail = "全部 \(failedSites) 个站点探测失败，请检查出口节点或网络"
+        } else if failedSites > 0 || restrictedSites > 0 {
+            siteStatus = .warn
+            siteDetail = "\(reachableSites)/\(siteChecks.count) 可达，\(restrictedSites) 受限，\(failedSites) 失败（不影响隧道在线状态）"
+        } else {
+            siteStatus = .ok
+            siteDetail = "已探测 \(reachableSites)/\(siteChecks.count) 个常用站点可达"
         }
 
         diagnostics = [
@@ -512,12 +761,16 @@ final class TunnelManager: ObservableObject {
 
     private nonisolated static func probeSingleSite(urlString: String) async -> SiteCheckResult.State {
         guard let url = URL(string: urlString) else { return .failed("无效地址") }
-        var request = URLRequest(url: url, timeoutInterval: 8)
+        let session = makeEphemeralSession(timeout: 8)
+        defer { session.finishTasksAndInvalidate() }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
         request.httpMethod = "HEAD"
-        let start = Date()
+        let clock = ContinuousClock()
+        let start = clock.now
         do {
-            let (_, response) = try await URLSession.shared.data(for: request)
-            let elapsed = max(1, Int(Date().timeIntervalSince(start) * 1000))
+            let (_, response) = try await session.data(for: request)
+            let duration = start.duration(to: clock.now)
+            let elapsed = max(1, Int(duration.components.seconds * 1000) + Int(duration.components.attoseconds / 1_000_000_000_000_000))
             if let http = response as? HTTPURLResponse {
                 if (200...399).contains(http.statusCode) {
                     return .reachable(code: http.statusCode, ms: elapsed)
@@ -535,35 +788,40 @@ final class TunnelManager: ObservableObject {
               let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else {
             return .timeout
         }
-        return await withCheckedContinuation { continuation in
-            let queue = DispatchQueue(label: "com.crossbow.ios.probe.\(UUID().uuidString)")
-            let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .tcp)
-            let start = Date()
-            var finished = false
+        let queue = DispatchQueue(label: "com.crossbow.ios.probe.\(UUID().uuidString)")
+        let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .tcp)
+        let clock = ContinuousClock()
+        let start = clock.now
+        var gateBox: ProbeGate?
 
-            let finish: (NodeProbeState) -> Void = { state in
-                guard !finished else { return }
-                finished = true
-                connection.cancel()
-                continuation.resume(returning: state)
-            }
-
-            connection.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    let ms = max(1, Int(Date().timeIntervalSince(start) * 1000))
-                    finish(.ok(ms))
-                case .failed, .cancelled:
-                    finish(.timeout)
-                default:
-                    break
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let gate = ProbeGate(connection: connection, continuation: continuation)
+                gateBox = gate
+                if Task.isCancelled {
+                    gate.finish(.timeout)
+                    return
+                }
+                connection.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready:
+                        let duration = start.duration(to: clock.now)
+                        let ms = max(1, Int(duration.components.seconds * 1000) + Int(duration.components.attoseconds / 1_000_000_000_000_000))
+                        gate.finish(.ok(ms))
+                    case .failed, .cancelled:
+                        gate.finish(.timeout)
+                    default:
+                        break
+                    }
+                }
+                connection.start(queue: queue)
+                queue.asyncAfter(deadline: .now() + 4.0) {
+                    gate.finish(.timeout)
                 }
             }
-
-            connection.start(queue: queue)
-            queue.asyncAfter(deadline: .now() + 4.0) {
-                finish(.timeout)
-            }
+        } onCancel: {
+            gateBox?.finish(.timeout)
+            connection.cancel()
         }
     }
 }
