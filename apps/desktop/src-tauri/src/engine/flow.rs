@@ -635,7 +635,11 @@ impl crate::engine::config_transition::Transaction for ConfigChange<'_> {
             .load(std::sync::atomic::Ordering::SeqCst);
         let rendered = render_schema(&mut self.staged.after, use_overrides)?;
         self.rendered = true;
-        let controller = self.state.core().controller();
+        // Only a hot reload keeps the current controller session. A restart
+        // stops the old core and start_checked allocates a fresh endpoint;
+        // carrying e.g. an old mihomo UDS/pipe endpoint into a sing-box
+        // runtime would make apply_runtime_singbox reject the switch.
+        let controller = controller_for_plan(self.plan, self.state.core().controller());
         let (endpoint, secret) = match controller {
             Some(handle) => (Some(handle.endpoint), handle.secret),
             None => (None, String::new()),
@@ -717,6 +721,17 @@ impl crate::engine::config_transition::Transaction for ConfigChange<'_> {
         } else {
             Err(errors.join(tr_msg("；", "; ")))
         }
+    }
+}
+
+fn controller_for_plan(
+    plan: crate::engine::config_transition::Plan,
+    controller: Option<crate::engine::api::ControllerHandle>,
+) -> Option<crate::engine::api::ControllerHandle> {
+    if plan == crate::engine::config_transition::Plan::HotReload {
+        controller
+    } else {
+        None
     }
 }
 
@@ -1400,6 +1415,34 @@ mod restart_window_tests {
         assert_eq!(
             format_outbound_unreachable_details(&direct_leaf),
             "JP-01 (HTTP 503)"
+        );
+    }
+
+    #[test]
+    fn restart_plan_discards_old_engines_controller_endpoint() {
+        let handle = crate::engine::api::ControllerHandle {
+            endpoint: crossbow_core::ControllerEndpoint::Unix {
+                path: "/tmp/cb-old.sock".into(),
+            },
+            secret: "old".into(),
+            generation: 7,
+        };
+        assert!(
+            controller_for_plan(
+                crate::engine::config_transition::Plan::Restart,
+                Some(handle.clone()),
+            )
+            .is_none(),
+            "a restart must let start_checked allocate a new controller endpoint"
+        );
+        assert_eq!(
+            controller_for_plan(
+                crate::engine::config_transition::Plan::HotReload,
+                Some(handle.clone()),
+            )
+            .unwrap()
+            .endpoint,
+            handle.endpoint
         );
     }
 

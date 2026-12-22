@@ -20,6 +20,10 @@ use uuid::Uuid;
 use crate::engine::api::ControllerHandle;
 use crate::platform::fs_perms;
 
+/// 进程级会话代次序列。`CoreManager` 会在换引擎/TUN 副本时整体替换；
+/// 若每个实例都从 0 起算，`WsHub` 的 `fetch_max` 代次会拒绝新实例的订阅。
+static NEXT_SESSION_GENERATION: AtomicU64 = AtomicU64::new(0);
+
 /// 内核退出后到自动重启前的等待时间（#331）。
 const CORE_CRASH_RESTART_DELAY: Duration = Duration::from_millis(800);
 
@@ -159,7 +163,11 @@ type ServiceStopHook = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 
 impl Shared {
     fn next_generation(&self) -> u64 {
-        self.generation.fetch_add(1, Ordering::AcqRel) + 1
+        let generation = NEXT_SESSION_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+        // fetch_max avoids letting a concurrent, older allocation roll this
+        // manager's current generation backwards.
+        self.generation.fetch_max(generation, Ordering::AcqRel);
+        generation
     }
 
     fn current_generation(&self) -> u64 {
@@ -170,7 +178,12 @@ impl Shared {
         self.generation.load(Ordering::Acquire) == generation
     }
 
-    fn external_start_is_current(&self, pid: u32, probe: &ControllerProbe, generation: u64) -> bool {
+    fn external_start_is_current(
+        &self,
+        pid: u32,
+        probe: &ControllerProbe,
+        generation: u64,
+    ) -> bool {
         if !self.is_current_generation(generation) {
             return false;
         }
@@ -326,7 +339,10 @@ impl Shared {
         }
     }
 
-    fn spawn_child(&self, previous: Option<u32>) -> Result<Option<(u32, ControllerHandle)>, String> {
+    fn spawn_child(
+        &self,
+        previous: Option<u32>,
+    ) -> Result<Option<(u32, ControllerHandle)>, String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if !inner.restartable(previous) {
             return Ok(None);

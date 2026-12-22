@@ -552,17 +552,29 @@ impl WsHub {
         let current_gen = self.generation.clone();
         self.subscribe("logs-file", move |flag, _last_seen| {
             std::thread::spawn(move || {
-                read_loop(&endpoint, &url, flag, expected_gen, current_gen, None, None, None, |msg| {
-                    if let Some(Message::Text(txt)) = msg {
-                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
-                            let level = v.get("type").and_then(|x| x.as_str()).unwrap_or("info");
-                            let payload = v.get("payload").and_then(|x| x.as_str()).unwrap_or("");
-                            if !payload.is_empty() {
-                                sink(level, payload);
+                read_loop(
+                    &endpoint,
+                    &url,
+                    flag,
+                    expected_gen,
+                    current_gen,
+                    None,
+                    None,
+                    None,
+                    |msg| {
+                        if let Some(Message::Text(txt)) = msg {
+                            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
+                                let level =
+                                    v.get("type").and_then(|x| x.as_str()).unwrap_or("info");
+                                let payload =
+                                    v.get("payload").and_then(|x| x.as_str()).unwrap_or("");
+                                if !payload.is_empty() {
+                                    sink(level, payload);
+                                }
                             }
                         }
-                    }
-                });
+                    },
+                );
             });
         })
     }

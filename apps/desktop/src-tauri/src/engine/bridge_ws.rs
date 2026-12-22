@@ -25,7 +25,9 @@ pub(super) fn ws_target(endpoint: &ControllerEndpoint, secret: &str, path: &str)
     // 否则 token 被吞进上一个参数值，内核 401，日志通道无限重连。
     let sep = if path.contains('?') { "&" } else { "?" };
     match endpoint {
-        ControllerEndpoint::Tcp { port } => format!("ws://127.0.0.1:{port}{path}{sep}token={secret}"),
+        ControllerEndpoint::Tcp { port } => {
+            format!("ws://127.0.0.1:{port}{path}{sep}token={secret}")
+        }
         ControllerEndpoint::Unix { .. } | ControllerEndpoint::NamedPipe { .. } => {
             format!("ws://localhost{path}{sep}token={secret}")
         }
@@ -78,8 +80,12 @@ pub(super) fn connect_bounded_with(
     handshake_timeout: Duration,
 ) -> Result<tungstenite::WebSocket<LocalStream>, ()> {
     let stream = LocalStream::connect(endpoint, connect_timeout).map_err(|_| ())?;
-    stream.set_read_timeout(Some(handshake_timeout)).map_err(|_| ())?;
-    stream.set_write_timeout(Some(handshake_timeout)).map_err(|_| ())?;
+    stream
+        .set_read_timeout(Some(handshake_timeout))
+        .map_err(|_| ())?;
+    stream
+        .set_write_timeout(Some(handshake_timeout))
+        .map_err(|_| ())?;
     tungstenite::client(url, stream)
         .map(|(ws, _)| ws)
         .map_err(|_| ())
@@ -170,7 +176,12 @@ pub(super) fn read_loop(
             }
         }
         drop(ws);
-        if !sleep_while_active(&flag, expected_gen, &current_gen, Duration::from_millis(500)) {
+        if !sleep_while_active(
+            &flag,
+            expected_gen,
+            &current_gen,
+            Duration::from_millis(500),
+        ) {
             break;
         }
     }

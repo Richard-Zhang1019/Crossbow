@@ -96,7 +96,10 @@ fn ensure_private_socket_dir(dir: &Path) -> Result<(), String> {
     match std::fs::symlink_metadata(dir) {
         Ok(_) => {
             if !verify_private_socket_dir(dir) {
-                return Err(format!("socket dir {} is not user-owned 0700", dir.display()));
+                return Err(format!(
+                    "socket dir {} is not user-owned 0700",
+                    dir.display()
+                ));
             }
             Ok(())
         }
@@ -286,10 +289,11 @@ mod tests {
 
         let (mihomo_ep, _) =
             allocate_controller_endpoint(Engine::Mihomo, false, dir.path(), 7897).unwrap();
-        assert!(matches!(mihomo_ep, ControllerEndpoint::Unix { .. }), "{mihomo_ep:?}");
         assert!(
-            mihomo_ep.unix_path().unwrap().to_string_lossy().len() <= MAX_UNIX_SOCKET_BYTES
+            matches!(mihomo_ep, ControllerEndpoint::Unix { .. }),
+            "{mihomo_ep:?}"
         );
+        assert!(mihomo_ep.unix_path().unwrap().to_string_lossy().len() <= MAX_UNIX_SOCKET_BYTES);
 
         let (sb_ep, _) =
             allocate_controller_endpoint(Engine::SingBox, false, dir.path(), 7897).unwrap();
@@ -297,7 +301,10 @@ mod tests {
 
         let (svc_ep, _) =
             allocate_controller_endpoint(Engine::Mihomo, true, dir.path(), 7897).unwrap();
-        assert!(matches!(svc_ep, ControllerEndpoint::Tcp { .. }), "{svc_ep:?}");
+        assert!(
+            matches!(svc_ep, ControllerEndpoint::Tcp { .. }),
+            "{svc_ep:?}"
+        );
     }
 
     #[test]
@@ -342,7 +349,11 @@ mod tests {
 
         let ep = allocate_unix_endpoint(&deep).unwrap();
         let p = ep.unix_path().unwrap();
-        assert!(!p.starts_with(&deep), "long work_dir should not be used: {}", p.display());
+        assert!(
+            !p.starts_with(&deep),
+            "long work_dir should not be used: {}",
+            p.display()
+        );
         assert!(p.to_string_lossy().len() <= MAX_UNIX_SOCKET_BYTES);
     }
 }

@@ -395,11 +395,9 @@ pub(crate) fn subscribe_traffic(
     state.ws.want_channel("traffic", &subscriber);
     let handle = require_controller(&state)?;
     let h = app.clone();
-    state
-        .ws
-        .subscribe_traffic(&handle, move |ev, payload| {
-            let _ = h.emit(ev, payload);
-        })
+    state.ws.subscribe_traffic(&handle, move |ev, payload| {
+        let _ = h.emit(ev, payload);
+    })
 }
 
 #[cfg(test)]

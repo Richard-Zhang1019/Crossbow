@@ -74,8 +74,5 @@ pub(super) fn scripted_controller(
             write!(stream, "HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
         }
     });
-    (
-        Controller::tcp(port, "test-secret"),
-        server,
-    )
+    (Controller::tcp(port, "test-secret"), server)
 }

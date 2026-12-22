@@ -251,8 +251,8 @@ impl WindowsPipeStream {
         use windows_sys::Win32::Foundation::{
             ERROR_BROKEN_PIPE, ERROR_PIPE_NOT_CONNECTED, WAIT_OBJECT_0, WAIT_TIMEOUT,
         };
-        use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult};
         use windows_sys::Win32::System::Threading::WaitForSingleObject;
+        use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult};
 
         let wait = unsafe { WaitForSingleObject(event, timeout_ms) };
         let mut transferred: u32 = 0;
@@ -294,8 +294,8 @@ impl Read for WindowsPipeStream {
             CloseHandle, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_PIPE_NOT_CONNECTED,
         };
         use windows_sys::Win32::Storage::FileSystem::ReadFile;
-        use windows_sys::Win32::System::IO::OVERLAPPED;
         use windows_sys::Win32::System::Threading::CreateEventW;
+        use windows_sys::Win32::System::IO::OVERLAPPED;
 
         if buf.is_empty() {
             return Ok(0);
@@ -308,15 +308,26 @@ impl Read for WindowsPipeStream {
         overlapped.hEvent = event;
         let len = buf.len().min(u32::MAX as usize) as u32;
         let mut read_bytes: u32 = 0;
-        let ok = unsafe { ReadFile(self.handle, buf.as_mut_ptr(), len, &mut read_bytes, &mut overlapped) };
+        let ok = unsafe {
+            ReadFile(
+                self.handle,
+                buf.as_mut_ptr(),
+                len,
+                &mut read_bytes,
+                &mut overlapped,
+            )
+        };
         let result = if ok != 0 {
             Ok(read_bytes as usize)
         } else {
             let err = io::Error::last_os_error();
             match err.raw_os_error() {
-                Some(x) if x == ERROR_IO_PENDING as i32 => {
-                    self.finish_overlapped(event, &mut overlapped, Self::timeout_ms(&self.read_timeout), true)
-                }
+                Some(x) if x == ERROR_IO_PENDING as i32 => self.finish_overlapped(
+                    event,
+                    &mut overlapped,
+                    Self::timeout_ms(&self.read_timeout),
+                    true,
+                ),
                 Some(x)
                     if x == ERROR_BROKEN_PIPE as i32 || x == ERROR_PIPE_NOT_CONNECTED as i32 =>
                 {
@@ -337,8 +348,8 @@ impl Write for WindowsPipeStream {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         use windows_sys::Win32::Foundation::{CloseHandle, ERROR_IO_PENDING};
         use windows_sys::Win32::Storage::FileSystem::WriteFile;
-        use windows_sys::Win32::System::IO::OVERLAPPED;
         use windows_sys::Win32::System::Threading::CreateEventW;
+        use windows_sys::Win32::System::IO::OVERLAPPED;
 
         if buf.is_empty() {
             return Ok(0);
@@ -351,13 +362,26 @@ impl Write for WindowsPipeStream {
         overlapped.hEvent = event;
         let len = buf.len().min(u32::MAX as usize) as u32;
         let mut written: u32 = 0;
-        let ok = unsafe { WriteFile(self.handle, buf.as_ptr(), len, &mut written, &mut overlapped) };
+        let ok = unsafe {
+            WriteFile(
+                self.handle,
+                buf.as_ptr(),
+                len,
+                &mut written,
+                &mut overlapped,
+            )
+        };
         let result = if ok != 0 {
             Ok(written as usize)
         } else {
             let err = io::Error::last_os_error();
             if err.raw_os_error() == Some(ERROR_IO_PENDING as i32) {
-                self.finish_overlapped(event, &mut overlapped, Self::timeout_ms(&self.write_timeout), false)
+                self.finish_overlapped(
+                    event,
+                    &mut overlapped,
+                    Self::timeout_ms(&self.write_timeout),
+                    false,
+                )
             } else {
                 Err(err)
             }
@@ -383,7 +407,10 @@ fn remaining_budget(deadline: Instant) -> Result<Duration, HttpError> {
 }
 
 fn map_io_error(err: io::Error) -> HttpError {
-    if matches!(err.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) {
+    if matches!(
+        err.kind(),
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+    ) {
         HttpError::Timeout(err.to_string())
     } else {
         HttpError::Transport(err.to_string())
@@ -403,7 +430,9 @@ pub(crate) fn http_request(
     let connect_timeout = remaining_budget(deadline)?;
     let mut stream = LocalStream::connect(endpoint, connect_timeout).map_err(map_io_error)?;
     let write_timeout = remaining_budget(deadline)?;
-    stream.set_write_timeout(Some(write_timeout)).map_err(map_io_error)?;
+    stream
+        .set_write_timeout(Some(write_timeout))
+        .map_err(map_io_error)?;
 
     let mut req = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n");
     if !secret.is_empty() {
@@ -420,7 +449,9 @@ pub(crate) fn http_request(
     stream.write_all(req.as_bytes()).map_err(map_io_error)?;
     if let Some(payload) = body {
         let write_timeout = remaining_budget(deadline)?;
-        stream.set_write_timeout(Some(write_timeout)).map_err(map_io_error)?;
+        stream
+            .set_write_timeout(Some(write_timeout))
+            .map_err(map_io_error)?;
         stream.write_all(payload).map_err(map_io_error)?;
     }
     stream.flush().map_err(map_io_error)?;
@@ -432,13 +463,19 @@ pub(crate) fn http_request(
             break pos;
         }
         if buf.len() >= MAX_HEADER_BYTES {
-            return Err(HttpError::Transport("HTTP response headers too large".into()));
+            return Err(HttpError::Transport(
+                "HTTP response headers too large".into(),
+            ));
         }
         let read_timeout = remaining_budget(deadline)?;
-        stream.set_read_timeout(Some(read_timeout)).map_err(map_io_error)?;
+        stream
+            .set_read_timeout(Some(read_timeout))
+            .map_err(map_io_error)?;
         let n = stream.read(&mut scratch).map_err(map_io_error)?;
         if n == 0 {
-            return Err(HttpError::Transport("unexpected EOF reading HTTP headers".into()));
+            return Err(HttpError::Transport(
+                "unexpected EOF reading HTTP headers".into(),
+            ));
         }
         buf.extend_from_slice(&scratch[..n]);
     };
@@ -464,11 +501,10 @@ pub(crate) fn http_request(
             let name = name.trim();
             let value = value.trim();
             if name.eq_ignore_ascii_case("content-length") {
-                content_length = Some(
-                    value
-                        .parse::<usize>()
-                        .map_err(|_| HttpError::Transport("invalid Content-Length header".into()))?,
-                );
+                content_length =
+                    Some(value.parse::<usize>().map_err(|_| {
+                        HttpError::Transport("invalid Content-Length header".into())
+                    })?);
             } else if name.eq_ignore_ascii_case("transfer-encoding")
                 && value.to_ascii_lowercase().contains("chunked")
             {
@@ -510,7 +546,9 @@ fn read_more(
 ) -> Result<usize, HttpError> {
     let mut scratch = [0u8; READ_CHUNK];
     let read_timeout = remaining_budget(deadline)?;
-    stream.set_read_timeout(Some(read_timeout)).map_err(map_io_error)?;
+    stream
+        .set_read_timeout(Some(read_timeout))
+        .map_err(map_io_error)?;
     let n = stream.read(&mut scratch).map_err(map_io_error)?;
     buf.extend_from_slice(&scratch[..n]);
     Ok(n)
@@ -525,7 +563,9 @@ fn read_exact_len(
     while buf.len() < expected {
         let n = read_more(stream, &mut buf, deadline)?;
         if n == 0 {
-            return Err(HttpError::Transport("unexpected EOF reading HTTP body".into()));
+            return Err(HttpError::Transport(
+                "unexpected EOF reading HTTP body".into(),
+            ));
         }
     }
     buf.truncate(expected);
@@ -570,7 +610,9 @@ fn read_chunked(
             }
             let n = read_more(stream, &mut pending, deadline)?;
             if n == 0 {
-                return Err(HttpError::Transport("unexpected EOF in HTTP chunk header".into()));
+                return Err(HttpError::Transport(
+                    "unexpected EOF in HTTP chunk header".into(),
+                ));
             }
         };
         let size_line = std::str::from_utf8(&pending[cursor..line_end])
@@ -590,12 +632,16 @@ fn read_chunked(
         while pending.len() < needed {
             let n = read_more(stream, &mut pending, deadline)?;
             if n == 0 {
-                return Err(HttpError::Transport("unexpected EOF in HTTP chunk body".into()));
+                return Err(HttpError::Transport(
+                    "unexpected EOF in HTTP chunk body".into(),
+                ));
             }
         }
         out.extend_from_slice(&pending[cursor..cursor + chunk_len]);
         if &pending[cursor + chunk_len..cursor + chunk_len + 2] != b"\r\n" {
-            return Err(HttpError::Transport("missing CRLF after HTTP chunk body".into()));
+            return Err(HttpError::Transport(
+                "missing CRLF after HTTP chunk body".into(),
+            ));
         }
         cursor = needed;
         if cursor > 64 * 1024 {
@@ -653,7 +699,12 @@ mod tests {
                     0 => {
                         assert!(text.starts_with("GET /version HTTP/1.1"));
                         let body = r#"{"version":"v1.19.32"}"#;
-                        write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+                        write!(
+                            stream,
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .unwrap();
                     }
                     1 => {
                         assert!(text.starts_with("PUT /proxies/A HTTP/1.1"));
@@ -681,21 +732,69 @@ mod tests {
         let endpoint = ControllerEndpoint::Unix {
             path: sock.to_string_lossy().into_owned(),
         };
-        let r0 = http_request(&endpoint, "", "GET", "/version", None, Duration::from_secs(2), 4096).unwrap();
+        let r0 = http_request(
+            &endpoint,
+            "",
+            "GET",
+            "/version",
+            None,
+            Duration::from_secs(2),
+            4096,
+        )
+        .unwrap();
         assert_eq!(r0.status, 200);
-        assert_eq!(String::from_utf8(r0.body).unwrap(), r#"{"version":"v1.19.32"}"#);
+        assert_eq!(
+            String::from_utf8(r0.body).unwrap(),
+            r#"{"version":"v1.19.32"}"#
+        );
 
-        let r1 = http_request(&endpoint, "", "PUT", "/proxies/A", Some(br#"{"name":"node1"}"#), Duration::from_secs(2), 4096).unwrap();
+        let r1 = http_request(
+            &endpoint,
+            "",
+            "PUT",
+            "/proxies/A",
+            Some(br#"{"name":"node1"}"#),
+            Duration::from_secs(2),
+            4096,
+        )
+        .unwrap();
         assert_eq!(r1.status, 204);
         assert!(r1.body.is_empty());
 
-        let r2 = http_request(&endpoint, "", "PATCH", "/configs", Some(br#"{"mode":"global"}"#), Duration::from_secs(2), 4096).unwrap();
+        let r2 = http_request(
+            &endpoint,
+            "",
+            "PATCH",
+            "/configs",
+            Some(br#"{"mode":"global"}"#),
+            Duration::from_secs(2),
+            4096,
+        )
+        .unwrap();
         assert_eq!(r2.status, 204);
 
-        let r3 = http_request(&endpoint, "", "DELETE", "/connections/1", None, Duration::from_secs(2), 4096).unwrap();
+        let r3 = http_request(
+            &endpoint,
+            "",
+            "DELETE",
+            "/connections/1",
+            None,
+            Duration::from_secs(2),
+            4096,
+        )
+        .unwrap();
         assert_eq!(r3.status, 204);
 
-        let r4 = http_request(&endpoint, "", "GET", "/proxies", None, Duration::from_secs(2), 4096).unwrap();
+        let r4 = http_request(
+            &endpoint,
+            "",
+            "GET",
+            "/proxies",
+            None,
+            Duration::from_secs(2),
+            4096,
+        )
+        .unwrap();
         assert_eq!(r4.status, 200);
         assert_eq!(String::from_utf8(r4.body).unwrap(), r#"{"ok":true}"#);
 
@@ -714,17 +813,45 @@ mod tests {
             let (_s1, _) = listener.accept().unwrap();
             std::thread::sleep(Duration::from_millis(300));
             let (mut s2, _) = listener.accept().unwrap();
-            let _ = write!(s2, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{}", "x".repeat(100));
+            let _ = write!(
+                s2,
+                "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{}",
+                "x".repeat(100)
+            );
         });
 
         let endpoint = ControllerEndpoint::Unix {
             path: sock.to_string_lossy().into_owned(),
         };
-        let timeout_err = http_request(&endpoint, "", "GET", "/version", None, Duration::from_millis(80), 4096).unwrap_err();
-        assert!(matches!(timeout_err, HttpError::Timeout(_)), "{timeout_err:?}");
+        let timeout_err = http_request(
+            &endpoint,
+            "",
+            "GET",
+            "/version",
+            None,
+            Duration::from_millis(80),
+            4096,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(timeout_err, HttpError::Timeout(_)),
+            "{timeout_err:?}"
+        );
 
-        let size_err = http_request(&endpoint, "", "GET", "/big", None, Duration::from_secs(2), 16).unwrap_err();
-        assert!(matches!(size_err, HttpError::ResponseTooLarge), "{size_err:?}");
+        let size_err = http_request(
+            &endpoint,
+            "",
+            "GET",
+            "/big",
+            None,
+            Duration::from_secs(2),
+            16,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(size_err, HttpError::ResponseTooLarge),
+            "{size_err:?}"
+        );
 
         server.join().unwrap();
     }
@@ -738,13 +865,24 @@ mod tests {
             let mut req = [0u8; 512];
             let n = stream.read(&mut req).unwrap();
             let text = String::from_utf8_lossy(&req[..n]);
-            assert!(text.to_ascii_lowercase().contains("authorization: bearer sec"));
+            assert!(text
+                .to_ascii_lowercase()
+                .contains("authorization: bearer sec"));
             stream
                 .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5;ext=1\r\nhello\r\n6\r\n world\r\n0\r\n\r\n")
                 .unwrap();
         });
         let ep = ControllerEndpoint::Tcp { port };
-        let resp = http_request(&ep, "sec", "GET", "/version", None, Duration::from_secs(2), 1024).unwrap();
+        let resp = http_request(
+            &ep,
+            "sec",
+            "GET",
+            "/version",
+            None,
+            Duration::from_secs(2),
+            1024,
+        )
+        .unwrap();
         assert_eq!(resp.status, 200);
         assert_eq!(resp.body, b"hello world");
         server.join().unwrap();

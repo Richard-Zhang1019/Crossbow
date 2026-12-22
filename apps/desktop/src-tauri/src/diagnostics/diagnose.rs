@@ -518,21 +518,18 @@ pub(crate) fn inspect_tun(state: &AppState, enabled: bool) -> &'static str {
         return "inactive";
     }
     #[cfg(any(target_os = "macos", windows))]
-    let ready =
-        state.core().controller().and_then(
-            |handle| match crate::engine::api::Controller::from_handle(&handle)
-                .active_tun_device()
-            {
-                Ok(Some(device)) => {
-                    #[cfg(target_os = "macos")]
-                    return crate::network::tun::diagnostic_capture_route(&device);
-                    #[cfg(windows)]
-                    return crate::network::tun_windows::diagnostic_adapter_ready(&device);
-                }
-                Ok(None) => Some(false),
-                Err(_) => None,
-            },
-        );
+    let ready = state.core().controller().and_then(|handle| {
+        match crate::engine::api::Controller::from_handle(&handle).active_tun_device() {
+            Ok(Some(device)) => {
+                #[cfg(target_os = "macos")]
+                return crate::network::tun::diagnostic_capture_route(&device);
+                #[cfg(windows)]
+                return crate::network::tun_windows::diagnostic_adapter_ready(&device);
+            }
+            Ok(None) => Some(false),
+            Err(_) => None,
+        }
+    });
     #[cfg(target_os = "linux")]
     let ready = crate::network::linux_service::status()
         .ok()

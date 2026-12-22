@@ -7,6 +7,25 @@ mod service_lease_tests;
 
 pub(crate) use geo_and_descriptor_tests::{tests_free_port, REAL_CORE_LOCK};
 
+#[test]
+fn replacement_manager_gets_a_monotonic_generation() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = CoreManager::new(
+        std::path::PathBuf::from("missing-core"),
+        dir.path().to_path_buf(),
+    );
+    let first_generation = first.shared.next_generation();
+    let replacement = CoreManager::new(
+        std::path::PathBuf::from("missing-core"),
+        dir.path().to_path_buf(),
+    );
+    let replacement_generation = replacement.shared.next_generation();
+    assert!(
+        replacement_generation > first_generation,
+        "a replaced CoreManager must not reuse the previous session generation"
+    );
+}
+
 /// 收养死亡回调的测试桩：不做任何重建。
 pub(super) fn noop_death() -> impl Fn() + Send + 'static {
     || {}

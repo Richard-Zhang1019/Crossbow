@@ -190,12 +190,14 @@ fn failed_start_cleanup_kills_and_reports_the_failed_core() {
         inner.status = CoreStatus::Starting;
         inner.child = Some(sleeper);
     }
+    let generation_before = mgr.current_generation();
     assert!(fail_batch(
         &mgr.shared,
         Some(pid),
-        mgr.current_generation(),
+        generation_before,
         "boom".into()
     ));
+    assert!(mgr.current_generation() > generation_before);
     {
         let inner = mgr.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
         assert!(inner.child.is_none(), "失败的子进程已被收走");

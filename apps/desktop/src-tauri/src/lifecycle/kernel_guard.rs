@@ -42,9 +42,9 @@ struct Descriptor {
 
 impl Descriptor {
     fn resolved_endpoint(&self) -> Option<crossbow_core::ControllerEndpoint> {
-        self.endpoint
-            .clone()
-            .or_else(|| (self.port != 0).then_some(crossbow_core::ControllerEndpoint::Tcp { port: self.port }))
+        self.endpoint.clone().or_else(|| {
+            (self.port != 0).then_some(crossbow_core::ControllerEndpoint::Tcp { port: self.port })
+        })
     }
 }
 #[derive(Debug, PartialEq, Eq)]

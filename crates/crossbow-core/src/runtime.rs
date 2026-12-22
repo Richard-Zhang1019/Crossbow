@@ -80,9 +80,11 @@ pub struct RuntimeConfig {
 impl RuntimeConfig {
     /// 解析最终生效的控制器端点；`controller` 优先，其次回退 `controller_port`。
     pub fn effective_controller(&self) -> Option<ControllerEndpoint> {
-        self.controller
-            .clone()
-            .or_else(|| (self.controller_port != 0).then_some(ControllerEndpoint::Tcp { port: self.controller_port }))
+        self.controller.clone().or_else(|| {
+            (self.controller_port != 0).then_some(ControllerEndpoint::Tcp {
+                port: self.controller_port,
+            })
+        })
     }
 }
 
@@ -229,7 +231,9 @@ fn apply_runtime_mihomo(base_yaml: &str, rt: &RuntimeConfig) -> Result<String, S
     let controller = rt.effective_controller();
     if let Some(ControllerEndpoint::NamedPipe { name }) = &controller {
         if !name.starts_with(r"\\.\pipe\") {
-            return Err(format!("invalid Windows named pipe controller path: {name}"));
+            return Err(format!(
+                "invalid Windows named pipe controller path: {name}"
+            ));
         }
     }
     let patch_yaml = serde_yaml::to_string(&Value::Mapping(patch)).map_err(|e| e.to_string())?;

@@ -173,6 +173,9 @@ pub(super) fn watch_linux_service(shared: Arc<Shared>, pid: u32) {
                 return;
             }
         }
+        // The hosted core is gone: retire its generation so stale handle/WS
+        // users do not keep probing this session's endpoint.
+        shared.next_generation();
         // Keep the tracked PID on uncertain cleanup so a later stop can retry.
         shared.notify(CoreStatus::Crashed(message));
         return;
@@ -219,6 +222,7 @@ pub(super) fn finish_external_probe(
     } else {
         // 超时后先请服务收走仍在跑的内核。收不走就留下租约，下次启动走同一条清理。
         let _ = shared.release_hosted_before_kill();
+        shared.next_generation();
         shared.notify(CoreStatus::Crashed("服务托管内核启动失败/超时".into()));
     }
 }
@@ -361,6 +365,11 @@ pub(super) fn watch(shared: Arc<Shared>, pid: u32, handle: ControllerHandle) {
                 (restart, true)
             }
         };
+        if !restart {
+            // 重启预算耗尽，不再有下一代会接替：立即让旧 WS 读者退场。
+            // （restart=true 时由 spawn_child 分配下一代，不能在这里提前 bump，否则会跳过重启。）
+            shared.next_generation();
+        }
         if reported {
             shared.dispatch(&CoreStatus::Crashed(reason));
         } else {
@@ -422,6 +431,7 @@ pub(super) fn fail_batch(
         inner.status = CoreStatus::Crashed(message.clone());
         child
     };
+    shared.next_generation();
     shared.terminate(child, None);
     shared.dispatch(&CoreStatus::Crashed(message));
     true

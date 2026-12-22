@@ -329,13 +329,20 @@ impl Controller {
             }
             ControllerEndpoint::Unix { .. } | ControllerEndpoint::NamedPipe { .. } => {
                 let budget = timeout.unwrap_or(Duration::from_secs(5));
-                let resp =
-                    transport::http_request(&self.endpoint, "", method, path, body, budget, max_bytes)
-                        .map_err(|err| match err {
-                            transport::HttpError::Timeout(m) => HttpCallError::Timeout(m),
-                            transport::HttpError::Transport(m) => HttpCallError::Transport(m),
-                            transport::HttpError::ResponseTooLarge => HttpCallError::TooLarge,
-                        })?;
+                let resp = transport::http_request(
+                    &self.endpoint,
+                    "",
+                    method,
+                    path,
+                    body,
+                    budget,
+                    max_bytes,
+                )
+                .map_err(|err| match err {
+                    transport::HttpError::Timeout(m) => HttpCallError::Timeout(m),
+                    transport::HttpError::Transport(m) => HttpCallError::Transport(m),
+                    transport::HttpError::ResponseTooLarge => HttpCallError::TooLarge,
+                })?;
                 if resp.status >= 400 {
                     return Err(HttpCallError::Status(resp.status));
                 }

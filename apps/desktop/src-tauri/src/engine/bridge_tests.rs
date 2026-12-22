@@ -53,9 +53,13 @@ fn handshake_timeout_bounds_a_silent_ws_server() {
     let url = format!("ws://{addr}/traffic");
     let ep = crossbow_core::ControllerEndpoint::Tcp { port: addr.port() };
     let start = Instant::now();
-    assert!(
-        connect_bounded_with(&ep, &url, Duration::from_millis(200), Duration::from_millis(120)).is_err()
-    );
+    assert!(connect_bounded_with(
+        &ep,
+        &url,
+        Duration::from_millis(200),
+        Duration::from_millis(120)
+    )
+    .is_err());
     assert!(
         start.elapsed() < Duration::from_secs(2),
         "握手必须有界，实际 {:?}",
@@ -196,9 +200,12 @@ fn single_log_is_flushed_while_stream_is_quiet_and_unsubscribes() {
     let hub = WsHub::default();
     let (send, receive) = mpsc::channel();
     hub.begin_log_view("test-page".into());
-    hub.subscribe_logs(&ControllerHandle::tcp(port, "test-secret", 0), move |event, payload| {
-        let _ = send.send((event, payload));
-    })
+    hub.subscribe_logs(
+        &ControllerHandle::tcp(port, "test-secret", 0),
+        move |event, payload| {
+            let _ = send.send((event, payload));
+        },
+    )
     .unwrap();
     let connected = receive.recv_timeout(Duration::from_secs(2)).unwrap();
     assert_eq!(connected.0, EV_LOG_STATUS);
@@ -235,9 +242,12 @@ fn background_logs_survive_page_navigation_without_reconnecting() {
     });
     let hub = WsHub::default();
     let (events, receive) = mpsc::channel();
-    hub.subscribe_logs(&ControllerHandle::tcp(port, "test-secret", 0), move |event, data| {
-        let _ = events.send((event, data));
-    })
+    hub.subscribe_logs(
+        &ControllerHandle::tcp(port, "test-secret", 0),
+        move |event, data| {
+            let _ = events.send((event, data));
+        },
+    )
     .unwrap();
     send_log.send("off-page").unwrap();
     let wait_for_logs = |count| {
@@ -451,7 +461,8 @@ fn shared_channel_release_only_stops_when_last_subscriber_leaves() {
     // 最后一个订阅方离开：意图整体清除（含进程解析），线程停掉
     hub.want_channel("traffic", "home"); // traffic 由概览页持有，不应被波及
     let conn_flag = {
-        hub.subscribe_connections(&ControllerHandle::tcp(1, "s", 0), |_, _| {}).unwrap();
+        hub.subscribe_connections(&ControllerHandle::tcp(1, "s", 0), |_, _| {})
+            .unwrap();
         hub.active
             .lock()
             .unwrap()

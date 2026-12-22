@@ -109,6 +109,7 @@ fn service_probe_timeout_preserves_lease_when_service_stop_fails() {
         current_gen,
         false,
     );
+    assert!(manager.current_generation() > current_gen);
     assert!(matches!(manager.status(), CoreStatus::Crashed(_)));
     assert_eq!(manager.pid(), Some(pid));
     assert_eq!(
