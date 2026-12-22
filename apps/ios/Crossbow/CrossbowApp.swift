@@ -15,7 +15,11 @@ struct CrossbowApp: App {
             RootView(tunnel: tunnel)
                 .tint(Studio.accent)
                 .preferredColorScheme(appearance.colorScheme)
-                .overlay(alignment: .top) { NotificationOverlay(notices: tunnel.notices) }
+                .overlay(alignment: .top) {
+                    if tunnel.notices.modalDepth == 0 {
+                        NotificationOverlay(notices: tunnel.notices)
+                    }
+                }
         }
     }
 }

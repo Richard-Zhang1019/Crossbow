@@ -71,4 +71,19 @@ final class NotificationsTests: XCTestCase {
         notices.publish(error2, kind: .error, title: "err2")
         XCTAssertEqual(notices.active.map(\.id), [error1, error2])
     }
+
+    func testModalDepthTracksNestedSheetsWithoutUnderflow() {
+        let notices = Notifications()
+        XCTAssertEqual(notices.modalDepth, 0)
+        notices.enterModal()
+        XCTAssertEqual(notices.modalDepth, 1)
+        notices.enterModal()
+        XCTAssertEqual(notices.modalDepth, 2)
+        notices.exitModal()
+        XCTAssertEqual(notices.modalDepth, 1)
+        notices.exitModal()
+        XCTAssertEqual(notices.modalDepth, 0)
+        notices.exitModal()
+        XCTAssertEqual(notices.modalDepth, 0)
+    }
 }

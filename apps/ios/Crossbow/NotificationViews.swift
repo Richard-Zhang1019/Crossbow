@@ -33,9 +33,33 @@ struct NotificationOverlay: View {
                         if !notice.description.isEmpty { Text(notice.description).font(.caption).foregroundStyle(Studio.secondary) }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     Button { notices.dismiss(notice.id) } label: { Image(systemName: "xmark").foregroundStyle(Studio.secondary).frame(width: 44, height: 44) }.buttonStyle(.plain).accessibilityLabel("关闭通知")
-                }.padding(14).background(Studio.floating, in: RoundedRectangle(cornerRadius: 16)).foregroundStyle(Studio.ink).overlay(RoundedRectangle(cornerRadius: 16).stroke(Studio.line)).accessibilityElement(children: .contain)
+                }.padding(14).background(Studio.floating, in: RoundedRectangle(cornerRadius: 16)).foregroundStyle(Studio.ink).overlay(RoundedRectangle(cornerRadius: 16).stroke(Studio.line)).shadow(color: Color.black.opacity(0.08), radius: 10, y: 4).gesture(DragGesture(minimumDistance: 12).onEnded { value in
+                    if value.translation.height < -12 { notices.dismiss(notice.id) }
+                }).accessibilityElement(children: .contain)
             }
         }.padding(.horizontal).padding(.top, 4)
+    }
+}
+
+struct SheetNotificationHost: ViewModifier {
+    @ObservedObject var notices: Notifications
+    let showOverlay: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .top) {
+                if showOverlay {
+                    NotificationOverlay(notices: notices)
+                }
+            }
+            .onAppear { notices.enterModal() }
+            .onDisappear { notices.exitModal() }
+    }
+}
+
+extension View {
+    func sheetNotificationHost(_ notices: Notifications, showOverlay: Bool = true) -> some View {
+        modifier(SheetNotificationHost(notices: notices, showOverlay: showOverlay))
     }
 }
 
@@ -84,5 +108,6 @@ struct NotificationHistorySheet: View {
                 }
             }
         }
+        .sheetNotificationHost(notices, showOverlay: false)
     }
 }

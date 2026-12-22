@@ -47,8 +47,106 @@ final class ConfigurationTests: XCTestCase {
         value["route"] = ["rules": [["process_name": ["browser"], "outbound": "direct"]]]
         XCTAssertThrowsError(try ConfigurationSnapshot(name: "process", data: JSONSerialization.data(withJSONObject: value)))
         value["route"] = [:]
-        value["inbounds"] = [["type": "mixed", "listen_port": 7898]]
-        XCTAssertThrowsError(try ConfigurationSnapshot(name: "listener", data: JSONSerialization.data(withJSONObject: value)))
+        value["inbounds"] = [["type": "shadowsocks", "listen_port": 7898]]
+        XCTAssertThrowsError(try ConfigurationSnapshot(name: "server-inbound", data: JSONSerialization.data(withJSONObject: value)))
+
+        value["inbounds"] = [["type": "tun"], ["type": "socks", "listen_port": 2080], ["type": "mixed", "listen_port": 2081]]
+        let snapshot = try ConfigurationSnapshot(name: "desktop-inbounds", data: JSONSerialization.data(withJSONObject: value))
+        let rendered = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(snapshot.config.utf8)) as? [String: Any])
+        let inbounds = try XCTUnwrap(rendered["inbounds"] as? [[String: Any]])
+        XCTAssertEqual(inbounds.count, 1)
+        XCTAssertEqual(inbounds[0]["type"] as? String, "tun")
+        XCTAssertTrue(snapshot.compatWarnings.contains { $0.contains("socks") && $0.contains("mixed") })
+    }
+    func testExperimentalCacheFileAllowedAndSanitizedWhileClashAPIRejected() throws {
+        var allowed = try JSONSerialization.jsonObject(with: ConfigurationSnapshot.directExample) as! [String: Any]
+        allowed["experimental"] = ["cache_file": ["enabled": true, "path": "../../evil/cache.db", "store_fakeip": true]]
+        let snapshot = try ConfigurationSnapshot(name: "cache-file", data: JSONSerialization.data(withJSONObject: allowed))
+        let rendered = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(snapshot.config.utf8)) as? [String: Any])
+        let cache = try XCTUnwrap((rendered["experimental"] as? [String: Any])?["cache_file"] as? [String: Any])
+        XCTAssertEqual(cache["path"] as? String, "cache.db")
+
+        var rejected = try JSONSerialization.jsonObject(with: ConfigurationSnapshot.directExample) as! [String: Any]
+        rejected["experimental"] = ["clash_api": ["external_controller": "0.0.0.0:9090"]]
+        XCTAssertThrowsError(try ConfigurationSnapshot(name: "clash-api", data: JSONSerialization.data(withJSONObject: rejected)))
+    }
+    func testLegacySingBox111SubscriptionMigratesTo114Format() throws {
+        let legacy: [String: Any] = [
+            "inbounds": [
+                ["type": "tun", "tag": "tun-in"],
+                ["type": "socks", "tag": "socks-in", "listen_port": 2080],
+                ["type": "mixed", "tag": "mixed-in", "listen_port": 2081]
+            ],
+            "dns": [
+                "servers": [
+                    ["tag": "remote", "address": "https://1.1.1.1/dns-query", "detour": "节点选择"],
+                    ["tag": "local", "address": "https://223.5.5.5/dns-query", "detour": "direct"],
+                    ["tag": "block", "address": "rcode://success"]
+                ],
+                "rules": [
+                    ["outbound": ["any"], "server": "local"],
+                    ["clash_mode": "global", "server": "remote"],
+                    ["clash_mode": "direct", "server": "local"],
+                    ["rule_set": ["geosite-cn"], "server": "local"],
+                    ["domain": ["ads.example.com"], "server": "block"]
+                ],
+                "strategy": "prefer_ipv4"
+            ],
+            "outbounds": [
+                ["type": "selector", "tag": "节点选择", "default": "自动选择", "outbounds": ["自动选择", "node-1"]],
+                ["type": "urltest", "tag": "自动选择", "outbounds": ["node-1"]],
+                ["type": "vless", "tag": "node-1", "server": "example.com", "server_port": 443, "uuid": "00000000-0000-0000-0000-000000000000"],
+                ["type": "direct", "tag": "direct"]
+            ],
+            "route": [
+                "auto_detect_interface": true,
+                "rules": [
+                    ["protocol": "dns", "action": "hijack-dns"],
+                    ["clash_mode": "direct", "outbound": "direct"],
+                    ["clash_mode": "global", "outbound": "节点选择"],
+                    ["ip_is_private": true, "outbound": "direct"],
+                    ["rule_set": ["geosite-cn", "geoip-cn"], "outbound": "direct"]
+                ],
+                "rule_set": [
+                    ["tag": "geosite-cn", "type": "remote", "format": "binary", "url": "https://example.com/geosite-cn.srs", "download_detour": "自动选择"],
+                    ["tag": "geoip-cn", "type": "remote", "format": "binary", "url": "https://example.com/geoip-cn.srs", "download_detour": "自动选择"]
+                ]
+            ],
+            "experimental": [
+                "cache_file": ["enabled": true, "path": "cache.db", "cache_id": "cache_db", "store_fakeip": true]
+            ]
+        ]
+        let snapshot = try ConfigurationSnapshot(name: "legacy-sub", data: JSONSerialization.data(withJSONObject: legacy))
+        let rendered = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(snapshot.config.utf8)) as? [String: Any])
+        let dns = try XCTUnwrap(rendered["dns"] as? [String: Any])
+        let servers = try XCTUnwrap(dns["servers"] as? [[String: Any]])
+        XCTAssertEqual(servers.count, 2)
+        let remote = try XCTUnwrap(servers.first { $0["tag"] as? String == "remote" })
+        XCTAssertEqual(remote["type"] as? String, "https")
+        XCTAssertEqual(remote["server"] as? String, "1.1.1.1")
+        XCTAssertEqual(remote["detour"] as? String, "节点选择")
+        let local = try XCTUnwrap(servers.first { $0["tag"] as? String == "local" })
+        XCTAssertEqual(local["type"] as? String, "https")
+        XCTAssertEqual(local["server"] as? String, "223.5.5.5")
+        XCTAssertNil(local["detour"])
+
+        let dnsRules = try XCTUnwrap(dns["rules"] as? [[String: Any]])
+        XCTAssertFalse(dnsRules.contains { $0["outbound"] != nil })
+        let blockRule = try XCTUnwrap(dnsRules.first { ($0["domain"] as? [String]) == ["ads.example.com"] })
+        XCTAssertEqual(blockRule["action"] as? String, "predefined")
+        XCTAssertEqual(blockRule["rcode"] as? String, "NOERROR")
+        XCTAssertNil(blockRule["server"])
+
+        let route = try XCTUnwrap(rendered["route"] as? [String: Any])
+        XCTAssertEqual(route["default_domain_resolver"] as? String, "local")
+        XCTAssertGreaterThanOrEqual(snapshot.compatWarnings.count, 2)
+    }
+    func testNonJSONSubscriptionShowsClearFormatError() {
+        for sample in ["dmxlc3M6Ly9leGFtcGxl", "proxies:\n  - name: demo\n"] {
+            XCTAssertThrowsError(try ConfigurationSnapshot(name: "bad", data: Data(sample.utf8))) { error in
+                XCTAssertTrue(error.localizedDescription.contains("sing-box JSON"))
+            }
+        }
     }
     func testUnknownFieldsAndOversizeFailBeforeWriting() throws {
         var value = try JSONSerialization.jsonObject(with: ConfigurationSnapshot.directExample) as! [String: Any]

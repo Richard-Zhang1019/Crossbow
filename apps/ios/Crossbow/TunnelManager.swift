@@ -175,6 +175,7 @@ final class TunnelManager: ObservableObject {
     private var latencyTask: Task<Void, Never>?
     private var singleNodeTasks: [String: Task<Void, Never>] = [:]
     private var latencyGeneration: UInt64 = 0
+    private let importOperationID = UUID()
 
     var connected: Bool { lifecycle.connected }
     var pending: Bool { lifecycle.pending }
@@ -264,14 +265,11 @@ final class TunnelManager: ObservableObject {
         noticeChanges = notices.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         lifecycle.onFeedback = { [weak self] event in
             guard let self else { return }
-            let kind: Notifications.Kind
-            switch event.kind {
-            case .progress: kind = .progress
-            case .success: kind = .success
-            case .error: kind = .error
-            case .info: kind = .info
+            if event.kind == .error {
+                self.notices.publish(event.id, kind: .error, title: event.title, description: event.message)
+            } else {
+                self.notices.dismiss(event.id)
             }
-            self.notices.publish(event.id, kind: kind, title: event.title, description: event.message)
             self.refreshRecord()
         }
         rebuildDiagnostics()
@@ -288,8 +286,8 @@ final class TunnelManager: ObservableObject {
     }
 
     @discardableResult
-    func importConfiguration(data: Data, name: String, source: ProfileSourceKind = .local, sourceURL: String? = nil) -> Bool {
-        let id = UUID()
+    func importConfiguration(data: Data, name: String, source: ProfileSourceKind = .local, sourceURL: String? = nil, operationID: UUID? = nil) -> Bool {
+        let id = operationID ?? importOperationID
         guard !connected && !pending else {
             notices.publish(id, kind: .info, title: "请先断开连接再导入配置")
             return false
@@ -303,14 +301,17 @@ final class TunnelManager: ObservableObject {
                 bypassLan: tunnelOptions.bypassLan
             )
             let files = try SharedFiles.appGroup()
-            let record = try files.saveProfileSnapshot(snapshot, source: source, sourceURL: sourceURL)
+            let record = try files.saveProfileSnapshot(snapshot, source: source, sourceURL: sourceURL, compatWarnings: snapshot.compatWarnings)
             activeProfileID = record.id
             baseSnapshot = snapshot
             applyLoadedSnapshot(snapshot, preserveProbes: false)
             persistEffectiveConfiguration(notify: false)
             profiles = files.listProfiles()
             rebuildDiagnostics()
-            notices.publish(id, kind: .success, title: "配置已导入", description: "共识别 \(nodes.count) 个代理节点；连接时由固定版本内核完成最终校验。")
+            let detail = snapshot.compatWarnings.isEmpty
+                ? "共识别 \(nodes.count) 个代理节点；连接时由固定版本内核完成最终校验。"
+                : "共识别 \(nodes.count) 个代理节点（含 \(snapshot.compatWarnings.count) 项兼容适配，详见兼容检查）。"
+            notices.publish(id, kind: .success, title: "配置已导入", description: detail)
             return true
         } catch let error as ConfigurationError {
             notices.publish(id, kind: .error, title: "配置导入失败", description: error.message)
@@ -323,7 +324,7 @@ final class TunnelManager: ObservableObject {
 
     @discardableResult
     func importFromURL(_ rawURL: String, name: String) async -> Bool {
-        let id = UUID()
+        let id = importOperationID
         guard !connected && !pending else {
             notices.publish(id, kind: .info, title: "请先断开连接再导入订阅")
             return false
@@ -343,7 +344,7 @@ final class TunnelManager: ObservableObject {
 
         do {
             var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-            request.setValue("Crossbow-iOS/\(CoreVersion.singBox)", forHTTPHeaderField: "User-Agent")
+            request.setValue("sing-box/\(CoreVersion.singBox) (Crossbow-iOS)", forHTTPHeaderField: "User-Agent")
             let (bytes, response) = try await session.bytes(for: request)
             if let http = response as? HTTPURLResponse {
                 guard (200...299).contains(http.statusCode) else {
@@ -367,7 +368,7 @@ final class TunnelManager: ObservableObject {
             let finalName = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? host
                 : name.trimmingCharacters(in: .whitespacesAndNewlines)
-            return importConfiguration(data: data, name: finalName, source: .remote, sourceURL: trimmed)
+            return importConfiguration(data: data, name: finalName, source: .remote, sourceURL: trimmed, operationID: id)
         } catch {
             notices.publish(id, kind: .error, title: "无法获取远程配置", description: "请检查网络连接、HTTPS 证书或确认链接返回 sing-box JSON 格式。")
             return false
@@ -389,7 +390,6 @@ final class TunnelManager: ObservableObject {
             applyLoadedSnapshot(snapshot, preserveProbes: false)
             persistEffectiveConfiguration(notify: false)
             rebuildDiagnostics()
-            notices.publish(id, kind: .success, title: "已切换配置", description: "当前选中「\(record.name)」。")
         } catch let error as ConfigurationError {
             notices.publish(id, kind: .error, title: "切换配置失败", description: error.message)
         } catch {
@@ -402,17 +402,8 @@ final class TunnelManager: ObservableObject {
         routeMode = mode
         let id = UUID()
         let saved = persistEffectiveConfiguration(notify: false)
-        if activeSnapshot != nil {
-            if saved {
-                notices.publish(
-                    id,
-                    kind: .info,
-                    title: "路由模式已设为「\(mode.pathLabel)」",
-                    description: connected ? "已保存，断开重连后按新模式生效。" : "已保存，下次连接时立即生效。"
-                )
-            } else {
-                notices.publish(id, kind: .warning, title: "路由模式切换未保存", description: "无法写入配置快照，请检查 App Group 权限。")
-            }
+        if activeSnapshot != nil && !saved {
+            notices.publish(id, kind: .warning, title: "路由模式切换未保存", description: "无法写入配置快照，请检查 App Group 权限。")
         }
         rebuildDiagnostics()
     }
@@ -422,27 +413,10 @@ final class TunnelManager: ObservableObject {
         guard groups[idx].isSelectable else { return }
         groups[idx].selectedTag = nodeID
 
-        let titleName: String
-        if nodeID == "auto" {
-            titleName = "自动选择"
-        } else if let node = nodes.first(where: { $0.id == nodeID }) {
-            titleName = node.formattedTitle
-        } else {
-            titleName = nodeID
-        }
-
         let saved = persistEffectiveConfiguration(notify: false)
         if activeSnapshot != nil && !saved {
             notices.publish(UUID(), kind: .warning, title: "节点选择未保存", description: "无法写入配置快照，请检查 App Group 权限。")
-            return
         }
-
-        notices.publish(
-            UUID(),
-            kind: .success,
-            title: "已选择 \(titleName)",
-            description: connected ? "已保存，断开重连后将按新出口生效。" : "已保存为当前出口节点。"
-        )
     }
 
     func toggleLatencyTestAll() {
@@ -499,9 +473,7 @@ final class TunnelManager: ObservableObject {
             self.isTestingAll = false
             self.latencyTask = nil
             if !Task.isCancelled {
-                if let fastest = self.fastestNode, let ms = fastest.probe.latencyMs {
-                    self.notices.publish(UUID(), kind: .success, title: "节点测速完成", description: "最快节点：\(fastest.formattedTitle)（\(ms) ms）")
-                } else {
+                if self.fastestNode?.probe.latencyMs == nil {
                     self.notices.publish(UUID(), kind: .warning, title: "节点测速完成", description: "未测到可用节点，请检查网络或配置。")
                 }
             }
@@ -517,7 +489,6 @@ final class TunnelManager: ObservableObject {
         for idx in nodes.indices where nodes[idx].probe == .testing {
             nodes[idx].probe = .untested
         }
-        notices.publish(UUID(), kind: .info, title: "已取消测速", description: "保留已完成的节点测速结果。")
     }
 
     func testSingleNode(_ nodeID: String) {
@@ -636,14 +607,6 @@ final class TunnelManager: ObservableObject {
             )
             try files.saveRoutingState(state)
             activeSnapshot = updated
-            if notify {
-                notices.publish(
-                    UUID(),
-                    kind: .info,
-                    title: "隧道选项已保存",
-                    description: connected ? "断开后重新连接以应用新参数。" : "下次连接时自动生效。"
-                )
-            }
             return true
         } catch {
             if notify {

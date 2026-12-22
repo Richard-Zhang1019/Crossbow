@@ -13,6 +13,7 @@ final class Notifications: ObservableObject {
     }
     @Published private(set) var active: [Notice] = []
     @Published private(set) var history: [Notice] = []
+    @Published private(set) var modalDepth: Int = 0
     private let successDelay: Duration
     private let infoDelay: Duration
     private let warningDelay: Duration
@@ -68,6 +69,9 @@ final class Notifications: ObservableObject {
     func clearHistory() {
         history.removeAll()
     }
+
+    func enterModal() { modalDepth += 1 }
+    func exitModal() { modalDepth = max(0, modalDepth - 1) }
 
     private func priority(for kind: Kind) -> Int {
         switch kind {

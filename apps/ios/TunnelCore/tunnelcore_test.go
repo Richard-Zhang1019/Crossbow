@@ -172,3 +172,54 @@ func TestPinnedConfigValidation(t *testing.T) {
 		t.Fatal("unknown protocol accepted")
 	}
 }
+
+func TestMigratedSubscriptionPassesSingBox114Check(t *testing.T) {
+	migrated := `{
+		"dns": {
+			"rules": [
+				{"clash_mode": "global", "server": "remote"},
+				{"clash_mode": "direct", "server": "local"},
+				{"rule_set": ["geosite-cn"], "server": "local"}
+			],
+			"servers": [
+				{"detour": "节点选择", "path": "/dns-query", "server": "1.1.1.1", "tag": "remote", "type": "https"},
+				{"path": "/dns-query", "server": "223.5.5.5", "tag": "local", "type": "https"}
+			],
+			"strategy": "prefer_ipv4"
+		},
+		"experimental": {
+			"cache_file": {"cache_id": "cache_db", "enabled": true, "path": "cache.db", "store_fakeip": true}
+		},
+		"inbounds": [
+			{"address": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"], "auto_route": true, "mtu": 1500, "stack": "gvisor", "strict_route": true, "tag": "crossbow-tun", "type": "tun"}
+		],
+		"log": {"level": "info", "timestamp": true},
+		"outbounds": [
+			{"default": "自动选择", "outbounds": ["自动选择", "node-vless", "node-anytls", "node-hy2", "node-ss"], "tag": "节点选择", "type": "selector"},
+			{"outbounds": ["node-vless", "node-anytls", "node-hy2", "node-ss"], "tag": "自动选择", "type": "urltest"},
+			{"server": "example.com", "server_port": 443, "tag": "node-vless", "tls": {"enabled": true, "server_name": "example.com"}, "type": "vless", "uuid": "00000000-0000-0000-0000-000000000000"},
+			{"password": "test-password", "server": "example.com", "server_port": 443, "tag": "node-anytls", "tls": {"enabled": true, "server_name": "example.com"}, "type": "anytls"},
+			{"password": "test-password", "server": "example.com", "server_port": 443, "tag": "node-hy2", "tls": {"enabled": true, "server_name": "example.com"}, "type": "hysteria2"},
+			{"method": "aes-256-gcm", "password": "test-password", "server": "example.com", "server_port": 8388, "tag": "node-ss", "type": "shadowsocks"},
+			{"tag": "direct", "type": "direct"}
+		],
+		"route": {
+			"auto_detect_interface": true,
+			"default_domain_resolver": "local",
+			"rule_set": [
+				{"download_detour": "自动选择", "format": "binary", "tag": "geosite-cn", "type": "remote", "url": "https://example.com/geosite-cn.srs"},
+				{"download_detour": "自动选择", "format": "binary", "tag": "geoip-cn", "type": "remote", "url": "https://example.com/geoip-cn.srs"}
+			],
+			"rules": [
+				{"action": "hijack-dns", "protocol": "dns"},
+				{"clash_mode": "direct", "outbound": "direct"},
+				{"clash_mode": "global", "outbound": "节点选择"},
+				{"ip_is_private": true, "outbound": "direct"},
+				{"outbound": "direct", "rule_set": ["geosite-cn", "geoip-cn"]}
+			]
+		}
+	}`
+	if err := Check(migrated); err != nil {
+		t.Fatalf("migrated subscription rejected by sing-box 1.14.9: %v", err)
+	}
+}
