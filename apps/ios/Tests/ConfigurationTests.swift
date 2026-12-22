@@ -59,12 +59,18 @@ final class ConfigurationTests: XCTestCase {
         XCTAssertTrue(snapshot.compatWarnings.contains { $0.contains("socks") && $0.contains("mixed") })
     }
     func testExperimentalCacheFileAllowedAndSanitizedWhileClashAPIRejected() throws {
-        var allowed = try JSONSerialization.jsonObject(with: ConfigurationSnapshot.directExample) as! [String: Any]
-        allowed["experimental"] = ["cache_file": ["enabled": true, "path": "../../evil/cache.db", "store_fakeip": true]]
-        let snapshot = try ConfigurationSnapshot(name: "cache-file", data: JSONSerialization.data(withJSONObject: allowed))
-        let rendered = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(snapshot.config.utf8)) as? [String: Any])
-        let cache = try XCTUnwrap((rendered["experimental"] as? [String: Any])?["cache_file"] as? [String: Any])
-        XCTAssertEqual(cache["path"] as? String, "cache.db")
+        for badPath in ["../../evil/cache.db", ".", "   ", "~/cache.db"] {
+            var allowed = try JSONSerialization.jsonObject(with: ConfigurationSnapshot.directExample) as! [String: Any]
+            allowed["experimental"] = ["cache_file": ["enabled": true, "path": badPath, "store_fakeip": true]]
+            let snapshot = try ConfigurationSnapshot(name: "cache-file", data: JSONSerialization.data(withJSONObject: allowed))
+            let rendered = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(snapshot.config.utf8)) as? [String: Any])
+            let cache = try XCTUnwrap((rendered["experimental"] as? [String: Any])?["cache_file"] as? [String: Any])
+            XCTAssertEqual(cache["path"] as? String, "cache.db", "Expected \(badPath) to normalize to cache.db")
+        }
+
+        var invalidType = try JSONSerialization.jsonObject(with: ConfigurationSnapshot.directExample) as! [String: Any]
+        invalidType["experimental"] = ["cache_file": "invalid"]
+        XCTAssertThrowsError(try ConfigurationSnapshot(name: "cache-file-invalid", data: JSONSerialization.data(withJSONObject: invalidType)))
 
         var rejected = try JSONSerialization.jsonObject(with: ConfigurationSnapshot.directExample) as! [String: Any]
         rejected["experimental"] = ["clash_api": ["external_controller": "0.0.0.0:9090"]]
@@ -140,6 +146,96 @@ final class ConfigurationTests: XCTestCase {
         let route = try XCTUnwrap(rendered["route"] as? [String: Any])
         XCTAssertEqual(route["default_domain_resolver"] as? String, "local")
         XCTAssertGreaterThanOrEqual(snapshot.compatWarnings.count, 2)
+    }
+    func testLegacyMigrationPreservesReferencedBlockOutboundAndPrunesDNSOutbound() throws {
+        let legacy: [String: Any] = [
+            "dns": [
+                "servers": [["type": "udp", "tag": "local", "server": "223.5.5.5"]],
+                "final": "local"
+            ],
+            "outbounds": [
+                ["type": "selector", "tag": "广告拦截", "default": "block-used", "outbounds": ["block-used", "dns-out", "direct"]],
+                ["type": "block", "tag": "block-used"],
+                ["type": "block", "tag": "block-unused"],
+                ["type": "dns", "tag": "dns-out"],
+                ["type": "direct", "tag": "direct"]
+            ],
+            "route": [
+                "rules": [
+                    ["protocol": "dns", "outbound": "dns-out"],
+                    ["domain": ["ads.example.com"], "outbound": "block-used"],
+                    ["domain": ["unused.example.com"], "outbound": "block-unused"]
+                ],
+                "final": "direct"
+            ]
+        ]
+        let snapshot = try ConfigurationSnapshot(name: "block-refs", data: JSONSerialization.data(withJSONObject: legacy))
+        let rendered = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(snapshot.config.utf8)) as? [String: Any])
+        let outbounds = try XCTUnwrap(rendered["outbounds"] as? [[String: Any]])
+        let outboundTags = Set(outbounds.compactMap { $0["tag"] as? String })
+        XCTAssertTrue(outboundTags.contains("block-used"))
+        XCTAssertFalse(outboundTags.contains("block-unused"))
+        XCTAssertFalse(outboundTags.contains("dns-out"))
+
+        let selector = try XCTUnwrap(outbounds.first { $0["tag"] as? String == "广告拦截" })
+        let members = try XCTUnwrap(selector["outbounds"] as? [String])
+        XCTAssertEqual(members, ["block-used", "direct"])
+
+        let route = try XCTUnwrap(rendered["route"] as? [String: Any])
+        let rules = try XCTUnwrap(route["rules"] as? [[String: Any]])
+        let hijackRules = rules.filter { ($0["protocol"] as? String) == "dns" && ($0["action"] as? String) == "hijack-dns" }
+        XCTAssertEqual(hijackRules.count, 1)
+        let rejectRules = rules.filter { ($0["action"] as? String) == "reject" }
+        XCTAssertEqual(rejectRules.count, 2)
+    }
+    func testLegacyMigrationSanitizesPredefinedDNSRuleAndResolvers() throws {
+        let legacy: [String: Any] = [
+            "dns": [
+                "servers": [
+                    ["type": "legacy", "tag": "legacy-doh", "address": "https://1.1.1.1/dns-query", "detour": "proxy"],
+                    ["tag": "v6-dns", "address": "2400:3200::1", "detour": "proxy"],
+                    ["tag": "block-dns", "address": "rcode://refused"]
+                ],
+                "rules": [
+                    ["outbound": ["any"], "server": "block-dns"],
+                    ["domain": ["ads.example.com"], "server": "block-dns", "disable_cache": true, "rewrite_ttl": 60, "strategy": "ipv4_only"]
+                ]
+            ],
+            "outbounds": [
+                ["type": "vless", "tag": "proxy", "server": "example.com", "server_port": 443, "uuid": "00000000-0000-0000-0000-000000000000"],
+                ["type": "direct", "tag": "direct"]
+            ],
+            "route": [
+                "final": "proxy"
+            ]
+        ]
+        let snapshot = try ConfigurationSnapshot(name: "legacy-dns-edges", data: JSONSerialization.data(withJSONObject: legacy))
+        let rendered = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(snapshot.config.utf8)) as? [String: Any])
+        let dns = try XCTUnwrap(rendered["dns"] as? [String: Any])
+        let servers = try XCTUnwrap(dns["servers"] as? [[String: Any]])
+        let doh = try XCTUnwrap(servers.first { $0["tag"] as? String == "legacy-doh" })
+        XCTAssertEqual(doh["type"] as? String, "https")
+        XCTAssertEqual(doh["server"] as? String, "1.1.1.1")
+        let v6 = try XCTUnwrap(servers.first { $0["tag"] as? String == "v6-dns" })
+        XCTAssertEqual(v6["type"] as? String, "udp")
+        XCTAssertEqual(v6["server"] as? String, "2400:3200::1")
+        XCTAssertTrue(servers.contains { ($0["tag"] as? String) == "crossbow-bootstrap" && ($0["type"] as? String) == "local" })
+
+        let rules = try XCTUnwrap(dns["rules"] as? [[String: Any]])
+        let predefined = try XCTUnwrap(rules.first { ($0["domain"] as? [String]) == ["ads.example.com"] })
+        XCTAssertEqual(predefined["action"] as? String, "predefined")
+        XCTAssertEqual(predefined["rcode"] as? String, "REFUSED")
+        XCTAssertNil(predefined["server"])
+        XCTAssertNil(predefined["disable_cache"])
+        XCTAssertNil(predefined["rewrite_ttl"])
+        XCTAssertNil(predefined["strategy"])
+
+        let route = try XCTUnwrap(rendered["route"] as? [String: Any])
+        XCTAssertEqual(route["default_domain_resolver"] as? String, "crossbow-bootstrap")
+
+        // Verify idempotency when re-importing already migrated output.
+        let reparsed = try ConfigurationSnapshot(name: "reparsed", data: Data(snapshot.config.utf8))
+        XCTAssertTrue(reparsed.compatWarnings.isEmpty)
     }
     func testNonJSONSubscriptionShowsClearFormatError() {
         for sample in ["dmxlc3M6Ly9leGFtcGxl", "proxies:\n  - name: demo\n"] {

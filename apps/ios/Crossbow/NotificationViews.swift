@@ -44,6 +44,7 @@ struct NotificationOverlay: View {
 struct SheetNotificationHost: ViewModifier {
     @ObservedObject var notices: Notifications
     let showOverlay: Bool
+    @State private var hasEnteredModal = false
 
     func body(content: Content) -> some View {
         content
@@ -52,8 +53,16 @@ struct SheetNotificationHost: ViewModifier {
                     NotificationOverlay(notices: notices)
                 }
             }
-            .onAppear { notices.enterModal() }
-            .onDisappear { notices.exitModal() }
+            .onAppear {
+                guard !hasEnteredModal else { return }
+                hasEnteredModal = true
+                notices.enterModal()
+            }
+            .onDisappear {
+                guard hasEnteredModal else { return }
+                hasEnteredModal = false
+                notices.exitModal()
+            }
     }
 }
 

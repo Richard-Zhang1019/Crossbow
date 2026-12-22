@@ -76,7 +76,7 @@ struct RootView: View {
                 let data = try BoundedFileReader.read(url: url, maxBytes: 1_048_576)
                 tunnel.importConfiguration(data: data, name: url.deletingPathExtension().lastPathComponent, source: .local)
             } catch {
-                tunnel.notices.publish(UUID(), kind: .error, title: "无法读取配置文件", description: "请确认选择了不超过 1 MB 的本地 JSON 文件。")
+                tunnel.reportImportError(title: "无法读取配置文件", description: "请确认选择了不超过 1 MB 的本地 JSON 文件。")
             }
         }
         .onChange(of: scenePhase) { _, phase in

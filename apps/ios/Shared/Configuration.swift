@@ -84,10 +84,16 @@ struct ConfigurationSnapshot: Codable {
                   Set(experimental.keys).isSubset(of: ["cache_file"]) else {
                 throw ConfigurationError(message: "配置包含 iOS 不支持的 experimental 字段（如 clash_api）。")
             }
-            if var cacheFile = experimental["cache_file"] as? [String: Any] {
+            if let rawCacheFile = experimental["cache_file"] {
+                guard var cacheFile = rawCacheFile as? [String: Any] else {
+                    throw ConfigurationError(message: "配置中的 experimental.cache_file 格式无效。")
+                }
                 if let path = cacheFile["path"] as? String {
-                    if path.isEmpty || path.contains("/") || path.contains("\\") || path.contains("..") {
+                    let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.isEmpty || trimmed == "." || trimmed.hasPrefix("~") || !SharedFiles.isSafeProfileFileName(trimmed) {
                         cacheFile["path"] = "cache.db"
+                    } else {
+                        cacheFile["path"] = trimmed
                     }
                 }
                 experimental["cache_file"] = cacheFile
@@ -123,6 +129,7 @@ struct ConfigurationSnapshot: Codable {
         }
         object["inbounds"] = [Self.tunInbound(ipv6Enabled: ipv6Enabled, bypassLan: bypassLan)]
         object["log"] = ["level": "info", "timestamp": true]
+        Self.migrateLegacySingBox(&object, warnings: &warnings)
         var route = object["route"] as? [String: Any] ?? [:]
         var rules = route["rules"] as? [[String: Any]] ?? []
         let hasLeadingHijackDNS = rules.first.map {
@@ -134,7 +141,6 @@ struct ConfigurationSnapshot: Codable {
         route["rules"] = rules
         route["auto_detect_interface"] = true
         object["route"] = route
-        Self.migrateLegacySingBox(&object, warnings: &warnings)
         let rendered = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
         self.schemaVersion = 1
         self.coreVersion = CoreVersion.singBox
@@ -207,8 +213,9 @@ struct ConfigurationSnapshot: Codable {
             guard let comps = URLComponents(string: trimmed),
                   let scheme = comps.scheme?.lowercased(),
                   let host = comps.host, !host.isEmpty else { return nil }
+            let cleanHost = host.hasPrefix("[") && host.hasSuffix("]") ? String(host.dropFirst().dropLast()) : host
             out["type"] = scheme
-            out["server"] = host
+            out["server"] = cleanHost
             if let port = comps.port { out["server_port"] = port }
             if (scheme == "https" || scheme == "h3"), !comps.path.isEmpty, comps.path != "/dns-query" {
                 out["path"] = comps.path
@@ -217,9 +224,13 @@ struct ConfigurationSnapshot: Codable {
             }
             return out
         }
-        if let comps = URLComponents(string: "udp://\(trimmed)"), let host = comps.host, !host.isEmpty {
+        let udpAddress = (isIPLiteral(trimmed) && trimmed.contains(":") && !trimmed.hasPrefix("["))
+            ? "udp://[\(trimmed)]"
+            : "udp://\(trimmed)"
+        if let comps = URLComponents(string: udpAddress), let host = comps.host, !host.isEmpty {
+            let cleanHost = host.hasPrefix("[") && host.hasSuffix("]") ? String(host.dropFirst().dropLast()) : host
             out["type"] = "udp"
-            out["server"] = host
+            out["server"] = cleanHost
             if let port = comps.port { out["server_port"] = port }
             return out
         }
@@ -231,33 +242,31 @@ struct ConfigurationSnapshot: Codable {
         var route = object["route"] as? [String: Any] ?? [:]
         var routeRules = route["rules"] as? [[String: Any]] ?? []
 
-        // 1. Remove legacy block/dns outbounds and rewrite route rules referencing them.
-        var blockTags: Set<String> = []
+        // 1. Rewrite legacy block/dns route rules; always remove deprecated dns outbounds
+        //    and only remove block outbounds that are unreferenced outside route.rules.
+        var allBlockTags: Set<String> = []
         var dnsOutboundTags: Set<String> = []
         var plainDirectTags: Set<String> = []
-        outbounds = outbounds.filter { outbound in
+        var firstDirectTag: String?
+        for outbound in outbounds {
             let type = (outbound["type"] as? String)?.lowercased() ?? ""
             let tag = outbound["tag"] as? String ?? ""
             if type == "block" {
-                if !tag.isEmpty { blockTags.insert(tag) }
-                migrated = true
-                return false
-            }
-            if type == "dns" {
+                if !tag.isEmpty { allBlockTags.insert(tag) }
+            } else if type == "dns" {
                 if !tag.isEmpty { dnsOutboundTags.insert(tag) }
-                migrated = true
-                return false
+            } else if type == "direct" {
+                if firstDirectTag == nil && !tag.isEmpty { firstDirectTag = tag }
+                if Set(outbound.keys).isSubset(of: ["type", "tag"]), !tag.isEmpty {
+                    plainDirectTags.insert(tag)
+                }
             }
-            if type == "direct", Set(outbound.keys).isSubset(of: ["type", "tag"]), !tag.isEmpty {
-                plainDirectTags.insert(tag)
-            }
-            return true
         }
-        if !blockTags.isEmpty || !dnsOutboundTags.isEmpty {
+        if !allBlockTags.isEmpty || !dnsOutboundTags.isEmpty {
             routeRules = routeRules.map { rule in
                 var updated = rule
                 if let target = rule["outbound"] as? String {
-                    if blockTags.contains(target) {
+                    if allBlockTags.contains(target) {
                         updated.removeValue(forKey: "outbound")
                         updated["action"] = "reject"
                         migrated = true
@@ -268,6 +277,86 @@ struct ConfigurationSnapshot: Codable {
                     }
                 }
                 return updated
+            }
+        }
+
+        var referencedBlockTags: Set<String> = []
+        if !allBlockTags.isEmpty {
+            for outbound in outbounds {
+                let type = (outbound["type"] as? String)?.lowercased() ?? ""
+                guard type != "block" && type != "dns" else { continue }
+                if let members = outbound["outbounds"] as? [String] {
+                    for member in members where allBlockTags.contains(member) {
+                        referencedBlockTags.insert(member)
+                    }
+                }
+                if let def = outbound["default"] as? String, allBlockTags.contains(def) {
+                    referencedBlockTags.insert(def)
+                }
+                if let detour = outbound["detour"] as? String, allBlockTags.contains(detour) {
+                    referencedBlockTags.insert(detour)
+                }
+            }
+            if let finalTag = route["final"] as? String, allBlockTags.contains(finalTag) {
+                referencedBlockTags.insert(finalTag)
+            }
+            if let ruleSets = route["rule_set"] as? [[String: Any]] {
+                for set in ruleSets {
+                    if let detour = set["download_detour"] as? String, allBlockTags.contains(detour) {
+                        referencedBlockTags.insert(detour)
+                    }
+                }
+            }
+            if let dnsServers = (object["dns"] as? [String: Any])?["servers"] as? [[String: Any]] {
+                for server in dnsServers {
+                    if let detour = server["detour"] as? String, allBlockTags.contains(detour) {
+                        referencedBlockTags.insert(detour)
+                    }
+                }
+            }
+        }
+
+        outbounds = outbounds.filter { outbound in
+            let type = (outbound["type"] as? String)?.lowercased() ?? ""
+            let tag = outbound["tag"] as? String ?? ""
+            if type == "dns" {
+                migrated = true
+                return false
+            }
+            if type == "block" {
+                if tag.isEmpty || !referencedBlockTags.contains(tag) {
+                    migrated = true
+                    return false
+                }
+            }
+            return true
+        }
+
+        if !dnsOutboundTags.isEmpty {
+            outbounds = outbounds.compactMap { outbound in
+                let type = (outbound["type"] as? String)?.lowercased() ?? ""
+                guard type == "selector" || type == "urltest" else { return outbound }
+                var updated = outbound
+                if let members = updated["outbounds"] as? [String] {
+                    let filtered = members.filter { !dnsOutboundTags.contains($0) }
+                    if filtered.count != members.count {
+                        migrated = true
+                    }
+                    guard !filtered.isEmpty else { return nil }
+                    updated["outbounds"] = filtered
+                    if let def = updated["default"] as? String, dnsOutboundTags.contains(def) {
+                        updated["default"] = filtered.first
+                    }
+                }
+                return updated
+            }
+            if let finalTag = route["final"] as? String, dnsOutboundTags.contains(finalTag) {
+                if let firstDirectTag {
+                    route["final"] = firstDirectTag
+                } else {
+                    route.removeValue(forKey: "final")
+                }
+                migrated = true
             }
         }
         object["outbounds"] = outbounds
@@ -281,7 +370,7 @@ struct ConfigurationSnapshot: Codable {
             var rcodeServers: [String: String] = [:]
 
             for server in rawServers {
-                if server["type"] is String {
+                if let type = server["type"] as? String, !type.isEmpty, type.lowercased() != "legacy" {
                     var updated = server
                     if let detour = updated["detour"] as? String, plainDirectTags.contains(detour) {
                         updated.removeValue(forKey: "detour")
@@ -343,11 +432,19 @@ struct ConfigurationSnapshot: Codable {
                 }
             }
 
+            var validServerTags = Set(newServers.compactMap { ($0["tag"] as? String).flatMap { $0.isEmpty ? nil : $0 } })
+            if let existingResolver = route["default_domain_resolver"] as? String, rcodeServers[existingResolver] != nil {
+                route.removeValue(forKey: "default_domain_resolver")
+                migrated = true
+            }
+
             let rawDNSRules = dns["rules"] as? [[String: Any]] ?? []
             var newDNSRules: [[String: Any]] = []
             for rule in rawDNSRules {
                 if rule["outbound"] != nil {
-                    if route["default_domain_resolver"] == nil, let srv = rule["server"] as? String, !srv.isEmpty {
+                    if route["default_domain_resolver"] == nil,
+                       let srv = rule["server"] as? String,
+                       validServerTags.contains(srv) {
                         route["default_domain_resolver"] = srv
                     }
                     migrated = true
@@ -355,7 +452,9 @@ struct ConfigurationSnapshot: Codable {
                 }
                 if let srv = rule["server"] as? String, let rcode = rcodeServers[srv] {
                     var updated = rule
-                    updated.removeValue(forKey: "server")
+                    for key in ["server", "speculative", "timeout", "strategy", "disable_cache", "disable_optimistic_cache", "rewrite_ttl", "client_subnet", "remove_client_subnet"] {
+                        updated.removeValue(forKey: key)
+                    }
                     updated["action"] = "predefined"
                     updated["rcode"] = rcode
                     newDNSRules.append(updated)
@@ -374,13 +473,23 @@ struct ConfigurationSnapshot: Codable {
                 migrated = true
             }
 
+            if route["default_domain_resolver"] == nil && (migrated || route["rule_set"] != nil) {
+                if let bootstrapTag {
+                    route["default_domain_resolver"] = bootstrapTag
+                } else {
+                    let fallbackTag = "crossbow-bootstrap"
+                    if !validServerTags.contains(fallbackTag) {
+                        newServers.append(["type": "local", "tag": fallbackTag])
+                        validServerTags.insert(fallbackTag)
+                        migrated = true
+                    }
+                    route["default_domain_resolver"] = fallbackTag
+                }
+            }
+
             dns["servers"] = newServers
             dns["rules"] = newDNSRules
             object["dns"] = dns
-
-            if route["default_domain_resolver"] == nil, (migrated || route["rule_set"] != nil), let bootstrapTag {
-                route["default_domain_resolver"] = bootstrapTag
-            }
         }
 
         route["rules"] = routeRules

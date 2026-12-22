@@ -285,6 +285,10 @@ final class TunnelManager: ObservableObject {
         }
     }
 
+    func reportImportError(title: String, description: String) {
+        notices.publish(importOperationID, kind: .error, title: title, description: description)
+    }
+
     @discardableResult
     func importConfiguration(data: Data, name: String, source: ProfileSourceKind = .local, sourceURL: String? = nil, operationID: UUID? = nil) -> Bool {
         let id = operationID ?? importOperationID

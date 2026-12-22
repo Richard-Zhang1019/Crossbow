@@ -179,7 +179,8 @@ func TestMigratedSubscriptionPassesSingBox114Check(t *testing.T) {
 			"rules": [
 				{"clash_mode": "global", "server": "remote"},
 				{"clash_mode": "direct", "server": "local"},
-				{"rule_set": ["geosite-cn"], "server": "local"}
+				{"rule_set": ["geosite-cn"], "server": "local"},
+				{"action": "predefined", "domain": ["ads.example.com"], "rcode": "NOERROR"}
 			],
 			"servers": [
 				{"detour": "节点选择", "path": "/dns-query", "server": "1.1.1.1", "tag": "remote", "type": "https"},
@@ -196,11 +197,13 @@ func TestMigratedSubscriptionPassesSingBox114Check(t *testing.T) {
 		"log": {"level": "info", "timestamp": true},
 		"outbounds": [
 			{"default": "自动选择", "outbounds": ["自动选择", "node-vless", "node-anytls", "node-hy2", "node-ss"], "tag": "节点选择", "type": "selector"},
+			{"default": "block", "outbounds": ["block", "direct"], "tag": "广告拦截", "type": "selector"},
 			{"outbounds": ["node-vless", "node-anytls", "node-hy2", "node-ss"], "tag": "自动选择", "type": "urltest"},
 			{"server": "example.com", "server_port": 443, "tag": "node-vless", "tls": {"enabled": true, "server_name": "example.com"}, "type": "vless", "uuid": "00000000-0000-0000-0000-000000000000"},
 			{"password": "test-password", "server": "example.com", "server_port": 443, "tag": "node-anytls", "tls": {"enabled": true, "server_name": "example.com"}, "type": "anytls"},
 			{"password": "test-password", "server": "example.com", "server_port": 443, "tag": "node-hy2", "tls": {"enabled": true, "server_name": "example.com"}, "type": "hysteria2"},
 			{"method": "aes-256-gcm", "password": "test-password", "server": "example.com", "server_port": 8388, "tag": "node-ss", "type": "shadowsocks"},
+			{"tag": "block", "type": "block"},
 			{"tag": "direct", "type": "direct"}
 		],
 		"route": {
