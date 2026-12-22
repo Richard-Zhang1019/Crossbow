@@ -34,7 +34,7 @@ Crossbow 使用 **Tauri 2**、**React** 与 **Rust** 构建，支持 **mihomo** 
 - **双内核热切换与站点探测**：`mihomo` 与 `sing-box` 一键兼容预检与热重启切换；提供可随时取消的统一延迟测速（扣除握手开销、跨协议可比）及 YouTube / X / Google / GitHub 站点直测。
 - **沙箱覆写链与自动快照**：通过纯 JS 脚本或 Merge 补丁过滤节点与改写规则，保存即试运行，报错自动进入安全模式保活并保留最近 5 份快照用于回滚或配置包迁移。
 - **系统代理快照守护**：开启前自动存档各网络服务原设置，正常退出、崩溃甚至强杀均可全量还原告别断网；日常开关系统代理不再弹出管理员授权框。
-- **克制安静的日常体验**：macOS 菜单栏等宽双行速率不左右抖动、托盘直切节点与查延迟、轻量模式关闭窗口释放 WebView 内存，以及内置脱敏「反馈问题」入口。
+- **克制安静的日常体验**：macOS 菜单栏等宽双行速率不左右抖动、托盘直切节点与查延迟、轻量模式关闭窗口释放 WebView 内存，以及内置「反馈问题」入口，一键打开 GitHub 反馈表单。
 
 <details>
 <summary>更多界面截图（节点 / 诊断 / 覆写）</summary>
@@ -111,13 +111,13 @@ apps/ios              iOS 工程骨架
 docs                  架构设计、验证规范、发版与恢复说明
 ```
 
-设计文档与维护规范：[DESIGN](docs/DESIGN.md) · [DESIGN-SYSTEM](docs/DESIGN-SYSTEM.md) · [MVP](docs/MVP.md) · [ROADMAP](docs/ROADMAP.md) · [RELEASE](docs/RELEASE.md) · [MIHOMO-CONTROL](docs/MIHOMO-CONTROL.md)。
+设计文档与维护规范：[DESIGN](docs/DESIGN.md) · [DESIGN-SYSTEM](docs/DESIGN-SYSTEM.md) · [MVP](docs/MVP.md) · [ROADMAP](docs/ROADMAP.md) · [RELEASE](docs/RELEASE.md) · [MIHOMO-CONTROL](docs/MIHOMO-CONTROL.md) · [PRIVACY](docs/PRIVACY.md)。
 
 ## 匿名使用统计
 
 支持使用统计的桌面版本默认开启此功能。Crossbow 仅上报日期、系统平台、应用版本和每天更换的随机标识。随机标识只用于当天去重，无法用于跨天追踪同一安装。
 
-上报不包含订阅链接、代理节点、访问记录、账号信息或硬件标识。统计数据库不保存 IP 地址。你可以随时在「设置 → 常规 → 匿名使用统计」关闭。
+上报不包含订阅链接、代理节点、访问记录、账号信息或硬件标识。统计数据库不保存 IP 地址。你可以随时在「设置 → 常规 → 匿名使用统计」关闭。完整字段、上报地址、重试策略与官网隐私说明见 [docs/PRIVACY.md](docs/PRIVACY.md)。
 
 ## 感谢所有贡献者
 

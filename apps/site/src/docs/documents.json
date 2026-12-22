@@ -334,5 +334,17 @@
       "zh": "查找本地数据、内核文件和日志。",
       "en": "Find local data, binaries and logs."
     }
+  },
+  {
+    "group": "maintenance",
+    "slug": "privacy",
+    "title": {
+      "zh": "隐私说明",
+      "en": "Privacy & telemetry"
+    },
+    "description": {
+      "zh": "了解匿名使用统计、反馈入口与官网隐私边界。",
+      "en": "How Crossbow handles anonymous usage stats, feedback, and website privacy."
+    }
   }
 ]

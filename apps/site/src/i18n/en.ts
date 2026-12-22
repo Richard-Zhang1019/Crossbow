@@ -416,6 +416,7 @@ export default {
   "footer.linux": "Linux preview",
   "footer.github": "GitHub repository ↗",
   "footer.license": "MIT License ↗",
+  "footer.privacy": "Privacy",
 
   "notfound.title": "Page not found · Crossbow",
   "notfound.desc": "This route isn't connected. Head to Crossbow downloads and the guide instead.",

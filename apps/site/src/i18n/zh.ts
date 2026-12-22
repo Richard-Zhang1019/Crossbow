@@ -366,6 +366,7 @@ export default {
   "footer.linux": "Linux 支持范围",
   "footer.github": "GitHub 仓库 ↗",
   "footer.license": "MIT 协议 ↗",
+  "footer.privacy": "隐私说明",
 
   "notfound.title": "页面未找到 · Crossbow",
   "notfound.desc": "这条路由还未连接。前往 Crossbow 下载页与指南。",
