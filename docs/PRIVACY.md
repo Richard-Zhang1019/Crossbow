@@ -16,7 +16,7 @@ Source: `apps/desktop/src-tauri/src/activity_reporting.rs`
 | **How to opt out / 关闭方式** | **Settings → General → Anonymous usage statistics**（设置 → 常规 → 匿名使用统计）. Changes take effect immediately and persist across restarts. |
 | **Local state file / 本地状态文件** | `<data_dir>/activity-reporting.json` (`0600` permissions on Unix), stored outside profile/config backups. |
 | **Endpoint / 传输目的地** | `POST https://crossbow-metrics.aaaayu1019.workers.dev/api/v1/active` (`Content-Type: application/json`, 5s timeout, no redirects, expects HTTP `204`). |
-| **Frequency & retry / 频次与重试** | At most **once per UTC+8 calendar day**. On failure, retries up to 5 times with backoff (`60s, 120s, 300s, 900s, 1800s`). If direct delivery fails while Crossbow's core and TUN or system proxy are active, retries through the local mixed port (`127.0.0.1:<mixed_port>`). |
+| **Frequency & retry / 频次与重试** | At most **once per UTC+8 calendar day**. Direct requests disable environment proxy auto-detection (`try_proxy_from_env(false)`). Direct delivery allows up to 6 attempts (1 initial + 5 retries at `60s, 120s, 300s, 900s, 1800s`). After a direct attempt fails while Crossbow's core and TUN or system proxy are active, a separate local-proxy retry budget allows up to 6 attempts (1 initial + 5 retries at the same backoff intervals) via `http://127.0.0.1:<mixed_port>`. |
 
 ### Exact JSON Payload / 实际上报字段
 
@@ -47,7 +47,7 @@ Source: `apps/desktop/src-tauri/src/activity_reporting.rs`
 
 Source: `apps/desktop/src-tauri/src/commands/feedback.rs`
 
-- Clicking **Settings → App → Feedback → Open feedback form**（设置 → 应用 → 反馈问题 → 打开反馈表单）calls `open_feedback_page`, which **only opens** `https://github.com/Richard-Zhang1019/Crossbow/issues/new/choose` in your system browser.
+- Clicking **Settings → Logs & updates → Feedback → Open feedback form**（设置 → 日志与更新 → 反馈问题 → 打开反馈表单）calls `open_feedback_page`, which **only opens** `https://github.com/Richard-Zhang1019/Crossbow/issues/new/choose` in your system browser.
 - The action carries **no** URL query parameters, logs, or diagnostic data automatically, and passes through no custom backend.
 - If you choose to include troubleshooting info in a GitHub issue, you can separately copy the whitelist-sanitized summary in **Diagnostics** or export sanitized logs in **Logs**, review the text locally, and paste it manually.
 
@@ -58,5 +58,5 @@ Source: `apps/desktop/src-tauri/src/commands/feedback.rs`
 Source: `apps/site/`
 
 - The Crossbow website is a static site (Astro) that currently includes **no** third-party analytics scripts, advertising trackers, or tracking cookies.
-- Theme and language preferences are stored only in browser `localStorage` on your device.
+- To populate installer download links, the home and download pages query GitHub's public Releases API (`https://api.github.com/repos/Richard-Zhang1019/Crossbow/releases/latest`) directly from your browser and cache that public release metadata for 10 minutes in `localStorage` (`crossbow-release-cache-v1`). Theme and language preferences are also stored only in browser `localStorage` on your device.
 - **Commitment before enabling website analytics**: Before adding any privacy-friendly, cookie-free website analytics in the future, this document and the website's Privacy page (`/guide/privacy` and `/zh/guide/privacy`) will be updated first to disclose the provider, collected metrics, and retention policy.
