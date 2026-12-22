@@ -1,6 +1,5 @@
 use super::connections::*;
 use super::ws::*;
-use std::net::SocketAddr;
 
 #[cfg(any(target_os = "macos", windows))]
 use crate::platform::process_resolve::SocketKey;
@@ -52,10 +51,15 @@ fn handshake_timeout_bounds_a_silent_ws_server() {
         std::thread::sleep(Duration::from_millis(400));
     });
     let url = format!("ws://{addr}/traffic");
+    let ep = crossbow_core::ControllerEndpoint::Tcp { port: addr.port() };
     let start = Instant::now();
-    assert!(
-        connect_bounded_with(&url, Duration::from_millis(200), Duration::from_millis(120)).is_err()
-    );
+    assert!(connect_bounded_with(
+        &ep,
+        &url,
+        Duration::from_millis(200),
+        Duration::from_millis(120)
+    )
+    .is_err());
     assert!(
         start.elapsed() < Duration::from_secs(2),
         "握手必须有界，实际 {:?}",
@@ -65,16 +69,33 @@ fn handshake_timeout_bounds_a_silent_ws_server() {
 }
 
 #[test]
-fn resolve_ws_addr_handles_ipv4_and_ipv6_literals() {
-    assert_eq!(
-        resolve_ws_addr("ws://127.0.0.1:9090/traffic").unwrap(),
-        SocketAddr::from(([127, 0, 0, 1], 9090))
-    );
-    assert_eq!(
-        resolve_ws_addr("ws://[::1]:9091/logs?token=abc").unwrap(),
-        SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 1], 9091))
-    );
-    assert!(resolve_ws_addr("not-a-url").is_err());
+fn generation_bump_rejects_stale_subscribe_and_stops_active_reader() {
+    let hub = WsHub::default();
+    hub.want_channel("traffic", "home");
+    hub.set_generation(2);
+    let stale = ControllerHandle::tcp(1, "old", 1);
+    hub.subscribe_traffic(&stale, |_, _| panic!("stale gen must not subscribe"))
+        .unwrap();
+    assert!(hub.active.lock().unwrap().is_empty());
+
+    let current = ControllerHandle::tcp(1, "new", 2);
+    hub.subscribe_traffic(&current, |_, _| {}).unwrap();
+    assert!(hub.active.lock().unwrap().contains_key("traffic"));
+
+    let flag = Arc::new(AtomicBool::new(true));
+    let bumper = hub.generation.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(40));
+        bumper.store(3, Ordering::Release);
+    });
+    let start = Instant::now();
+    assert!(!sleep_while_active(
+        &flag,
+        2,
+        &hub.generation,
+        Duration::from_secs(5)
+    ));
+    assert!(start.elapsed() < Duration::from_millis(500));
 }
 
 #[test]
@@ -138,7 +159,7 @@ fn stats_reader_delivers_short_lived_connections_between_five_second_boundaries(
     });
     let hub = WsHub::default();
     let (send, frames) = mpsc::channel();
-    hub.subscribe_stats_connections(port, "", move |frame| {
+    hub.subscribe_stats_connections(&ControllerHandle::tcp(port, "", 0), move |frame| {
         let _ = send.send(frame.to_string());
     })
     .unwrap();
@@ -179,9 +200,12 @@ fn single_log_is_flushed_while_stream_is_quiet_and_unsubscribes() {
     let hub = WsHub::default();
     let (send, receive) = mpsc::channel();
     hub.begin_log_view("test-page".into());
-    hub.subscribe_logs(port, "test-secret", move |event, payload| {
-        let _ = send.send((event, payload));
-    })
+    hub.subscribe_logs(
+        &ControllerHandle::tcp(port, "test-secret", 0),
+        move |event, payload| {
+            let _ = send.send((event, payload));
+        },
+    )
     .unwrap();
     let connected = receive.recv_timeout(Duration::from_secs(2)).unwrap();
     assert_eq!(connected.0, EV_LOG_STATUS);
@@ -218,9 +242,12 @@ fn background_logs_survive_page_navigation_without_reconnecting() {
     });
     let hub = WsHub::default();
     let (events, receive) = mpsc::channel();
-    hub.subscribe_logs(port, "test-secret", move |event, data| {
-        let _ = events.send((event, data));
-    })
+    hub.subscribe_logs(
+        &ControllerHandle::tcp(port, "test-secret", 0),
+        move |event, data| {
+            let _ = events.send((event, data));
+        },
+    )
     .unwrap();
     send_log.send("off-page").unwrap();
     let wait_for_logs = |count| {
@@ -248,7 +275,7 @@ fn background_logs_survive_page_navigation_without_reconnecting() {
     hub.begin_log_view("new".into());
     hub.end_log_view("old"); // A late cleanup must not unsubscribe the new view.
     assert!(hub.any_page_channel_wanted());
-    hub.subscribe_logs(port, "test-secret", |_, _| {
+    hub.subscribe_logs(&ControllerHandle::tcp(port, "test-secret", 0), |_, _| {
         panic!("must retain original reader")
     })
     .unwrap();
@@ -395,12 +422,13 @@ fn page_channel_heartbeat_and_staleness() {
     // 生产入口（lib.rs 订阅命令）先登记意图，再走桥订阅；连不上的
     // 死端口也要注册心跳（active 表项同步插入）
     hub.want_channel("traffic", "home");
-    hub.subscribe_traffic(1, "s", |_, _| {}).unwrap();
+    let handle = ControllerHandle::tcp(1, "s", 0);
+    hub.subscribe_traffic(&handle, |_, _| {}).unwrap();
     assert!(hub.last_message_ago("traffic").is_some());
     assert!(!hub.any_page_channel_stale(Duration::from_secs(15)));
     assert!(hub.any_page_channel_stale(Duration::from_secs(0)));
     // logs 不参与 1Hz 冻结判定：仅 traffic 冻结仍判冻结
-    hub.subscribe_logs(1, "s", |_, _| {}).unwrap();
+    hub.subscribe_logs(&handle, |_, _| {}).unwrap();
     assert!(hub.any_page_channel_stale(Duration::from_secs(0)));
     // traffic 退订（wanted 移除）后只剩不参与判定的 logs：不判冻结
     hub.release("traffic", "home");
@@ -433,7 +461,8 @@ fn shared_channel_release_only_stops_when_last_subscriber_leaves() {
     // 最后一个订阅方离开：意图整体清除（含进程解析），线程停掉
     hub.want_channel("traffic", "home"); // traffic 由概览页持有，不应被波及
     let conn_flag = {
-        hub.subscribe_connections(1, "s", |_, _| {}).unwrap();
+        hub.subscribe_connections(&ControllerHandle::tcp(1, "s", 0), |_, _| {})
+            .unwrap();
         hub.active
             .lock()
             .unwrap()
@@ -489,8 +518,9 @@ fn late_resubscribe_does_not_resurrect_released_page_channels() {
     // A log page may still be present, so the watchdog's coarse check can
     // be true. Each page channel must check its own intent when installing.
     hub.begin_log_view("logs-page".into());
-    hub.subscribe_traffic(1, "s", |_, _| {}).unwrap();
-    hub.subscribe_connections(1, "s", |_, _| {}).unwrap();
+    let handle = ControllerHandle::tcp(1, "s", 0);
+    hub.subscribe_traffic(&handle, |_, _| {}).unwrap();
+    hub.subscribe_connections(&handle, |_, _| {}).unwrap();
     assert!(hub.active.lock().unwrap().is_empty());
     hub.end_log_view("logs-page");
 }
@@ -579,11 +609,11 @@ fn real_core_traffic_ws_roundtrip() {
     }
     assert!(running);
 
-    let (port, secret) = mgr.controller().unwrap();
+    let handle = mgr.controller().unwrap();
     let (tx, rx) = std::sync::mpsc::channel::<serde_json::Value>();
     let hub = WsHub::default();
     hub.want_channel("traffic", "roundtrip");
-    hub.subscribe_traffic(port, &secret, move |_, payload| {
+    hub.subscribe_traffic(&handle, move |_, payload| {
         let _ = tx.send(payload);
     })
     .unwrap();

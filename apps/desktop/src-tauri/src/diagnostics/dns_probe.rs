@@ -365,13 +365,13 @@ fn kernel_probe(
     domain: &str,
     record_type: &'static str,
 ) -> DnsPathResult {
-    let Some((port, secret)) = core.controller() else {
+    let Some(handle) = core.controller() else {
         return DnsPathResult::unavailable(crate::tr_msg(
             "内核运行中但没有可用的控制器信息",
             "Core is running but controller details are unavailable",
         ));
     };
-    let controller = crate::engine::api::Controller { port, secret };
+    let controller = crate::engine::api::Controller::from_handle(&handle);
     let start = Instant::now();
     match controller.dns_query(domain, record_type) {
         Ok(reply) => parse_kernel_reply(&reply, record_type, elapsed_ms(start)),
@@ -485,8 +485,8 @@ pub fn run(state: &AppState, domain: &str, record_type: &str) -> Result<DnsProbe
     let core_running = core.status() == crate::CoreStatus::Running;
     let core_pid = core.pid();
     let core_version = if core_running {
-        core.controller().and_then(|(port, secret)| {
-            crate::engine::api::Controller { port, secret }
+        core.controller().and_then(|handle| {
+            crate::engine::api::Controller::from_handle(&handle)
                 .version()
                 .ok()
                 .map(|version| crate::notifications::redact(version.trim()))

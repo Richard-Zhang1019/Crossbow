@@ -1,11 +1,15 @@
-//! mihomo External Controller 客户端（127.0.0.1 TCP + Bearer secret）。
+//! mihomo / sing-box External Controller 客户端（Unix Socket / Named Pipe / loopback TCP）。
 //!
 //! REST：模式切换、代理组快照、节点选择、组/单节点延迟测速。
-//! WS：traffic/logs/connections 在 ws_bridge（Rust 侧节流聚合）。
+//! WS：traffic/logs/connections 在 bridge（Rust 侧节流聚合）。
 
+use std::io::Read;
 use std::time::Duration;
 
+use crossbow_core::ControllerEndpoint;
 use serde::Serialize;
+
+pub mod transport;
 
 pub const MODES: [&str; 3] = ["direct", "rule", "global"];
 /// 测速目标 URL（204 无正文，机场/内核通用基准）。
@@ -16,18 +20,47 @@ const BENCHMARK_URL_REVIEW: &str = "https://cp.cloudflare.com/generate_204";
 const BENCHMARK_URL_HTTPS: &str = "https://www.gstatic.com/generate_204";
 pub(crate) const NODE_DELAY_REQUEST_BUDGET: Duration = Duration::from_secs(7);
 
+/// 运行中控制器会话句柄；`generation` 单调递增，用于隔离重启前后的迟到操作。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ControllerHandle {
+    pub endpoint: ControllerEndpoint,
+    pub secret: String,
+    pub generation: u64,
+}
+
+impl ControllerHandle {
+    #[cfg(test)]
+    pub(crate) fn tcp(port: u16, secret: impl Into<String>, generation: u64) -> Self {
+        Self {
+            endpoint: ControllerEndpoint::Tcp { port },
+            secret: secret.into(),
+            generation,
+        }
+    }
+}
+
 /// 轻量探测 Clash API `/version` 是否返回 200（禁用代理与重定向）。
 #[cfg_attr(target_os = "linux", allow(dead_code))]
-pub(crate) fn probe_controller_version(port: u16, secret: &str, timeout: Duration) -> bool {
-    ureq::AgentBuilder::new()
-        .try_proxy_from_env(false)
-        .redirects(0)
-        .timeout(timeout)
-        .build()
-        .get(&format!("http://127.0.0.1:{port}/version"))
-        .set("Authorization", &format!("Bearer {secret}"))
-        .call()
-        .is_ok_and(|response| response.status() == 200)
+pub(crate) fn probe_controller_version(
+    endpoint: &ControllerEndpoint,
+    secret: &str,
+    timeout: Duration,
+) -> bool {
+    match endpoint {
+        ControllerEndpoint::Tcp { port } => ureq::AgentBuilder::new()
+            .try_proxy_from_env(false)
+            .redirects(0)
+            .timeout(timeout)
+            .build()
+            .get(&format!("http://127.0.0.1:{port}/version"))
+            .set("Authorization", &format!("Bearer {secret}"))
+            .call()
+            .is_ok_and(|response| response.status() == 200),
+        ControllerEndpoint::Unix { .. } | ControllerEndpoint::NamedPipe { .. } => {
+            transport::http_request(endpoint, "", "GET", "/version", None, timeout, 64 * 1024)
+                .is_ok_and(|response| response.status == 200)
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -51,8 +84,42 @@ pub struct GroupView {
 }
 
 pub struct Controller {
-    pub port: u16,
+    pub endpoint: ControllerEndpoint,
     pub secret: String,
+}
+
+impl Controller {
+    pub fn from_handle(handle: &ControllerHandle) -> Self {
+        Self {
+            endpoint: handle.endpoint.clone(),
+            secret: handle.secret.clone(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn tcp(port: u16, secret: impl Into<String>) -> Self {
+        Self {
+            endpoint: ControllerEndpoint::Tcp { port },
+            secret: secret.into(),
+        }
+    }
+}
+
+pub(super) enum HttpCallError {
+    Status(u16),
+    Timeout(String),
+    Transport(String),
+    TooLarge,
+}
+
+impl std::fmt::Display for HttpCallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Status(code) => write!(f, "HTTP {code}"),
+            Self::Timeout(msg) | Self::Transport(msg) => f.write_str(msg),
+            Self::TooLarge => f.write_str("response body too large"),
+        }
+    }
 }
 
 /// 一次节点延迟采样：目标主/复核由 `reviewed` 标记。
@@ -79,16 +146,18 @@ pub(crate) enum NodeDelayError {
 }
 
 impl NodeDelayError {
-    fn from_request(node: &str, error: ureq::Error) -> Self {
+    fn from_call(node: &str, error: HttpCallError) -> Self {
         let details = format!("node delay {node}: {error}");
         match error {
             // 目标探测预算耗尽；与控制器传输错误分开。
-            ureq::Error::Status(504, _) => Self::Timeout(details),
+            HttpCallError::Status(504) => Self::Timeout(details),
             // 连不上控制器 API：控制器/本地链路故障，不是节点故障。
-            ureq::Error::Transport(_) => Self::Controller(details),
-            ureq::Error::Status(503, _) => Self::Failed(details),
-            ureq::Error::Status(404, _) => Self::Skipped(details),
-            _ => Self::Controller(details),
+            HttpCallError::Timeout(_) | HttpCallError::Transport(_) | HttpCallError::TooLarge => {
+                Self::Controller(details)
+            }
+            HttpCallError::Status(503) => Self::Failed(details),
+            HttpCallError::Status(404) => Self::Skipped(details),
+            HttpCallError::Status(_) => Self::Controller(details),
         }
     }
 }
@@ -209,26 +278,91 @@ impl Controller {
             .set("Authorization", &format!("Bearer {secret}"))
     }
 
-    fn req(&self, method: &str, path: &str) -> ureq::Request {
-        Self::req_on(Self::agent(), self.port, &self.secret, method, path)
-    }
-
-    fn write_req(&self, method: &str, path: &str) -> ureq::Request {
-        Self::req_on(Self::write_agent(), self.port, &self.secret, method, path)
-            .set("Connection", "close")
+    pub(super) fn call_raw(
+        &self,
+        agent: &ureq::Agent,
+        method: &str,
+        path: &str,
+        body: Option<&[u8]>,
+        timeout: Option<Duration>,
+        max_bytes: usize,
+    ) -> Result<transport::HttpResponse, HttpCallError> {
+        match &self.endpoint {
+            ControllerEndpoint::Tcp { port } => {
+                let mut req = Self::req_on(agent, *port, &self.secret, method, path);
+                if let Some(t) = timeout {
+                    req = req.timeout(t);
+                }
+                if body.is_some() {
+                    req = req.set("Connection", "close");
+                }
+                let result = match body {
+                    Some(bytes) => req.send_bytes(bytes),
+                    None => req.call(),
+                };
+                let resp = match result {
+                    Ok(resp) => resp,
+                    Err(ureq::Error::Status(code, _)) => {
+                        return Err(HttpCallError::Status(code));
+                    }
+                    Err(ureq::Error::Transport(transport)) => {
+                        let msg = transport.to_string();
+                        if msg.to_ascii_lowercase().contains("timed out") {
+                            return Err(HttpCallError::Timeout(msg));
+                        }
+                        return Err(HttpCallError::Transport(msg));
+                    }
+                };
+                let status = resp.status();
+                let mut bytes = Vec::new();
+                resp.into_reader()
+                    .take((max_bytes as u64).saturating_add(1))
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| HttpCallError::Transport(e.to_string()))?;
+                if bytes.len() > max_bytes {
+                    return Err(HttpCallError::TooLarge);
+                }
+                Ok(transport::HttpResponse {
+                    status,
+                    body: bytes,
+                })
+            }
+            ControllerEndpoint::Unix { .. } | ControllerEndpoint::NamedPipe { .. } => {
+                let budget = timeout.unwrap_or(Duration::from_secs(5));
+                let resp = transport::http_request(
+                    &self.endpoint,
+                    "",
+                    method,
+                    path,
+                    body,
+                    budget,
+                    max_bytes,
+                )
+                .map_err(|err| match err {
+                    transport::HttpError::Timeout(m) => HttpCallError::Timeout(m),
+                    transport::HttpError::Transport(m) => HttpCallError::Transport(m),
+                    transport::HttpError::ResponseTooLarge => HttpCallError::TooLarge,
+                })?;
+                if resp.status >= 400 {
+                    return Err(HttpCallError::Status(resp.status));
+                }
+                Ok(resp)
+            }
+        }
     }
 
     fn get_json(&self, path: &str) -> Result<serde_json::Value, String> {
         let resp = self
-            .req("GET", path)
-            .call()
+            .call_raw(
+                Self::agent(),
+                "GET",
+                path,
+                None,
+                None,
+                transport::DEFAULT_MAX_RESPONSE_BYTES,
+            )
             .map_err(|e| format!("GET {path}: {e}"))?;
-        if resp.status() >= 400 {
-            return Err(format!("GET {path}: HTTP {}", resp.status()));
-        }
-        let text = resp
-            .into_string()
-            .map_err(|e| format!("read {path}: {e}"))?;
+        let text = String::from_utf8(resp.body).map_err(|e| format!("read {path}: {e}"))?;
         serde_json::from_str(&text).map_err(|e| format!("decode {path}: {e}"))
     }
 }

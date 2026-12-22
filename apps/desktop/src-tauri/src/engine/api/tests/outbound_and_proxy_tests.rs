@@ -313,10 +313,7 @@ fn tun_device_requires_enabled_live_interface() {
                 write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
             }
         });
-        let client = Controller {
-            port,
-            secret: "test-secret".into(),
-        };
+        let client = Controller::tcp(port, "test-secret");
         assert_eq!(client.active_tun_device().unwrap().as_deref(), expected);
         assert_eq!(client.tun_enabled().unwrap(), enabled);
         server.join().unwrap();
@@ -368,12 +365,9 @@ fn dns_query_rejects_oversized_controller_replies() {
         );
         let _ = stream.write_all(&body);
     });
-    let error = Controller {
-        port,
-        secret: "synthetic".into(),
-    }
-    .dns_query("example.test", "A")
-    .unwrap_err();
+    let error = Controller::tcp(port, "synthetic")
+        .dns_query("example.test", "A")
+        .unwrap_err();
     assert!(error.contains("too large"));
     server.join().unwrap();
 }
@@ -390,10 +384,7 @@ fn close_connection_validates_and_encodes_id() {
     controller.close_connection(id).unwrap();
     server.join().unwrap();
 
-    let uncontacted = Controller {
-        port: 1,
-        secret: "synthetic".into(),
-    };
+    let uncontacted = Controller::tcp(1, "synthetic");
     for invalid in [
         "",
         ".",
@@ -500,10 +491,7 @@ fn write_requests_do_not_reuse_stale_keepalive_connections() {
         pooled_guard.join().unwrap();
     });
 
-    let c = Controller {
-        port,
-        secret: "test-secret".into(),
-    };
+    let c = Controller::tcp(port, "test-secret");
     assert_eq!(c.version().unwrap(), "1.0");
     c.patch_mode("global").unwrap();
     c.reload_config(std::path::Path::new("/tmp/test-config.yaml"))

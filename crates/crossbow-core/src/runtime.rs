@@ -7,11 +7,47 @@
 //! 两个引擎两种格式：mihomo 走 YAML 合并；sing-box 输入输出都是 JSON，
 //! 控制器经 experimental.clash_api（Clash 兼容 API）注入。
 
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use serde_yaml::{Mapping, Value};
 
 use crate::model::Engine;
 use crate::override_patch::apply_merge;
+
+/// 外部控制器端点。三种形态无条件编译，便于各平台单测 YAML 注入逻辑。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ControllerEndpoint {
+    Unix { path: String },
+    NamedPipe { name: String },
+    Tcp { port: u16 },
+}
+
+impl ControllerEndpoint {
+    pub fn tcp_port(&self) -> Option<u16> {
+        match self {
+            Self::Tcp { port } => Some(*port),
+            Self::Unix { .. } | Self::NamedPipe { .. } => None,
+        }
+    }
+
+    pub fn unix_path(&self) -> Option<&Path> {
+        match self {
+            Self::Unix { path } => Some(Path::new(path)),
+            Self::NamedPipe { .. } | Self::Tcp { .. } => None,
+        }
+    }
+
+    pub fn display_label(&self) -> String {
+        match self {
+            Self::Unix { path } => format!("unix:{path}"),
+            Self::NamedPipe { name } => format!("pipe:{name}"),
+            Self::Tcp { port } => format!("tcp:127.0.0.1:{port}"),
+        }
+    }
+}
 
 /// 壳层决定并传给内核的运行时参数。
 #[derive(Debug, Clone)]
@@ -22,7 +58,9 @@ pub struct RuntimeConfig {
     pub mixed_port: u16,
     /// 是否允许局域网（false 时绑定 127.0.0.1）。
     pub allow_lan: bool,
-    /// External Controller 监听端口（仅 127.0.0.1）。
+    /// 显式控制器端点（优先于 `controller_port`）。
+    pub controller: Option<ControllerEndpoint>,
+    /// External Controller 监听端口（仅 127.0.0.1，向后兼容旧调用方/测试）。
     pub controller_port: u16,
     /// External Controller 访问密钥。
     pub controller_secret: String,
@@ -39,12 +77,24 @@ pub struct RuntimeConfig {
     pub unified_delay: bool,
 }
 
+impl RuntimeConfig {
+    /// 解析最终生效的控制器端点；`controller` 优先，其次回退 `controller_port`。
+    pub fn effective_controller(&self) -> Option<ControllerEndpoint> {
+        self.controller.clone().or_else(|| {
+            (self.controller_port != 0).then_some(ControllerEndpoint::Tcp {
+                port: self.controller_port,
+            })
+        })
+    }
+}
+
 impl Default for RuntimeConfig {
     fn default() -> Self {
         Self {
             engine: Engine::Mihomo,
             mixed_port: 7897,
             allow_lan: false,
+            controller: None,
             controller_port: 0, // 0 = 由调用方分配空闲端口
             controller_secret: String::new(),
             log_level: "info".into(),
@@ -55,7 +105,7 @@ impl Default for RuntimeConfig {
     }
 }
 
-/// 注入运行时参数，返回最终配置字符串。`controller_port == 0` 时跳过控制器注入。
+/// 注入运行时参数，返回最终配置字符串。无有效控制器端点时跳过控制器注入。
 pub fn apply_runtime(base: &str, rt: &RuntimeConfig) -> Result<String, String> {
     match rt.engine {
         Engine::SingBox => apply_runtime_singbox(base, rt),
@@ -178,23 +228,67 @@ fn apply_runtime_mihomo(base_yaml: &str, rt: &RuntimeConfig) -> Result<String, S
     let mut profile = Mapping::new();
     profile.insert(Value::from("store-selected"), Value::from(true));
     patch.insert(Value::from("profile"), Value::from(profile));
-    if rt.controller_port != 0 {
-        patch.insert(
-            Value::from("external-controller"),
-            Value::from(format!("127.0.0.1:{}", rt.controller_port)),
-        );
-        patch.insert(
-            Value::from("secret"),
-            Value::from(rt.controller_secret.as_str()),
-        );
+    let controller = rt.effective_controller();
+    if let Some(ControllerEndpoint::NamedPipe { name }) = &controller {
+        if !name.starts_with(r"\\.\pipe\") {
+            return Err(format!(
+                "invalid Windows named pipe controller path: {name}"
+            ));
+        }
     }
     let patch_yaml = serde_yaml::to_string(&Value::Mapping(patch)).map_err(|e| e.to_string())?;
     let merged = apply_merge(base_yaml, &patch_yaml).map_err(|e| e.to_string())?;
+    let merged = apply_mihomo_controller(merged, controller.as_ref(), &rt.controller_secret)?;
     if rt.tun_enable {
         inject_private_direct_rules(merged)
     } else {
         Ok(merged)
     }
+}
+
+/// 显式清除订阅自带的所有控制器键，再按运行策略写入唯一端点，
+/// 避免远程订阅的 `external-controller` 在 Unix/Pipe 模式下继续暴露 TCP 端口。
+fn apply_mihomo_controller(
+    merged: String,
+    controller: Option<&ControllerEndpoint>,
+    secret: &str,
+) -> Result<String, String> {
+    let mut root: Value = crate::yaml_util::parse_yaml(&merged).map_err(|e| e.to_string())?;
+    let Some(map) = root.as_mapping_mut() else {
+        return Err("mihomo config must be a YAML mapping".into());
+    };
+    for key in [
+        "external-controller",
+        "external-controller-unix",
+        "external-controller-pipe",
+        "external-controller-tls",
+        "secret",
+    ] {
+        map.remove(Value::from(key));
+    }
+    match controller {
+        Some(ControllerEndpoint::Unix { path }) => {
+            map.insert(
+                Value::from("external-controller-unix"),
+                Value::from(path.as_str()),
+            );
+        }
+        Some(ControllerEndpoint::NamedPipe { name }) => {
+            map.insert(
+                Value::from("external-controller-pipe"),
+                Value::from(name.as_str()),
+            );
+        }
+        Some(ControllerEndpoint::Tcp { port }) => {
+            map.insert(
+                Value::from("external-controller"),
+                Value::from(format!("127.0.0.1:{port}")),
+            );
+            map.insert(Value::from("secret"), Value::from(secret));
+        }
+        None => {}
+    }
+    serde_yaml::to_string(&root).map_err(|e| e.to_string())
 }
 
 /// 私网直连兜底规则（#145 / #757）：仅在 TUN 启用时注入，并插在首个 `MATCH`/`FINAL`
@@ -267,18 +361,24 @@ fn apply_runtime_singbox(base_json: &str, rt: &RuntimeConfig) -> Result<String, 
     if let Some(log) = v.get_mut("log").filter(|l| serde_json::Value::is_object(l)) {
         log["level"] = json!(sb_log_level(&rt.log_level));
     }
-    if rt.controller_port != 0 {
-        if !v
-            .get("experimental")
-            .map(serde_json::Value::is_object)
-            .unwrap_or(false)
-        {
-            v["experimental"] = json!({});
+    match rt.effective_controller() {
+        Some(ControllerEndpoint::Tcp { port }) => {
+            if !v
+                .get("experimental")
+                .map(serde_json::Value::is_object)
+                .unwrap_or(false)
+            {
+                v["experimental"] = json!({});
+            }
+            v["experimental"]["clash_api"] = json!({
+                "external_controller": format!("127.0.0.1:{port}"),
+                "secret": rt.controller_secret,
+            });
         }
-        v["experimental"]["clash_api"] = json!({
-            "external_controller": format!("127.0.0.1:{}", rt.controller_port),
-            "secret": rt.controller_secret,
-        });
+        Some(ControllerEndpoint::Unix { .. } | ControllerEndpoint::NamedPipe { .. }) => {
+            return Err("sing-box clash_api only supports TCP loopback controller".into());
+        }
+        None => {}
     }
     if rt.tun_enable {
         // sing-box 原生 tun inbound：auto_route 接管全局路由（按 native_ipv6 门控与幂等替换）
@@ -566,6 +666,7 @@ mod tests {
                 engine: Engine::SingBox,
                 mixed_port: 7899,
                 allow_lan: true,
+                controller: None,
                 controller_port: 19090,
                 controller_secret: "sb-secret".into(),
                 unified_delay: true,
@@ -869,5 +970,129 @@ mod tun_tests {
         let direct_v6: serde_json::Value =
             serde_json::from_str(&apply_runtime(prefer_v4, &rt_v6).unwrap()).unwrap();
         assert_eq!(direct_v6["dns"]["strategy"], "prefer_ipv4");
+    }
+
+    #[test]
+    fn mihomo_unix_controller_strips_existing_controller_keys() {
+        let base = concat!(
+            "mixed-port: 7897\n",
+            "external-controller: 0.0.0.0:9090\n",
+            "external-controller-pipe: '\\\\.\\pipe\\old'\n",
+            "external-controller-tls: 0.0.0.0:9443\n",
+            "secret: leaked-secret\n",
+            "proxies: []\n",
+        );
+        let rt = RuntimeConfig {
+            controller: Some(ControllerEndpoint::Unix {
+                path: "/tmp/cb-1000/c-abcdef123456.sock".into(),
+            }),
+            controller_port: 19090,
+            controller_secret: "unused-secret".into(),
+            ..RuntimeConfig::default()
+        };
+        let out = apply_runtime(base, &rt).unwrap();
+        let doc: Value = serde_yaml::from_str(&out).unwrap();
+        assert_eq!(
+            doc["external-controller-unix"].as_str(),
+            Some("/tmp/cb-1000/c-abcdef123456.sock")
+        );
+        assert!(doc.get("external-controller").is_none());
+        assert!(doc.get("external-controller-pipe").is_none());
+        assert!(doc.get("external-controller-tls").is_none());
+        assert!(doc.get("secret").is_none());
+    }
+
+    #[test]
+    fn mihomo_named_pipe_controller_validates_prefix_and_strips_other_keys() {
+        let base = "mixed-port: 7897\nexternal-controller: 127.0.0.1:9090\nexternal-controller-unix: /tmp/old.sock\nproxies: []\n";
+        let ok = apply_runtime(
+            base,
+            &RuntimeConfig {
+                controller: Some(ControllerEndpoint::NamedPipe {
+                    name: r"\\.\pipe\crossbow-ctrl-1234".into(),
+                }),
+                ..RuntimeConfig::default()
+            },
+        )
+        .unwrap();
+        let doc: Value = serde_yaml::from_str(&ok).unwrap();
+        assert_eq!(
+            doc["external-controller-pipe"].as_str(),
+            Some(r"\\.\pipe\crossbow-ctrl-1234")
+        );
+        assert!(doc.get("external-controller").is_none());
+        assert!(doc.get("external-controller-unix").is_none());
+
+        let err = apply_runtime(
+            base,
+            &RuntimeConfig {
+                controller: Some(ControllerEndpoint::NamedPipe {
+                    name: "invalid-pipe".into(),
+                }),
+                ..RuntimeConfig::default()
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("named pipe"), "{err}");
+    }
+
+    #[test]
+    fn mihomo_tcp_controller_strips_unix_and_pipe_keys() {
+        let base = "mixed-port: 7897\nexternal-controller-unix: /tmp/old.sock\nexternal-controller-pipe: '\\\\.\\pipe\\old'\nproxies: []\n";
+        let out = apply_runtime(
+            base,
+            &RuntimeConfig {
+                controller: Some(ControllerEndpoint::Tcp { port: 19091 }),
+                controller_secret: "tcp-secret".into(),
+                ..RuntimeConfig::default()
+            },
+        )
+        .unwrap();
+        let doc: Value = serde_yaml::from_str(&out).unwrap();
+        assert_eq!(doc["external-controller"].as_str(), Some("127.0.0.1:19091"));
+        assert_eq!(doc["secret"].as_str(), Some("tcp-secret"));
+        assert!(doc.get("external-controller-unix").is_none());
+        assert!(doc.get("external-controller-pipe").is_none());
+    }
+
+    #[test]
+    fn singbox_accepts_tcp_and_rejects_unix_or_pipe_controller() {
+        let base = r#"{"inbounds":[],"outbounds":[]}"#;
+        let tcp = apply_runtime(
+            base,
+            &RuntimeConfig {
+                engine: Engine::SingBox,
+                controller: Some(ControllerEndpoint::Tcp { port: 19092 }),
+                controller_secret: "sb-secret".into(),
+                ..RuntimeConfig::default()
+            },
+        )
+        .unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&tcp).unwrap();
+        assert_eq!(
+            parsed["experimental"]["clash_api"]["external_controller"],
+            "127.0.0.1:19092"
+        );
+        assert_eq!(parsed["experimental"]["clash_api"]["secret"], "sb-secret");
+
+        for endpoint in [
+            ControllerEndpoint::Unix {
+                path: "/tmp/cb.sock".into(),
+            },
+            ControllerEndpoint::NamedPipe {
+                name: r"\\.\pipe\cb".into(),
+            },
+        ] {
+            let err = apply_runtime(
+                base,
+                &RuntimeConfig {
+                    engine: Engine::SingBox,
+                    controller: Some(endpoint),
+                    ..RuntimeConfig::default()
+                },
+            )
+            .unwrap_err();
+            assert!(err.contains("TCP"), "{err}");
+        }
     }
 }

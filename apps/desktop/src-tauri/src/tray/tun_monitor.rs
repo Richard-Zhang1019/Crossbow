@@ -167,8 +167,12 @@ const CORE_ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(
 /// （不应答）——两者在混合端口上都表现为拨不出去。
 #[cfg(target_os = "macos")]
 fn core_answers(state: &AppState) -> bool {
-    state.core().controller().is_some_and(|(port, secret)| {
-        crate::engine::api::probe_controller_version(port, &secret, CORE_ANSWER_TIMEOUT)
+    state.core().controller().is_some_and(|handle| {
+        crate::engine::api::probe_controller_version(
+            &handle.endpoint,
+            &handle.secret,
+            CORE_ANSWER_TIMEOUT,
+        )
     })
 }
 

@@ -91,13 +91,19 @@ impl Controller {
         let body =
             serde_json::to_vec(&serde_json::json!({ "name": name })).map_err(|e| e.to_string())?;
         let resp = self
-            .write_req("PUT", &path)
-            .send_bytes(&body)
+            .call_raw(
+                Self::write_agent(),
+                "PUT",
+                &path,
+                Some(&body),
+                None,
+                transport::DEFAULT_MAX_RESPONSE_BYTES,
+            )
             .map_err(|e| format!("select {group}: {e}"))?;
-        if resp.status() < 300 {
+        if resp.status < 300 {
             Ok(())
         } else {
-            Err(format!("select {group}: HTTP {}", resp.status()))
+            Err(format!("select {group}: HTTP {}", resp.status))
         }
     }
 
@@ -112,9 +118,15 @@ impl Controller {
         if current["fixed"].as_str() == Some("") {
             return Ok(());
         }
-        self.req("DELETE", &path)
-            .call()
-            .map_err(|e| format!("restore automatic selection: {e}"))?;
+        self.call_raw(
+            Self::agent(),
+            "DELETE",
+            &path,
+            None,
+            None,
+            transport::DEFAULT_MAX_RESPONSE_BYTES,
+        )
+        .map_err(|e| format!("restore automatic selection: {e}"))?;
         Ok(())
     }
 }

@@ -254,8 +254,12 @@ mod runtime {
             Duration::from_secs(1),
         )
         .is_ok();
-        let controller_ok = state.core().controller().is_some_and(|(port, secret)| {
-            crate::engine::api::probe_controller_version(port, &secret, Duration::from_secs(2))
+        let controller_ok = state.core().controller().is_some_and(|handle| {
+            crate::engine::api::probe_controller_version(
+                &handle.endpoint,
+                &handle.secret,
+                Duration::from_secs(2),
+            )
         });
         port_ok && controller_ok
     }

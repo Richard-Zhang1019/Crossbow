@@ -198,8 +198,8 @@ fn toggle_tun_locked(state: &AppState, enable: bool) -> Result<(), String> {
                     .as_deref()
                     .is_some_and(has_managed_tun_config)));
     if hot_capable {
-        if let Some((port, secret)) = state.core().controller() {
-            let client = crate::engine::api::Controller { port, secret };
+        if let Some(handle) = state.core().controller() {
+            let client = crate::engine::api::Controller::from_handle(&handle);
             match client.patch_tun_enable(enable) {
                 Ok(()) if enable => {
                     if let Err(error) = wait_tun_listener(state, &previous_routes) {

@@ -126,10 +126,10 @@ fn real_core_rolls_back_successful_reload_when_selected_exit_is_unreachable() {
         &format!("port: {unreachable_port}"),
     );
     assert_ne!(candidate, previous);
-    let (port, secret) = manager.controller().unwrap();
+    let handle = manager.controller().unwrap();
     let mut transaction = Reload {
         manager: &manager,
-        controller: Controller { port, secret },
+        controller: Controller::from_handle(&handle),
         previous,
         candidate,
         persisted: false,
@@ -175,8 +175,8 @@ fn real_core_urltest_pin_and_restore() {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    let (port, secret) = mgr.controller().unwrap();
-    let c = Controller { port, secret };
+    let handle = mgr.controller().unwrap();
+    let c = Controller::from_handle(&handle);
     c.select_proxy("auto", "OUT-DIRECT").unwrap();
     assert_eq!(
         c.groups()
@@ -224,8 +224,8 @@ fn real_core_urltest_pin_and_restore() {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    let (port, secret) = mgr.controller().unwrap();
-    let restarted = Controller { port, secret };
+    let handle = mgr.controller().unwrap();
+    let restarted = Controller::from_handle(&handle);
     assert!(restarted
         .groups()
         .unwrap()
@@ -275,8 +275,8 @@ fn real_core_groups_select_and_delay() {
     }
     assert!(running);
 
-    let (port, secret) = mgr.controller().unwrap();
-    let c = Controller { port, secret };
+    let handle = mgr.controller().unwrap();
+    let c = Controller::from_handle(&handle);
 
     let groups = c.groups().unwrap();
     let sel = groups
@@ -327,8 +327,8 @@ fn real_core_dns_query_reports_answers_and_nxdomain() {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    let (port, secret) = mgr.controller().unwrap();
-    let c = Controller { port, secret };
+    let handle = mgr.controller().unwrap();
+    let c = Controller::from_handle(&handle);
     let reply = c.dns_query("example.com", "A").unwrap();
     assert_eq!(reply["Status"].as_i64(), Some(0));
     assert!(!reply["Answer"].as_array().unwrap().is_empty());

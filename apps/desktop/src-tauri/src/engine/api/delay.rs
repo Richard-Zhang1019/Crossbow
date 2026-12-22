@@ -34,24 +34,23 @@ impl Controller {
             build_path(&["/proxies", node, "delay"])
         );
         // 复用共享连接池；请求级 timeout 覆盖 agent 默认值。
-        let resp = Self::req_on(
-            Self::no_redirect_agent(),
-            self.port,
-            &self.secret,
-            "GET",
-            &path,
-        )
-        .timeout(timeout)
-        .call()
-        .map_err(|error| NodeDelayError::from_request(node, error))?;
-        if resp.status() != 200 {
+        let resp = self
+            .call_raw(
+                Self::no_redirect_agent(),
+                "GET",
+                &path,
+                None,
+                Some(timeout),
+                transport::DEFAULT_MAX_RESPONSE_BYTES,
+            )
+            .map_err(|error| NodeDelayError::from_call(node, error))?;
+        if resp.status != 200 {
             return Err(NodeDelayError::Controller(format!(
                 "node delay {node}: HTTP {}",
-                resp.status()
+                resp.status
             )));
         }
-        let text = resp
-            .into_string()
+        let text = String::from_utf8(resp.body)
             .map_err(|error| NodeDelayError::Controller(error.to_string()))?;
         let v: serde_json::Value = serde_json::from_str(&text)
             .map_err(|error| NodeDelayError::Controller(error.to_string()))?;

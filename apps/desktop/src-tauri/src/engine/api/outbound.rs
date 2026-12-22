@@ -144,9 +144,14 @@ impl Controller {
             .append_pair("timeout", "3000")
             .finish();
         let path = format!("{}?{query}", build_path(&["/group", group, "delay"]));
-        let _ = Self::req_on(Self::slow_agent(), self.port, &self.secret, "GET", &path)
-            .timeout(Duration::from_secs(6))
-            .call();
+        let _ = self.call_raw(
+            Self::slow_agent(),
+            "GET",
+            &path,
+            None,
+            Some(Duration::from_secs(6)),
+            transport::DEFAULT_MAX_RESPONSE_BYTES,
+        );
     }
 
     fn probe_config_outbound_once(&self, target: &str) -> OutboundProbeOutcome {
@@ -186,23 +191,29 @@ impl Controller {
             "{}?{query}",
             build_path(&["/proxies", &outbound.node, "delay"])
         );
-        let (reachable, last_error) = match self.req("GET", &path).call() {
+        let (reachable, last_error) = match self.call_raw(
+            Self::agent(),
+            "GET",
+            &path,
+            None,
+            None,
+            transport::DEFAULT_MAX_RESPONSE_BYTES,
+        ) {
             Ok(response) => {
-                let body: Option<serde_json::Value> =
-                    serde_json::from_reader(response.into_reader()).ok();
+                let body: Option<serde_json::Value> = serde_json::from_slice(&response.body).ok();
                 let ok = body
                     .and_then(|v| v["delay"].as_u64())
                     .filter(|delay| *delay > 0)
                     .map(|_| true);
                 (ok, None)
             }
-            Err(ureq::Error::Status(status @ (503 | 504), _)) => {
+            Err(HttpCallError::Status(status @ (503 | 504))) => {
                 (Some(false), Some(format!("HTTP {status}")))
             }
-            Err(ureq::Error::Status(status, _)) => (None, Some(format!("HTTP {status}"))),
-            Err(ureq::Error::Transport(transport)) => {
-                (None, Some(format!("{:?}", transport.kind())))
-            }
+            Err(HttpCallError::Status(status)) => (None, Some(format!("HTTP {status}"))),
+            Err(HttpCallError::Timeout(_)) => (None, Some("Timeout".into())),
+            Err(HttpCallError::Transport(_)) => (None, Some("Transport".into())),
+            Err(HttpCallError::TooLarge) => (None, Some("ResponseTooLarge".into())),
         };
         OutboundProbeOutcome {
             reachable,

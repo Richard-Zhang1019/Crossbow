@@ -6,10 +6,11 @@
 //! 连接断开（内核重启中）自动重连。
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::engine::api::ControllerHandle;
 use crate::platform::process_resolve::ProcessLookup;
 use tungstenite::Message;
 
@@ -22,7 +23,7 @@ mod tests;
 mod ws;
 
 use connections::compact_connections;
-use ws::{read_loop, ws_url, WS_STALE_RECONNECT};
+use ws::{read_loop, ws_target, WS_STALE_RECONNECT};
 
 pub const EV_TRAFFIC: &str = "traffic://data";
 pub const EV_CONNECTIONS: &str = "connections://data";
@@ -54,11 +55,40 @@ pub struct WsHub {
     /// Keep the lookup rate and in-flight scan across connection view subscriptions.
     connection_process_lookup: Arc<Mutex<ProcessLookup>>,
     logs: Arc<Mutex<crate::diagnostics::log_cache::LogCache>>,
-    log_source: Mutex<Option<(u16, String)>>,
+    log_source: Mutex<Option<ControllerHandle>>,
     log_view: Mutex<Option<String>>,
+    /// 当前会话代次；内核启停/重启推进代次后，所有旧读线程在 <=50ms 内退场。
+    generation: Arc<AtomicU64>,
 }
 
 impl WsHub {
+    pub fn set_generation(&self, generation: u64) {
+        self.generation.fetch_max(generation, Ordering::Release);
+    }
+
+    /// 推进会话代次并校验传入句柄未过期；仅严格落后于当前代次时拒绝。
+    /// 若句柄代次更新（例如 `start()` 刚完成、`sync_tray_traffic` 尚未同步），
+    /// 原子推进 `WsHub` 代次，使旧读线程自动退场。
+    fn accept_generation(&self, generation: u64) -> bool {
+        let mut current = self.generation.load(Ordering::Acquire);
+        loop {
+            if generation < current {
+                return false;
+            }
+            if generation == current {
+                return true;
+            }
+            match self.generation.compare_exchange_weak(
+                current,
+                generation,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return true,
+                Err(actual) => current = actual,
+            }
+        }
+    }
     pub fn begin_log_view(&self, subscriber: String) {
         let mut view = self.log_view.lock().unwrap_or_else(|e| e.into_inner());
         *view = Some(subscriber.clone());
@@ -231,16 +261,24 @@ impl WsHub {
     /// 带心跳追踪，供看门狗发现「订阅在但不再更新」的冻结并强制重订。
     pub fn subscribe_traffic_tray(
         &self,
-        port: u16,
-        secret: &str,
+        handle: &ControllerHandle,
         on_tick: impl Fn(u64, u64) + Send + 'static,
     ) -> Result<(), String> {
-        let url = ws_url(port, secret, "/traffic");
+        if !self.accept_generation(handle.generation) {
+            return Ok(());
+        }
+        let endpoint = handle.endpoint.clone();
+        let url = ws_target(&handle.endpoint, &handle.secret, "/traffic");
+        let expected_gen = handle.generation;
+        let current_gen = self.generation.clone();
         self.subscribe("traffic-tray", move |flag, last_seen| {
             std::thread::spawn(move || {
                 read_loop(
+                    &endpoint,
                     &url,
                     flag,
+                    expected_gen,
+                    current_gen,
                     Some(WS_STALE_RECONNECT),
                     Some(last_seen),
                     None,
@@ -266,16 +304,24 @@ impl WsHub {
     /// 每个可见快照均参与聚合；跳过中间帧会遗漏短连接，不能按累计值推断无损。
     pub fn subscribe_stats_connections(
         &self,
-        port: u16,
-        secret: &str,
+        handle: &ControllerHandle,
         on_frame: impl Fn(&str) + Send + 'static,
     ) -> Result<(), String> {
-        let url = ws_url(port, secret, "/connections");
+        if !self.accept_generation(handle.generation) {
+            return Ok(());
+        }
+        let endpoint = handle.endpoint.clone();
+        let url = ws_target(&handle.endpoint, &handle.secret, "/connections");
+        let expected_gen = handle.generation;
+        let current_gen = self.generation.clone();
         self.subscribe("stats-connections", move |flag, last_seen| {
             std::thread::spawn(move || {
                 read_loop(
+                    &endpoint,
                     &url,
                     flag,
+                    expected_gen,
+                    current_gen,
                     Some(WS_STALE_RECONNECT),
                     Some(last_seen),
                     None,
@@ -295,16 +341,24 @@ impl WsHub {
 
     pub fn subscribe_traffic(
         &self,
-        port: u16,
-        secret: &str,
+        handle: &ControllerHandle,
         emit: impl Fn(&'static str, serde_json::Value) + Send + 'static,
     ) -> Result<(), String> {
-        let url = ws_url(port, secret, "/traffic");
+        if !self.accept_generation(handle.generation) {
+            return Ok(());
+        }
+        let endpoint = handle.endpoint.clone();
+        let url = ws_target(&handle.endpoint, &handle.secret, "/traffic");
+        let expected_gen = handle.generation;
+        let current_gen = self.generation.clone();
         self.subscribe_page("traffic", move |flag, last_seen| {
             std::thread::spawn(move || {
                 read_loop(
+                    &endpoint,
                     &url,
                     flag,
+                    expected_gen,
+                    current_gen,
                     Some(WS_STALE_RECONNECT),
                     Some(last_seen),
                     None,
@@ -322,11 +376,16 @@ impl WsHub {
 
     pub fn subscribe_connections(
         &self,
-        port: u16,
-        secret: &str,
+        handle: &ControllerHandle,
         emit: impl Fn(&'static str, serde_json::Value) + Send + 'static,
     ) -> Result<(), String> {
-        let url = ws_url(port, secret, "/connections");
+        if !self.accept_generation(handle.generation) {
+            return Ok(());
+        }
+        let endpoint = handle.endpoint.clone();
+        let url = ws_target(&handle.endpoint, &handle.secret, "/connections");
+        let expected_gen = handle.generation;
+        let current_gen = self.generation.clone();
         // Snapshot the processing mode and install the reader under the same
         // intent lock. A delayed overview/watchdog subscription must not replace
         // a process-aware reader with an earlier include_processes=false choice.
@@ -341,8 +400,11 @@ impl WsHub {
             std::thread::spawn(move || {
                 let mut last_emit = Instant::now() - CONN_MIN_INTERVAL;
                 read_loop(
+                    &endpoint,
                     &url,
                     flag.clone(),
+                    expected_gen,
+                    current_gen,
                     Some(WS_STALE_RECONNECT),
                     Some(last_seen),
                     None,
@@ -375,16 +437,16 @@ impl WsHub {
 
     pub fn subscribe_logs(
         &self,
-        port: u16,
-        secret: &str,
+        handle: &ControllerHandle,
         emit: impl Fn(&'static str, serde_json::Value) + Send + 'static,
     ) -> Result<(), String> {
+        if !self.accept_generation(handle.generation) {
+            return Ok(());
+        }
         // A single process-lifetime reader serves page history and live events.
         // Page navigation must not restart it or lose logs generated off-page.
         let mut source = self.log_source.lock().unwrap_or_else(|e| e.into_inner());
-        if source
-            .as_ref()
-            .is_some_and(|(p, s)| *p == port && s == secret)
+        if source.as_ref() == Some(handle)
             && self
                 .active
                 .lock()
@@ -394,20 +456,23 @@ impl WsHub {
         {
             return Ok(());
         }
-        *source = Some((port, secret.to_owned()));
+        *source = Some(handle.clone());
         let cache = self.logs.clone();
         let wanted = self.wanted.clone();
-        let generation = cache
+        let log_gen = cache
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .begin_stream();
-        let url = ws_url(port, secret, "/logs?level=info");
+        let endpoint = handle.endpoint.clone();
+        let url = ws_target(&handle.endpoint, &handle.secret, "/logs?level=info");
+        let expected_gen = handle.generation;
+        let current_gen = self.generation.clone();
         self.subscribe("logs-cache", move |flag, _last_seen| {
             std::thread::spawn(move || {
                 let mut batch: Vec<crate::diagnostics::log_cache::Entry> = Vec::new();
                 let mut last_flush = Instant::now();
                 let mut on_status = |connected| {
-                    let status = cache.lock().unwrap_or_else(|e| e.into_inner()).set_connected(generation, connected);
+                    let status = cache.lock().unwrap_or_else(|e| e.into_inner()).set_connected(log_gen, connected);
                     if let Some(status) = status {
                         if wanted.lock().unwrap_or_else(|e| e.into_inner()).contains_key("logs") {
                             emit(EV_LOG_STATUS, serde_json::json!({ "connected": status.connected, "generation": status.generation }));
@@ -420,10 +485,10 @@ impl WsHub {
                         }
                     }
                 };
-                read_loop(&url, flag, None, None, Some(&mut on_status), |msg| {
+                read_loop(&endpoint, &url, flag, expected_gen, current_gen, None, None, Some(&mut on_status), |msg| {
                     if let Some(Message::Text(txt)) = msg {
                         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
-                            if let Some(entry) = cache.lock().unwrap_or_else(|e| e.into_inner()).append(generation, &v) {
+                            if let Some(entry) = cache.lock().unwrap_or_else(|e| e.into_inner()).append(log_gen, &v) {
                                 batch.push(entry);
                             }
                         }
@@ -475,24 +540,41 @@ impl WsHub {
     /// sink 持有 DailyWriter，内部自缓冲。
     pub fn subscribe_logs_file(
         &self,
-        port: u16,
-        secret: &str,
+        handle: &ControllerHandle,
         mut sink: impl FnMut(&str, &str) + Send + 'static,
     ) -> Result<(), String> {
-        let url = ws_url(port, secret, "/logs?level=info");
+        if !self.accept_generation(handle.generation) {
+            return Ok(());
+        }
+        let endpoint = handle.endpoint.clone();
+        let url = ws_target(&handle.endpoint, &handle.secret, "/logs?level=info");
+        let expected_gen = handle.generation;
+        let current_gen = self.generation.clone();
         self.subscribe("logs-file", move |flag, _last_seen| {
             std::thread::spawn(move || {
-                read_loop(&url, flag, None, None, None, |msg| {
-                    if let Some(Message::Text(txt)) = msg {
-                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
-                            let level = v.get("type").and_then(|x| x.as_str()).unwrap_or("info");
-                            let payload = v.get("payload").and_then(|x| x.as_str()).unwrap_or("");
-                            if !payload.is_empty() {
-                                sink(level, payload);
+                read_loop(
+                    &endpoint,
+                    &url,
+                    flag,
+                    expected_gen,
+                    current_gen,
+                    None,
+                    None,
+                    None,
+                    |msg| {
+                        if let Some(Message::Text(txt)) = msg {
+                            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
+                                let level =
+                                    v.get("type").and_then(|x| x.as_str()).unwrap_or("info");
+                                let payload =
+                                    v.get("payload").and_then(|x| x.as_str()).unwrap_or("");
+                                if !payload.is_empty() {
+                                    sink(level, payload);
+                                }
                             }
                         }
-                    }
-                });
+                    },
+                );
             });
         })
     }

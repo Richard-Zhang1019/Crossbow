@@ -28,8 +28,8 @@ pub(crate) fn set_core_mode_blocking(
     mode: String,
 ) -> Result<(), String> {
     validate_core_mode(&mode)?;
-    if let Some((port, secret)) = state.core().controller() {
-        crate::engine::api::Controller { port, secret }.patch_mode(&mode)?;
+    if let Some(handle) = state.core().controller() {
+        crate::engine::api::Controller::from_handle(&handle).patch_mode(&mode)?;
     }
     *state.mode.lock().unwrap_or_else(|e| e.into_inner()) = mode.clone();
     if mode == "direct" {

@@ -534,7 +534,7 @@ fn stale_restart_cannot_spawn_after_stop_or_replace_another_core() {
             .inner
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        inner.controller = Some((12345, String::new()));
+        inner.controller = Some(ControllerHandle::tcp(12345, "", 0));
         inner.stopping = true;
     }
     assert!(manager.shared.spawn_child(None).unwrap().is_none());

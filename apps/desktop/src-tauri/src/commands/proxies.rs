@@ -183,10 +183,10 @@ pub(crate) async fn test_node_delay_structured(
                     .is_some_and(|active| active.id == task.id)
         };
         let core = state.core();
-        let Some((port, secret)) = core.controller() else {
+        let Some(handle) = core.controller() else {
             return Ok(cancelled());
         };
-        let controller = Controller { port, secret };
+        let controller = Controller::from_handle(&handle);
         let url_scoped_history = state
             .store
             .lock()

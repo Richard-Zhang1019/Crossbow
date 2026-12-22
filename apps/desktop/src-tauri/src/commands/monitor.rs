@@ -342,11 +342,11 @@ pub(crate) fn subscribe_logs(
     subscriber: String,
 ) -> Result<crate::diagnostics::log_cache::Snapshot, String> {
     state.ws.begin_log_view(subscriber);
-    if let Some((port, secret)) = state.core().controller() {
+    if let Some(handle) = state.core().controller() {
         let h = app.clone();
         state
             .ws
-            .subscribe_logs(port, &secret, move |ev, payload: serde_json::Value| {
+            .subscribe_logs(&handle, move |ev, payload: serde_json::Value| {
                 let _ = h.emit(ev, payload);
             })?;
     }
@@ -370,11 +370,11 @@ pub(crate) fn subscribe_connections(
     state
         .ws
         .want_connections(&subscriber, include_processes.unwrap_or(false));
-    let (port, secret) = require_controller(&state)?;
+    let handle = require_controller(&state)?;
     let h = app.clone();
     state
         .ws
-        .subscribe_connections(port, &secret, move |ev, payload: serde_json::Value| {
+        .subscribe_connections(&handle, move |ev, payload: serde_json::Value| {
             let _ = h.emit(ev, payload);
         })
 }
@@ -393,13 +393,11 @@ pub(crate) fn subscribe_traffic(
     subscriber: String,
 ) -> Result<(), String> {
     state.ws.want_channel("traffic", &subscriber);
-    let (port, secret) = require_controller(&state)?;
+    let handle = require_controller(&state)?;
     let h = app.clone();
-    state
-        .ws
-        .subscribe_traffic(port, &secret, move |ev, payload| {
-            let _ = h.emit(ev, payload);
-        })
+    state.ws.subscribe_traffic(&handle, move |ev, payload| {
+        let _ = h.emit(ev, payload);
+    })
 }
 
 #[cfg(test)]
