@@ -8,12 +8,14 @@
 
 pub mod config_package;
 pub mod custom_groups;
+pub mod diagnostics;
 pub mod dns_settings;
 pub mod emoji;
 pub mod i18n;
 pub mod model;
 pub mod override_patch;
 pub mod process_rules;
+pub mod remote_sanitize;
 pub mod render;
 pub mod rule_sets;
 pub mod runtime;
@@ -28,6 +30,7 @@ pub mod user_rules;
 pub mod worker_memory;
 pub(crate) mod yaml_util;
 
+pub use diagnostics::{ConfigDiagnostic, DiagnosticSeverity};
 pub use emoji::enrich_flags;
 pub use model::{
     Engine, EngineConfig, NodeChanges, OverrideDef, OverrideKind, ProcessRule, Profile,
@@ -38,7 +41,9 @@ pub use render::{
     RenderError, Rendered,
 };
 pub use runtime::{apply_runtime, ControllerEndpoint, RuntimeConfig};
-pub use singbox_convert::{convert_to_singbox, SINGBOX_VERSION};
+pub use singbox_convert::{
+    convert_to_singbox, convert_to_singbox_with_report, SingboxConversion, SINGBOX_VERSION,
+};
 pub use store::Store;
 
 /// 统一错误类型。

@@ -31,6 +31,7 @@ export interface Profile {
   last_updated?: number | null;
   traffic?: TrafficInfo | null;
   last_update?: UpdateOutcome | null;
+  trust_inbounds?: boolean;
 }
 
 export interface TrafficInfo {
@@ -404,17 +405,32 @@ export interface PlatformCapabilities {
   app_update: boolean;
 }
 
+export interface ConfigDiagnostic {
+  severity: "warning" | "info";
+  code: string;
+  subject: string;
+  count: number;
+}
+
 export interface ImportInspection {
   engine: "mihomo" | "singbox";
   tested_version: string;
-  status: "empty" | "remote" | "invalid" | "compatible" | "unsupported";
+  status:
+    | "empty"
+    | "remote"
+    | "invalid"
+    | "compatible"
+    | "compatible_with_warnings"
+    | "unsupported";
   node_count: number;
+  skipped_node_count?: number;
   protocols: string[];
   capabilities: {
     protocol: "hy2" | "tuic" | "reality";
     mihomo: "subset" | "limited" | "unsupported";
     singbox: "subset" | "limited" | "unsupported";
   }[];
+  diagnostics?: ConfigDiagnostic[];
 }
 export interface UserRule {
   id: string;
@@ -497,6 +513,8 @@ export const ipc = {
   updateProfile: (id: string) => invoke<Profile>("update_profile", { id }),
   setProfileInterval: (id: string, intervalMin: number) =>
     invoke<void>("set_profile_interval", { id, intervalMin }),
+  setProfileTrustInbounds: (id: string, trustInbounds: boolean) =>
+    invoke<void>("set_profile_trust_inbounds", { id, trustInbounds }),
   renameProfile: (id: string, name: string) => invoke<void>("rename_profile", { id, name }),
   listOverrides: () => invoke<OverrideDef[]>("list_overrides"),
   createOverride: (name: string, kind: OverrideKind) =>

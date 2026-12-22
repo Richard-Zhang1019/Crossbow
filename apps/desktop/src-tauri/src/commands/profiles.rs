@@ -240,6 +240,53 @@ fn set_profile_interval_blocking(
     Ok(())
 }
 
+/// 切换远程订阅的额外入站信任开关；若为当前激活配置则触发配置事务（失败自动回滚）。
+#[tauri::command]
+pub(crate) async fn set_profile_trust_inbounds(
+    app: AppHandle,
+    id: String,
+    trust_inbounds: bool,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_profile_trust_inbounds_blocking(&app.state::<AppState>(), id, trust_inbounds)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn mutate_profile_trust_inbounds(
+    data: &mut crossbow_core::StoreSchema,
+    id: &str,
+    trust_inbounds: bool,
+) -> Result<(), String> {
+    let p = data
+        .profiles
+        .iter_mut()
+        .find(|p| p.id == id)
+        .ok_or("profile not found")?;
+    if p.kind != ProfileKind::Remote {
+        return Err(tr_msg(
+            "仅远程订阅支持此选项",
+            "Only remote subscriptions support this option",
+        )
+        .into());
+    }
+    p.trust_inbounds = trust_inbounds;
+    Ok(())
+}
+
+fn set_profile_trust_inbounds_blocking(
+    state: &AppState,
+    id: String,
+    trust_inbounds: bool,
+) -> Result<(), String> {
+    commit_config_edit(
+        state,
+        |data| data.active_profile.as_deref() == Some(id.as_str()),
+        |data| mutate_profile_trust_inbounds(data, &id, trust_inbounds),
+    )
+}
+
 /// 重命名 Profile。
 #[tauri::command]
 pub(crate) async fn rename_profile(app: AppHandle, id: String, name: String) -> Result<(), String> {
@@ -423,8 +470,10 @@ pub(crate) struct ImportInspection {
     tested_version: String,
     status: &'static str,
     node_count: usize,
+    skipped_node_count: usize,
     protocols: Vec<String>,
     capabilities: Vec<ImportCapability>,
+    diagnostics: Vec<crossbow_core::ConfigDiagnostic>,
 }
 #[derive(serde::Serialize)]
 pub(crate) struct ImportCapability {
@@ -462,6 +511,7 @@ fn inspect_import(
         tested_version: version,
         status: "empty",
         node_count: 0,
+        skipped_node_count: 0,
         protocols: vec![],
         capabilities: vec![
             ImportCapability {
@@ -480,6 +530,7 @@ fn inspect_import(
                 singbox: "unsupported",
             },
         ],
+        diagnostics: vec![],
     };
     let input = content.trim();
     if input.len() > MAX_PROFILE_FILE_BYTES {
@@ -528,11 +579,30 @@ fn inspect_import(
         None,
     );
     profile.content = normalized;
-    report.status = if validate_import_candidate(data, &profile).is_ok() {
-        "compatible"
-    } else {
-        "unsupported"
-    };
+    match validate_import_candidate_report(data, &profile) {
+        Ok(rendered) => {
+            let skipped = rendered
+                .diagnostics
+                .iter()
+                .filter(|d| d.code == "singbox.proxy_skipped")
+                .map(|d| d.count)
+                .sum();
+            let has_warning = rendered
+                .diagnostics
+                .iter()
+                .any(|d| d.severity == crossbow_core::DiagnosticSeverity::Warning);
+            report.skipped_node_count = skipped;
+            report.diagnostics = rendered.diagnostics;
+            report.status = if has_warning {
+                "compatible_with_warnings"
+            } else {
+                "compatible"
+            };
+        }
+        Err(_) => {
+            report.status = "unsupported";
+        }
+    }
     report
 }
 
@@ -589,6 +659,60 @@ mod import_inspection_tests {
             "invalid"
         );
         assert_eq!(inspect_import(&data, "", String::new()).status, "empty");
+    }
+
+    #[test]
+    fn mixed_subscription_reports_compatible_with_warnings_without_leaks() {
+        let content = r#"
+proxies:
+  - { name: "KEEP-SS", type: ss, server: keep.secret.test, port: 8388, cipher: aes-128-gcm, password: SECRET_KEEP }
+  - { name: "DROP-SNELL", type: snell, server: drop.secret.test, port: 443, psk: SECRET_DROP }
+proxy-groups:
+  - { name: Main, type: select, proxies: [KEEP-SS, DROP-SNELL] }
+rules:
+  - MATCH,Main
+"#;
+        let mut data = crossbow_core::StoreSchema::default();
+        data.engine.engine = crossbow_core::Engine::SingBox;
+        let report = inspect_import(&data, content, "test baseline".into());
+        assert_eq!(report.status, "compatible_with_warnings");
+        assert_eq!(report.node_count, 2);
+        assert_eq!(report.skipped_node_count, 1);
+        assert!(report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "singbox.proxy_skipped" && d.subject == "snell"));
+        let serialized = serde_json::to_string(&report).unwrap();
+        for leak in [
+            "DROP-SNELL",
+            "KEEP-SS",
+            "drop.secret.test",
+            "SECRET_DROP",
+            "SECRET_KEEP",
+        ] {
+            assert!(!serialized.contains(leak), "leaked {leak}: {serialized}");
+        }
+    }
+
+    #[test]
+    fn mutate_profile_trust_inbounds_rejects_local_profile() {
+        let mut data = crossbow_core::StoreSchema::default();
+        data.profiles.push(make_profile(
+            "local".into(),
+            "Local".into(),
+            ProfileKind::Local,
+            None,
+        ));
+        data.profiles.push(make_profile(
+            "remote".into(),
+            "Remote".into(),
+            ProfileKind::Remote,
+            Some("https://example.test/sub".into()),
+        ));
+        assert!(mutate_profile_trust_inbounds(&mut data, "local", true).is_err());
+        assert!(mutate_profile_trust_inbounds(&mut data, "missing", true).is_err());
+        mutate_profile_trust_inbounds(&mut data, "remote", true).unwrap();
+        assert!(data.profile("remote").unwrap().trust_inbounds);
     }
 
     #[test]

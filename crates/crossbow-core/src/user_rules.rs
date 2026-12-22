@@ -351,6 +351,7 @@ mod native_fixture {
             last_updated: None,
             traffic: None,
             last_update: None,
+            trust_inbounds: false,
         });
         store.active_profile = Some("test".into());
         let rendered = crate::render_config(&store).unwrap();

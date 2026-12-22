@@ -201,6 +201,7 @@ fn start_core_locked_checked(
     let need = if is_singbox { "sing-box" } else { "mihomo" };
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables, unused_mut))]
     let mut binary = ensure_engine_binary(state, need)?;
+    let is_candidate = candidate.is_some();
     let rendered = match candidate {
         // 覆写错误记在草稿上，不进存储。
         Some(draft) => render_schema(draft, !safe)?,
@@ -232,7 +233,11 @@ fn start_core_locked_checked(
             if !state.sysproxy.status().enabled {
                 let _ = state.sysproxy.suspend_for_tun()?;
             }
-            return state.core().start_checked(&rendered.config, &rt);
+            let res = state.core().start_checked(&rendered.config, &rt);
+            if res.is_ok() && !is_candidate {
+                publish_render_diagnostics(&state.app, &rendered.diagnostics);
+            }
+            return res;
         }
         #[cfg(target_os = "windows")]
         {
@@ -250,11 +255,14 @@ fn start_core_locked_checked(
             if !state.sysproxy.status().enabled {
                 let _ = state.sysproxy.suspend_for_tun()?;
             }
-            return state.core().start_with_spawner_checked(
-                &rendered.config,
-                &rt,
-                Box::new(spawner),
-            );
+            let res =
+                state
+                    .core()
+                    .start_with_spawner_checked(&rendered.config, &rt, Box::new(spawner));
+            if res.is_ok() && !is_candidate {
+                publish_render_diagnostics(&state.app, &rendered.diagnostics);
+            }
+            return res;
         }
         #[cfg(target_os = "linux")]
         {
@@ -283,11 +291,14 @@ fn start_core_locked_checked(
             )?;
             let spawner =
                 crate::network::linux_service::make_core_spawner(engine.linux_wireguard_coexist)?;
-            return state.core().start_with_spawner_checked(
-                &rendered.config,
-                &rt,
-                Box::new(spawner),
-            );
+            let res =
+                state
+                    .core()
+                    .start_with_spawner_checked(&rendered.config, &rt, Box::new(spawner));
+            if res.is_ok() && !is_candidate {
+                publish_render_diagnostics(&state.app, &rendered.diagnostics);
+            }
+            return res;
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
         {
@@ -302,7 +313,11 @@ fn start_core_locked_checked(
     {
         ensure_unprivileged_core_binary(state, need, binary)?;
     }
-    state.core().start_checked(&rendered.config, &rt)
+    let res = state.core().start_checked(&rendered.config, &rt);
+    if res.is_ok() && !is_candidate {
+        publish_render_diagnostics(&state.app, &rendered.diagnostics);
+    }
+    res
 }
 
 pub(crate) fn missing_core_error(need: &str) -> String {
@@ -495,6 +510,7 @@ pub(crate) fn commit_config_change_locked(
         plan,
         verify_outbound,
         rendered: false,
+        diagnostics: Vec::new(),
         touched_core: false,
         restarted: false,
         stopped: false,
@@ -508,6 +524,9 @@ pub(crate) fn commit_config_change_locked(
     // Rollback may have changed the actual proxy state, even when it failed.
     let _ = state.app.emit("sysproxy://status", state.sysproxy.status());
     if result.is_ok() {
+        if transaction.rendered {
+            publish_render_diagnostics(&state.app, &transaction.diagnostics);
+        }
         if running {
             // A successful reload does not produce a CoreManager Running callback.
             // Invalidate the old group's cache before fetching the new group order.
@@ -558,6 +577,7 @@ pub(crate) struct ConfigChange<'a> {
     verify_outbound: bool,
     /// 草稿已渲染通过。内核本来没在跑的事务不渲染。
     rendered: bool,
+    diagnostics: Vec<crossbow_core::ConfigDiagnostic>,
     touched_core: bool,
     restarted: bool,
     stopped: bool,
@@ -635,6 +655,7 @@ impl crate::engine::config_transition::Transaction for ConfigChange<'_> {
             .load(std::sync::atomic::Ordering::SeqCst);
         let rendered = render_schema(&mut self.staged.after, use_overrides)?;
         self.rendered = true;
+        self.diagnostics = rendered.diagnostics.clone();
         // Only a hot reload keeps the current controller session. A restart
         // stops the old core and start_checked allocates a fresh endpoint;
         // carrying e.g. an old mihomo UDS/pipe endpoint into a sing-box
@@ -1354,6 +1375,7 @@ mod restart_window_tests {
                     last_updated: None,
                     traffic: None,
                     last_update: None,
+                    trust_inbounds: false,
                 },
                 crossbow_core::Profile {
                     id: "p2".into(),
@@ -1366,6 +1388,7 @@ mod restart_window_tests {
                     last_updated: None,
                     traffic: None,
                     last_update: None,
+                    trust_inbounds: false,
                 },
             ],
             ..crossbow_core::StoreSchema::default()

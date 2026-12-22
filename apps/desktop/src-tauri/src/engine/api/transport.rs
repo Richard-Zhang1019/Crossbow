@@ -417,6 +417,17 @@ fn map_io_error(err: io::Error) -> HttpError {
     }
 }
 
+/// Refresh a read timeout after the peer may have closed. macOS returns
+/// EINVAL for SO_RCVTIMEO on such a Unix socket; the pending response bytes are
+/// still readable, so proceed to read (and let EOF/timeout decide the result).
+fn set_read_timeout_best_effort(stream: &LocalStream, timeout: Duration) -> Result<(), HttpError> {
+    match stream.set_read_timeout(Some(timeout)) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::InvalidInput => Ok(()),
+        Err(err) => Err(map_io_error(err)),
+    }
+}
+
 pub(crate) fn http_request(
     endpoint: &ControllerEndpoint,
     secret: &str,
@@ -432,6 +443,13 @@ pub(crate) fn http_request(
     let write_timeout = remaining_budget(deadline)?;
     stream
         .set_write_timeout(Some(write_timeout))
+        .map_err(map_io_error)?;
+    // macOS refuses SO_RCVTIMEO with EINVAL on a Unix socket whose peer has
+    // already closed. A fast server can reply and close after our last write,
+    // before the header loop arms its read timeout. Arm it now while the peer
+    // is known open; later refresh remains best-effort for the same race.
+    stream
+        .set_read_timeout(Some(write_timeout))
         .map_err(map_io_error)?;
 
     let mut req = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n");
@@ -468,9 +486,7 @@ pub(crate) fn http_request(
             ));
         }
         let read_timeout = remaining_budget(deadline)?;
-        stream
-            .set_read_timeout(Some(read_timeout))
-            .map_err(map_io_error)?;
+        set_read_timeout_best_effort(&stream, read_timeout)?;
         let n = stream.read(&mut scratch).map_err(map_io_error)?;
         if n == 0 {
             return Err(HttpError::Transport(
@@ -546,9 +562,7 @@ fn read_more(
 ) -> Result<usize, HttpError> {
     let mut scratch = [0u8; READ_CHUNK];
     let read_timeout = remaining_budget(deadline)?;
-    stream
-        .set_read_timeout(Some(read_timeout))
-        .map_err(map_io_error)?;
+    set_read_timeout_best_effort(stream, read_timeout)?;
     let n = stream.read(&mut scratch).map_err(map_io_error)?;
     buf.extend_from_slice(&scratch[..n]);
     Ok(n)
@@ -661,6 +675,18 @@ mod tests {
             .prefix("cb")
             .tempdir_in("/tmp")
             .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn closed_peer_timeout_einval_is_not_fatal() {
+        let (peer, client) = std::os::unix::net::UnixStream::pair().unwrap();
+        drop(peer);
+        let stream = LocalStream::Unix(client);
+        assert!(
+            set_read_timeout_best_effort(&stream, Duration::from_millis(50)).is_ok(),
+            "a peer that already replied and closed must not turn timeout arming into a transport error"
+        );
     }
 
     #[cfg(unix)]

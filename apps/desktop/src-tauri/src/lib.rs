@@ -347,6 +347,7 @@ pub fn run() {
             import_profile_file,
             update_profile,
             set_profile_interval,
+            set_profile_trust_inbounds,
             rename_profile,
             open_feedback_page,
             create_override,

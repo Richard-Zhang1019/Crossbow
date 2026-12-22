@@ -638,6 +638,7 @@ mod dns_tests {
             last_updated: None,
             traffic: None,
             last_update: None,
+            trust_inbounds: false,
         });
         let before = serde_json::to_value(&data).unwrap();
         let settings = DnsSettings {

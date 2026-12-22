@@ -182,7 +182,9 @@ export default function ProfilesPage({
     setBusy(key);
     try {
       await notify.run(`profile-${key}`, t("profiles.title"), fn, undefined, {
-        feedback: /^(update|activate|remove|interval|rename)-/.test(key) ? "error-only" : "task",
+        feedback: /^(update|activate|remove|interval|trust|rename)-/.test(key)
+          ? "error-only"
+          : "task",
         titleKey: "profiles.title",
       });
       // 切换配置由后端的 profile://switched 事件通知各页（App 转发），这里不再重复发 DOM 事件。
@@ -579,6 +581,9 @@ export default function ProfilesPage({
                 onRemove={() => setConfirmRemove(selected)}
                 onSetInterval={(min) =>
                   run(`interval-${selected.id}`, () => ipc.setProfileInterval(selected.id, min))
+                }
+                onSetTrustInbounds={(trust) =>
+                  run(`trust-${selected.id}`, () => ipc.setProfileTrustInbounds(selected.id, trust))
                 }
                 onRename={(name) =>
                   run(`rename-${selected.id}`, () => ipc.renameProfile(selected.id, name))

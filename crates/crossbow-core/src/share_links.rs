@@ -1267,6 +1267,7 @@ mod tests {
             last_updated: None,
             traffic: None,
             last_update: None,
+            trust_inbounds: false,
         };
         schema.add_profile(profile).unwrap();
         schema.set_active_profile("uri").unwrap();

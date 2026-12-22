@@ -12,6 +12,8 @@ pub struct Rendered {
     pub profile_id: String,
     /// 订阅节点变动导致自定义策略组跳过部分失效节点或跳过整组时的非阻塞告警。
     pub custom_group_warnings: Vec<crate::custom_groups::InjectWarning>,
+    /// 远程订阅剥离与 sing-box 兼容转换期间收集的结构化脱敏诊断。
+    pub diagnostics: Vec<crate::ConfigDiagnostic>,
 }
 
 fn inject_custom_groups_step(
@@ -90,7 +92,11 @@ pub fn render_config_with(
         Vec::new()
     };
 
-    let mut config = profile.content.clone();
+    let (mut config, mut diagnostics) = if profile.kind == crate::model::ProfileKind::Remote {
+        crate::remote_sanitize::sanitize_remote_profile(&profile.content, profile.trust_inbounds)
+    } else {
+        (profile.content.clone(), Vec::new())
+    };
     let deadline = std::time::Instant::now() + crate::script_override::WORKER_TIMEOUT;
     for o in active {
         config = crate::override_patch::run_override_before(o.kind, &o.content, &config, deadline)
@@ -133,7 +139,7 @@ pub fn render_config_with(
                 serde_json::to_string(&document)
                     .map_err(|e| RenderError::InvalidYaml(e.to_string()))?
             } else {
-                crate::singbox_convert::convert_to_singbox(
+                let converted = crate::singbox_convert::convert_to_singbox_with_report(
                     &config,
                     store.engine.mixed_port,
                     store.engine.allow_lan,
@@ -145,7 +151,9 @@ pub fn render_config_with(
                         RenderError::UnsupportedFields { fields, hint }
                     }
                     other => RenderError::InvalidYaml(other.to_string()),
-                })?
+                })?;
+                diagnostics.extend(converted.diagnostics);
+                converted.config
             };
             let json = crate::rule_sets::inject_json(&json, &store.rule_sets)
                 .map_err(RenderError::InvalidYaml)?;
@@ -185,6 +193,7 @@ pub fn render_config_with(
         config,
         profile_id: profile_id.to_string(),
         custom_group_warnings,
+        diagnostics,
     })
 }
 
@@ -405,6 +414,7 @@ mod tests {
             last_updated: None,
             traffic: None,
             last_update: None,
+            trust_inbounds: false,
         });
         s.overrides.push(OverrideDef {
             id: "o1".into(),
@@ -735,5 +745,39 @@ proxy-groups:
         let msg = err.to_string();
         assert!(msg.contains("Existing"));
         assert!(!msg.starts_with("invalid yaml:"));
+    }
+
+    #[test]
+    fn remote_profile_sanitizes_before_overrides_while_local_is_untouched() {
+        let mut s = fixture();
+        s.profiles[0].kind = ProfileKind::Remote;
+        s.profiles[0].trust_inbounds = false;
+        s.profiles[0].content =
+            "external-controller-unix: /tmp/evil.sock\nlisteners:\n  - {name: l1, type: mixed, port: 9001}\nproxies: []\nrules:\n  - MATCH,DIRECT\n"
+                .into();
+        s.overrides[0].content = "listeners:\n  - {name: user-l, type: mixed, port: 9002}\n".into();
+        let rendered = render_config(&s).unwrap();
+        let doc: serde_yaml::Value = serde_yaml::from_str(&rendered.config).unwrap();
+        // Dangerous remote key stripped before override; user override survives.
+        assert!(doc.get("external-controller-unix").is_none());
+        let listeners = doc["listeners"].as_sequence().unwrap();
+        assert_eq!(listeners.len(), 1);
+        assert_eq!(listeners[0]["name"].as_str(), Some("user-l"));
+        assert!(rendered
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "remote.stripped_system_key"
+                && d.subject == "external-controller-unix"));
+        assert!(rendered
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "remote.stripped_inbound_key" && d.subject == "listeners"));
+
+        // Local profile is completely untouched.
+        s.profiles[0].kind = ProfileKind::Local;
+        s.profiles[0].override_ids.clear();
+        let local = render_config(&s).unwrap();
+        assert!(local.config.contains("external-controller-unix"));
+        assert!(local.diagnostics.is_empty());
     }
 }

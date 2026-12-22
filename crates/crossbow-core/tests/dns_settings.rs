@@ -11,7 +11,7 @@ fn schema(engine: Engine) -> StoreSchema {
     data.profiles.push(Profile {
         id: "dns-test".into(), name: "DNS test".into(), kind: ProfileKind::Local, url: None,
         content: "proxies:\n  - {name: test-node, type: ss, server: 127.0.0.1, port: 19999, cipher: aes-128-gcm, password: test-only}\nproxy-groups:\n  - {name: Proxy, type: select, proxies: [test-node]}\nrules:\n  - DOMAIN-SUFFIX,direct.test,DIRECT\n  - MATCH,Proxy\n".into(),
-        update_interval_min: 0, override_ids: vec![], last_updated: None, traffic: None, last_update: None,
+        update_interval_min: 0, override_ids: vec![], last_updated: None, traffic: None, last_update: None, trust_inbounds: false,
     });
     data
 }
