@@ -49,13 +49,13 @@ export default {
     "Crossbow supports mihomo and sing-box. Before switching, check that the target core supports your subscription’s protocols and rules. Configuration formats are converted automatically, followed by a core restart.",
   "guide.41": "Download a core",
   "guide.42":
-    "Settings → Core engine → sing-box → Download core (about 20 MB, with mirror support). Already installed cores are not downloaded again.",
+    "Settings → Network & core → sing-box → Download core (about 20 MB, with mirror support). Already installed cores are not downloaded again.",
   "guide.43": "Switch cores",
   "guide.44":
     "Choose the target engine in Settings → Network & core and download it if missing. After installation, apply the engine. A running core reloads or restarts, with configuration converted for that engine.",
   "guide.45": "Before switching",
   "guide.46":
-    "Check that the target core supports your node types. Both cover most common protocols; for less common ones, consider staying on mihomo. sing-box rule sets (geoip/geosite) are downloaded and updated daily.",
+    "Check that the target core supports your node types. Both cover most common protocols; for less common ones, consider staying on mihomo. sing-box supports single-node isolation and tiered diagnostics: unsupported nodes are skipped with empty groups pruned, imports can proceed with redacted warnings, security fields are never stripped, and top-level dns, non-empty hosts, or active sniffer/tun remain explicitly rejected. Crossbow-managed rule sets (geoip/geosite .srs) use multi-mirror fallback (mirrors → GitHub direct), local caching, integrity checks, and daily updates.",
   "guide.48": "Configuration → Overrides → New override → JS script. Write ",
   "guide.49":
     " and return the transformed configuration. Scripts run in a sandbox without network or file access and are tested on save.",
@@ -66,7 +66,7 @@ export default {
     "Create a script → paste the code → Save (syntax and runtime checks run automatically) → bind it to the current subscription and enable it.",
   "guide.56": "Apply overrides in order",
   "guide.57":
-    "Enable multiple overrides and Merge patches together. They are applied to the subscription in list order.",
+    "Enable multiple overrides and Merge patches together. They are applied to the subscription in list order. For remote subscriptions, system-level and untrusted extra-inbound sanitization runs before user overrides so Merge and JS overrides retain full authority.",
   "guide.58": "Recover from an error",
   "guide.59":
     "If an override prevents startup, safe mode temporarily disables all overrides and restarts the core. Fix and save the script to return to normal.",
@@ -100,8 +100,7 @@ export default {
   "guide.79": "Linux networking guide",
   "guide.80":
     " to install the optional service. Full host TUN, suspend/resume, and other desktop scenarios are still being validated. Prepare a recovery plan first, and avoid running another VPN’s TUN at the same time.",
-  "guide.81":
-    "Release and development status differ. Linux background work after closing the window, cold-start deep links, and native notification improvements are on main. Check whether your downloaded version includes them in the ",
+  "guide.81": "Check version-specific changes and support scope in the",
   "guide.82": "release notes",
   "guide.83": ". Detailed validation records are in the ",
   "guide.84": "Linux testing document",
@@ -160,8 +159,14 @@ export default {
   "guide.119":
     "Configure automatic checks and downloads separately. Scheduled checks run about 30 seconds after startup and every 6 hours afterward. Automatic downloads apply only to these scheduled checks.",
   "guide.120":
-    "The Windows x64 installer includes CrossbowService, which is required for TUN. If installation or an update reports locked files, close other Crossbow instances and retry as instructed. Use the full installer to repair a missing service. Check the release notes for signing and support details.",
+    "The Windows x64 installer includes CrossbowService, which is required for TUN. Privileged service configs are filtered with a top-level key allowlist and public URL validation. If installation or an update reports locked files, close other Crossbow instances and retry as instructed. Use the full installer to repair a missing service. Check the release notes for signing and support details.",
   "guide.121": "Windows installation, service, and upgrade guide ↗",
+  "guide.windowsTrustModel": "Windows service trust model & security boundaries ↗",
+  "guide.controllerLocal":
+    "Controller channel: user-mode mihomo communicates with the desktop app over a local Unix domain socket (macOS / Linux) or Named Pipe (Windows) rather than exposing a local TCP controller port. sing-box and privileged service-managed cores use 127.0.0.1 loopback with Host validation and Origin rejection.",
+  "guide.subSecurityTitle": "Remote subscription sanitization & source security",
+  "guide.subSecurityBody":
+    "Before user Merge or JS overrides run, remote subscriptions automatically strip system-level keys (external controller, TLS, eBPF, auth, etc.) and extra inbounds (listeners, tunnels, port, etc.) without reducing override authority; local profiles are untouched. If a subscription legitimately needs extra inbounds, enable Source security → Trust extra inbounds on its card. Sanitization emits a redacted summary notification.",
   "guide.122": "On macOS, data is stored in ",
   "guide.123":
     ": store.json (subscriptions, settings, and overrides, with five snapshots kept before saving), runtime/ (runtime state and logs), and binaries/ (core binaries). Data from",
@@ -178,7 +183,7 @@ export default {
   "features.7":
     "Find a suitable node by region, name, or latency. Keep automatic selection or pick a node manually.",
   "features.8":
-    "Group nodes by region, then narrow the list with name search, available-only filtering, and latency sorting.",
+    "Group nodes by region (recognizing Chinese, English, Japanese, and Korean keywords plus IATA airport codes, with flag emojis taking priority), then narrow the list with name search, available-only filtering, and latency sorting.",
   "features.9":
     "Test one node or an entire group, with distinct testing, success, and timeout states.",
   "features.10":
@@ -202,6 +207,8 @@ export default {
     "Switch imported profiles directly from the top profile selector. Check the outbound and takeover state in Overview afterward.",
   "features.20":
     "Profile details show the last successful update, the next update or retry, and the latest failure reason. Update summaries count added, removed, and changed nodes.",
+  "features.subSecurity":
+    "Remote subscriptions strip system-level keys and extra inbounds before user overrides (local profiles stay untouched); allow extra inbounds per subscription via Source security → Trust extra inbounds, with redacted warnings.",
   "features.21": "Recovery",
   "features.22": "System proxy protection",
   "features.23":
@@ -291,8 +298,10 @@ export default {
   "features.67":
     "Switching restarts the core and converts the configuration automatically. sing-box uses JSON with a Clash-compatible API.",
   "features.68":
-    "sing-box rule sets (geoip/geosite) are downloaded automatically, cached locally, and updated daily.",
+    "Crossbow-managed sing-box rule sets (geoip/geosite .srs) use multi-mirror fallback (mirrors → GitHub direct), local caching, integrity checks, and daily updates.",
   "features.69": "Tray rates and connection monitoring continue after a core switch.",
+  "features.singboxPartial":
+    "sing-box conversion supports single-node isolation and tiered diagnostics: unsupported nodes are skipped with empty groups pruned, imports can proceed with redacted warnings, security fields are never stripped, and top-level dns, non-empty hosts, or active sniffer/tun remain explicitly rejected.",
   "features.70": "Notifications",
   "features.71": "Important results. Less noise.",
   "features.72":
@@ -304,13 +313,13 @@ export default {
   "features.75":
     "Technical details are redacted and can be copied, with shortcuts to Settings, Logs, or Diagnostics. History is limited to recent records in the current session, not a permanent log.",
   "features.76":
-    "Linux native background notification improvements are on main. They use desktop notifications rather than focus-stealing overlays. Check the release notes for availability in your installed version.",
+    "Linux background notifications use native desktop alerts instead of focus-stealing overlays.",
   "features.77": "Recovery",
   "features.78": "Configuration snapshots and recovery",
   "features.79":
     "Keep the five most recent configuration snapshots before saving. Review their time and profile and override counts, then choose a version to restore.",
   "features.80":
-    "Open Configuration → Configuration recovery to review snapshots and confirm the impact before restoring.",
+    "Open Configuration → Profiles → Backup & migration → Restore snapshot to review snapshots and confirm the impact before restoring.",
   "features.81":
     "Restore subscriptions, local profiles, overrides, and the active profile while preserving appearance, ports, engine, and takeover settings.",
   "features.82":
@@ -362,7 +371,7 @@ export default {
   "features.110": "In development",
   "features.111": "Installer",
   "features.112": "signed & notarized",
-  "features.113": "unsigned",
+  "features.113": "optional signing",
   "features.114": "community archive",
   "features.115": "not publicly distributed yet",
   "features.116": "System proxy",
