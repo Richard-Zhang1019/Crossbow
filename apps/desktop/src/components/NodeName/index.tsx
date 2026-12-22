@@ -23,23 +23,30 @@ export default function NodeName({ name }: { name: string }) {
           <Icon name="automatic" size={15} />
         </span>
       )}
-      {nodeNameParts(display).map((part, index) => {
-        if ("text" in part) return <span key={index}>{part.text}</span>;
-        const source = flags[`../../assets/flags/${part.region.toLowerCase()}.svg`];
-        return source ? (
-          <img
-            key={index}
-            className="cb-node-flag"
-            src={source}
-            alt={part.region}
-            draggable={false}
-          />
-        ) : (
-          <span key={index} className="cb-node-region">
-            {part.region}
-          </span>
-        );
-      })}
+      {(() => {
+        const seen = new Map<string, number>();
+        return nodeNameParts(display).map((part) => {
+          const base = "text" in part ? `t:${part.text}` : `r:${part.region}`;
+          const count = (seen.get(base) ?? 0) + 1;
+          seen.set(base, count);
+          const key = `${base}#${count}`;
+          if ("text" in part) return <span key={key}>{part.text}</span>;
+          const source = flags[`../../assets/flags/${part.region.toLowerCase()}.svg`];
+          return source ? (
+            <img
+              key={key}
+              className="cb-node-flag"
+              src={source}
+              alt={part.region}
+              draggable={false}
+            />
+          ) : (
+            <span key={key} className="cb-node-region">
+              {part.region}
+            </span>
+          );
+        });
+      })()}
     </>
   );
 }

@@ -7,19 +7,23 @@ import NodeName from "@/components/NodeName";
 import { nodeNameText } from "@/components/NodeName/nodeFlags";
 import { useMemo, useState } from "react";
 import { Button, ButtonBase } from "@/components/Button";
-import type { GroupView, NodeView } from "@/services/ipc";
+import type { GroupView } from "@/services/ipc";
 import { lookup, useT } from "@/i18n/i18n";
 import { EmptyState } from "@/components/EmptyState";
 import { Icon } from "@/components/Icon";
-import { comparableNodeDelay, nodeDelayValue, type NodeDelayDisplay } from "./nodeDelay";
-import { OTHER_REGION, REGIONS, type RegionKey, regionOfName } from "./regions";
+import { nodeDelayValue, type NodeDelayDisplay } from "./nodeDelay";
+import { OTHER_REGION, type RegionKey } from "./regions";
+import {
+  buildRegionChips,
+  countIncompleteResults,
+  delayClass,
+  filterAndSortNodes,
+  INFO_NAME,
+  nodeTestKey,
+  partitionGroupNodes,
+} from "./groupFilter";
 
-/** 订阅伪节点（流量/到期信息）按名识别，展示为组头小字而非网格卡片 */
-export const INFO_NAME = /剩余流量|套餐到期|到期时间|官网|重置/;
-
-function regionOf(node: NodeView): RegionKey {
-  return regionOfName(node.name);
-}
+export { delayClass, INFO_NAME, nodeTestKey };
 
 export function GroupCard({
   group,
@@ -59,73 +63,36 @@ export function GroupCard({
   const [region, setRegion] = useState<"all" | RegionKey>("all");
   const [onlyAlive, setOnlyAlive] = useState(false);
   const [sortByLatency, setSortByLatency] = useState(false);
-  const infoNodes = group.nodes.filter((n) => INFO_NAME.test(n.name));
-  const realNodes = useMemo(
-    () => group.nodes.filter((n) => !INFO_NAME.test(n.name)),
-    [group.nodes],
-  );
+  const { infoNodes, realNodes } = useMemo(() => partitionGroupNodes(group.nodes), [group.nodes]);
 
   // 地区 chips：按当前节点集统计（含数量），仅出现有节点的地区
-  const regionChips = useMemo(() => {
-    const counts = new Map<RegionKey, number>();
-    for (const n of realNodes) {
-      const key = regionOf(n);
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-    const ordered: Array<{ key: RegionKey; count: number }> = REGIONS.filter((r) =>
-      counts.has(r.key),
-    ).map((r) => ({
-      key: r.key,
-      count: counts.get(r.key)!,
-    }));
-    if (counts.has(OTHER_REGION)) {
-      ordered.push({ key: OTHER_REGION, count: counts.get(OTHER_REGION)! });
-    }
-    return ordered;
-  }, [realNodes]);
+  const regionChips = useMemo(() => buildRegionChips(realNodes), [realNodes]);
 
-  const visible = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    let list = realNodes.filter((n) => {
-      if (region !== "all" && regionOf(n) !== region) return false;
-      if (q && !`${n.name} ${n.kind}`.toLowerCase().includes(q)) return false;
-      const result = results.get(nodeTestKey(group.name, n.name));
-      if (
-        onlyAlive &&
-        !(result?.class === "ok" || (n.alive && (nodeDelayValue(n, result) ?? 0) > 0))
-      )
-        return false;
-      return true;
-    });
-    if (sortByLatency) {
-      list = [...list].sort(
-        (a, b) =>
-          comparableNodeDelay(a, results.get(nodeTestKey(group.name, a.name))) -
-          comparableNodeDelay(b, results.get(nodeTestKey(group.name, b.name))),
-      );
-    }
-    return list;
-  }, [realNodes, region, query, onlyAlive, sortByLatency, results, group.name]);
+  const visible = useMemo(
+    () =>
+      filterAndSortNodes({
+        groupName: group.name,
+        realNodes,
+        region,
+        query,
+        onlyAlive,
+        sortByLatency,
+        results,
+      }),
+    [realNodes, region, query, onlyAlive, sortByLatency, results, group.name],
+  );
 
-  const incompleteCount = useMemo(() => {
-    if (busy) return 0;
-    let count = 0;
-    for (const n of realNodes) {
-      const key = nodeTestKey(group.name, n.name);
-      if (testingNodes.has(key)) continue;
-      const result = results.get(key);
-      if (
-        result &&
-        (result.class === "timeout" ||
-          result.class === "failed" ||
-          result.class === "controller" ||
-          result.class === "skipped")
-      ) {
-        count++;
-      }
-    }
-    return count;
-  }, [busy, group.name, realNodes, results, testingNodes]);
+  const incompleteCount = useMemo(
+    () =>
+      countIncompleteResults({
+        groupName: group.name,
+        realNodes,
+        busy,
+        testingNodes,
+        results,
+      }),
+    [busy, group.name, realNodes, results, testingNodes],
+  );
 
   const regionLabel = (key: RegionKey) =>
     key === OTHER_REGION ? t("proxies.regionOther") : lookup(`proxies.region.${key}`);
@@ -397,20 +364,8 @@ export function GroupCard({
   );
 }
 
-export function nodeTestKey(group: string, node: string): string {
-  return `${group}\u0000${node}`;
-}
-
 function delayText(ms: number | null, t: ReturnType<typeof useT>): string {
   if (ms == null) return "—";
   if (ms === 0) return t("proxies.timeout");
   return `${ms} ms`;
-}
-
-export function delayClass(ms: number | null): "g" | "y" | "r" | "" {
-  if (ms == null) return "";
-  if (ms === 0) return "r";
-  if (ms <= 200) return "g";
-  if (ms <= 500) return "y";
-  return "r";
 }

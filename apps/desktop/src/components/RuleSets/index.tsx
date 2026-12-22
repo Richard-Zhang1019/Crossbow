@@ -46,7 +46,7 @@ export default function RuleSets() {
     return () => {
       alive.current = false;
       ++revision.current;
-      off.forEach((cleanup) => cleanup());
+      for (const cleanup of off) cleanup();
     };
   }, [load]);
   const run = async (key: string, task: () => Promise<void>, close = false) => {

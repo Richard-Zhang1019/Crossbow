@@ -64,7 +64,7 @@ export default function CustomGroups({
     return () => {
       alive.current = false;
       seq.current++;
-      off.forEach((cleanup) => cleanup());
+      for (const cleanup of off) cleanup();
     };
   }, [load]);
   useEffect(() => {

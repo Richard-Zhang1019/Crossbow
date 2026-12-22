@@ -56,7 +56,7 @@ export default function UserRules({ preset }: { preset?: string }) {
     return () => {
       alive.current = false;
       revision.current++;
-      off.forEach((cleanup) => cleanup());
+      for (const cleanup of off) cleanup();
     };
   }, [load]);
   useEffect(() => {

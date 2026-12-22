@@ -145,14 +145,16 @@ test("flag emoji always takes precedence over conflicting region keywords", () =
   assert.equal(regionOfName("🇸🇬 HKG-Direct"), "sg");
 });
 
-test("GroupCard.tsx contains no hardcoded region literals", () => {
-  const source = readFileSync(new URL("./GroupCard.tsx", import.meta.url), "utf8");
-  for (const forbidden of ["香港", "洛杉矶", "法兰克福", "🇭🇰", "🇺🇸"]) {
-    assert.equal(
-      source.includes(forbidden),
-      false,
-      `GroupCard.tsx should not embed region literal ${forbidden}`,
-    );
+test("GroupCard.tsx and groupFilter.ts contain no hardcoded region literals", () => {
+  for (const file of ["./GroupCard.tsx", "./groupFilter.ts"]) {
+    const source = readFileSync(new URL(file, import.meta.url), "utf8");
+    for (const forbidden of ["香港", "洛杉矶", "法兰克福", "🇭🇰", "🇺🇸"]) {
+      assert.equal(
+        source.includes(forbidden),
+        false,
+        `${file} should not embed region literal ${forbidden}`,
+      );
+    }
   }
   assert.ok(REGIONS.length >= 8);
 });
