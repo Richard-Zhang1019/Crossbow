@@ -132,7 +132,7 @@ export default {
   "guide.102":
     "Failed updates keep the previous configuration and show the latest failure reason. Successful updates report added, removed, and changed node counts.",
   "guide.103":
-    "The five most recent snapshots are kept before saving. Open Configuration → Profiles → Backup & migration → Restore snapshot and choose a point by time and contents.",
+    "The five most recent snapshots are kept before saving. Open Configuration → Sources → Backup & migrate → Restore snapshot and choose a point by time and contents.",
   "guide.104": "Confirm the scope",
   "guide.105":
     "Recovery replaces profiles, overrides, active selection, process rules and independent rule sets from the snapshot; appearance, ports, engine and takeover settings remain local. Snapshot recovery and portable packages have different scopes: inspect the preview first.",
@@ -163,7 +163,7 @@ export default {
   "guide.121": "Windows installation, service, and upgrade guide ↗",
   "guide.windowsTrustModel": "Windows service trust model & security boundaries ↗",
   "guide.controllerLocal":
-    "Controller channel: user-mode mihomo communicates with the desktop app over a local Unix domain socket (macOS / Linux) or Named Pipe (Windows) rather than exposing a local TCP controller port. sing-box and privileged service-managed cores use 127.0.0.1 loopback with Host validation and Origin rejection.",
+    "Controller channel: by default, user-mode mihomo communicates with the desktop app over a local Unix domain socket (macOS / Linux) or Named Pipe (Windows) rather than exposing a local TCP controller port. sing-box and privileged service-managed cores use 127.0.0.1 loopback. Privileged service-managed controller traffic also goes through the service's loopback controller proxy, which validates the Host header and rejects browser Origin headers.",
   "guide.subSecurityTitle": "Remote subscription sanitization & source security",
   "guide.subSecurityBody":
     "Before user Merge or JS overrides run, remote subscriptions automatically strip system-level keys (external controller, TLS, eBPF, auth, etc.) and extra inbounds (listeners, tunnels, port, etc.) without reducing override authority; local profiles are untouched. If a subscription legitimately needs extra inbounds, enable Source security → Trust extra inbounds on its card. Sanitization emits a redacted summary notification.",
@@ -319,7 +319,7 @@ export default {
   "features.79":
     "Keep the five most recent configuration snapshots before saving. Review their time and profile and override counts, then choose a version to restore.",
   "features.80":
-    "Open Configuration → Profiles → Backup & migration → Restore snapshot to review snapshots and confirm the impact before restoring.",
+    "Open Configuration → Sources → Backup & migrate → Restore snapshot to review snapshots and confirm the impact before restoring.",
   "features.81":
     "Restore subscriptions, local profiles, overrides, and the active profile while preserving appearance, ports, engine, and takeover settings.",
   "features.82":

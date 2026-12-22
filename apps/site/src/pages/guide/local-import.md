@@ -6,7 +6,7 @@ slug: local-import
 
 ## Import a source
 
-Open **Configuration → Profiles → Import**. Paste a subscription URL, Base64 subscription content, or one or more node share links. You can also import a configuration file or drop it into the window.
+Open **Configuration → Sources → Import**. Paste a subscription URL, Base64 subscription content, or one or more node share links. You can also import a configuration file or drop it into the window.
 
 1. Wait for **Import compatibility** after pasting.
 2. Check the selected core, node count and unsupported parameters; when warnings or skipped nodes appear, expand the redacted diagnostics to review details. A remote URL is not fetched during this initial check; importing still needs to fetch and validate it.

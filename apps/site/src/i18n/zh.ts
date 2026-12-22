@@ -152,7 +152,7 @@ export default {
   "guide.121": "查看 Windows 安装、服务与升级说明 ↗",
   "guide.windowsTrustModel": "查看 Windows 服务信任模型与安全边界 ↗",
   "guide.controllerLocal":
-    "控制通道：用户态 mihomo 默认通过本地 Unix 域套接字（macOS / Linux）或命名管道（Windows）与桌面端通信，不额外暴露本机 TCP 控制端口；sing-box 与特权服务托管内核保留 127.0.0.1 回环通道，并校验本机 Host 与拒绝浏览器 Origin。",
+    "控制通道：用户态 mihomo 默认通过本地 Unix 域套接字（macOS / Linux）或命名管道（Windows）与桌面端通信，不额外暴露本机 TCP 控制端口；sing-box 与特权服务托管内核保留 127.0.0.1 回环通道。特权服务托管的控制器流量还会经过服务的本地回环控制器代理，由它校验本机 Host 并拒绝浏览器 Origin 头。",
   "guide.subSecurityTitle": "远程订阅默认清理与来源安全",
   "guide.subSecurityBody":
     "远程订阅渲染前会自动移除系统级配置键（如外部控制、TLS、eBPF、认证等）以及未授权的额外入站（listeners / tunnels / port 等），且发生在用户 Merge / JS 覆写之前，不削弱你的覆写权限；本地配置不受影响。确实需要保留订阅自带入站时，可在该订阅卡片的「来源安全 → 信任额外入站」单独开启；发生清理时可通过脱敏通知查看摘要。",
