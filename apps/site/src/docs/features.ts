@@ -38,6 +38,7 @@ export function featureData(i18n: I18n) {
         i18n("features.18"),
         i18n("features.19"),
         i18n("features.20"),
+        i18n("features.subSecurity"),
       ],
     },
     {
@@ -108,7 +109,13 @@ export function featureData(i18n: I18n) {
       tag: i18n("features.63"),
       title: i18n("features.64"),
       summary: i18n("features.65"),
-      detail: [i18n("features.66"), i18n("features.67"), i18n("features.68"), i18n("features.69")],
+      detail: [
+        i18n("features.66"),
+        i18n("features.67"),
+        i18n("features.68"),
+        i18n("features.69"),
+        i18n("features.singboxPartial"),
+      ],
     },
     {
       id: "notifications",

@@ -6,7 +6,7 @@ slug: migration
 
 ## Export, preview, confirm
 
-Open **Configuration → Profiles → Backup & migration** and choose **Export config package** or **Import config package**. Import first previews added/replaced entries, name conflicts and active-profile selection. Only confirmation writes; cancelling changes nothing.
+Open **Configuration → Sources → Backup & migrate** and choose **Export config package** or **Import config package**. Import first previews added/replaced entries, name conflicts and active-profile selection. Only confirmation writes; cancelling changes nothing.
 
 > A package is **unencrypted JSON** and may contain subscription tokens, node credentials and scripts. Trust the source, store it privately and never attach it to a public issue.
 
