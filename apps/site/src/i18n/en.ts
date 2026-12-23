@@ -159,9 +159,10 @@ export default {
   "guide.119":
     "Configure automatic checks and downloads separately. Scheduled checks run about 30 seconds after startup and every 6 hours afterward. Automatic downloads apply only to these scheduled checks.",
   "guide.120":
-    "The Windows x64 installer includes CrossbowService, which is required for TUN. Privileged service configs are filtered with a top-level key allowlist and public URL validation. If installation or an update reports locked files, close other Crossbow instances and retry as instructed. Use the full installer to repair a missing service. Check the release notes for signing and support details.",
+    "Windows x64 is a Stable release. The installer bundles CrossbowService (required for TUN; NTFS volume required), and privileged service configs are filtered with a top-level key allowlist and public URL validation. Code signing is currently optional Authenticode (unsigned installers trigger SmartScreen — verify the official GitHub Releases source and SHA256SUMS). If installation or an update reports locked files, close other Crossbow instances and retry as instructed, or rerun the full installer to repair a missing service.",
   "guide.121": "Windows installation, service, and upgrade guide ↗",
   "guide.windowsTrustModel": "Windows service trust model & security boundaries ↗",
+  "guide.windowsPlatformMatrix": "Platform support matrix & known limitations ↗",
   "guide.controllerLocal":
     "Controller channel: by default, user-mode mihomo communicates with the desktop app over a local Unix domain socket (macOS / Linux) or Named Pipe (Windows) rather than exposing a local TCP controller port. sing-box and privileged service-managed cores use 127.0.0.1 loopback. Privileged service-managed controller traffic also goes through the service's loopback controller proxy, which validates the Host header and rejects browser Origin headers.",
   "guide.subSecurityTitle": "Remote subscription sanitization & source security",
@@ -454,7 +455,7 @@ export default {
   "card.3": "Signed with Developer ID and notarized. Drag into Applications to launch.",
   "card.4": "Download EXE",
   "card.5":
-    "Windows signing is optional Authenticode. If the package is unsigned, verify the official source and SHA256SUMS on the release page.",
+    "Optional Authenticode signing; unsigned installers trigger SmartScreen — verify the official GitHub Releases source and SHA256SUMS.",
   "card.6": "x86_64 · Ubuntu 24.04 / glibc 2.39+",
   "card.7": "Download TAR.GZ",
   "card.8":

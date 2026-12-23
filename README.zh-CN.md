@@ -83,7 +83,7 @@ Crossbow 使用 **Tauri 2**、**React** 与 **Rust** 构建，支持 **mihomo** 
 ### 平台说明
 
 - **macOS（稳定版）**：要求 **macOS 13.0+** 与 Apple Silicon（`arm64`）。配置和日志位于 `~/Library/Application Support/com.richard.crossbow/`（旧版 `com.crossbow.app` 数据会自动迁移，升级前仍建议备份）。调整复杂网络配置前建议先了解 [TUN 离线恢复说明](docs/TUN-RECOVERY.md)。
-- **Windows（稳定版）**：要求 **Windows 10 / 11 x64**（NTFS 卷）；TUN 使用安装包附带的受控系统服务；实机验收流程与已知边界见 [Windows 测试说明](docs/WINDOWS-TESTING.md)。
+- **Windows（稳定版）**：要求 **Windows 10 / 11 x64**（NTFS 卷）；TUN 使用安装包附带的受控系统服务。受信任的 Authenticode 代码签名尚未配置（`#847`），未签名安装包会触发 SmartScreen 提示，请核对官方来源及 `SHA256SUMS`。安装与回归验收说明见 [Windows 安装说明](docs/WINDOWS-INSTALL.md) 与 [Windows 测试说明](docs/WINDOWS-TESTING.md)。
 - **Linux（实验版）**：面向 **CachyOS x86_64 + niri/Wayland** 分阶段适配（显式 HTTP/SOCKS 代理可独立使用；可选 mihomo TUN 服务在检测到其他代理/VPN/策略路由时拒绝接管；系统代理、AppImage/DEB 与应用内更新暂未开放）。详情见 [Linux 已知限制](docs/PLATFORM-SUPPORT.md#linux-known-limitations)、[Linux 测试说明](docs/LINUX-TESTING.md) 与 [Linux 网络接管](docs/LINUX-NETWORK.md)。
 - 完整能力对照与 Linux 稳定版出口标准见 [平台支持矩阵](docs/PLATFORM-SUPPORT.md)。
 

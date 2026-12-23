@@ -148,9 +148,10 @@ export default {
   "guide.119":
     "自动检查与自动下载可以分别设置；自动检查在启动后约 30 秒和之后每 6 小时执行，自动下载仅作用于这类定时检查。",
   "guide.120":
-    "Windows x64 安装包附带 CrossbowService，TUN 依赖该服务；特权服务会对提交的配置执行顶层键白名单与公网 URL 校验。安装或更新提示文件被占用时，先关闭其他 Crossbow 实例，按安装器提示重试；服务缺失时使用完整安装包修复。安装包签名与支持范围以发布说明为准。",
+    "Windows x64 为稳定版，安装包附带 CrossbowService（TUN 依赖该服务，安装目录需位于 NTFS 卷）；特权服务会对提交的配置执行顶层键白名单与公网 URL 校验。代码签名当前为可选 Authenticode，未签名安装包会触发 SmartScreen 提示，请核对官方 GitHub Releases 来源与 SHA256SUMS。安装或更新提示文件被占用时，请先关闭其他 Crossbow 实例并按提示重试；服务缺失时使用完整安装包修复。",
   "guide.121": "查看 Windows 安装、服务与升级说明 ↗",
   "guide.windowsTrustModel": "查看 Windows 服务信任模型与安全边界 ↗",
+  "guide.windowsPlatformMatrix": "查看平台支持矩阵与已知限制 ↗",
   "guide.controllerLocal":
     "控制通道：用户态 mihomo 默认通过本地 Unix 域套接字（macOS / Linux）或命名管道（Windows）与桌面端通信，不额外暴露本机 TCP 控制端口；sing-box 与特权服务托管内核保留 127.0.0.1 回环通道。特权服务托管的控制器流量还会经过服务的本地回环控制器代理，由它校验本机 Host 并拒绝浏览器 Origin 头。",
   "guide.subSecurityTitle": "远程订阅默认清理与来源安全",
@@ -403,7 +404,8 @@ export default {
   "card.2": "下载 DMG",
   "card.3": "Developer ID 签名与公证；拖入应用程序后启动。",
   "card.4": "下载 EXE",
-  "card.5": "Windows 支持可选的 Authenticode 签名；未签名时请核对官方来源及发布页中的 SHA256SUMS。",
+  "card.5":
+    "可选 Authenticode 签名；未签名安装包会触发 SmartScreen 提示，请核对官方来源及 SHA256SUMS。",
   "card.6": "x86_64 · Ubuntu 24.04 / glibc 2.39+",
   "card.7": "下载 TAR.GZ",
   "card.8":

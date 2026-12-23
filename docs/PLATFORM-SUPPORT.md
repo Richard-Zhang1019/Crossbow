@@ -76,8 +76,10 @@ This document is the single source of truth for Crossbow platform support tiers,
 - Before experimenting with complex routing or recovery scenarios, review [TUN-RECOVERY.md](TUN-RECOVERY.md).
 
 ### Windows (`Stable / 稳定版`)
-- Authenticode signing is optional depending on release certificate secrets; unsigned installers trigger SmartScreen — verify the official GitHub Releases source and `SHA256SUMS`.
+- Single-user Windows 11 `x64` daily-use acceptance confirmed by the maintainer on 2026-12-23 (`Refs #914`); historical TUN implementation issue `#81` closed on 2026-10-29.
+- Authenticode signing is optional depending on release certificate secrets (`#847`); unsigned installers trigger Windows SmartScreen — verify the official GitHub Releases source and `SHA256SUMS`.
 - Custom install directories must be NTFS volumes and may fall back to `C:\Program Files\Crossbow` during silent upgrades.
+- Multi-user switching and RDP interactive session edge cases remain unverified beyond single-user daily use.
 - See [WINDOWS-INSTALL.md](WINDOWS-INSTALL.md), [WINDOWS-TESTING.md](WINDOWS-TESTING.md), and [WINDOWS-SERVICE-TRUST-MODEL.md](WINDOWS-SERVICE-TRUST-MODEL.md).
 
 ### iOS (`In development / 开发中`)

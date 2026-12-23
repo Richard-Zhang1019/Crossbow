@@ -83,7 +83,7 @@ Requires Ubuntu 24.04 (`glibc 2.39+`), GTK3, WebKitGTK 4.1, and AppIndicator; ex
 ### Platform notes
 
 - **macOS (Stable)**: Requires **macOS 13.0+** on Apple Silicon (`aarch64`). Configs and logs are stored in `~/Library/Application Support/com.richard.crossbow/` (data from legacy `com.crossbow.app` migrates automatically; backing up before upgrading is recommended). Before testing advanced network changes, review [TUN offline recovery](docs/TUN-RECOVERY.md).
-- **Windows (Stable)**: Requires **Windows 10 / 11 x64** (NTFS volume); TUN uses the controlled system service bundled with the installer. Field verification steps and network caveats are documented in [Windows testing](docs/WINDOWS-TESTING.md).
+- **Windows (Stable)**: Requires **Windows 10 / 11 x64** (NTFS volume); TUN uses the controlled system service bundled with the installer. Trusted Authenticode code signing is not yet configured (`#847`), so unsigned installers trigger SmartScreen — verify the official GitHub Releases source and `SHA256SUMS`. Install details and regression checks are documented in [Windows install](docs/WINDOWS-INSTALL.md) and [Windows testing](docs/WINDOWS-TESTING.md).
 - **Linux (Experimental)**: Staged adaptation for **CachyOS x86_64 + niri/Wayland** (HTTP/SOCKS works independently; optional mihomo TUN service refuses takeover when conflicting proxies, VPNs, or policy routes exist; system proxy, AppImage/DEB, and auto-update are not available yet). See [Linux known limitations](docs/PLATFORM-SUPPORT.md#linux-known-limitations), [Linux testing](docs/LINUX-TESTING.md), and [Linux network takeover](docs/LINUX-NETWORK.md).
 - Full comparison and Linux Stable graduation criteria: [Platform support matrix](docs/PLATFORM-SUPPORT.md).
 
