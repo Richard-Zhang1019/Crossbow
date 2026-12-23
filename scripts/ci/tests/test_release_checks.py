@@ -179,6 +179,15 @@ class ReleaseChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'SHA-256'):
             download_sidecar.verify(b'mirror error page', digest)
 
+    def test_macos_minimum_system_version_is_declared(self):
+        config_path = checks.ROOT / 'apps/desktop/src-tauri/tauri.conf.json'
+        config = json.loads(config_path.read_text(encoding='utf-8'))
+        minimum = config.get('bundle', {}).get('macOS', {}).get('minimumSystemVersion')
+        self.assertIsInstance(minimum, str)
+        self.assertRegex(minimum, r'^\d+\.\d+(?:\.\d+)?$')
+        major = int(minimum.split('.')[0])
+        self.assertGreaterEqual(major, 13, 'Safari 16 / Vite target requires macOS 13.0+')
+
 
 if __name__ == '__main__':
     unittest.main()

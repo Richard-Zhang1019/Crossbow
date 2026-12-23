@@ -5,6 +5,8 @@ import {
   LATEST,
   LATEST_API,
   LATEST_CHECKSUMS_URL,
+  LINUX_KNOWN_LIMITATIONS_URL,
+  PLATFORM_SUPPORT_DOC_URL,
   RELEASES,
   REPO,
 } from "../site-meta";
@@ -111,6 +113,8 @@ const PLATFORMS = {
     key: "mac",
     name: "Crossbow for macOS",
     shortName: "macOS",
+    tier: "stable",
+    tierLabel: i18n("tier.stable"),
     arch: i18n("card.1"),
     badge: i18n("home2.dlPrimaryBadgeMac"),
     cta: i18n("card.2"),
@@ -121,6 +125,8 @@ const PLATFORMS = {
     key: "win",
     name: "Crossbow for Windows",
     shortName: "Windows",
+    tier: "stable",
+    tierLabel: i18n("tier.stable"),
     arch: "x64 (Windows 10 / 11)",
     badge: i18n("home2.dlPrimaryBadgeWin"),
     cta: i18n("card.4"),
@@ -131,6 +137,8 @@ const PLATFORMS = {
     key: "linux",
     name: "Crossbow for Linux",
     shortName: "Linux",
+    tier: "experimental",
+    tierLabel: i18n("tier.experimental"),
     arch: i18n("card.6"),
     badge: i18n("home2.dlPrimaryBadgeLinux"),
     cta: i18n("card.7"),
@@ -494,13 +502,17 @@ const FAQS = [
 
     <div class="v4-dl-grid">
       <article class="v4-dl-primary" data-dl-primary data-reveal>
-        <h3 data-dl-name>{PLATFORMS.mac.name}</h3>
+        <div class="v4-dl-title-row">
+          <h3 data-dl-name>{PLATFORMS.mac.name}</h3>
+          <span class="v4-tier-badge is-stable" data-dl-tier-badge>{PLATFORMS.mac.tierLabel}</span>
+        </div>
         <p class="v4-dl-spec" data-dl-spec>{PLATFORMS.mac.arch}</p>
         <p class="v4-dl-note" data-dl-note>{PLATFORMS.mac.note}</p>
         <p class="v4-dl-linux-extra" data-dl-linux-extra hidden>
           {i18n("home2.dlLinuxThanks")}{" "}
           <a href="https://github.com/YangYuS8" target="_blank" rel="noopener noreferrer">YangYuS8</a>{" "}
           {i18n("home2.dlLinuxThanksEnd")}{" "}
+          <a href={LINUX_KNOWN_LIMITATIONS_URL} target="_blank" rel="noopener noreferrer">{i18n("home2.dlKnownLimits")}</a>{" · "}
           <a href={route("/guide/linux")}>{i18n("home2.dlLinuxGuide")}</a>
         </p>
         <div class="v4-dl-actions">
@@ -523,7 +535,10 @@ const FAQS = [
           <li class="v4-dl-other-item" data-dl-row="mac" hidden>
             <div class="v4-dl-other-head">
               <div>
-                <span class="v4-dl-other-name">macOS</span>
+                <div class="v4-dl-other-title">
+                  <span class="v4-dl-other-name">macOS</span>
+                  <span class="v4-tier-badge is-stable">{PLATFORMS.mac.tierLabel}</span>
+                </div>
                 <span class="v4-dl-other-arch">{PLATFORMS.mac.arch}</span>
               </div>
               <a class="v4-dl-other-btn" href={PLATFORMS.mac.url} target="_blank" rel="noopener noreferrer" data-dl-link="mac">{PLATFORMS.mac.cta}</a>
@@ -533,17 +548,23 @@ const FAQS = [
           <li class="v4-dl-other-item" data-dl-row="win">
             <div class="v4-dl-other-head">
               <div>
-                <span class="v4-dl-other-name">Windows</span>
+                <div class="v4-dl-other-title">
+                  <span class="v4-dl-other-name">Windows</span>
+                  <span class="v4-tier-badge is-stable">{PLATFORMS.win.tierLabel}</span>
+                </div>
                 <span class="v4-dl-other-arch">{PLATFORMS.win.arch}</span>
               </div>
               <a class="v4-dl-other-btn" href={PLATFORMS.win.url} target="_blank" rel="noopener noreferrer" data-dl-link="win">{PLATFORMS.win.cta}</a>
             </div>
             <p class="v4-dl-other-note">{PLATFORMS.win.note}</p>
           </li>
-          <li class="v4-dl-other-item" data-dl-row="linux">
+          <li class="v4-dl-other-item v4-dl-other-item--experimental" data-dl-row="linux">
             <div class="v4-dl-other-head">
               <div>
-                <span class="v4-dl-other-name">Linux</span>
+                <div class="v4-dl-other-title">
+                  <span class="v4-dl-other-name">Linux</span>
+                  <span class="v4-tier-badge is-experimental">{PLATFORMS.linux.tierLabel}</span>
+                </div>
                 <span class="v4-dl-other-arch">{PLATFORMS.linux.arch}</span>
               </div>
               <a class="v4-dl-other-btn" href={PLATFORMS.linux.url} target="_blank" rel="noopener noreferrer" data-dl-link="linux">{PLATFORMS.linux.cta}</a>
@@ -552,13 +573,15 @@ const FAQS = [
               {i18n("home2.dlLinuxThanks")}{" "}
               <a href="https://github.com/YangYuS8" target="_blank" rel="noopener noreferrer">YangYuS8</a>{" "}
               {i18n("home2.dlLinuxThanksEnd")}{" "}
+              <a href={LINUX_KNOWN_LIMITATIONS_URL} target="_blank" rel="noopener noreferrer">{i18n("home2.dlKnownLimits")}</a>{" · "}
               <a href={route("/guide/linux")}>{i18n("home2.dlLinuxGuide")}</a>
             </p>
           </li>
         </ul>
         <p class="v4-dl-footnote">
           {i18n("home2.dlIosNote")}{" "}
-          <a href={route("/features/support-matrix")}>{i18n("download.3")}</a>
+          <a href={route("/features/support-matrix")}>{i18n("download.3")}</a>{" · "}
+          <a href={PLATFORM_SUPPORT_DOC_URL} target="_blank" rel="noopener noreferrer">{i18n("home2.dlCanonicalMatrix")}</a>
         </p>
       </div>
     </div>

@@ -1,0 +1,75 @@
+/* Secondary experimental platform placement on /download (Refs #848). */
+.download-experimental {
+  max-width: 960px;
+  margin: 36px auto 0;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+}
+.download-experimental-head {
+  margin-bottom: 14px;
+}
+.download-experimental-head h2 {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+.download-experimental-head p {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--dim);
+}
+.download-platform--experimental {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 20px 32px;
+  align-items: center;
+  padding: 24px 28px;
+  border-style: dashed;
+  background: var(--bg);
+}
+.download-platform--experimental h3 {
+  font-size: 20px;
+  margin-block: 10px 8px;
+}
+.download-platform--experimental .platform-actions {
+  margin-top: 0;
+  min-height: 0;
+  align-items: flex-end;
+  gap: 8px;
+}
+.download-platform--experimental .secondary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 8px 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.download-platform--experimental .secondary-button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.platform-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.platform-links .text-link {
+  min-height: 32px;
+  font-size: 13px;
+}
+@media (max-width: 760px) {
+  .download-platform--experimental {
+    grid-template-columns: 1fr;
+    padding: 22px;
+  }
+  .download-platform--experimental .platform-actions {
+    align-items: flex-start;
+  }
+}

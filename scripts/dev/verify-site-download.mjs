@@ -60,6 +60,8 @@ const browser = await chromium.launch({
 
 const MAC_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const LINUX_UA =
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const IOS_UA =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
 
@@ -150,9 +152,23 @@ async function scenario(
   await page.screenshot({ path: `${out}/${prefix}-${name}.png` });
   const state = await page.evaluate(() => ({
     headline: document.querySelector(".section-heading p")?.textContent ?? null,
-    buttons: [...document.querySelectorAll(".download-platform .primary-button")].map((a) => a.getAttribute("href")),
+    buttons: [...document.querySelectorAll(".download-platform [data-download-action]")].map((a) =>
+      a.getAttribute("href"),
+    ),
+    stableCards: document.querySelectorAll(".download-platforms .download-platform .tier-badge--stable").length,
+    experimentalCards: document.querySelectorAll(".download-experimental .download-platform--experimental .tier-badge--experimental").length,
+    experimentalPrimaryButtons: document.querySelectorAll(".download-experimental .primary-button").length,
+    hasKnownLimitsLink: Boolean(
+      document.querySelector('.download-experimental a[href*="docs/PLATFORM-SUPPORT.md#linux-known-limitations"]'),
+    ),
+    hasCanonicalMatrixLink: Boolean(
+      document.querySelector('.download-links a[href*="docs/PLATFORM-SUPPORT.md"]'),
+    ),
     hasChecksums: Boolean(document.querySelector(".download-links a[href*='SHA256SUMS']")),
     recommendedTitles: [...document.querySelectorAll(".download-platform.recommended h3")].map((h) => h.textContent),
+    recommendedExperimental: Boolean(
+      document.querySelector(".download-experimental .download-platform--experimental.recommended .tier-badge--experimental"),
+    ),
     badgeCount: document.querySelectorAll(".download-platform .platform-badge").length,
     cachedRaw: localStorage.getItem("crossbow-release-cache-v1"),
   }));
@@ -205,6 +221,7 @@ let fresh;
 let stale;
 let failed;
 let ready;
+let linux;
 let ios;
 let home;
 let homeOsDarkSiteLight;
@@ -240,6 +257,15 @@ try {
         document.querySelector(".section-heading p")?.textContent?.includes("v0.15.3") &&
           document.querySelectorAll(".download-platform.recommended").length === 1 &&
           localStorage.getItem("crossbow-release-cache-v1")?.includes("v0.15.3"),
+      ),
+  });
+  linux = await scenario("linux", {
+    api: "ok",
+    userAgent: LINUX_UA,
+    waitReady: () =>
+      Boolean(
+        document.querySelector(".section-heading p")?.textContent?.includes("v0.15.3") &&
+          document.querySelectorAll(".download-platform.recommended").length === 1,
       ),
   });
   ios = await scenario("ios", {
@@ -393,7 +419,16 @@ assert.equal(ready.buttons[0], "https://example.test/a.dmg");
 assert.equal(ready.recommendedTitles.length, 1);
 assert.equal(ready.recommendedTitles[0], "Crossbow for macOS");
 assert.equal(ready.badgeCount, 1);
+assert.equal(ready.stableCards, 2, "two stable platforms stay in the primary grid");
+assert.equal(ready.experimentalCards, 1, "Linux sits in the secondary experimental section");
+assert.equal(ready.experimentalPrimaryButtons, 0, "experimental Linux uses secondary CTA styling");
+assert.equal(ready.hasKnownLimitsLink, true, "experimental Linux links to known limitations");
+assert.equal(ready.hasCanonicalMatrixLink, true, "download page links to canonical platform matrix");
 assert(JSON.parse(ready.cachedRaw || "{}")?.info?.version === "v0.15.3", "release lookup populates 10-minute cache");
+
+assert.equal(linux.recommendedTitles.length, 1);
+assert.equal(linux.recommendedTitles[0], "Crossbow for Linux");
+assert.equal(linux.recommendedExperimental, true, "Linux visitors still see the experimental badge");
 
 assert.equal(ios.recommendedTitles.length, 0, "iOS visitors are never recommended desktop macOS");
 assert.equal(ios.badgeCount, 0);
@@ -426,6 +461,7 @@ const allErrors = [
   ...stale.errors,
   ...failed.errors,
   ...ready.errors,
+  ...linux.errors,
   ...ios.errors,
   ...home.errors,
   ...homeOsDarkSiteLight.errors,
