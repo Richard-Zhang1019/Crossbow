@@ -10,7 +10,7 @@
 ## 工程约定
 
 - 桌面是 React/TS + Tauri 2/Rust；后端测试用 `cargo test --lib --manifest-path apps/desktop/src-tauri/Cargo.toml`。
-- UI 改动必须真实渲染检查：运行 `pnpm verify:desktop` 及相关的 `scripts/dev/verify-*.mjs`；历史设计稿不是当前实现标准。
+- UI 改动必须真实渲染检查：运行 `pnpm verify:desktop` 及相关的 `scripts/dev/verify-*.mjs`；设计稿与预览图不提交入库（#861）。
 - 通知统一走现有 service；禁止新增私有 toast/flash；失败保留后端真实状态，详见 [通知约定](docs/NOTIFICATIONS.md)。
 - 配置、内核、TUN 改动要验证成功、失败与回滚路径，详见 [质量交付](docs/QUALITY.md)。
 - 发版与版本号修改只用仓库脚本，详见 [发版流程](docs/RELEASE.md)。
