@@ -83,7 +83,7 @@ This document is the single source of truth for Crossbow platform support tiers,
 - See [WINDOWS-INSTALL.md](WINDOWS-INSTALL.md), [WINDOWS-TESTING.md](WINDOWS-TESTING.md), and [WINDOWS-SERVICE-TRUST-MODEL.md](WINDOWS-SERVICE-TRUST-MODEL.md).
 
 ### iOS (`In development / 开发中`)
-- Currently limited to local physical-device testing; not yet distributed via TestFlight or the App Store. See [IOS-MVP.md](IOS-MVP.md).
+- Currently limited to local physical-device testing; not yet distributed via TestFlight or the App Store. Archive, export, and App Store Connect upload are available through the manual `ios-release` workflow once Apple distribution secrets are configured; see [RELEASE.md](RELEASE.md#ios) and [IOS-MVP.md](IOS-MVP.md).
 
 ---
 

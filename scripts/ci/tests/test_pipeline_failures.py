@@ -502,6 +502,27 @@ exit 0
             self.assertIn('usage:', result.stderr)
             self.assertEqual(log, '')
 
+    def test_ios_release_workflow_fails_closed_without_secrets(self):
+        workflow = (
+            Path(__file__).resolve().parents[3]
+            / '.github/workflows/ios-release.yml'
+        )
+        text = workflow.read_text(encoding='utf-8')
+        self.assertIn('workflow_dispatch', text)
+        self.assertNotIn('pull_request:', text)
+        self.assertIn('scripts/ios/distribute.py preflight', text)
+        for name in (
+            'APPLE_TEAM_ID',
+            'IOS_DISTRIBUTION_CERTIFICATE',
+            'IOS_APPSTORE_PROFILE',
+            'IOS_TUNNEL_APPSTORE_PROFILE',
+            'APP_STORE_CONNECT_API_KEY_ID',
+            'APP_STORE_CONNECT_ISSUER_ID',
+            'APP_STORE_CONNECT_API_KEY',
+        ):
+            self.assertIn(f'secrets.{name}', text)
+        self.assertNotIn('BEGIN PRIVATE KEY', text)
+
     def test_linux_workflows_use_the_shared_installer(self):
         for workflow in (RELEASE_WORKFLOW, BUILD_WORKFLOW, LINUX_E2E_WORKFLOW):
             with self.subTest(workflow=workflow.name):
