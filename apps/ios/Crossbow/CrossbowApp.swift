@@ -68,7 +68,17 @@ struct RootView: View {
         }
         .toolbarBackground(Studio.chrome, for: .tabBar)
         .toolbarBackground(.visible, for: .tabBar)
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.json], allowsMultipleSelection: false) { result in
+        .fileImporter(
+            isPresented: $importing,
+            allowedContentTypes: [
+                .json,
+                .plainText,
+                UTType(filenameExtension: "yaml"),
+                UTType(filenameExtension: "yml"),
+                UTType(filenameExtension: "conf")
+            ].compactMap { $0 },
+            allowsMultipleSelection: false
+        ) { result in
             do {
                 guard let url = try result.get().first else { return }
                 let accessed = url.startAccessingSecurityScopedResource()
@@ -76,7 +86,7 @@ struct RootView: View {
                 let data = try BoundedFileReader.read(url: url, maxBytes: 1_048_576)
                 tunnel.importConfiguration(data: data, name: url.deletingPathExtension().lastPathComponent, source: .local)
             } catch {
-                tunnel.reportImportError(title: "无法读取配置文件", description: "请确认选择了不超过 1 MB 的本地 JSON 文件。")
+                tunnel.reportImportError(title: "无法读取配置文件", description: "请确认选择了不超过 1 MB 的 Clash YAML、sing-box JSON、Base64 或分享链接文件。")
             }
         }
         .onChange(of: scenePhase) { _, phase in

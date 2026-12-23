@@ -2,6 +2,13 @@ import Foundation
 import CryptoKit
 import Darwin
 
+enum SubscriptionFormat: String, Codable, Equatable {
+    case singBoxJSON = "sing-box JSON"
+    case clashYAML = "Clash YAML"
+    case base64 = "Base64 节点列表"
+    case shareLinks = "分享链接"
+}
+
 struct ConfigurationError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
@@ -14,9 +21,10 @@ struct ConfigurationSnapshot: Codable {
     let config: String
     let digest: String
     let compatWarnings: [String]
+    let sourceFormat: SubscriptionFormat
 
     enum CodingKeys: String, CodingKey {
-        case schemaVersion, coreVersion, revision, name, config, digest, compatWarnings
+        case schemaVersion, coreVersion, revision, name, config, digest, compatWarnings, sourceFormat
     }
 
     init(from decoder: Decoder) throws {
@@ -28,6 +36,7 @@ struct ConfigurationSnapshot: Codable {
         config = try container.decode(String.self, forKey: .config)
         digest = try container.decode(String.self, forKey: .digest)
         compatWarnings = try container.decodeIfPresent([String].self, forKey: .compatWarnings) ?? []
+        sourceFormat = try container.decodeIfPresent(SubscriptionFormat.self, forKey: .sourceFormat) ?? .singBoxJSON
     }
 
     static func tunInbound(ipv6Enabled: Bool = true, bypassLan: Bool = false) -> [String: Any] {
@@ -61,24 +70,30 @@ struct ConfigurationSnapshot: Codable {
         return inbound
     }
 
-    init(name: String, data: Data, ipv6Enabled: Bool = true, bypassLan: Bool = false) throws {
+    init(
+        name: String,
+        data: Data,
+        ipv6Enabled: Bool = true,
+        bypassLan: Bool = false,
+        sourceFormatOverride: SubscriptionFormat? = nil,
+        inheritedWarnings: [String] = []
+    ) throws {
         guard data.count <= 1_048_576 else { throw ConfigurationError(message: "配置超过 1 MB，请精简后导入。") }
-        let parsed: Any
-        do {
-            parsed = try JSONSerialization.jsonObject(with: data)
-        } catch {
-            throw ConfigurationError(message: "该配置不是有效的 sing-box JSON（可能为 Base64 节点列表或 Clash YAML）；当前版本仅支持 sing-box JSON。")
-        }
-        guard var object = parsed as? [String: Any] else {
-            throw ConfigurationError(message: "该配置不是有效的 sing-box JSON（可能为 Base64 节点列表或 Clash YAML）；当前版本仅支持 sing-box JSON。")
+        let resolved = try Self.resolveInput(data: data)
+        var object = resolved.object
+        let detectedFormat = sourceFormatOverride ?? resolved.format
+        var warnings = inheritedWarnings + resolved.warnings
+        if let outbounds = object["outbounds"] as? [[String: Any]] {
+            if outbounds.contains(where: { $0["protocol"] != nil }) {
+                throw ConfigurationError(message: "检测到 V2Ray 原生 JSON，暂不支持其配置语义；请使用 Clash YAML、sing-box JSON、Base64 或分享链接列表。")
+            }
         }
         guard let outbounds = object["outbounds"] as? [[String: Any]], !outbounds.isEmpty else {
-            throw ConfigurationError(message: "首个验证包需要包含 outbounds 的 sing-box JSON；Clash 订阅将在后续接入。")
+            throw ConfigurationError(message: "配置缺少有效的 outbounds 或 proxies 节点；支持 sing-box JSON、Clash YAML、Base64 与分享链接列表。")
         }
         let allowed: Set<String> = ["log", "dns", "inbounds", "outbounds", "route", "experimental"]
         guard Set(object.keys).isSubset(of: allowed) else { throw ConfigurationError(message: "配置包含本验证包尚未支持的顶级字段。") }
         guard object["dns"] is [String: Any] else { throw ConfigurationError(message: "请提供完整的 DNS 配置。") }
-        var warnings: [String] = []
         if let expValue = object["experimental"] {
             guard var experimental = expValue as? [String: Any],
                   Set(experimental.keys).isSubset(of: ["cache_file"]) else {
@@ -142,13 +157,141 @@ struct ConfigurationSnapshot: Codable {
         route["auto_detect_interface"] = true
         object["route"] = route
         let rendered = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        guard rendered.count <= 1_048_576 else {
+            throw ConfigurationError(message: "转换后的配置超过 1 MB，请精简订阅后重试。")
+        }
+        var dedupedWarnings: [String] = []
+        var seenWarnings: Set<String> = []
+        for warning in warnings where seenWarnings.insert(warning).inserted {
+            dedupedWarnings.append(warning)
+        }
         self.schemaVersion = 1
         self.coreVersion = CoreVersion.singBox
         self.revision = UUID()
         self.name = String(name.prefix(80))
         self.config = String(decoding: rendered, as: UTF8.self)
         self.digest = Self.hash(rendered)
-        self.compatWarnings = warnings
+        self.compatWarnings = dedupedWarnings
+        self.sourceFormat = detectedFormat
+    }
+
+    private static func resolveInput(data: Data) throws -> (object: [String: Any], format: SubscriptionFormat, warnings: [String]) {
+        guard let rawText = String(data: data, encoding: .utf8) else {
+            throw ConfigurationError(message: "配置文件不是有效的 UTF-8 文本；支持 sing-box JSON、Clash YAML、Base64 与分享链接列表。")
+        }
+        var text = rawText
+        if text.hasPrefix("\u{FEFF}") {
+            text.removeFirst()
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw ConfigurationError(message: "配置内容为空；支持 sing-box JSON、Clash YAML、Base64 与分享链接列表。")
+        }
+
+        // 1. JSON object / array
+        if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") {
+            let parsed: Any
+            do {
+                parsed = try JSONSerialization.jsonObject(with: Data(trimmed.utf8))
+            } catch {
+                throw ConfigurationError(message: "无法解析 JSON 配置；支持 sing-box JSON、Clash YAML、Base64 与分享链接列表。")
+            }
+            guard let object = parsed as? [String: Any] else {
+                throw ConfigurationError(message: "JSON 配置顶层必须是对象；支持 sing-box JSON、Clash YAML、Base64 与分享链接列表。")
+            }
+            if object["outbounds"] != nil {
+                return (object, .singBoxJSON, [])
+            }
+            if object["proxies"] != nil || object["proxy-groups"] != nil || object["proxy-providers"] != nil {
+                let yamlValue = Self.yamlValue(from: object)
+                let converted = try ClashConverter.convert(yamlValue)
+                return (converted.singBoxObject, .clashYAML, converted.warnings)
+            }
+            return (object, .singBoxJSON, [])
+        }
+
+        // 2. Raw URI share-link list
+        if ShareLinkParser.looksLikeShareLinkList(trimmed) {
+            let clashDoc = try ShareLinkParser.parseShareLinks(trimmed)
+            let converted = try ClashConverter.convert(clashDoc)
+            return (converted.singBoxObject, .shareLinks, converted.warnings)
+        }
+
+        // 3. YAML mapping (Clash YAML or YAML-encoded sing-box config)
+        var yamlError: ConfigurationError?
+        do {
+            let parsedYAML = try YAMLParser.parse(trimmed)
+            if case .object(let dict) = parsedYAML {
+                if dict["outbounds"] != nil,
+                   let jsonObj = Self.jsonValue(from: parsedYAML) as? [String: Any] {
+                    return (jsonObj, .singBoxJSON, [])
+                }
+                if ClashConverter.looksLikeClashDocument(dict) {
+                    let converted = try ClashConverter.convert(parsedYAML)
+                    return (converted.singBoxObject, .clashYAML, converted.warnings)
+                }
+            }
+        } catch let err as ConfigurationError {
+            yamlError = err
+        }
+
+        // 4. Base64-encoded share-link list
+        if let decoded = ShareLinkParser.decodeBase64UTF8(trimmed),
+           decoded.contains("://") {
+            let clashDoc = try ShareLinkParser.parseBase64(trimmed)
+            let converted = try ClashConverter.convert(clashDoc)
+            return (converted.singBoxObject, .base64, converted.warnings)
+        }
+
+        if let yamlError {
+            throw yamlError
+        }
+        throw ConfigurationError(message: "无法识别配置格式；支持 sing-box JSON、Clash YAML、Base64 节点列表与分享链接。")
+    }
+
+    private static func yamlValue(from json: Any) -> YAMLValue {
+        switch json {
+        case is NSNull:
+            return .null
+        case let num as NSNumber:
+            if CFGetTypeID(num) == CFBooleanGetTypeID() {
+                return .bool(num.boolValue)
+            }
+            let objCType = String(cString: num.objCType)
+            if objCType == "d" || objCType == "f" {
+                return .double(num.doubleValue)
+            }
+            return .int(num.int64Value)
+        case let str as String:
+            return .string(str)
+        case let arr as [Any]:
+            return .array(arr.map { Self.yamlValue(from: $0) })
+        case let dict as [String: Any]:
+            var out: [String: YAMLValue] = [:]
+            for (k, v) in dict {
+                out[k] = Self.yamlValue(from: v)
+            }
+            return .object(out)
+        default:
+            return .null
+        }
+    }
+
+    private static func jsonValue(from yaml: YAMLValue) -> Any {
+        switch yaml {
+        case .null: return NSNull()
+        case .bool(let b): return b
+        case .int(let i): return i
+        case .double(let d): return d
+        case .string(let s): return s
+        case .array(let arr): return arr.map { Self.jsonValue(from: $0) }
+        case .object(let dict):
+            var out: [String: Any] = [:]
+            for (k, v) in dict {
+                out[k] = Self.jsonValue(from: v)
+            }
+            return out
+        }
     }
     func validate() throws {
         guard schemaVersion == 1, coreVersion == CoreVersion.singBox, config.utf8.count <= 1_048_576,
@@ -586,7 +729,7 @@ struct SharedFiles {
     func load() throws -> ConfigurationSnapshot {
         let url = root.appendingPathComponent("active.json")
         guard FileManager.default.fileExists(atPath: url.path) else {
-            throw ConfigurationError(message: "请先在配置页导入 sing-box JSON，或使用直连验证配置。")
+            throw ConfigurationError(message: "请先在配置页导入订阅或配置文件，或使用直连验证配置。")
         }
         let data = try BoundedFileReader.read(url: url, maxBytes: 2_097_152)
         var value = try JSONDecoder().decode(ConfigurationSnapshot.self, from: data)

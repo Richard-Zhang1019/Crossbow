@@ -38,7 +38,7 @@ struct ProfilesView: View {
                             Text(tunnel.profileName ?? "尚未导入配置")
                                 .font(.title3.weight(.semibold))
                                 .foregroundStyle(Studio.ink)
-                            Text(tunnel.profileName == nil ? "支持 sing-box JSON（最大 1 MB）" : "sing-box JSON · \(tunnel.nodes.count) 个节点")
+                            Text(tunnel.profileName == nil ? "支持 Clash YAML、sing-box JSON、Base64 与分享链接（最大 1 MB）" : "\(tunnel.activeProfile?.format ?? "sing-box JSON") · \(tunnel.nodes.count) 个节点")
                                 .font(.caption)
                                 .foregroundStyle(Studio.secondary)
                         }
@@ -142,7 +142,7 @@ struct ProfilesView: View {
                                                 .font(.subheadline.weight(.medium))
                                                 .foregroundStyle(Studio.ink)
                                                 .lineLimit(1)
-                                            Text("\(item.source.label) · \(item.nodesCount) 个节点")
+                                            Text("\(item.source.label) · \(item.format) · \(item.nodesCount) 个节点")
                                                 .font(.caption)
                                                 .foregroundStyle(Studio.secondary)
                                         }
@@ -167,7 +167,7 @@ struct ProfilesView: View {
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
-                                .disabled(locked)
+                                .disabled(locked || tunnel.isImportingRemote)
                             }
                         }
                         .padding(.vertical, 6)
@@ -183,15 +183,15 @@ struct ProfilesView: View {
                         showImportURL = true
                     } label: {
                         StudioRow(
-                            title: "粘贴配置链接",
+                            title: "粘贴订阅链接或节点",
                             symbol: "link",
                             symbolColor: Studio.accent,
-                            subtitle: "HTTPS 远程 sing-box JSON 链接",
+                            subtitle: "HTTPS 订阅、分享链接、Base64 或 Clash YAML",
                             chevron: true
                         )
                     }
                     .buttonStyle(.plain)
-                    .disabled(locked)
+                    .disabled(locked || tunnel.isImportingRemote)
 
                     Divider().overlay(Studio.line)
 
@@ -199,12 +199,12 @@ struct ProfilesView: View {
                         StudioRow(
                             title: "从「文件」App 导入",
                             symbol: "doc.badge.plus",
-                            subtitle: "sing-box JSON · 最大 1 MB",
+                            subtitle: "Clash YAML / sing-box JSON / Base64 · 最大 1 MB",
                             chevron: true
                         )
                     }
                     .buttonStyle(.plain)
-                    .disabled(locked)
+                    .disabled(locked || tunnel.isImportingRemote)
                 }
 
                 if locked {
@@ -240,7 +240,7 @@ struct ProfilesView: View {
                                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Studio.lineStrong, lineWidth: 1))
                         }
                         .buttonStyle(.plain)
-                        .disabled(locked)
+                        .disabled(locked || tunnel.isImportingRemote)
                     }
                     .padding(.bottom, 14)
                 } label: {
@@ -268,8 +268,8 @@ struct ProfilesView: View {
                 } label: {
                     Image(systemName: "plus")
                 }
-                .disabled(locked)
-                .accessibilityLabel("导入配置链接")
+                .disabled(locked || tunnel.isImportingRemote)
+                .accessibilityLabel("导入订阅或配置")
             }
         }
         .sheet(isPresented: $showImportURL) {

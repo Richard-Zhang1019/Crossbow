@@ -297,7 +297,6 @@ final class TunnelManager: ObservableObject {
             return false
         }
         do {
-            cancelAllProbesSilently()
             let snapshot = try ConfigurationSnapshot(
                 name: name,
                 data: data,
@@ -306,6 +305,7 @@ final class TunnelManager: ObservableObject {
             )
             let files = try SharedFiles.appGroup()
             let record = try files.saveProfileSnapshot(snapshot, source: source, sourceURL: sourceURL, compatWarnings: snapshot.compatWarnings)
+            cancelAllProbesSilently()
             activeProfileID = record.id
             baseSnapshot = snapshot
             applyLoadedSnapshot(snapshot, preserveProbes: false)
@@ -313,17 +313,44 @@ final class TunnelManager: ObservableObject {
             profiles = files.listProfiles()
             rebuildDiagnostics()
             let detail = snapshot.compatWarnings.isEmpty
-                ? "共识别 \(nodes.count) 个代理节点；连接时由固定版本内核完成最终校验。"
-                : "共识别 \(nodes.count) 个代理节点（含 \(snapshot.compatWarnings.count) 项兼容适配，详见兼容检查）。"
+                ? "格式：\(snapshot.sourceFormat.rawValue)，共识别 \(nodes.count) 个代理节点；连接时由固定版本内核完成最终校验。"
+                : "格式：\(snapshot.sourceFormat.rawValue)，共识别 \(nodes.count) 个代理节点（含 \(snapshot.compatWarnings.count) 项兼容提示，详见兼容检查）。"
             notices.publish(id, kind: .success, title: "配置已导入", description: detail)
             return true
         } catch let error as ConfigurationError {
             notices.publish(id, kind: .error, title: "配置导入失败", description: error.message)
             return false
         } catch {
-            notices.publish(id, kind: .error, title: "配置导入失败", description: "请检查 JSON 格式及文件权限。")
+            notices.publish(id, kind: .error, title: "配置导入失败", description: "请检查配置格式及文件权限。")
             return false
         }
+    }
+
+    @discardableResult
+    func importFromInput(_ rawInput: String, name: String) async -> Bool {
+        let id = importOperationID
+        guard !connected && !pending else {
+            notices.publish(id, kind: .info, title: "请先断开连接再导入订阅")
+            return false
+        }
+        guard !isImportingRemote else { return false }
+        let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            notices.publish(id, kind: .error, title: "输入为空", description: "请输入 HTTPS 订阅链接，或直接粘贴分享链接 / Base64 / Clash YAML / sing-box JSON。")
+            return false
+        }
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("https://") {
+            return await importFromURL(trimmed, name: name)
+        }
+        if lower.hasPrefix("http://") {
+            notices.publish(id, kind: .error, title: "订阅链接无效", description: "远程订阅仅支持以 https:// 开头的链接。")
+            return false
+        }
+        let resolvedName = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "粘贴订阅"
+            : name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return importConfiguration(data: Data(trimmed.utf8), name: resolvedName, source: .local, operationID: id)
     }
 
     @discardableResult
@@ -333,6 +360,7 @@ final class TunnelManager: ObservableObject {
             notices.publish(id, kind: .info, title: "请先断开连接再导入订阅")
             return false
         }
+        guard !isImportingRemote else { return false }
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(), scheme == "https",
@@ -348,7 +376,7 @@ final class TunnelManager: ObservableObject {
 
         do {
             var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-            request.setValue("sing-box/\(CoreVersion.singBox) (Crossbow-iOS)", forHTTPHeaderField: "User-Agent")
+            request.setValue("Crossbow-iOS (sing-box/\(CoreVersion.singBox); clash-verge-compatible)", forHTTPHeaderField: "User-Agent")
             let (bytes, response) = try await session.bytes(for: request)
             if let http = response as? HTTPURLResponse {
                 guard (200...299).contains(http.statusCode) else {
@@ -374,15 +402,15 @@ final class TunnelManager: ObservableObject {
                 : name.trimmingCharacters(in: .whitespacesAndNewlines)
             return importConfiguration(data: data, name: finalName, source: .remote, sourceURL: trimmed, operationID: id)
         } catch {
-            notices.publish(id, kind: .error, title: "无法获取远程配置", description: "请检查网络连接、HTTPS 证书或确认链接返回 sing-box JSON 格式。")
+            notices.publish(id, kind: .error, title: "无法获取远程配置", description: "请检查网络连接、HTTPS 证书或确认链接返回 Clash YAML、sing-box JSON、Base64 或分享链接格式。")
             return false
         }
     }
 
     func activateProfile(_ record: SavedProfileRecord) {
         let id = UUID()
-        guard !connected && !pending else {
-            notices.publish(id, kind: .info, title: "请先断开连接再切换配置")
+        guard !connected && !pending && !isImportingRemote else {
+            notices.publish(id, kind: .info, title: isImportingRemote ? "正在导入订阅，请稍候" : "请先断开连接再切换配置")
             return
         }
         do {
