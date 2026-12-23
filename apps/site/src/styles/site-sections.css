@@ -181,15 +181,48 @@ h2:hover .anchor-button,
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+.platform-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.tier-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.tier-badge--stable {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.tier-badge--experimental {
+  background: #fef3e2;
+  color: #9a5400;
+}
+:root[data-theme="dark"] .tier-badge--experimental {
+  background: #332718;
+  color: #f0b96b;
+}
+.tier-badge--dev {
+  background: var(--surface-2);
+  color: var(--dim);
+}
 .platform-badge {
   align-self: flex-start;
-  margin-top: 8px;
-  padding: 3px 8px;
-  border-radius: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent);
   font-size: 12px;
   font-weight: 600;
+  line-height: 1.5;
 }
 .download-platform.recommended {
   border-color: var(--accent);

@@ -6,7 +6,7 @@
     </picture>
   </a>
   <h1>Crossbow</h1>
-  <p>让连接，清晰可见 —— 面向 macOS、Windows 与 Linux 的开源桌面代理客户端。</p>
+  <p>让连接，清晰可见 —— 面向 macOS 与 Windows 的开源桌面代理客户端（提供实验性 Linux 支持）。</p>
   <p>
     <a href="https://crossbow-client.netlify.app/zh/">官网</a> ·
     <a href="https://crossbow-client.netlify.app/zh/features">功能详解</a> ·
@@ -25,7 +25,7 @@ Crossbow 使用 **Tauri 2**、**React** 与 **Rust** 构建，支持 **mihomo** 
 
 **当前版本：** [v0.16.3](https://github.com/Richard-Zhang1019/Crossbow/releases/tag/v0.16.3)。
 
-提供已签名与公证的 macOS Apple Silicon DMG、附带受控 TUN 服务的 Windows x64 安装包，以及实验性的 Linux x86_64 压缩包。
+提供正式稳定版的 macOS Apple Silicon DMG（已签名与公证）与 Windows x64 安装包（附带受控 TUN 服务），另提供实验性的 Linux x86_64 压缩包。支持级别、系统要求与已知限制见 [平台支持矩阵](docs/PLATFORM-SUPPORT.md)。
 
 ## 核心特性
 
@@ -61,11 +61,16 @@ Crossbow 使用 **Tauri 2**、**React** 与 **Rust** 构建，支持 **mihomo** 
 
 ## 安装与使用
 
-| 平台 | 安装包 | 说明 |
-|---|---|---|
-| macOS Apple Silicon | [下载 DMG](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.3/Crossbow_0.16.3_aarch64.dmg) | 拖入「应用程序」后启动；Developer ID 签名与公证 |
-| Windows x64 | [下载安装程序](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.3/Crossbow_0.16.3_x64-setup.exe) | 安装后启动；可选 Authenticode 签名（取决于发布证书配置），未签名时请核对官方来源及校验文件 |
-| Linux x86_64（实验性） | [下载 tar.gz](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.3/Crossbow_0.16.3_linux_x86_64.tar.gz) | 解压后以普通用户运行 `run.sh`；依赖及 TUN 安装见包内 `README.txt` |
+| 平台 | 支持级别 | 安装包 | 系统要求与说明 |
+|---|---|---|---|
+| macOS Apple Silicon | ![稳定版](https://img.shields.io/badge/级别-稳定版-1b7247) | [下载 DMG](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.3/Crossbow_0.16.3_aarch64.dmg) | macOS 13.0+（`arm64`）；拖入「应用程序」后启动；Developer ID 签名与公证 |
+| Windows x64 | ![稳定版](https://img.shields.io/badge/级别-稳定版-1b7247) | [下载安装程序](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.3/Crossbow_0.16.3_x64-setup.exe) | Windows 10 / 11 x64（NTFS）；可选 Authenticode 签名，未签名时请核对官方来源及校验文件 |
+
+### 实验性平台
+
+![实验版](https://img.shields.io/badge/级别-实验版-b45309) **Linux x86_64** — [下载 tar.gz](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.3/Crossbow_0.16.3_linux_x86_64.tar.gz)
+
+需 Ubuntu 24.04（`glibc 2.39+`）、GTK3、WebKitGTK 4.1 与 AppIndicator；解压后以普通用户运行 `run.sh`（依赖及可选 TUN 安装见包内 `README.txt`）。暂不支持系统代理开关、AppImage/DEB/RPM 与应用内自动更新；安装前请先阅读 [Linux 已知限制](docs/PLATFORM-SUPPORT.md#linux-known-limitations) 与 [平台支持矩阵](docs/PLATFORM-SUPPORT.md)。
 
 > 正式安装包与更新说明均以 [GitHub Releases](https://github.com/Richard-Zhang1019/Crossbow/releases/latest) 为准（附 `SHA256SUMS` 校验文件）。应用内可在「设置 → 日志与更新 → 软件更新」检查并安装更新（`main` 分支可能包含尚未发布的改动；第三方许可见 [THIRD-PARTY-NOTICES](docs/THIRD-PARTY-NOTICES.md)）。
 
@@ -77,9 +82,10 @@ Crossbow 使用 **Tauri 2**、**React** 与 **Rust** 构建，支持 **mihomo** 
 
 ### 平台说明
 
-- **macOS**：配置和日志位于 `~/Library/Application Support/com.richard.crossbow/`（旧版 `com.crossbow.app` 数据会自动迁移，升级前仍建议备份）。调整复杂网络配置前建议先了解 [TUN 离线恢复说明](docs/TUN-RECOVERY.md)。
-- **Windows**：持续完善中，TUN 使用安装包附带的受控系统服务；实机验收流程与已知边界见 [Windows 测试说明](docs/WINDOWS-TESTING.md)。
-- **Linux（实验性）**：面向 **CachyOS x86_64 + niri/Wayland** 分阶段适配（显式 HTTP/SOCKS 代理可独立使用；可选 mihomo TUN 服务在检测到其他代理/VPN/策略路由时拒绝接管；系统代理、AppImage/DEB 与应用内更新暂未开放）。详情见 [Linux 测试说明](docs/LINUX-TESTING.md) 与 [Linux 网络接管](docs/LINUX-NETWORK.md)。
+- **macOS（稳定版）**：要求 **macOS 13.0+** 与 Apple Silicon（`arm64`）。配置和日志位于 `~/Library/Application Support/com.richard.crossbow/`（旧版 `com.crossbow.app` 数据会自动迁移，升级前仍建议备份）。调整复杂网络配置前建议先了解 [TUN 离线恢复说明](docs/TUN-RECOVERY.md)。
+- **Windows（稳定版）**：要求 **Windows 10 / 11 x64**（NTFS 卷）；TUN 使用安装包附带的受控系统服务。受信任的 Authenticode 代码签名尚未配置（`#847`），未签名安装包会触发 SmartScreen 提示，请核对官方来源及 `SHA256SUMS`。安装与回归验收说明见 [Windows 安装说明](docs/WINDOWS-INSTALL.md) 与 [Windows 测试说明](docs/WINDOWS-TESTING.md)。
+- **Linux（实验版）**：面向 **CachyOS x86_64 + niri/Wayland** 分阶段适配（显式 HTTP/SOCKS 代理可独立使用；可选 mihomo TUN 服务在检测到其他代理/VPN/策略路由时拒绝接管；系统代理、AppImage/DEB 与应用内更新暂未开放）。详情见 [Linux 已知限制](docs/PLATFORM-SUPPORT.md#linux-known-limitations)、[Linux 测试说明](docs/LINUX-TESTING.md) 与 [Linux 网络接管](docs/LINUX-NETWORK.md)。
+- 完整能力对照与 Linux 稳定版出口标准见 [平台支持矩阵](docs/PLATFORM-SUPPORT.md)。
 
 ## 开发
 
@@ -111,7 +117,7 @@ apps/ios              iOS 工程骨架
 docs                  架构设计、验证规范、发版与恢复说明
 ```
 
-设计文档与维护规范：[DESIGN](docs/DESIGN.md) · [DESIGN-SYSTEM](docs/DESIGN-SYSTEM.md) · [MVP](docs/MVP.md) · [ROADMAP](docs/ROADMAP.md) · [RELEASE](docs/RELEASE.md) · [MIHOMO-CONTROL](docs/MIHOMO-CONTROL.md) · [PRIVACY](docs/PRIVACY.md)。
+设计文档与维护规范：[PLATFORM-SUPPORT](docs/PLATFORM-SUPPORT.md) · [DESIGN](docs/DESIGN.md) · [DESIGN-SYSTEM](docs/DESIGN-SYSTEM.md) · [MVP](docs/MVP.md) · [ROADMAP](docs/ROADMAP.md) · [RELEASE](docs/RELEASE.md) · [MIHOMO-CONTROL](docs/MIHOMO-CONTROL.md) · [PRIVACY](docs/PRIVACY.md)。
 
 ## 匿名使用统计
 

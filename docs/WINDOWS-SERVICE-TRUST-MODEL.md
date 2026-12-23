@@ -40,4 +40,4 @@
 - **CI 自动验证**：
   - `cargo test -p crossbow-service`：覆盖 SDDL 解析、真实目录/文件 ACL 收紧、`normal_path`、`write_service_file` 拒绝 NTFS junction 与父目录逃逸、`policy` 白名单清洗、`controller_proxy` 鉴权与 `Host`/`Origin` 校验。
   - `scripts/ci/smoke_windows_service.ps1`：在 Windows runner 验证真实 NSIS 安装/升级钩子、非 GUI 客户端在打开文件前被拒绝（错误包含 `only the installed Crossbow GUI`），以及空闲连接不阻塞 SCM 停止服务。
-- **实机待验**：多用户切换、RDP 会话、真实 TUN 联网及卸载残留需按 [Windows 验收说明](WINDOWS-TESTING.md) 在实机完成。
+- **实机验证状态**：单用户 Windows 11 x64 日常使用已由维护者于 2026-12-23 确认验收通过（Refs #914）；**多用户切换与 RDP 交互会话**等边缘场景仍保留为待验项，详见 [Windows 验收说明](WINDOWS-TESTING.md) 与 [平台支持矩阵](PLATFORM-SUPPORT.md)。

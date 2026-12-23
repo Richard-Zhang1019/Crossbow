@@ -21,7 +21,7 @@ export default {
   "home.usageStatsAnswer":
     "On desktop versions that support usage statistics, reporting is on by default. It sends only the date, platform, app version, and a random ID that changes daily to prevent double counting. Reports contain no subscription URLs, proxy nodes, browsing history, account details, or hardware identifiers. The metrics database does not store IP addresses. Turn reporting off at any time in Settings → General → Anonymous usage statistics. ",
   "home.usageStatsPrivacyLink": "Read the full privacy disclosure",
-  "home.ctaNote": "Open source (MIT) · macOS / Windows / Linux",
+  "home.ctaNote": "Open source (MIT) · macOS / Windows · Linux (Experimental)",
   "home.faqMoreLink": "troubleshooting docs →",
   "home.44": "A screenshot of the Crossbow desktop overview.",
   "home.70": "Frequently asked questions",
@@ -159,9 +159,10 @@ export default {
   "guide.119":
     "Configure automatic checks and downloads separately. Scheduled checks run about 30 seconds after startup and every 6 hours afterward. Automatic downloads apply only to these scheduled checks.",
   "guide.120":
-    "The Windows x64 installer includes CrossbowService, which is required for TUN. Privileged service configs are filtered with a top-level key allowlist and public URL validation. If installation or an update reports locked files, close other Crossbow instances and retry as instructed. Use the full installer to repair a missing service. Check the release notes for signing and support details.",
+    "Windows x64 is a Stable release. The installer bundles CrossbowService (required for TUN; NTFS volume required), and privileged service configs are filtered with a top-level key allowlist and public URL validation. Code signing is currently optional Authenticode (unsigned installers trigger SmartScreen — verify the official GitHub Releases source and SHA256SUMS). If installation or an update reports locked files, close other Crossbow instances and retry as instructed, or rerun the full installer to repair a missing service.",
   "guide.121": "Windows installation, service, and upgrade guide ↗",
   "guide.windowsTrustModel": "Windows service trust model & security boundaries ↗",
+  "guide.windowsPlatformMatrix": "Platform support matrix & known limitations ↗",
   "guide.controllerLocal":
     "Controller channel: by default, user-mode mihomo communicates with the desktop app over a local Unix domain socket (macOS / Linux) or Named Pipe (Windows) rather than exposing a local TCP controller port. sing-box and privileged service-managed cores use 127.0.0.1 loopback. Privileged service-managed controller traffic also goes through the service's loopback controller proxy, which validates the Host header and rejects browser Origin headers.",
   "guide.subSecurityTitle": "Remote subscription sanitization & source security",
@@ -177,7 +178,7 @@ export default {
   "features.3":
     "Each device maps to its own capability set: OS, CPU, TUN, dual cores and auto update. Check the matrix before picking the machine.",
   "features.4":
-    "macOS and Windows are fully supported; Linux x86_64 is a community experiment; iOS is still in development.",
+    "macOS and Windows are Stable; Linux x86_64 is Experimental; iOS is in development.",
   "features.5": "Nodes",
   "features.6": "Node selection & latency tests",
   "features.7":
@@ -367,7 +368,7 @@ export default {
   "features.capabilities": "Capabilities and limits",
   "features.matrixHeading": "Platform capability matrix",
   "features.108": "Capability",
-  "features.109": "Community experiment",
+  "features.109": "Experimental",
   "features.110": "In development",
   "features.111": "Installer",
   "features.112": "signed & notarized",
@@ -383,8 +384,17 @@ export default {
   "features.122": "Dual cores",
   "features.123": "In-app auto update",
   "features.124": "manual download",
-  "features.125": "Current status",
-  "features.126": "Fully supported",
+  "features.125": "Support tier",
+  "features.126": "Stable",
+  "features.matrixSysReq": "System requirements",
+  "features.matrixReqMac": "macOS 13.0+ (Apple Silicon)",
+  "features.matrixReqWin": "Windows 10 / 11 x64 (NTFS)",
+  "features.matrixReqLinux":
+    "x86_64, glibc 2.39+ (Ubuntu 24.04), GTK3 / WebKitGTK 4.1, systemd (TUN)",
+  "features.matrixReqIos": "iOS 17+",
+  "features.matrixCanonicalPrefix":
+    "Full system requirements, known limitations, and Linux Stable graduation criteria live in ",
+  "features.matrixCanonicalLink": "Platform support matrix (docs/PLATFORM-SUPPORT.md) ↗",
   "features.127":
     "Update contents follow each platform's release notes. For Linux acceptance boundaries and setup steps see",
   "features.128": "Linux support scope",
@@ -392,6 +402,7 @@ export default {
   "download.1": "Download Crossbow",
   "download.2": "Past releases ↗",
   "download.3": "Platform support matrix ↗",
+  "download.canonicalMatrix": "Full platform support matrix (GitHub) ↗",
   "download.4":
     "iOS is being tested on physical devices and is not publicly available yet. For installation or connection help, read the ",
   "download.5": "Documentation",
@@ -439,19 +450,27 @@ export default {
   "nav.home": "Home",
   "nav.features": "Features",
   "nav.guide": "Documentation",
-  "card.1": "Apple Silicon (M-series chips)",
+  "card.1": "Apple Silicon · macOS 13.0+",
   "card.2": "Download DMG",
   "card.3": "Signed with Developer ID and notarized. Drag into Applications to launch.",
   "card.4": "Download EXE",
   "card.5":
-    "Windows signing is optional Authenticode. If the package is unsigned, verify the official source and SHA256SUMS on the release page.",
-  "card.6": "x86_64 (community preview)",
+    "Optional Authenticode signing; unsigned installers trigger SmartScreen — verify the official GitHub Releases source and SHA256SUMS.",
+  "card.6": "x86_64 · Ubuntu 24.04 / glibc 2.39+",
   "card.7": "Download TAR.GZ",
   "card.8":
     "Some features have been verified on CachyOS / niri. Extract and run as a regular user; configure the proxy manually, and install the optional service for TUN.",
   "card.9": "In-app updates on macOS / Windows; manual downloads for the Linux preview",
   "card.15": "Recommended for your system",
   "card.16": "Release notes ↗",
+  "card.experimentalHeading": "Experimental platforms",
+  "card.experimentalLead":
+    "Intended for testers willing to share feedback. Review known limitations and system requirements before installing.",
+  "card.knownLimits": "Known limitations ↗",
+  "card.linuxGuide": "Linux setup guide →",
+  "tier.stable": "Stable",
+  "tier.experimental": "Experimental",
+  "tier.inDev": "In development",
 
   "home2.ctaDownloadMac": "Download for macOS",
   "home2.ctaDownloadWin": "Download for Windows",
@@ -500,6 +519,8 @@ export default {
   "home2.dlLinuxThanks": "Community preview built with ",
   "home2.dlLinuxThanksEnd": " on CachyOS / niri.",
   "home2.dlLinuxGuide": "Linux support scope →",
+  "home2.dlKnownLimits": "Known limitations ↗",
+  "home2.dlCanonicalMatrix": "Full matrix doc ↗",
   "home2.dlIosNote": "iOS is in physical-device testing and not publicly distributed yet.",
   "home2.dlAllReleases": "All platforms & checksums →",
   "home2.faqLead":

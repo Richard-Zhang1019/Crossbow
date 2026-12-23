@@ -1,6 +1,6 @@
 ---
 import { createI18n, t, type Lang } from "../../i18n";
-import { REPO, LATEST } from "../../site-meta";
+import { REPO, PLATFORM_SUPPORT_DOC_URL } from "../../site-meta";
 
 const { lang } = Astro.props;
 const i18n = createI18n(lang);
@@ -12,3 +12,4 @@ const route = (input: string) => { const p = input.startsWith("/guide#") ? "/gui
 <p class="guide-intro">{i18n("guide.120")}</p>
       <p class="guide-intro"><a href={`${REPO}/blob/main/docs/WINDOWS-INSTALL.md`} target="_blank" rel="noopener noreferrer">{i18n("guide.121")}</a></p>
       <p class="guide-intro"><a href={`${REPO}/blob/main/docs/WINDOWS-SERVICE-TRUST-MODEL.md`} target="_blank" rel="noopener noreferrer">{i18n("guide.windowsTrustModel")}</a></p>
+      <p class="guide-intro"><a href={PLATFORM_SUPPORT_DOC_URL} target="_blank" rel="noopener noreferrer">{i18n("guide.windowsPlatformMatrix")}</a></p>

@@ -1,6 +1,6 @@
 # Windows 安装与签名说明
 
-Windows 发布流程支持可选的 Authenticode 签名（#82）；是否启用取决于发布环境是否配置证书。未配证书时产物为未签名安装包。自签名证书未经本机信任时，仍可能显示「未知发布者」或 SmartScreen 提示。更新器签名与 Authenticode 是独立机制。
+Windows x64 为 **稳定版（Stable）**（见 [平台支持矩阵](PLATFORM-SUPPORT.md)）。发布流程支持可选的 Authenticode 签名（#82、#847）；是否启用取决于发布环境是否配置证书。未配证书时产物为未签名安装包，会触发「未知发布者」或 SmartScreen 提示，请核对官方 GitHub Releases 来源与 `SHA256SUMS`。自签名证书未经本机信任时同样可能触发提示；更新器签名与 Authenticode 是独立机制。
 
 ## 安装步骤
 
@@ -46,4 +46,6 @@ Get-AuthenticodeSignature .\Crossbow_x.y.z_x64-setup.exe | Format-List Status, S
 - 完整准入边界、多用户设计取舍及深链接边界见 [Windows 服务信任模型](WINDOWS-SERVICE-TRUST-MODEL.md)。
 - 读取用户配置、Provider 文件和打开日志时使用调用方身份；不以 SYSTEM 身份打开请求给出的日志路径。核心使用服务内的受保护运行目录，Provider 路径禁止绝对路径和 `..`，控制器仅监听 loopback 并要求密钥，禁止额外的控制管道和 UI 下载入口。
 - 安装器会先等待旧服务停止，再覆盖文件；注册、启动失败会明确中止。卸载先停止服务并删除服务运行缓存。
-- CI 验证编译、策略、安装打包；仍需 Windows 11 实机验收：安装/升级、TUN 独立联网、关闭后恢复普通代理、退出重开和卸载无残留。实机未验收前不应将 #81 记为全部完成。
+- CI 在 Windows runner 上验证编译、服务策略、ACL 硬化及 NSIS 安装/升级钩子。
+- 历史 TUN 实现议题 #81 已于 2026-10-29 关闭；单用户 Windows 11 x64 日常使用验收已由维护者于 2026-12-23 确认通过（Refs #914）。
+- 已知保留边界：受信任 Authenticode 代码签名尚未配置（#847，未签名安装包会触发 SmartScreen 提示，请核对官方来源与 `SHA256SUMS`）；多用户切换与 RDP 交互会话等边缘场景仍待进一步验证。详情见 [Windows 验收说明](WINDOWS-TESTING.md) 与 [平台支持矩阵](PLATFORM-SUPPORT.md)。

@@ -436,6 +436,7 @@ function initHomePage() {
     }
 
     const nameEl = dlSection.querySelector("[data-dl-name]");
+    const tierBadgeEl = dlSection.querySelector("[data-dl-tier-badge]");
     const specEl = dlSection.querySelector("[data-dl-spec]");
     const noteEl = dlSection.querySelector("[data-dl-note]");
     const linuxExtraEl = dlSection.querySelector("[data-dl-linux-extra]");
@@ -445,6 +446,11 @@ function initHomePage() {
     const versionMeta = document.querySelector("[data-home-version-meta]");
 
     if (nameEl) nameEl.textContent = primary.name;
+    if (tierBadgeEl && primary.tierLabel) {
+      tierBadgeEl.textContent = primary.tierLabel;
+      tierBadgeEl.classList.toggle("is-experimental", primary.tier === "experimental");
+      tierBadgeEl.classList.toggle("is-stable", primary.tier !== "experimental");
+    }
     if (specEl) {
       const versionPart = version ? `${version}${releaseDate ? ` (${releaseDate})` : ""}` : "";
       const badgePart = osKey && primary.badge ? primary.badge : "";

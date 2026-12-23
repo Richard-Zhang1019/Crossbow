@@ -642,6 +642,12 @@ body.documentation {
   color: var(--faint);
   white-space: normal;
 }
+.docs-matrix .tier-badge {
+  white-space: nowrap;
+}
+.docs-matrix tbody th[scope="row"] {
+  white-space: nowrap;
+}
 /* The capability matrix keeps a readable column width and scrolls sideways on phones. */
 @media (max-width: 800px) {
   .docs-matrix {

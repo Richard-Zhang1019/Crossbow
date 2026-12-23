@@ -6,7 +6,7 @@
     </picture>
   </a>
   <h1>Crossbow</h1>
-  <p>See every connection clearly — an open-source proxy client for macOS, Windows, and Linux.</p>
+  <p>See every connection clearly — an open-source proxy client for macOS and Windows (with experimental Linux support).</p>
   <p>
     <a href="https://crossbow-client.netlify.app">Website</a> ·
     <a href="https://crossbow-client.netlify.app/features">Features</a> ·
@@ -25,7 +25,7 @@ Crossbow is built with **Tauri 2**, **React**, and **Rust**, supporting the **mi
 
 **Current version:** [v0.16.3](https://github.com/Richard-Zhang1019/Crossbow/releases/tag/v0.16.3).
 
-Available as a signed & notarized macOS Apple Silicon DMG, a Windows x64 installer with a controlled TUN service, and an experimental Linux x86_64 archive.
+Stable releases for macOS Apple Silicon (signed & notarized DMG) and Windows x64 (installer with a controlled TUN service), plus an experimental Linux x86_64 archive. See the [Platform support matrix](docs/PLATFORM-SUPPORT.md) for support tiers, system requirements, and known limitations.
 
 ## Highlights
 
@@ -61,11 +61,16 @@ Available as a signed & notarized macOS Apple Silicon DMG, a Windows x64 install
 
 ## Install & use
 
-| Platform | Package | Notes |
-|---|---|---|
-| macOS Apple Silicon | [Download DMG](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.3/Crossbow_0.16.3_aarch64.dmg) | Drag into Applications; Developer ID signed and notarized |
-| Windows x64 | [Download installer](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.3/Crossbow_0.16.3_x64-setup.exe) | Optional Authenticode signing when release secrets are configured; otherwise unsigned — verify the official source and checksums |
-| Linux x86_64 (experimental) | [Download tar.gz](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.3/Crossbow_0.16.3_linux_x86_64.tar.gz) | Extract and run `run.sh` as a regular user; dependencies and TUN setup in the bundled `README.txt` |
+| Platform | Status | Package | System requirements & notes |
+|---|---|---|---|
+| macOS Apple Silicon | ![Stable](https://img.shields.io/badge/status-stable-1b7247) | [Download DMG](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.3/Crossbow_0.16.3_aarch64.dmg) | macOS 13.0+ (`arm64`); drag into Applications; Developer ID signed and notarized |
+| Windows x64 | ![Stable](https://img.shields.io/badge/status-stable-1b7247) | [Download installer](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.3/Crossbow_0.16.3_x64-setup.exe) | Windows 10 / 11 x64 (NTFS); optional Authenticode signing — otherwise unsigned, verify source and checksums |
+
+### Experimental platforms
+
+![Experimental](https://img.shields.io/badge/status-experimental-b45309) **Linux x86_64** — [Download tar.gz](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.3/Crossbow_0.16.3_linux_x86_64.tar.gz)
+
+Requires Ubuntu 24.04 (`glibc 2.39+`), GTK3, WebKitGTK 4.1, and AppIndicator; extract and run `run.sh` as a regular user (dependencies and optional TUN setup are in the bundled `README.txt`). System proxy toggle, AppImage/DEB/RPM packages, and in-app auto-update are not available yet — review [Linux known limitations](docs/PLATFORM-SUPPORT.md#linux-known-limitations) and the [Platform support matrix](docs/PLATFORM-SUPPORT.md) before installing.
 
 > All official binaries and release notes are published on [GitHub Releases](https://github.com/Richard-Zhang1019/Crossbow/releases/latest) with `SHA256SUMS`. You can check for updates inside the app under **Settings → Logs & updates → Software update** (`main` may contain unreleased changes; third-party notices are in [THIRD-PARTY-NOTICES](docs/THIRD-PARTY-NOTICES.md)).
 
@@ -77,9 +82,10 @@ Available as a signed & notarized macOS Apple Silicon DMG, a Windows x64 install
 
 ### Platform notes
 
-- **macOS**: Configs and logs are stored in `~/Library/Application Support/com.richard.crossbow/` (data from legacy `com.crossbow.app` migrates automatically; backing up before upgrading is recommended). Before testing advanced network changes, review [TUN offline recovery](docs/TUN-RECOVERY.md).
-- **Windows**: Under active development; TUN uses the controlled system service bundled with the installer. Field verification steps and network caveats are documented in [Windows testing](docs/WINDOWS-TESTING.md).
-- **Linux (experimental)**: Staged adaptation for **CachyOS x86_64 + niri/Wayland** (HTTP/SOCKS works independently; optional mihomo TUN service refuses takeover when conflicting proxies, VPNs, or policy routes exist; system proxy, AppImage/DEB, and auto-update are not available yet). See [Linux testing](docs/LINUX-TESTING.md) and [Linux network takeover](docs/LINUX-NETWORK.md).
+- **macOS (Stable)**: Requires **macOS 13.0+** on Apple Silicon (`aarch64`). Configs and logs are stored in `~/Library/Application Support/com.richard.crossbow/` (data from legacy `com.crossbow.app` migrates automatically; backing up before upgrading is recommended). Before testing advanced network changes, review [TUN offline recovery](docs/TUN-RECOVERY.md).
+- **Windows (Stable)**: Requires **Windows 10 / 11 x64** (NTFS volume); TUN uses the controlled system service bundled with the installer. Trusted Authenticode code signing is not yet configured (`#847`), so unsigned installers trigger SmartScreen — verify the official GitHub Releases source and `SHA256SUMS`. Install details and regression checks are documented in [Windows install](docs/WINDOWS-INSTALL.md) and [Windows testing](docs/WINDOWS-TESTING.md).
+- **Linux (Experimental)**: Staged adaptation for **CachyOS x86_64 + niri/Wayland** (HTTP/SOCKS works independently; optional mihomo TUN service refuses takeover when conflicting proxies, VPNs, or policy routes exist; system proxy, AppImage/DEB, and auto-update are not available yet). See [Linux known limitations](docs/PLATFORM-SUPPORT.md#linux-known-limitations), [Linux testing](docs/LINUX-TESTING.md), and [Linux network takeover](docs/LINUX-NETWORK.md).
+- Full comparison and Linux Stable graduation criteria: [Platform support matrix](docs/PLATFORM-SUPPORT.md).
 
 ## Development
 
@@ -111,7 +117,7 @@ apps/ios              iOS project skeleton
 docs                  architecture, verification, release, and recovery guides
 ```
 
-Architecture and maintainer docs: [DESIGN](docs/DESIGN.md) · [DESIGN-SYSTEM](docs/DESIGN-SYSTEM.md) · [MVP](docs/MVP.md) · [ROADMAP](docs/ROADMAP.md) · [RELEASE](docs/RELEASE.md) · [MIHOMO-CONTROL](docs/MIHOMO-CONTROL.md) · [PRIVACY](docs/PRIVACY.md).
+Architecture and maintainer docs: [PLATFORM-SUPPORT](docs/PLATFORM-SUPPORT.md) · [DESIGN](docs/DESIGN.md) · [DESIGN-SYSTEM](docs/DESIGN-SYSTEM.md) · [MVP](docs/MVP.md) · [ROADMAP](docs/ROADMAP.md) · [RELEASE](docs/RELEASE.md) · [MIHOMO-CONTROL](docs/MIHOMO-CONTROL.md) · [PRIVACY](docs/PRIVACY.md).
 
 ## Anonymous usage statistics
 

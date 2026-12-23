@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { createI18n, type Lang } from "../i18n";
-import { LATEST, LATEST_API } from "../site-meta";
+import { LATEST, LATEST_API, LINUX_KNOWN_LIMITATIONS_URL } from "../site-meta";
 import {
   detectDesktopOs,
   fetchLatestRelease,
@@ -13,7 +13,15 @@ export type { ReleaseInfo };
 
 /** 下载卡片岛：静态首屏不硬编码版本号（以 releases/latest 与 SHA256SUMS 兜底），
  *  挂载后在 useEffect 中探测桌面系统并优先使用 10 分钟本地缓存 / GitHub latest release。 */
-export default function DownloadCards({ lang, initial }: { lang: Lang; initial: ReleaseInfo }) {
+export default function DownloadCards({
+  lang,
+  initial,
+  linuxGuideHref,
+}: {
+  lang: Lang;
+  initial: ReleaseInfo;
+  linuxGuideHref?: string;
+}) {
   const i18n = createI18n(lang);
   const [release, setRelease] = useState<ReleaseInfo>(initial);
   const [detected, setDetected] = useState<string | null>(null);
@@ -60,8 +68,9 @@ export default function DownloadCards({ lang, initial }: { lang: Lang; initial: 
     };
   }, [initial.version]);
 
-  const platforms = [
+  const stablePlatforms = [
     {
+      key: "mac",
       name: "macOS",
       detail: i18n("card.1"),
       url: release.dmgUrl,
@@ -69,20 +78,22 @@ export default function DownloadCards({ lang, initial }: { lang: Lang; initial: 
       note: i18n("card.3"),
     },
     {
+      key: "win",
       name: "Windows",
       detail: "x64 (Windows 10 / 11)",
       url: release.windowsUrl,
       label: i18n("card.4"),
       note: i18n("card.5"),
     },
-    {
-      name: "Linux",
-      detail: i18n("card.6"),
-      url: release.linuxUrl,
-      label: i18n("card.7"),
-      note: i18n("card.8"),
-    },
   ];
+  const linuxPlatform = {
+    key: "linux",
+    name: "Linux",
+    detail: i18n("card.6"),
+    url: release.linuxUrl,
+    label: i18n("card.7"),
+    note: i18n("card.8"),
+  };
   const headline = release.version
     ? (release.date
         ? i18n("card.headlineWithDate").replace("{date}", release.date)
@@ -98,18 +109,22 @@ export default function DownloadCards({ lang, initial }: { lang: Lang; initial: 
         <p style={{ margin: 0 }}>{headline}</p>
       </div>
       <div className="download-platforms">
-        {platforms.map((p) => (
+        {stablePlatforms.map((p) => (
           <article
             key={p.name}
             className={"download-platform" + (detected === p.name ? " recommended" : "")}
           >
+            <div className="platform-badges">
+              <span className="tier-badge tier-badge--stable">{i18n("tier.stable")}</span>
+              {detected === p.name && <span className="platform-badge">{i18n("card.15")}</span>}
+            </div>
             <span className="platform-detail">{p.detail}</span>
-            {detected === p.name && <span className="platform-badge">{i18n("card.15")}</span>}
             <h3>Crossbow for {p.name}</h3>
             <p>{p.note}</p>
             <div className="platform-actions">
               <a
                 className="primary-button"
+                data-download-action={p.key}
                 href={p.url ?? LATEST}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -120,6 +135,58 @@ export default function DownloadCards({ lang, initial }: { lang: Lang; initial: 
           </article>
         ))}
       </div>
+      <section className="download-experimental" aria-labelledby="download-experimental-heading">
+        <div className="download-experimental-head">
+          <h2 id="download-experimental-heading">{i18n("card.experimentalHeading")}</h2>
+          <p>{i18n("card.experimentalLead")}</p>
+        </div>
+        <article
+          className={
+            "download-platform download-platform--experimental" +
+            (detected === linuxPlatform.name ? " recommended" : "")
+          }
+        >
+          <div className="download-experimental-body">
+            <div className="platform-badges">
+              <span className="tier-badge tier-badge--experimental">
+                {i18n("tier.experimental")}
+              </span>
+              {detected === linuxPlatform.name && (
+                <span className="platform-badge">{i18n("card.15")}</span>
+              )}
+            </div>
+            <span className="platform-detail">{linuxPlatform.detail}</span>
+            <h3>Crossbow for {linuxPlatform.name}</h3>
+            <p>{linuxPlatform.note}</p>
+          </div>
+          <div className="platform-actions">
+            <a
+              className="secondary-button"
+              data-download-action={linuxPlatform.key}
+              href={linuxPlatform.url ?? LATEST}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {linuxPlatform.label}
+            </a>
+            <div className="platform-links">
+              <a
+                className="text-link"
+                href={LINUX_KNOWN_LIMITATIONS_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {i18n("card.knownLimits")}
+              </a>
+              {linuxGuideHref && (
+                <a className="text-link" href={linuxGuideHref}>
+                  {i18n("card.linuxGuide")}
+                </a>
+              )}
+            </div>
+          </div>
+        </article>
+      </section>
       <div className="download-links">
         <a href={LATEST} target="_blank" rel="noopener noreferrer">
           {i18n("card.16")}
