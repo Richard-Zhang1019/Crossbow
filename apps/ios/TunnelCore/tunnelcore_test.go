@@ -226,3 +226,161 @@ func TestMigratedSubscriptionPassesSingBox114Check(t *testing.T) {
 		t.Fatalf("migrated subscription rejected by sing-box 1.14.9: %v", err)
 	}
 }
+
+func TestConvertedClashAndShareLinkConfigsPassSingBox114Check(t *testing.T) {
+	converted := `{
+		"dns": {
+			"final": "proxy-dns",
+			"rules": [
+				{"rule_set": ["geosite-cn"], "server": "local-dns"}
+			],
+			"servers": [
+				{"detour": "节点选择", "server": "8.8.8.8", "tag": "proxy-dns", "type": "https"},
+				{"server": "223.5.5.5", "tag": "local-dns", "type": "udp"}
+			],
+			"strategy": "prefer_ipv4"
+		},
+		"experimental": {
+			"cache_file": {"enabled": true, "path": "cache.db", "store_fakeip": false}
+		},
+		"inbounds": [
+			{"address": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"], "auto_route": true, "mtu": 1500, "stack": "gvisor", "strict_route": true, "tag": "crossbow-tun", "type": "tun"}
+		],
+		"log": {"level": "info", "timestamp": true},
+		"outbounds": [
+			{
+				"down_mbps": 200,
+				"hop_interval": "30s",
+				"obfs": {"password": "obfs-password", "type": "salamander"},
+				"password": "test-password",
+				"server": "hy2.example.com",
+				"server_ports": ["20000:30000"],
+				"tag": "HK-Hy2",
+				"tls": {"alpn": ["h3"], "enabled": true, "insecure": false, "server_name": "hy2.example.com"},
+				"type": "hysteria2",
+				"up_mbps": 100
+			},
+			{
+				"flow": "xtls-rprx-vision",
+				"server": "vless.example.com",
+				"server_port": 443,
+				"tag": "JP-VLESS-Reality",
+				"tls": {
+					"enabled": true,
+					"insecure": false,
+					"reality": {
+						"enabled": true,
+						"public_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+						"short_id": "01234567"
+					},
+					"server_name": "reality.example.com",
+					"utls": {"enabled": true, "fingerprint": "chrome"}
+				},
+				"type": "vless",
+				"uuid": "00000000-0000-4000-8000-000000000001"
+			},
+			{
+				"server": "ws.example.com",
+				"server_port": 443,
+				"tag": "US-VLESS-WS",
+				"tls": {"enabled": true, "insecure": false, "server_name": "ws.example.com"},
+				"transport": {"headers": {"Host": "cdn.example.com"}, "path": "/ws", "type": "ws", "max_early_data": 2048, "early_data_header_name": "Sec-WebSocket-Protocol"},
+				"type": "vless",
+				"uuid": "00000000-0000-4000-8000-000000000001"
+			},
+			{
+				"server": "grpc.example.com",
+				"server_port": 443,
+				"tag": "SG-VLESS-gRPC",
+				"tls": {"enabled": true, "insecure": false, "server_name": "grpc.example.com"},
+				"transport": {"service_name": "gun", "type": "grpc"},
+				"type": "vless",
+				"uuid": "00000000-0000-4000-8000-000000000001"
+			},
+			{
+				"password": "test-password",
+				"server": "trojan.example.com",
+				"server_port": 443,
+				"tag": "TW-Trojan",
+				"tls": {"enabled": true, "insecure": false, "server_name": "trojan.example.com"},
+				"type": "trojan"
+			},
+			{
+				"method": "aes-256-gcm",
+				"password": "test-password",
+				"server": "ss.example.com",
+				"server_port": 8388,
+				"tag": "DE-SS",
+				"type": "shadowsocks",
+				"udp_over_tcp": false
+			},
+			{
+				"alter_id": 0,
+				"security": "auto",
+				"server": "vmess.example.com",
+				"server_port": 443,
+				"tag": "NL-VMess",
+				"tls": {"enabled": true, "insecure": false, "server_name": "vmess.example.com"},
+				"type": "vmess",
+				"uuid": "00000000-0000-4000-8000-000000000001"
+			},
+			{
+				"congestion_control": "bbr",
+				"heartbeat": "10000ms",
+				"password": "test-password",
+				"server": "tuic.example.com",
+				"server_port": 8443,
+				"tag": "UK-TUIC",
+				"tls": {"alpn": ["h3"], "enabled": true, "insecure": true, "server_name": "tuic.example.com"},
+				"type": "tuic",
+				"udp_relay_mode": "native",
+				"uuid": "00000000-0000-4000-8000-000000000001",
+				"zero_rtt_handshake": true
+			},
+			{
+				"password": "test-password",
+				"server": "anytls.example.com",
+				"server_port": 443,
+				"tag": "FR-AnyTLS",
+				"tls": {"enabled": true, "insecure": false, "server_name": "anytls.example.com"},
+				"type": "anytls"
+			},
+			{
+				"default": "自动选择",
+				"outbounds": ["自动选择", "HK-Hy2", "JP-VLESS-Reality", "US-VLESS-WS", "SG-VLESS-gRPC", "TW-Trojan", "DE-SS", "NL-VMess", "UK-TUIC", "FR-AnyTLS", "DIRECT"],
+				"tag": "节点选择",
+				"type": "selector"
+			},
+			{
+				"interval": "300s",
+				"outbounds": ["HK-Hy2", "JP-VLESS-Reality"],
+				"tag": "自动选择",
+				"tolerance": 50,
+				"type": "urltest",
+				"url": "https://www.gstatic.com/generate_204"
+			},
+			{"tag": "DIRECT", "type": "direct"}
+		],
+		"route": {
+			"auto_detect_interface": true,
+			"default_domain_resolver": "local-dns",
+			"final": "节点选择",
+			"rule_set": [
+				{"download_detour": "节点选择", "format": "binary", "tag": "geoip-cn", "type": "remote", "update_interval": "24h", "url": "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geoip/cn.srs"},
+				{"download_detour": "节点选择", "format": "binary", "tag": "geosite-cn", "type": "remote", "update_interval": "24h", "url": "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/cn.srs"}
+			],
+			"rules": [
+				{"action": "hijack-dns", "protocol": "dns"},
+				{"domain_suffix": ["google.com", "youtube.com"], "outbound": "节点选择"},
+				{"ip_cidr": ["1.1.1.1/32"], "outbound": "节点选择"},
+				{"ip_is_private": true, "outbound": "DIRECT"},
+				{"outbound": "DIRECT", "rule_set": ["geosite-cn", "geoip-cn"]},
+				{"outbound": "节点选择", "port": [443]},
+				{"outbound": "节点选择", "port_range": ["8000:8080"]}
+			]
+		}
+	}`
+	if err := Check(converted); err != nil {
+		t.Fatalf("converted Clash config rejected by sing-box 1.14.9: %v", err)
+	}
+}

@@ -256,11 +256,11 @@ struct ImportURLSheet: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    StudioSectionTitle(text: "配置链接 (HTTPS)")
-                    TextField("https://example.com/config.json", text: $urlText, axis: .vertical)
+                    StudioSectionTitle(text: "订阅链接或内容")
+                    TextField("https://example.com/sub 或直接粘贴分享链接 / Base64", text: $urlText, axis: .vertical)
                         .focused($focusedField, equals: .url)
                         .font(.system(.caption, design: .monospaced))
-                        .lineLimit(3...5)
+                        .lineLimit(3...6)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .padding(12)
@@ -268,7 +268,7 @@ struct ImportURLSheet: View {
                         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Studio.lineStrong, lineWidth: 1))
                 }
 
-                Text("导入时会自动校验 sing-box \(CoreVersion.singBox) 结构并拒绝不支持的进程规则。最大支持 1 MB。")
+                Text("支持 Clash YAML、sing-box JSON、Base64 节点列表与分享链接（ss / vmess / trojan / vless / hy2 / tuic）。导入时会自动校验并转换至 sing-box \(CoreVersion.singBox)，拒绝不支持的进程规则。最大支持 1 MB。")
                     .font(.caption)
                     .foregroundStyle(Studio.secondary)
                     .lineSpacing(3)
@@ -276,7 +276,7 @@ struct ImportURLSheet: View {
                 Button {
                     focusedField = nil
                     Task {
-                        let ok = await tunnel.importFromURL(urlText, name: name)
+                        let ok = await tunnel.importFromInput(urlText, name: name)
                         if ok {
                             dismiss()
                         }
@@ -284,7 +284,7 @@ struct ImportURLSheet: View {
                 } label: {
                     HStack(spacing: 8) {
                         if tunnel.isImportingRemote { ProgressView().tint(Studio.onPrimary) }
-                        Text(tunnel.isImportingRemote ? "正在下载并校验…" : "校验并导入")
+                        Text(tunnel.isImportingRemote ? "正在下载并转换…" : "校验并导入")
                             .font(.subheadline.weight(.medium))
                     }
                     .frame(maxWidth: .infinity)
@@ -295,7 +295,7 @@ struct ImportURLSheet: View {
                 .buttonStyle(.plain)
                 .disabled(urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || tunnel.isImportingRemote)
             }
-            .navigationTitle("粘贴配置链接")
+            .navigationTitle("粘贴订阅或配置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -340,10 +340,11 @@ struct CompatibilitySheet: View {
 
                 StudioCard {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("iOS 首版支持边界").font(.subheadline.weight(.semibold))
-                        Text("• 协议：VLESS / Hysteria 2 / Trojan / Shadowsocks / VMess / TUIC").font(.caption).foregroundStyle(Studio.secondary)
-                        Text("• 策略：Selector、URLTest、域名与 IP 规则").font(.caption).foregroundStyle(Studio.secondary)
-                        Text("• 暂不支持：按 App 进程名（PROCESS-NAME）分流、JS 脚本覆写").font(.caption).foregroundStyle(Studio.secondary)
+                        Text("iOS 支持边界").font(.subheadline.weight(.semibold))
+                        Text("• 格式：Clash YAML、sing-box JSON、Base64 节点列表、分享链接（最大 1 MB）").font(.caption).foregroundStyle(Studio.secondary)
+                        Text("• 协议：VLESS（含 REALITY / Vision / WS / gRPC）、Hysteria 2（含 Salamander / 端口跳跃）、Trojan、Shadowsocks、VMess、TUIC、AnyTLS").font(.caption).foregroundStyle(Studio.secondary)
+                        Text("• 策略与规则：Selector、URLTest、DOMAIN / IP-CIDR / GEOIP / GEOSITE / DST-PORT / SRC-PORT / NETWORK").font(.caption).foregroundStyle(Studio.secondary)
+                        Text("• 暂不支持：按 App 进程名分流、hosts 映射、分域名 DNS 策略、proxy-providers / rule-providers、fallback / load-balance 策略组、JS 脚本覆写").font(.caption).foregroundStyle(Studio.secondary)
                     }
                     .padding(.vertical, 14)
                 }

@@ -237,10 +237,11 @@ final class ConfigurationTests: XCTestCase {
         let reparsed = try ConfigurationSnapshot(name: "reparsed", data: Data(snapshot.config.utf8))
         XCTAssertTrue(reparsed.compatWarnings.isEmpty)
     }
-    func testNonJSONSubscriptionShowsClearFormatError() {
-        for sample in ["dmxlc3M6Ly9leGFtcGxl", "proxies:\n  - name: demo\n"] {
+    func testUnrecognizedSubscriptionShowsClearFormatError() {
+        for sample in ["hello world not a config", "!!!not-base64!!!", "just_a_word:"] {
             XCTAssertThrowsError(try ConfigurationSnapshot(name: "bad", data: Data(sample.utf8))) { error in
-                XCTAssertTrue(error.localizedDescription.contains("sing-box JSON"))
+                let message = error.localizedDescription
+                XCTAssertTrue(message.contains("sing-box JSON") || message.contains("Clash YAML") || message.contains("YAML"), "Unexpected message: \(message)")
             }
         }
     }

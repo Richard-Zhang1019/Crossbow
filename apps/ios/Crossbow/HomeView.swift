@@ -27,7 +27,7 @@ struct HomeView: View {
             return "正在与系统 PacketTunnel 协调状态，请等待系统确认。"
         }
         return tunnel.profileName == nil
-            ? "先在「配置」页导入 sing-box JSON 或使用直连验证，随后点击右侧按钮连接。"
+            ? "先在「配置」页导入订阅或配置文件（或使用直连验证），随后点击右侧按钮连接。"
             : "点击右侧按钮由系统 VPN 接管流量，退出后台后仍会保持运行。"
     }
 
@@ -181,7 +181,7 @@ struct HomeView: View {
                         StudioRow(
                             title: tunnel.profileName ?? "尚未导入配置",
                             symbol: "doc.text",
-                            subtitle: tunnel.profileName == nil ? "点击前往配置页导入" : "sing-box JSON · \(tunnel.nodes.count) 个节点",
+                            subtitle: tunnel.profileName == nil ? "点击前往配置页导入" : "\(tunnel.activeProfile?.format ?? "sing-box JSON") · \(tunnel.nodes.count) 个节点",
                             chevron: true
                         )
                     }

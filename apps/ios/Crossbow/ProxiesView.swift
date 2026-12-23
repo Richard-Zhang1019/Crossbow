@@ -353,7 +353,7 @@ struct ProxiesView: View {
                     .foregroundStyle(Studio.secondary)
                 Text(tunnel.profileName == nil ? "尚未导入代理配置" : "当前配置不含代理节点")
                     .font(.headline)
-                Text("导入包含 VLESS、Hysteria 2、Trojan 或 Shadowsocks 出站的 sing-box JSON 后，可在此按地区选择节点并测速。")
+                Text("导入 Clash YAML、sing-box JSON、Base64 或分享链接订阅后，可在此按地区选择节点并测速。")
                     .font(.caption)
                     .foregroundStyle(Studio.secondary)
                     .multilineTextAlignment(.center)

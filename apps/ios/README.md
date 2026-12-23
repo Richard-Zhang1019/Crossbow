@@ -1,8 +1,18 @@
-# Crossbow iOS · M0/M1
+# Crossbow iOS
 
-当前已实现 SwiftUI 最小验证 App、PacketTunnel/libbox 桥接、配置快照、系统 VPN 状态和顶部统一通知。主 App 与扩展已完成签名和 iPhone 真机安装。2026-10-27，用户确认直连配置的连接、断开、重连与锁屏访问正常；使用 Mac 已有 Hy2 节点生成的私有测试配置后，Safari 可访问 GitHub、YouTube 和 X，锁屏及 Wi-Fi/蜂窝切换后也正常。资源基线和异常恢复仍在 #132 验收，编译或出现 VPN 图标不代替实际联网验证。
+当前已实现四 Tab 原生界面（首页 / 代理 / 配置 / 设置）、PacketTunnel/libbox 桥接、配置快照、系统 VPN 状态、节点选择与 TCP 延迟探测，以及顶部统一通知。主 App 与扩展已完成签名和 iPhone 真机安装。2026-10-27，用户确认直连配置的连接、断开、重连与锁屏访问正常；使用 Mac 已有 Hy2 节点生成的私有测试配置后，Safari 可访问 GitHub、YouTube 和 X，锁屏及 Wi-Fi/蜂窝切换后也正常。资源基线和异常恢复仍在 #704 / #132 验收，编译或出现 VPN 图标不代替实际联网验证。
 
-完整设计见 [iOS MVP](../../docs/IOS-MVP.md)，分阶段门槛见 [开发路线](../../docs/IOS-ROADMAP.md)。当前包支持导入本地 sing-box JSON；Clash 订阅转换、完整四 Tab、节点选择和测速按后续 M2/M3 实现。
+完整设计见 [iOS MVP](../../docs/IOS-MVP.md)，分阶段门槛见 [开发路线](../../docs/IOS-ROADMAP.md)。
+
+## 订阅与配置格式
+
+主 App 在导入阶段完成纯 Swift 格式识别与转换（最大 1 MB），转换为固定版本 sing-box JSON 并写入受保护的 App Group 快照；`PacketTunnel` 扩展只加载已校验的不可变快照，不承担订阅解析。
+
+- **支持格式**：Clash YAML、sing-box JSON（含旧版 1.11 DNS/路由自动迁移）、Base64 节点列表、分享链接列表（`ss` / `vmess` / `trojan` / `vless` / `hy2` / `tuic`）。支持 HTTPS 远程订阅链接与本地文件导入。
+- **支持协议子集**：Hysteria 2（含 Salamander 混淆、端口跳跃、上下行带宽）、VLESS（含 TLS / REALITY / Vision / uTLS / WS / gRPC）、Trojan、Shadowsocks、VMess、TUIC、AnyTLS、HTTP/SOCKS5。
+- **策略与规则**：`select`（`selector`）、`url-test`（`urltest`），`DOMAIN` / `DOMAIN-SUFFIX` / `DOMAIN-KEYWORD` / `DOMAIN-REGEX`、`IP-CIDR` / `IP-CIDR6`、`GEOIP`（含 `LAN` 与国家码）、`GEOSITE`、`DST-PORT`、`SRC-PORT`、`SRC-IP-CIDR`、`NETWORK`、`MATCH`。
+- **单节点隔离与失败保护**：不兼容的单个节点会跳过并记录脱敏兼容提示，从策略组裁剪；若所有节点均不可用，或有规则/`MATCH` 仍引用被跳过节点，导入将硬失败并保留上一份可用配置快照。
+- **明确不支持项**：进程/应用规则（`PROCESS-NAME` 等）、非空 `hosts`、`dns.nameserver-policy` 及内网/本地 DNS、`sniffer`/`tun` 启用段、`proxy-providers`、`rule-providers`、`fallback` / `load-balance` 策略组、未知顶级字段与 JS 脚本覆写。
 
 ## 固定依赖与工程
 
@@ -55,7 +65,7 @@ CROSSBOW_TEAM_ID=YOUR_TEAM_ID CROSSBOW_DEVICE_ID=YOUR_DEVICE_UDID \
 1. 安装并打开开发包；在「配置」选择 **直连验证配置**，首页点连接，按系统提示授权 VPN。
 2. 确认首页由连接中变为已连接，Safari 正常访问原本可达的站点。**直连验证不提供代理访问能力**。
 3. 断开后确认状态和普通联网恢复；再测试快速连接/取消、系统设置中手动断开、退出前台再打开的真实状态。
-4. 导入自己已确认可用的 **当前版本 sing-box JSON**，验证实际代理站点。JSON 需有 DNS/outbounds；本包拒绝进程规则、额外监听和未支持字段。原始配置不发送到日志/通知。
+4. 导入自己已确认可用的 Clash YAML、sing-box JSON、Base64 节点列表或分享链接（支持 HTTPS 链接或本地文件）。本包拒绝进程规则、私网 DNS 策略、额外监听和未支持字段。原始配置与凭据不发送到日志/通知。
 5. 测试锁屏、Wi-Fi/蜂窝切换、IPv6/NAT64 和资源占用；失败时反馈诊断页固定状态码，不提交服务器密码或订阅 token。
 
 真机开发签名不等于 TestFlight 或 VPN 公开分发已获批准；分发资格和资料在 M5 单独处理。

@@ -384,7 +384,9 @@ enum ConfigurationInspector {
             name: baseSnapshot.name,
             data: encoded,
             ipv6Enabled: ipv6Enabled,
-            bypassLan: bypassLan
+            bypassLan: bypassLan,
+            sourceFormatOverride: baseSnapshot.sourceFormat,
+            inheritedWarnings: baseSnapshot.compatWarnings
         )
     }
 
@@ -517,6 +519,7 @@ extension SharedFiles {
             guard Self.isSafeProfileFileName(existing.fileName) else {
                 throw ConfigurationError(message: "已保存的配置索引文件名无效。")
             }
+            existing.format = snapshot.sourceFormat.rawValue
             existing.nodesCount = parsed.nodes.count
             existing.updatedAt = Date()
             existing.sourceURL = sourceURL ?? existing.sourceURL
@@ -530,7 +533,7 @@ extension SharedFiles {
                 id: id,
                 name: snapshot.name,
                 source: source,
-                format: "sing-box JSON",
+                format: snapshot.sourceFormat.rawValue,
                 nodesCount: parsed.nodes.count,
                 updatedAt: Date(),
                 sourceURL: sourceURL,
