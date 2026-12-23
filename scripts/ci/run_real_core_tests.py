@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -18,6 +19,10 @@ PINNED_VERSION = "v1.19.32"
 # default CI; it still fails rather than passing if invoked without both bins.
 DESKTOP_FILTERS = ("real_core", "real_handoff")
 SERVICE_FILTER = "real_mihomo_reads_providers"
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+RESULT_RE = re.compile(
+    r"test result: \w+\. (?P<passed>\d+) passed; (?P<failed>\d+) failed;"
+)
 
 
 def sidecar_path(target: str) -> Path:
@@ -25,7 +30,31 @@ def sidecar_path(target: str) -> Path:
     return SIDECAR_DIR / f"mihomo-{target}{suffix}"
 
 
-def cargo_test(args: list[str], env: dict[str, str], label: str) -> None:
+def strip_ansi(text: str) -> str:
+    return ANSI_RE.sub("", text)
+
+
+def summarize_results(output: str) -> tuple[int, int, int]:
+    """Return passed, failed, and result-line counts across cargo test targets."""
+    passed = failed = results = 0
+    for match in RESULT_RE.finditer(strip_ansi(output)):
+        results += 1
+        passed += int(match.group("passed"))
+        failed += int(match.group("failed"))
+    return passed, failed, results
+
+
+def require_matching_tests_passed(output: str, label: str) -> None:
+    passed, failed, results = summarize_results(output)
+    if results == 0:
+        raise SystemExit(f"{label}: cargo produced no test result")
+    if failed:
+        raise SystemExit(f"{label}: {failed} test(s) failed")
+    if passed == 0:
+        raise SystemExit(f"{label}: filter matched no tests")
+
+
+def cargo_test(args: list[str], env: dict[str, str], label: str) -> str:
     result = subprocess.run(
         args,
         cwd=ROOT,
@@ -39,13 +68,8 @@ def cargo_test(args: list[str], env: dict[str, str], label: str) -> None:
     combined = f"{result.stdout}\n{result.stderr}"
     if result.returncode != 0:
         raise SystemExit(f"{label} failed with exit {result.returncode}")
-    if "running 0 tests" in combined:
-        raise SystemExit(f"{label}: filter matched no tests")
-    if "0 passed" in combined and " passed" in combined:
-        # `test result: ok. 0 passed` means the ignored cases never ran.
-        for line in combined.splitlines():
-            if line.startswith("test result:") and "0 passed" in line:
-                raise SystemExit(f"{label}: ignored real-core tests did not run\n{line}")
+    require_matching_tests_passed(combined, label)
+    return combined
 
 
 def main() -> None:
@@ -87,31 +111,8 @@ def main() -> None:
         "--nocapture",
         "--test-threads=1",
     ]
-    ran_any = False
     for name in DESKTOP_FILTERS:
-        label = f"desktop --ignored {name}"
-        result = subprocess.run(
-            [*desktop_base, name],
-            cwd=ROOT,
-            env=env,
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        sys.stdout.write(result.stdout)
-        sys.stderr.write(result.stderr)
-        combined = f"{result.stdout}\n{result.stderr}"
-        if result.returncode != 0:
-            raise SystemExit(f"{label} failed with exit {result.returncode}")
-        if "running 0 tests" in combined:
-            print(f"{label}: no matching tests on this platform", flush=True)
-            continue
-        for line in combined.splitlines():
-            if line.startswith("test result:") and "0 passed" in line:
-                raise SystemExit(f"{label}: ignored real-core tests did not run\n{line}")
-        ran_any = True
-    if not ran_any:
-        raise SystemExit("desktop real-core filters matched no tests")
+        cargo_test([*desktop_base, name], env, f"desktop --ignored {name}")
 
     if target.endswith("windows-msvc"):
         cargo_test(
@@ -120,6 +121,8 @@ def main() -> None:
                 "test",
                 "--locked",
                 "-p",
+                "crossbow-service",
+                "--bin",
                 "crossbow-service",
                 SERVICE_FILTER,
                 "--",

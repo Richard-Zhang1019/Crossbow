@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check_unwraps
+import run_real_core_tests
 import smoke_macos
 
 NOTARY_SCRIPT = Path(__file__).resolve().parents[1] / 'notarize_macos.sh'
@@ -522,6 +523,37 @@ exit 0
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('pinned mihomo sidecar missing', result.stderr + result.stdout)
+
+    def test_service_runner_accepts_passed_bin_tests_after_empty_lib_target(self):
+        output = '''
+     Running unittests src\\lib.rs (crossbow_service.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\\main.rs (crossbow_service.exe)
+
+running 1 test
+test core_process::tests::real_mihomo_reads_providers_and_removes_invalid_mmdb ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.14s
+'''
+        run_real_core_tests.require_matching_tests_passed(
+            output, 'service --ignored real_mihomo_reads_providers'
+        )
+
+    def test_service_runner_fails_when_filter_matches_no_tests(self):
+        output = '''
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+'''
+        with self.assertRaises(SystemExit) as raised:
+            run_real_core_tests.require_matching_tests_passed(
+                output, 'service --ignored real_mihomo_reads_providers'
+            )
+        self.assertIn('filter matched no tests', str(raised.exception))
 
 
 if __name__ == '__main__':
