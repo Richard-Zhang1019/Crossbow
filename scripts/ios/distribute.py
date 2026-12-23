@@ -12,6 +12,7 @@ import os
 import plistlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -216,12 +217,6 @@ def distribution_project_yml(source_text, team_id, app_profile_name, tunnel_prof
         text, 'PacketTunnel',
         f'        PROVISIONING_PROFILE_SPECIFIER: "{tunnel_profile_name}"',
     )
-    if 'projectRoot:' not in text:
-        text = text.replace(
-            'options:\n',
-            f'options:\n  projectRoot: {IOS_DIR}\n',
-            1,
-        )
     return text
 
 
@@ -239,6 +234,37 @@ def run(command, **kwargs):
     if result.returncode:
         raise DistributeError(f'Command failed ({result.returncode}): {command[0]}')
     return result
+
+
+def parse_keychain_list(output):
+    paths = []
+    for line in (output or '').splitlines():
+        item = line.strip()
+        if not item:
+            continue
+        if len(item) >= 2 and item[0] == item[-1] == '"':
+            item = item[1:-1]
+        paths.append(item)
+    return paths
+
+
+def list_user_keychains():
+    result = subprocess.run(
+        ['security', 'list-keychains', '-d', 'user'],
+        check=False, capture_output=True, text=True,
+    )
+    if result.returncode:
+        raise DistributeError('Unable to read the user keychain search list')
+    return parse_keychain_list(result.stdout)
+
+
+def restore_user_keychains(previous):
+    if previous is None:
+        return
+    subprocess.run(
+        ['security', 'list-keychains', '-d', 'user', '-s', *previous],
+        check=False,
+    )
 
 
 def write_private(path, data, mode=0o600):
@@ -270,52 +296,67 @@ def prepare_signing(work, environ=None):
     profiles_dir = Path.home() / 'Library/MobileDevice/Provisioning Profiles'
     profiles_dir.mkdir(parents=True, exist_ok=True)
     installed = []
-    for secret_name, info in (
-        ('IOS_APPSTORE_PROFILE', app_profile),
-        ('IOS_TUNNEL_APPSTORE_PROFILE', tunnel_profile),
-    ):
-        destination = profiles_dir / f"{info['uuid']}.mobileprovision"
-        write_private(
-            destination,
-            decode_secret_bytes(env_value(secret_name, environ), secret_name),
-            0o644,
-        )
-        installed.append(destination)
     keychain = work / 'crossbow-ios.keychain-db'
-    keychain_password = base64.b64encode(os.urandom(18)).decode('ascii')
-    run(['security', 'create-keychain', '-p', keychain_password, str(keychain)])
-    run(['security', 'set-keychain-settings', '-lut', '21600', str(keychain)])
-    run(['security', 'unlock-keychain', '-p', keychain_password, str(keychain)])
-    run([
-        'security', 'import', str(cert_path), '-k', str(keychain),
-        '-P', password, '-T', '/usr/bin/codesign', '-T', '/usr/bin/security',
-    ])
-    run([
-        'security', 'set-key-partition-list', '-S', 'apple-tool:,apple:,codesign:',
-        '-s', '-k', keychain_password, str(keychain),
-    ])
-    run(['security', 'list-keychains', '-d', 'user', '-s', str(keychain), 'login.keychain'])
-    return {
+    state = {
         'team_id': team_id,
         'app_profile': app_profile,
         'tunnel_profile': tunnel_profile,
         'keychain': keychain,
         'installed_profiles': installed,
         'cert_path': cert_path,
+        'previous_keychains': None,
     }
+    try:
+        for secret_name, info in (
+            ('IOS_APPSTORE_PROFILE', app_profile),
+            ('IOS_TUNNEL_APPSTORE_PROFILE', tunnel_profile),
+        ):
+            destination = profiles_dir / f"{info['uuid']}.mobileprovision"
+            write_private(
+                destination,
+                decode_secret_bytes(env_value(secret_name, environ), secret_name),
+                0o644,
+            )
+            installed.append(destination)
+        keychain_password = base64.b64encode(os.urandom(18)).decode('ascii')
+        run(['security', 'create-keychain', '-p', keychain_password, str(keychain)])
+        run(['security', 'set-keychain-settings', '-lut', '21600', str(keychain)])
+        run(['security', 'unlock-keychain', '-p', keychain_password, str(keychain)])
+        run([
+            'security', 'import', str(cert_path), '-k', str(keychain),
+            '-P', password, '-T', '/usr/bin/codesign', '-T', '/usr/bin/security',
+        ])
+        run([
+            'security', 'set-key-partition-list', '-S', 'apple-tool:,apple:,codesign:',
+            '-s', '-k', keychain_password, str(keychain),
+        ])
+        previous = list_user_keychains()
+        state['previous_keychains'] = previous
+        search = [str(keychain)]
+        for item in previous:
+            if item not in search:
+                search.append(item)
+        run(['security', 'list-keychains', '-d', 'user', '-s', *search])
+        return state
+    except Exception:
+        cleanup_signing(state)
+        raise
 
 
 def cleanup_signing(state):
     if not state:
         return
-    for path in state.get('installed_profiles', []):
-        Path(path).unlink(missing_ok=True)
-    cert_path = state.get('cert_path')
-    if cert_path:
-        Path(cert_path).unlink(missing_ok=True)
-    keychain = state.get('keychain')
-    if keychain and Path(keychain).exists():
-        subprocess.run(['security', 'delete-keychain', str(keychain)], check=False)
+    try:
+        for path in state.get('installed_profiles', []):
+            Path(path).unlink(missing_ok=True)
+        cert_path = state.get('cert_path')
+        if cert_path:
+            Path(cert_path).unlink(missing_ok=True)
+        keychain = state.get('keychain')
+        if keychain and Path(keychain).exists():
+            subprocess.run(['security', 'delete-keychain', str(keychain)], check=False)
+    finally:
+        restore_user_keychains(state.get('previous_keychains'))
 
 
 def generate_project(work, signing):
@@ -330,7 +371,12 @@ def generate_project(work, signing):
         ),
         encoding='utf-8',
     )
-    run(['xcodegen', 'generate', '--spec', str(spec), '--project', str(IOS_DIR)])
+    run([
+        'xcodegen', 'generate',
+        '--spec', str(spec),
+        '--project', str(IOS_DIR),
+        '--project-root', str(IOS_DIR),
+    ])
 
 
 def archive_and_export(work, signing, version, build, method):
@@ -372,6 +418,44 @@ def archive_and_export(work, signing, version, build, method):
     return ipas[0]
 
 
+def _ipa_member_path(destination, name):
+    path = Path(name)
+    if path.is_absolute() or '..' in path.parts:
+        raise DistributeError(f'IPA contains an unsafe path: {name}')
+    return Path(destination) / path
+
+
+def extract_ipa_preserving_metadata(ipa, destination):
+    destination = Path(destination)
+    destination.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(ipa) as archive:
+        for info in archive.infolist():
+            target = _ipa_member_path(destination, info.filename)
+            mode = (info.external_attr >> 16) & 0xFFFF
+            if info.is_dir() or info.filename.endswith('/'):
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if stat.S_ISLNK(mode):
+                if target.exists() or target.is_symlink():
+                    target.unlink()
+                os.symlink(archive.read(info).decode('utf-8'), target)
+                continue
+            with archive.open(info) as source, open(target, 'wb') as handle:
+                shutil.copyfileobj(source, handle)
+            if mode:
+                os.chmod(target, mode & 0o777)
+
+
+def extract_ipa(ipa, destination):
+    destination = Path(destination)
+    destination.mkdir(parents=True, exist_ok=True)
+    if sys.platform == 'darwin':
+        run(['ditto', '-xk', str(ipa), str(destination)])
+        return
+    extract_ipa_preserving_metadata(ipa, destination)
+
+
 def verify_ipa(ipa):
     with zipfile.ZipFile(ipa) as archive:
         names = archive.namelist()
@@ -381,8 +465,7 @@ def verify_ipa(ipa):
         raise DistributeError('IPA is missing PacketTunnel.appex')
     extract_root = Path(tempfile.mkdtemp(prefix='crossbow-ipa-'))
     try:
-        with zipfile.ZipFile(ipa) as archive:
-            archive.extractall(extract_root)
+        extract_ipa(ipa, extract_root)
         app = extract_root / 'Payload/Crossbow.app'
         command = [sys.executable, str(ROOT / 'scripts/ios/check-bundle.py'), str(app), '--signed']
         if sys.platform == 'darwin':
@@ -408,10 +491,8 @@ def upload_ipa(ipa, work, environ=None):
     fail_missing_secrets('upload', environ)
     key_path = write_api_key(work, environ)
     key_id = env_value('APP_STORE_CONNECT_API_KEY_ID', environ)
-    default_path = Path.home() / '.appstoreconnect' / 'private_keys' / f'AuthKey_{key_id}.p8'
-    write_private(default_path, key_path.read_bytes())
     env = dict(os.environ if environ is None else {**os.environ, **environ})
-    env['API_PRIVATE_KEYS_DIR'] = str(key_path.parent)
+    env['API_PRIVATE_KEYS_DIR'] = str(key_path.parent.resolve())
     command = [
         'xcrun', 'altool', '--upload-app',
         '--type', 'ios',
@@ -419,10 +500,7 @@ def upload_ipa(ipa, work, environ=None):
         '--apiKey', key_id,
         '--apiIssuer', env_value('APP_STORE_CONNECT_ISSUER_ID', environ),
     ]
-    try:
-        run(command, env=env)
-    finally:
-        default_path.unlink(missing_ok=True)
+    run(command, env=env)
 
 
 def destination_mode(destination):
