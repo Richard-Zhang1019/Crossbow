@@ -32,15 +32,13 @@ def broken_links(root: Path) -> list[str]:
 IGNORED_DIRS = {".git", "node_modules", "target", "dist"}
 
 
-def missing_design_paths(root: Path) -> list[str]:
+def no_design_references(root: Path) -> list[str]:
     errors = []
     for path in sorted(root.rglob("*.md")):
         if any(part in IGNORED_DIRS for part in path.parts):
             continue
         for match in DESIGN_PATH.finditer(path.read_text(encoding="utf-8")):
-            candidate = match.group(0).rstrip(".")
-            if not (root / candidate).exists():
-                errors.append(f"{path.relative_to(root)}: {candidate}")
+            errors.append(f"{path.relative_to(root)}: {match.group(0).rstrip('.')}")
     return errors
 
 
@@ -48,8 +46,8 @@ class DocsLinksTest(unittest.TestCase):
     def test_markdown_relative_links_exist(self) -> None:
         self.assertEqual(broken_links(ROOT), [])
 
-    def test_design_archive_paths_in_inline_code_exist(self) -> None:
-        self.assertEqual(missing_design_paths(ROOT), [])
+    def test_no_design_archive_references_in_docs(self) -> None:
+        self.assertEqual(no_design_references(ROOT), [])
 
     def test_broken_link_is_reported(self) -> None:
         import tempfile

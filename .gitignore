@@ -30,3 +30,6 @@ apps/desktop/src-tauri/binaries/*
 
 # IDE / local agent tooling
 .zcodeignore
+
+# Design drafts / preview archives (#861: do not commit to repo)
+docs/designs/

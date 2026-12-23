@@ -1,11 +1,9 @@
 // #571 production components with fictional IPC data; never touches the user's store.
-import { startVite, stubSource, launchBrowser } from "./verify-lib.mjs";
+import { startVite, stubSource, launchBrowser, artifactsDir } from "./verify-lib.mjs";
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-const out =
-  process.env.CB_RULESETS_OUT ??
-  "docs/designs/2026-11-20-rule-sets/v01/previews";
+const out = process.env.CB_RULESETS_OUT ?? artifactsDir();
 mkdirSync(out, { recursive: true });
 const vite = await startVite(),
   browser = await launchBrowser(true);
