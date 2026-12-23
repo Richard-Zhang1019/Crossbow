@@ -557,21 +557,45 @@ enum ClashConverter {
         throw unsupportedOption(kind, field)
     }
 
+    /// Clash 布尔字段既可能是 YAML bool，也可能被导出器写成 `"true"` / `1`。
+    /// 无法识别时必须报错，避免把 TLS 等安全开关静默当成 false。
+    private static func parseOptionalBool(_ value: YAMLValue?, kind: String, field: String) throws -> Bool? {
+        guard let value, !value.isNull else { return nil }
+        if let flag = value.boolValue { return flag }
+        if let number = value.intValue {
+            if number == 1 { return true }
+            if number == 0 { return false }
+            throw unsupportedOption(kind, field)
+        }
+        if let text = value.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            switch text {
+            case "true", "1": return true
+            case "false", "0": return false
+            default: throw unsupportedOption(kind, field)
+            }
+        }
+        throw unsupportedOption(kind, field)
+    }
+
     private static func parseALPN(_ value: YAMLValue?, kind: String, tlsOn: Bool) throws -> [String]? {
         guard let value, !value.isNull else { return nil }
-        guard let items = value.arrayValue else {
+        let rawItems: [String]
+        if let items = value.arrayValue {
+            if items.isEmpty { return nil }
+            rawItems = try items.map { item in
+                guard let proto = item.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !proto.isEmpty else {
+                    throw unsupportedOption(kind, "alpn")
+                }
+                return proto
+            }
+        } else if let text = value.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+            rawItems = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            guard !rawItems.isEmpty else { throw unsupportedOption(kind, "alpn") }
+        } else {
             throw unsupportedOption(kind, "alpn")
         }
-        if items.isEmpty { return nil }
         guard tlsOn else { throw unsupportedOption(kind, "alpn") }
-        var result: [String] = []
-        for item in items {
-            guard let proto = item.stringValue, !proto.isEmpty else {
-                throw unsupportedOption(kind, "alpn")
-            }
-            result.append(proto)
-        }
-        return result
+        return rawItems
     }
 
     private static func convertProxy(_ p: [String: YAMLValue], name: String, globalFP: String?) throws -> [String: Any] {
@@ -612,7 +636,7 @@ enum ClashConverter {
             throw unsupportedOption(kind, "network")
         }
 
-        let explicitTLS = p["tls"]?.boolValue
+        let explicitTLS = try parseOptionalBool(p["tls"], kind: kind, field: "tls")
         let tlsOn: Bool
         switch kind {
         case "trojan", "hysteria2", "tuic", "anytls":
@@ -672,7 +696,7 @@ enum ClashConverter {
             var tls: [String: Any] = [
                 "enabled": true,
                 "server_name": serverName,
-                "insecure": p["skip-cert-verify"]?.boolValue ?? false
+                "insecure": try parseOptionalBool(p["skip-cert-verify"], kind: kind, field: "skip-cert-verify") ?? false
             ]
             if let alpn { tls["alpn"] = alpn }
 
@@ -699,7 +723,10 @@ enum ClashConverter {
                 "password": password,
                 "tls": tlsDict!
             ]
-            if let portsRaw = p["ports"]?.stringValue, !portsRaw.isEmpty {
+            if let portsVal = p["ports"], !portsVal.isNull {
+                guard let portsRaw = portsVal.scalarString?.trimmingCharacters(in: .whitespacesAndNewlines), !portsRaw.isEmpty else {
+                    throw unsupportedOption(kind, "ports")
+                }
                 out["server_ports"] = try parseServerPorts(portsRaw, kind: kind)
             } else {
                 out["server_port"] = port
@@ -878,7 +905,7 @@ enum ClashConverter {
             throw ConfigurationError(message: "不支持的代理类型：\(kind)。")
         }
 
-        if p["udp"]?.boolValue == false && kind != "http" {
+        if try parseOptionalBool(p["udp"], kind: kind, field: "udp") == false && kind != "http" {
             out["network"] = "tcp"
         }
         return out

@@ -436,4 +436,55 @@ final class SubscriptionImportTests: XCTestCase {
             }
         }
     }
+
+    func testQuotedBooleansAndScalarHy2PortsArePreserved() throws {
+        let yaml = """
+        proxies:
+          - name: VLESS-Quoted
+            type: vless
+            server: vless.example.com
+            port: 443
+            uuid: \(sampleUUID)
+            tls: "true"
+            skip-cert-verify: "true"
+            udp: "false"
+            alpn: h3
+          - name: Hy2-Int-Ports
+            type: hysteria2
+            server: hy2.example.com
+            port: 443
+            ports: 8443
+            password: pw
+            alpn: h3
+        """
+        let snapshot = try ConfigurationSnapshot(name: "quoted-bools", data: Data(yaml.utf8))
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(snapshot.config.utf8)) as? [String: Any])
+        let outbounds = try XCTUnwrap(obj["outbounds"] as? [[String: Any]])
+        let vless = try XCTUnwrap(outbounds.first { ($0["tag"] as? String) == "VLESS-Quoted" })
+        let vlessTLS = try XCTUnwrap(vless["tls"] as? [String: Any])
+        XCTAssertEqual(vlessTLS["enabled"] as? Bool, true)
+        XCTAssertEqual(vlessTLS["insecure"] as? Bool, true)
+        XCTAssertEqual(vlessTLS["alpn"] as? [String], ["h3"])
+        XCTAssertEqual(vless["network"] as? String, "tcp")
+
+        let hy2 = try XCTUnwrap(outbounds.first { ($0["tag"] as? String) == "Hy2-Int-Ports" })
+        XCTAssertEqual(hy2["server_ports"] as? [String], ["8443:8443"])
+        XCTAssertNil(hy2["server_port"])
+        XCTAssertEqual((hy2["tls"] as? [String: Any])?["alpn"] as? [String], ["h3"])
+    }
+
+    func testInvalidQuotedTLSIsRejectedInsteadOfDisablingTLS() {
+        let yaml = """
+        proxies:
+          - name: VLESS-Bad-TLS
+            type: vless
+            server: vless.example.com
+            port: 443
+            uuid: \(sampleUUID)
+            tls: "yes"
+        """
+        XCTAssertThrowsError(try ConfigurationSnapshot(name: "bad-tls", data: Data(yaml.utf8))) { error in
+            XCTAssertTrue(error.localizedDescription.contains("tls"), error.localizedDescription)
+        }
+    }
 }
