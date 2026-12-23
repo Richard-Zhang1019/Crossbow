@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check_unwraps
+import download_sidecar
 import run_real_core_tests
 import smoke_macos
 
@@ -554,6 +555,27 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
                 output, 'service --ignored real_mihomo_reads_providers'
             )
         self.assertIn('filter matched no tests', str(raised.exception))
+
+    def test_real_core_runner_uses_sidecar_pinned_version(self):
+        self.assertEqual(run_real_core_tests.PINNED_VERSION, download_sidecar.VERSION)
+        text = (Path(__file__).resolve().parents[1] / 'run_real_core_tests.py').read_text(
+            encoding='utf-8'
+        )
+        self.assertNotIn('env["CROSSBOW_ROOT_CORE_BIN"]', text)
+
+    def test_real_core_runner_fails_when_passed_count_below_minimum(self):
+        output = '''
+running 2 tests
+test a ... ok
+test b ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.12s
+'''
+        with self.assertRaises(SystemExit) as raised:
+            run_real_core_tests.require_matching_tests_passed(
+                output, 'desktop --ignored real_core', min_passed=9
+            )
+        self.assertIn('expected at least 9 passed, got 2', str(raised.exception))
 
 
 if __name__ == '__main__':

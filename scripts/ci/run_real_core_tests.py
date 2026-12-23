@@ -14,10 +14,15 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 SIDECAR_DIR = ROOT / "apps/desktop/src-tauri/binaries"
-PINNED_VERSION = "v1.19.32"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import download_sidecar  # noqa: E402
+
+PINNED_VERSION = download_sidecar.VERSION
 # real_privileged needs a macOS root-to-user handover and is left ignored in
 # default CI; it still fails rather than passing if invoked without both bins.
-DESKTOP_FILTERS = ("real_core", "real_handoff")
+CORE_FILTER = "real_mihomo_validates_converted_share_configuration"
+DESKTOP_FILTERS = (("real_core", 9), ("real_handoff", 1))
+MACOS_DESKTOP_FILTER = "native_core_hang_is_unhealthy_even_with_a_listener"
 SERVICE_FILTER = "real_mihomo_reads_providers"
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 RESULT_RE = re.compile(
@@ -44,7 +49,7 @@ def summarize_results(output: str) -> tuple[int, int, int]:
     return passed, failed, results
 
 
-def require_matching_tests_passed(output: str, label: str) -> None:
+def require_matching_tests_passed(output: str, label: str, min_passed: int = 1) -> None:
     passed, failed, results = summarize_results(output)
     if results == 0:
         raise SystemExit(f"{label}: cargo produced no test result")
@@ -52,9 +57,11 @@ def require_matching_tests_passed(output: str, label: str) -> None:
         raise SystemExit(f"{label}: {failed} test(s) failed")
     if passed == 0:
         raise SystemExit(f"{label}: filter matched no tests")
+    if passed < min_passed:
+        raise SystemExit(f"{label}: expected at least {min_passed} passed, got {passed}")
 
 
-def cargo_test(args: list[str], env: dict[str, str], label: str) -> str:
+def cargo_test(args: list[str], env: dict[str, str], label: str, min_passed: int = 1) -> str:
     result = subprocess.run(
         args,
         cwd=ROOT,
@@ -68,7 +75,7 @@ def cargo_test(args: list[str], env: dict[str, str], label: str) -> str:
     combined = f"{result.stdout}\n{result.stderr}"
     if result.returncode != 0:
         raise SystemExit(f"{label} failed with exit {result.returncode}")
-    require_matching_tests_passed(combined, label)
+    require_matching_tests_passed(combined, label, min_passed=min_passed)
     return combined
 
 
@@ -97,7 +104,24 @@ def main() -> None:
 
     env = os.environ.copy()
     env["CROSSBOW_CORE_BIN"] = str(binary.resolve())
-    env["CROSSBOW_ROOT_CORE_BIN"] = str(binary.resolve())
+
+    cargo_test(
+        [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "crossbow-core",
+            "--lib",
+            CORE_FILTER,
+            "--",
+            "--ignored",
+            "--nocapture",
+        ],
+        env,
+        f"core --ignored {CORE_FILTER}",
+        min_passed=1,
+    )
 
     desktop_base = [
         "cargo",
@@ -111,8 +135,21 @@ def main() -> None:
         "--nocapture",
         "--test-threads=1",
     ]
-    for name in DESKTOP_FILTERS:
-        cargo_test([*desktop_base, name], env, f"desktop --ignored {name}")
+    for name, min_passed in DESKTOP_FILTERS:
+        cargo_test(
+            [*desktop_base, name],
+            env,
+            f"desktop --ignored {name}",
+            min_passed=min_passed,
+        )
+
+    if target.endswith("apple-darwin"):
+        cargo_test(
+            [*desktop_base, MACOS_DESKTOP_FILTER],
+            env,
+            f"desktop --ignored {MACOS_DESKTOP_FILTER}",
+            min_passed=1,
+        )
 
     if target.endswith("windows-msvc"):
         cargo_test(
@@ -131,6 +168,7 @@ def main() -> None:
             ],
             env,
             f"service --ignored {SERVICE_FILTER}",
+            min_passed=1,
         )
 
 
