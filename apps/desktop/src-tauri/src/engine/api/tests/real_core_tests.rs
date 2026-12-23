@@ -1,20 +1,21 @@
 use super::*;
 
 #[test]
+#[ignore = "requires CROSSBOW_CORE_BIN"]
 fn real_core_rolls_back_successful_reload_when_selected_exit_is_unreachable() {
     use crate::engine::config_transition::{execute, Transaction};
-    use crate::engine::manager::{tests::REAL_CORE_LOCK, CoreManager, CoreOptions, CoreStatus};
+    use crate::engine::manager::{
+        tests::{require_core_bin, REAL_CORE_LOCK},
+        CoreManager, CoreOptions, CoreStatus,
+    };
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     use std::time::Instant;
 
-    let Ok(bin) = std::env::var("CROSSBOW_CORE_BIN") else {
-        eprintln!("skip: CROSSBOW_CORE_BIN not set");
-        return;
-    };
+    let bin = require_core_bin();
     let _serial = REAL_CORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
-    let manager = CoreManager::new(bin.into(), dir.path().to_path_buf());
+    let manager = CoreManager::new(bin, dir.path().to_path_buf());
     manager.set_options(CoreOptions {
         ensure_geo_files: false,
         ..CoreOptions::default()
@@ -147,15 +148,14 @@ fn real_core_rolls_back_successful_reload_when_selected_exit_is_unreachable() {
 }
 
 #[test]
+#[ignore = "requires CROSSBOW_CORE_BIN"]
 fn real_core_urltest_pin_and_restore() {
     let _serial = crate::engine::manager::tests::REAL_CORE_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let Ok(bin) = std::env::var("CROSSBOW_CORE_BIN") else {
-        return;
-    };
+    let bin = crate::engine::manager::tests::require_core_bin();
     let dir = tempfile::tempdir().unwrap();
-    let mgr = crate::engine::manager::CoreManager::new(bin.into(), dir.path().to_path_buf());
+    let mgr = crate::engine::manager::CoreManager::new(bin, dir.path().to_path_buf());
     mgr.set_options(crate::engine::manager::CoreOptions {
         ensure_geo_files: false,
         ..Default::default()
@@ -239,19 +239,14 @@ fn real_core_urltest_pin_and_restore() {
 
 /// 真实内核：组快照 → 选择 → 单节点测速 全链路。
 #[test]
+#[ignore = "requires CROSSBOW_CORE_BIN"]
 fn real_core_groups_select_and_delay() {
     let _serial = crate::engine::manager::tests::REAL_CORE_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let Ok(bin) = std::env::var("CROSSBOW_CORE_BIN") else {
-        eprintln!("skip: CROSSBOW_CORE_BIN not set");
-        return;
-    };
+    let bin = crate::engine::manager::tests::require_core_bin();
     let dir = tempfile::tempdir().unwrap();
-    let mgr = crate::engine::manager::CoreManager::new(
-        std::path::PathBuf::from(bin),
-        dir.path().to_path_buf(),
-    );
+    let mgr = crate::engine::manager::CoreManager::new(bin, dir.path().to_path_buf());
     mgr.set_options(crate::engine::manager::CoreOptions {
         ensure_geo_files: false,
         ..crate::engine::manager::CoreOptions::default()
@@ -303,11 +298,9 @@ fn real_core_dns_query_reports_answers_and_nxdomain() {
     let _serial = crate::engine::manager::tests::REAL_CORE_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let Ok(bin) = std::env::var("CROSSBOW_CORE_BIN") else {
-        return;
-    };
+    let bin = crate::engine::manager::tests::require_core_bin();
     let dir = tempfile::tempdir().unwrap();
-    let mgr = crate::engine::manager::CoreManager::new(bin.into(), dir.path().to_path_buf());
+    let mgr = crate::engine::manager::CoreManager::new(bin, dir.path().to_path_buf());
     mgr.set_options(crate::engine::manager::CoreOptions {
         ensure_geo_files: false,
         ..Default::default()

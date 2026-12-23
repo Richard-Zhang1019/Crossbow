@@ -212,6 +212,8 @@ jobs:
       - run: cargo test --locked -p crossbow-core
       - run: cargo test --locked -p crossbow-service
       - run: cargo test --locked --lib -p crossbow-desktop
+      - name: Real mihomo tests (pinned sidecar)
+        run: python3 scripts/ci/run_real_core_tests.py x86_64-unknown-linux-gnu
       - name: Biome check (desktop + site sources)
         if: needs.changes.outputs.frontend == 'true'
         run: pnpm exec biome ci .
@@ -440,6 +442,9 @@ jobs:
 
       - name: Desktop backend tests
         run: cargo test --locked --lib --manifest-path apps/desktop/src-tauri/Cargo.toml
+
+      - name: Real mihomo tests (pinned sidecar)
+        run: python scripts/ci/run_real_core_tests.py ${{ matrix.target }}
 
       - name: macOS AppKit tray menu test (main thread)
         if: matrix.os == 'macos-15'

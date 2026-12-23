@@ -639,13 +639,12 @@ fn cold_restart_does_not_invent_a_running_core() {
 
 /// 真实内核崩溃自动恢复：Running 中强杀子进程 → 应自动回到 Running。
 #[test]
+#[ignore = "requires CROSSBOW_CORE_BIN"]
 fn real_core_crash_auto_recovers() {
-    let Ok(bin) = std::env::var("CROSSBOW_CORE_BIN") else {
-        eprintln!("skip: CROSSBOW_CORE_BIN not set");
-        return;
-    };
+    let _serial = REAL_CORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let bin = crate::engine::manager::tests::require_core_bin();
     let dir = tempfile::tempdir().unwrap();
-    let mgr = CoreManager::new(PathBuf::from(bin), dir.path().to_path_buf());
+    let mgr = CoreManager::new(bin, dir.path().to_path_buf());
     mgr.set_options(CoreOptions {
         readiness_timeout_secs: 10,
         ensure_geo_files: false,
@@ -670,12 +669,16 @@ fn real_core_crash_auto_recovers() {
     };
     assert!(wait_status(&mgr, &|s| *s == CoreStatus::Running));
 
-    // 模拟崩溃：SIGKILL 管理器自己的子进程（不能按名字找，会误伤其他实例）
-    let pid = mgr.pid().expect("core child pid");
-    Command::new("kill")
-        .args(["-9", &pid.to_string()])
-        .output()
-        .unwrap();
+    // 模拟崩溃：强杀管理器自己的子进程（不能按名字找，会误伤其他实例）
+    {
+        let mut inner = mgr.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner
+            .child
+            .as_mut()
+            .expect("core child")
+            .kill()
+            .expect("kill core child");
+    }
 
     // 应先观察到 Crashed，随后自动重启回到 Running
     assert!(

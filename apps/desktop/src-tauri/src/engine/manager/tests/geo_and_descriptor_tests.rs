@@ -326,17 +326,14 @@ fn invalid_configuration_does_not_leave_starting_state() {
 /// Uses isolated ports/configs, TUN disabled, and never changes system proxy.
 #[cfg(target_os = "macos")]
 #[test]
+#[ignore = "requires CROSSBOW_CORE_BIN and CROSSBOW_ROOT_CORE_BIN"]
 fn real_privileged_to_user_port_handover() {
     use std::io::Read;
     let _serial = REAL_CORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (Ok(root_bin), Ok(user_bin)) = (
-        std::env::var("CROSSBOW_ROOT_CORE_BIN"),
-        std::env::var("CROSSBOW_CORE_BIN"),
-    ) else {
-        return;
-    };
+    let root_bin = crate::engine::manager::tests::require_root_core_bin();
+    let user_bin = crate::engine::manager::tests::require_core_bin();
     let dir = tempfile::tempdir().unwrap();
-    let root = CoreManager::new(root_bin.into(), dir.path().to_path_buf());
+    let root = CoreManager::new(root_bin, dir.path().to_path_buf());
     root.set_options(CoreOptions {
         ensure_geo_files: false,
         ..CoreOptions::default()
@@ -368,7 +365,7 @@ fn real_privileged_to_user_port_handover() {
         check_mixed_port_available(address).unwrap_err().kind(),
         std::io::ErrorKind::AddrInUse
     );
-    let user = CoreManager::new(user_bin.into(), dir.path().to_path_buf());
+    let user = CoreManager::new(user_bin, dir.path().to_path_buf());
     user.set_options(CoreOptions {
         ensure_geo_files: false,
         ..CoreOptions::default()
@@ -381,13 +378,12 @@ fn real_privileged_to_user_port_handover() {
 }
 
 #[test]
+#[ignore = "requires CROSSBOW_CORE_BIN"]
 fn real_handoff_keeps_reload_snapshot_and_process() {
     let _serial = REAL_CORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let Ok(bin) = std::env::var("CROSSBOW_CORE_BIN") else {
-        return;
-    };
+    let bin = crate::engine::manager::tests::require_core_bin();
     let dir = tempfile::tempdir().unwrap();
-    let previous = CoreManager::new(bin.clone().into(), dir.path().to_path_buf());
+    let previous = CoreManager::new(bin.clone(), dir.path().to_path_buf());
     previous.set_options(CoreOptions {
         ensure_geo_files: false,
         ..CoreOptions::default()
@@ -421,7 +417,7 @@ fn real_handoff_keeps_reload_snapshot_and_process() {
         .take()
         .unwrap();
     let reaper = std::thread::spawn(move || child.wait());
-    let replacement = CoreManager::new(bin.into(), dir.path().to_path_buf());
+    let replacement = CoreManager::new(bin, dir.path().to_path_buf());
     assert!(replacement.adopt_external(noop_death()));
     assert_eq!(replacement.current_config(), original);
     let config = original.unwrap().replace("mode: rule", "mode: direct");

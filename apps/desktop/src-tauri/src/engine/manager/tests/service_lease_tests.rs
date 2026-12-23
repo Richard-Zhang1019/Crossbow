@@ -362,13 +362,12 @@ fn service_spawn_records_the_binary_the_service_actually_launches() {
 
 /// Network-free integration: real mihomo, private ports and temporary files.
 #[test]
+#[ignore = "requires CROSSBOW_CORE_BIN"]
 fn real_core_reload_preserves_pid_and_restores_rejected_config() {
     let _serial = REAL_CORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let Ok(bin) = std::env::var("CROSSBOW_CORE_BIN") else {
-        return;
-    };
+    let bin = crate::engine::manager::tests::require_core_bin();
     let dir = tempfile::tempdir().unwrap();
-    let mgr = CoreManager::new(PathBuf::from(bin), dir.path().to_path_buf());
+    let mgr = CoreManager::new(bin, dir.path().to_path_buf());
     mgr.set_options(CoreOptions {
         ensure_geo_files: false,
         ..CoreOptions::default()
@@ -415,14 +414,12 @@ fn real_core_reload_preserves_pid_and_restores_rejected_config() {
 /// 真实内核冒烟：CROSSBOW_CORE_BIN 指向 mihomo 时才运行。
 /// 验证 启动 → Running → 混合端口可代理 → 停止 → Stopped。
 #[test]
+#[ignore = "requires CROSSBOW_CORE_BIN"]
 fn real_core_lifecycle_and_proxy_roundtrip() {
     let _serial = REAL_CORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let Ok(bin) = std::env::var("CROSSBOW_CORE_BIN") else {
-        eprintln!("skip: CROSSBOW_CORE_BIN not set");
-        return;
-    };
+    let bin = crate::engine::manager::tests::require_core_bin();
     let dir = tempfile::tempdir().unwrap();
-    let mgr = CoreManager::new(PathBuf::from(bin), dir.path().to_path_buf());
+    let mgr = CoreManager::new(bin, dir.path().to_path_buf());
     mgr.set_options(CoreOptions {
         ensure_geo_files: false,
         ..CoreOptions::default()
@@ -481,14 +478,12 @@ fn real_core_lifecycle_and_proxy_roundtrip() {
 /// 旧实现重启时原样复用磁盘文件——换引擎交错时会把新引擎的配置
 /// 喂给旧内核（mihomo 拿到 sing-box JSON，控制器永不就绪）。
 #[test]
+#[ignore = "requires CROSSBOW_CORE_BIN"]
 fn real_core_crash_restart_rewrites_config() {
     let _serial = REAL_CORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let Ok(bin) = std::env::var("CROSSBOW_CORE_BIN") else {
-        eprintln!("skip: CROSSBOW_CORE_BIN not set");
-        return;
-    };
+    let bin = crate::engine::manager::tests::require_core_bin();
     let dir = tempfile::tempdir().unwrap();
-    let mgr = CoreManager::new(PathBuf::from(bin), dir.path().to_path_buf());
+    let mgr = CoreManager::new(bin, dir.path().to_path_buf());
     mgr.set_options(CoreOptions {
         ensure_geo_files: false,
         ..CoreOptions::default()

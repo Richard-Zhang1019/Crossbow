@@ -507,6 +507,22 @@ exit 0
                 self.assertIn('scripts/ci/apt_install.sh', text)
                 self.assertNotIn('sudo apt-get', text)
 
+    def test_build_workflow_runs_pinned_real_core_tests(self):
+        text = BUILD_WORKFLOW.read_text(encoding='utf-8')
+        self.assertGreaterEqual(text.count('scripts/ci/run_real_core_tests.py'), 2)
+        self.assertIn('python3 scripts/ci/run_real_core_tests.py x86_64-unknown-linux-gnu', text)
+        self.assertIn('python scripts/ci/run_real_core_tests.py ${{ matrix.target }}', text)
+
+    def test_real_core_runner_fails_when_sidecar_is_missing(self):
+        script = Path(__file__).resolve().parents[1] / 'run_real_core_tests.py'
+        result = subprocess.run(
+            [sys.executable, str(script), 'missing-target-triple'],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('pinned mihomo sidecar missing', result.stderr + result.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

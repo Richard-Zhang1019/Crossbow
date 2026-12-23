@@ -573,19 +573,14 @@ fn rfc3339_one_second_apart_differs_by_1000ms() {
 
 /// 真实内核 WS 冒烟：traffic 桥 5 秒内应收到数据。
 #[test]
+#[ignore = "requires CROSSBOW_CORE_BIN"]
 fn real_core_traffic_ws_roundtrip() {
     let _serial = crate::engine::manager::tests::REAL_CORE_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let Ok(bin) = std::env::var("CROSSBOW_CORE_BIN") else {
-        eprintln!("skip: CROSSBOW_CORE_BIN not set");
-        return;
-    };
+    let bin = crate::engine::manager::tests::require_core_bin();
     let dir = tempfile::tempdir().unwrap();
-    let mgr = crate::engine::manager::CoreManager::new(
-        std::path::PathBuf::from(bin),
-        dir.path().to_path_buf(),
-    );
+    let mgr = crate::engine::manager::CoreManager::new(bin, dir.path().to_path_buf());
     // 关掉 geo 下载：全新临时目录会先拉 8MB geoip.metadb，慢网下拖垮就绪窗口
     mgr.set_options(crate::engine::manager::CoreOptions {
         ensure_geo_files: false,

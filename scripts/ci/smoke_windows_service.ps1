@@ -36,7 +36,7 @@ try {
     try {
         $env:CROSSBOW_CORE_BIN = Join-Path $env:ProgramFiles 'Crossbow/mihomo.exe'
         if (-not (Test-Path $env:CROSSBOW_CORE_BIN)) { throw 'Installed mihomo not found' }
-        cargo test --locked -p crossbow-service core_process::tests -- --nocapture
+        cargo test --locked -p crossbow-service core_process::tests -- --include-ignored --nocapture
         if ($LASTEXITCODE -ne 0) { throw 'Windows core path regression tests failed' }
     } finally { $env:CROSSBOW_CORE_BIN = $previousCoreBin }
     $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', 'crossbow-service', [IO.Pipes.PipeDirection]::InOut)
