@@ -16,7 +16,9 @@ def check(condition, message):
         raise ValueError(message)
 
 
-def validate(app, signed):
+def validate(app, signed, distribution=False):
+    if distribution:
+        signed = True
     for bundle, identifier in [(app, APP), (app / 'PlugIns/PacketTunnel.appex', EXTENSION)]:
         check(bundle.is_dir(), f'Missing bundle: {bundle.name}')
         info = plistlib.loads((bundle / 'Info.plist').read_bytes())
@@ -38,15 +40,25 @@ def validate(app, signed):
                 check('packet-tunnel-provider' in rights.get('com.apple.developer.networking.networkextension', []), 'Packet Tunnel entitlement missing')
             check(entitlements['application-identifier'] == profile['TeamIdentifier'][0] + '.' + identifier, 'Signing team/App ID mismatch')
             check(profile['ExpirationDate'] > datetime.now(timezone.utc).replace(tzinfo=None), 'Provisioning profile expired')
-        print(f'{identifier}: bundle' + (' and signing' if signed else '') + ' verified')
+            if distribution:
+                check(entitlements.get('get-task-allow') is not True, 'Distribution build still allows debugging')
+                check(not profile.get('ProvisionedDevices'), 'Distribution profile still lists devices')
+                check(profile['Entitlements'].get('get-task-allow') is not True, 'Distribution profile still allows debugging')
+        kind = 'bundle'
+        if signed:
+            kind += ' and signing'
+        if distribution:
+            kind += ' and App Store distribution'
+        print(f'{identifier}: {kind} verified')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('app', type=Path)
     parser.add_argument('--signed', action='store_true')
+    parser.add_argument('--distribution', action='store_true')
     args = parser.parse_args()
-    validate(args.app, args.signed)
+    validate(args.app, args.signed, args.distribution)
 
 
 if __name__ == '__main__':

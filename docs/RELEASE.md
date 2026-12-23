@@ -76,4 +76,53 @@ Linux job 失败会阻止整个 Release 发布。通过的归档汇入统一的 
 
 ## iOS
 
-后续通过 App Store / TestFlight 分发，NE entitlement 申请通过后配置。
+iOS 分发与桌面 `release.yml` 分开。开发签名安装仍用 `scripts/ios/build-app.sh --device`。TestFlight / App Store Connect 上传走手动工作流 `.github/workflows/ios-release.yml`，由 `scripts/ios/distribute.py` 完成 Release 归档、导出 IPA，并在上传密钥齐全时提交到 App Store Connect。Pull Request 的 `ios-ci` 不读取签名私钥。
+
+### 触发
+
+在仓库已合并的提交上打开 Actions → **ios-release** → Run workflow：
+
+- `archive`：只归档并导出签名 IPA，产物保留 14 天。
+- `testflight`：导出后上传 App Store Connect。处理完成后可在 TestFlight 做内部测试；外部测试仍要走 Beta App Review。
+- `appstore`：同样上传构建。提交商店审核仍需在 App Store Connect 填写元数据、隐私和出口合规，并手动送审。
+
+可选填写 `marketing_version`（`X.Y.Z`）和 `build_number`。未填时营销版本取自 `apps/ios/project.yml`，build 号取自本次 workflow run number。每次上传的 `CFBundleVersion` 必须递增。
+
+### Secrets
+
+在 GitHub → Settings → Secrets and variables → Actions 配置。密钥缺失时预检失败，并列出下列名称。不要把 `.p12`、描述文件或 `.p8` 提交进仓库。
+
+| Secret | 用途 |
+|---|---|
+| `APPLE_TEAM_ID` | 付费开发者 Team ID；可与 macOS 公证共用 |
+| `IOS_DISTRIBUTION_CERTIFICATE` | Apple Distribution 证书 `.p12` 的 base64 |
+| `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD` | `.p12` 密码；空密码证书可留空 |
+| `IOS_APPSTORE_PROFILE` | 主 App `com.richard.crossbow.ios` 的 App Store 描述文件 base64 |
+| `IOS_TUNNEL_APPSTORE_PROFILE` | 扩展 `com.richard.crossbow.ios.PacketTunnel` 的 App Store 描述文件 base64 |
+| `APP_STORE_CONNECT_API_KEY_ID` | App Store Connect API Key ID；`testflight` / `appstore` 需要 |
+| `APP_STORE_CONNECT_ISSUER_ID` | API Issuer ID |
+| `APP_STORE_CONNECT_API_KEY` | `.p8` 原文或 base64 |
+
+两个描述文件都必须包含 App Group `group.com.richard.crossbow.ios` 和 Network Extensions 的 Packet Tunnel 权限，且不能是带设备列表的开发或 Ad Hoc 描述文件。主 App ID 与扩展 App ID 需先在同一团队下登记。
+
+本机有完整 Xcode 与上述环境变量时，也可运行：
+
+```bash
+scripts/ios/build-core.sh
+python3 scripts/ios/distribute.py preflight --mode upload
+python3 scripts/ios/distribute.py all --destination testflight --build-number 1
+```
+
+脚本测试：`python3 -m unittest discover -s scripts/ios/tests -v`。
+
+### 上传之后仍要在 Apple 侧完成的事项
+
+流水线只负责签名归档、导出和上传构建。下面这些不由仓库脚本代替：
+
+- App Store Connect 里已有对应 App 记录、隐私政策 URL、测试说明和反馈邮箱。
+- 出口合规问卷。代理客户端使用加密，不能在仓库里擅自把 `ITSAppUsesNonExemptEncryption` 写成豁免。
+- 内部 TestFlight 验证，以及外部测试所需的 Beta App Review。
+- Apple 审核指南 5.4 对 VPN 类 App 可能要求组织账号；个人开发签名可自用，不等于 TestFlight 外测或商店已获准。
+- 固定版本 libbox 的许可证与第三方声明是否满足预定分发条件。
+
+当前 iOS 仍处于开发中。流水线落地不等于已经通过 TestFlight 或 App Store 分发。

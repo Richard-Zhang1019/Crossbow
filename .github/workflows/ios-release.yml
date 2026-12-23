@@ -1,0 +1,120 @@
+name: ios-release
+
+# Manual iOS archive / TestFlight / App Store Connect upload.
+# Pull requests never receive signing secrets. Missing secrets fail closed.
+# Required GitHub Actions secrets:
+#   APPLE_TEAM_ID
+#   IOS_DISTRIBUTION_CERTIFICATE              —— Apple Distribution .p12, base64
+#   IOS_APPSTORE_PROFILE                      —— App Store profile for com.richard.crossbow.ios, base64
+#   IOS_TUNNEL_APPSTORE_PROFILE               —— App Store profile for the PacketTunnel extension, base64
+#   APP_STORE_CONNECT_API_KEY_ID              —— upload only
+#   APP_STORE_CONNECT_ISSUER_ID               —— upload only
+#   APP_STORE_CONNECT_API_KEY                 —— .p8 contents or base64, upload only
+# Optional:
+#   IOS_DISTRIBUTION_CERTIFICATE_PASSWORD     —— empty when the .p12 has no password
+on:
+  workflow_dispatch:
+    inputs:
+      destination:
+        description: "archive exports an IPA only; testflight/appstore also upload to App Store Connect"
+        type: choice
+        options: [archive, testflight, appstore]
+        default: testflight
+      marketing_version:
+        description: "Optional marketing version X.Y.Z; defaults to apps/ios/project.yml"
+        required: false
+      build_number:
+        description: "Optional CFBundleVersion; defaults to the workflow run number"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-release
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Check iOS distribution secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Fail closed when secrets or versions are missing
+        env:
+          DESTINATION: ${{ inputs.destination }}
+          MARKETING_VERSION: ${{ inputs.marketing_version }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          IOS_DISTRIBUTION_CERTIFICATE: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE }}
+          IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          IOS_APPSTORE_PROFILE: ${{ secrets.IOS_APPSTORE_PROFILE }}
+          IOS_TUNNEL_APPSTORE_PROFILE: ${{ secrets.IOS_TUNNEL_APPSTORE_PROFILE }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+        run: |
+          mode=upload
+          if [ "$DESTINATION" = "archive" ]; then
+            mode=archive
+          fi
+          args=(python3 scripts/ios/distribute.py preflight --mode "$mode")
+          if [ -n "$MARKETING_VERSION" ]; then
+            args+=(--marketing-version "$MARKETING_VERSION")
+          fi
+          if [ -n "$BUILD_NUMBER" ]; then
+            args+=(--build-number "$BUILD_NUMBER")
+          fi
+          "${args[@]}"
+
+  distribute:
+    name: Archive, export, and upload iOS
+    needs: preflight
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/ios/TunnelCore/go.mod
+          cache-dependency-path: apps/ios/TunnelCore/go.sum
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build Tunnelcore XCFramework
+        run: scripts/ios/build-core.sh
+      - name: Archive, export, and maybe upload
+        env:
+          DESTINATION: ${{ inputs.destination }}
+          MARKETING_VERSION: ${{ inputs.marketing_version }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          IOS_DISTRIBUTION_CERTIFICATE: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE }}
+          IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          IOS_APPSTORE_PROFILE: ${{ secrets.IOS_APPSTORE_PROFILE }}
+          IOS_TUNNEL_APPSTORE_PROFILE: ${{ secrets.IOS_TUNNEL_APPSTORE_PROFILE }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+        run: |
+          args=(python3 scripts/ios/distribute.py all --destination "$DESTINATION")
+          if [ -n "$MARKETING_VERSION" ]; then
+            args+=(--marketing-version "$MARKETING_VERSION")
+          fi
+          if [ -n "$BUILD_NUMBER" ]; then
+            args+=(--build-number "$BUILD_NUMBER")
+          fi
+          "${args[@]}"
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-ipa-${{ github.run_number }}
+          path: apps/ios/.build/distribution/*.ipa
+          if-no-files-found: error
+          retention-days: 14

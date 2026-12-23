@@ -48,7 +48,18 @@ CROSSBOW_TEAM_ID=YOUR_TEAM_ID CROSSBOW_DEVICE_ID=YOUR_DEVICE_UDID \
   scripts/ios/build-app.sh --device
 ```
 
-`check-bundle.py --signed` 验证主 App / 扩展 ID、嵌入关系、App Group、Packet Tunnel 权限、签名及 profile 有效期；不输出配置凭据。构建脚本不自动安装、不启动 VPN。
+`check-bundle.py --signed` 验证主 App / 扩展 ID、嵌入关系、App Group、Packet Tunnel 权限、签名及 profile 有效期；`--distribution` 额外拒绝仍允许调试或列出设备的描述文件。构建脚本不自动安装、不启动 VPN。
+
+## TestFlight / App Store Connect
+
+开发签名自用与商店分发分开。归档、导出和上传由 `scripts/ios/distribute.py` 与手动工作流 `ios-release` 完成，步骤和所需 GitHub secret 见 [发版流程](../../docs/RELEASE.md#ios)。缺少密钥时预检失败并列出 secret 名称；证书、描述文件和 API Key 不进入仓库。
+
+```bash
+python3 -m unittest discover -s scripts/ios/tests -v
+python3 scripts/ios/distribute.py preflight --mode archive
+```
+
+上传成功只表示构建进入 App Store Connect。TestFlight 外部测试、出口合规、隐私资料和商店审核仍要在 Apple 侧完成。
 
 ## 首轮真机验收
 

@@ -2,13 +2,14 @@ name: ios-ci
 
 # #755：apps/ios 的 PR 门禁。swift test 覆盖 Shared 包，go test 覆盖 TunnelCore
 # 适配层；Go 版本取自 go.mod（go 1.25.5），构建标签取自 scripts/ios/build-core.sh，
-# 都不在工作流里另写一份。
+# 都不在工作流里另写一份。分发脚本测试在 Linux 上跑，不读取签名密钥。
 on:
   pull_request:
     paths:
       - 'apps/ios/**'
       - 'scripts/ios/**'
       - '.github/workflows/ios-ci.yml'
+      - '.github/workflows/ios-release.yml'
   workflow_dispatch:
 
 permissions:
@@ -19,6 +20,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  distribute-scripts:
+    name: iOS distribution script tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python3 -m unittest discover -s scripts/ios/tests -v
+      - name: Missing secrets fail closed
+        run: |
+          set +e
+          output="$(
+            env -u APPLE_TEAM_ID \
+              -u IOS_DISTRIBUTION_CERTIFICATE \
+              -u IOS_DISTRIBUTION_CERTIFICATE_PASSWORD \
+              -u IOS_APPSTORE_PROFILE \
+              -u IOS_TUNNEL_APPSTORE_PROFILE \
+              -u APP_STORE_CONNECT_API_KEY_ID \
+              -u APP_STORE_CONNECT_ISSUER_ID \
+              -u APP_STORE_CONNECT_API_KEY \
+              python3 scripts/ios/distribute.py preflight --mode upload 2>&1
+          )"
+          status=$?
+          set -e
+          printf '%s\n' "$output"
+          if [ "$status" -eq 0 ]; then
+            echo "::error::preflight succeeded without distribution secrets"
+            exit 1
+          fi
+          printf '%s\n' "$output" | grep -q 'Missing iOS distribution secret: APPLE_TEAM_ID'
+
   tunnelcore-go:
     name: TunnelCore go test
     # TunnelCore 依赖 libbox 的 Apple 专属接口（GetTunnelFileDescriptor），go.mod 也只对
