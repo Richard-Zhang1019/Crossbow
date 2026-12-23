@@ -134,12 +134,15 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires CROSSBOW_CORE_BIN"]
     fn real_mihomo_reads_providers_and_removes_invalid_mmdb() {
-        // Enabled by the Windows installer smoke test after installing the
-        // pinned sidecar. Never opens a listener, enables TUN or sets a proxy.
-        let Some(binary) = std::env::var_os("CROSSBOW_CORE_BIN") else {
-            return;
-        };
+        // Enabled by CI and the Windows installer smoke test after installing
+        // the pinned sidecar. Never opens a listener, enables TUN or sets a proxy.
+        let binary = std::env::var_os("CROSSBOW_CORE_BIN").expect("set CROSSBOW_CORE_BIN");
+        assert!(
+            Path::new(&binary).is_file(),
+            "CROSSBOW_CORE_BIN is not a file: {binary:?}"
+        );
         let scratch = Scratch::new();
         let config = scratch.0.join("runtime.yaml");
         std::fs::create_dir(scratch.0.join("rules")).unwrap();

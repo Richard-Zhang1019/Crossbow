@@ -13,6 +13,8 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check_unwraps
+import download_sidecar
+import run_real_core_tests
 import smoke_macos
 
 NOTARY_SCRIPT = Path(__file__).resolve().parents[1] / 'notarize_macos.sh'
@@ -506,6 +508,74 @@ exit 0
                 text = workflow.read_text(encoding='utf-8')
                 self.assertIn('scripts/ci/apt_install.sh', text)
                 self.assertNotIn('sudo apt-get', text)
+
+    def test_build_workflow_runs_pinned_real_core_tests(self):
+        text = BUILD_WORKFLOW.read_text(encoding='utf-8')
+        self.assertGreaterEqual(text.count('scripts/ci/run_real_core_tests.py'), 2)
+        self.assertIn('python3 scripts/ci/run_real_core_tests.py x86_64-unknown-linux-gnu', text)
+        self.assertIn('python scripts/ci/run_real_core_tests.py ${{ matrix.target }}', text)
+
+    def test_real_core_runner_fails_when_sidecar_is_missing(self):
+        script = Path(__file__).resolve().parents[1] / 'run_real_core_tests.py'
+        result = subprocess.run(
+            [sys.executable, str(script), 'missing-target-triple'],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('pinned mihomo sidecar missing', result.stderr + result.stdout)
+
+    def test_service_runner_accepts_passed_bin_tests_after_empty_lib_target(self):
+        output = '''
+     Running unittests src\\lib.rs (crossbow_service.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\\main.rs (crossbow_service.exe)
+
+running 1 test
+test core_process::tests::real_mihomo_reads_providers_and_removes_invalid_mmdb ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.14s
+'''
+        run_real_core_tests.require_matching_tests_passed(
+            output, 'service --ignored real_mihomo_reads_providers'
+        )
+
+    def test_service_runner_fails_when_filter_matches_no_tests(self):
+        output = '''
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+'''
+        with self.assertRaises(SystemExit) as raised:
+            run_real_core_tests.require_matching_tests_passed(
+                output, 'service --ignored real_mihomo_reads_providers'
+            )
+        self.assertIn('filter matched no tests', str(raised.exception))
+
+    def test_real_core_runner_uses_sidecar_pinned_version(self):
+        self.assertEqual(run_real_core_tests.PINNED_VERSION, download_sidecar.VERSION)
+        text = (Path(__file__).resolve().parents[1] / 'run_real_core_tests.py').read_text(
+            encoding='utf-8'
+        )
+        self.assertNotIn('env["CROSSBOW_ROOT_CORE_BIN"]', text)
+
+    def test_real_core_runner_fails_when_passed_count_below_minimum(self):
+        output = '''
+running 2 tests
+test a ... ok
+test b ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.12s
+'''
+        with self.assertRaises(SystemExit) as raised:
+            run_real_core_tests.require_matching_tests_passed(
+                output, 'desktop --ignored real_core', min_passed=9
+            )
+        self.assertIn('expected at least 9 passed, got 2', str(raised.exception))
 
 
 if __name__ == '__main__':

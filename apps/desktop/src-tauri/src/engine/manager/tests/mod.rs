@@ -7,6 +7,26 @@ mod service_lease_tests;
 
 pub(crate) use geo_and_descriptor_tests::{tests_free_port, REAL_CORE_LOCK};
 
+/// Real-core tests are `#[ignore]`d unless `CROSSBOW_CORE_BIN` is provided.
+/// When they do run, a missing or invalid binary is a failure, never a pass.
+pub(crate) fn require_core_bin() -> std::path::PathBuf {
+    require_env_bin("CROSSBOW_CORE_BIN")
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn require_root_core_bin() -> std::path::PathBuf {
+    require_env_bin("CROSSBOW_ROOT_CORE_BIN")
+}
+
+fn require_env_bin(name: &str) -> std::path::PathBuf {
+    let Some(raw) = std::env::var_os(name) else {
+        panic!("{name} must point to the pinned mihomo binary");
+    };
+    let path = std::path::PathBuf::from(raw);
+    assert!(path.is_file(), "{name} is not a file: {}", path.display());
+    path
+}
+
 #[test]
 fn replacement_manager_gets_a_monotonic_generation() {
     let dir = tempfile::tempdir().unwrap();

@@ -3,11 +3,13 @@
 use crossbow_core::{render_config_with, Store};
 
 #[test]
+#[ignore = "requires CROSSBOW_STORE"]
 fn real_store_singbox_render() {
-    let Ok(path) = std::env::var("CROSSBOW_STORE") else {
-        eprintln!("skip: CROSSBOW_STORE not set");
-        return;
-    };
+    let path = std::env::var("CROSSBOW_STORE").expect("CROSSBOW_STORE must point to store.json");
+    assert!(
+        std::path::Path::new(&path).is_file(),
+        "CROSSBOW_STORE is not a file: {path}"
+    );
     let dir = std::path::Path::new(&path).parent().unwrap().to_path_buf();
     let mut store = Store::open(&dir).expect("open store");
     eprintln!("engine was: {:?}", store.data().engine.engine);
