@@ -16,7 +16,7 @@ Source: `apps/desktop/src-tauri/src/activity_reporting.rs`
 | **How to opt out / 关闭方式** | **Settings → General → Anonymous usage statistics**（设置 → 常规 → 匿名使用统计）. Changes take effect immediately and persist across restarts. |
 | **Local state file / 本地状态文件** | `<data_dir>/activity-reporting.json` (`0600` permissions on Unix), stored outside profile/config backups. |
 | **Endpoint / 传输目的地** | `POST https://crossbow-metrics.aaaayu1019.workers.dev/api/v1/active` (`Content-Type: application/json`, 5s timeout, no redirects, expects HTTP `204`). |
-| **Frequency & retry / 频次与重试** | At most **once per UTC+8 calendar day**. Direct requests disable environment proxy auto-detection (`try_proxy_from_env(false)`). Direct delivery allows up to 6 attempts (1 initial + 5 retries at `60s, 120s, 300s, 900s, 1800s`). After a direct attempt fails while Crossbow's core and TUN or system proxy are active, a separate local-proxy retry budget allows up to 6 attempts (1 initial + 5 retries at the same backoff intervals) via `http://127.0.0.1:<mixed_port>`. |
+| **Frequency & retry / 频次与重试** | At most **once per UTC+8 calendar day**. Direct requests disable environment proxy auto-detection (`.proxy(None)`). Direct delivery allows up to 6 attempts (1 initial + 5 retries at `60s, 120s, 300s, 900s, 1800s`). After a direct attempt fails while Crossbow's core and TUN or system proxy are active, a separate local-proxy retry budget allows up to 6 attempts (1 initial + 5 retries at the same backoff intervals) via `http://127.0.0.1:<mixed_port>`. |
 
 ### Exact JSON Payload / 实际上报字段
 

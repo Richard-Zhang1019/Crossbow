@@ -115,12 +115,12 @@ fn compare(proxy_url: &str, physical: &[&str; 2], node: &[&str; 2]) -> Compariso
             node: false,
         };
     };
-    let agent = ureq::AgentBuilder::new()
-        .try_proxy_from_env(false)
-        .timeout(COMPARISON_TIMEOUT)
-        .redirects(0)
-        .proxy(proxy)
-        .build();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .proxy(Some(proxy))
+        .timeout_global(Some(COMPARISON_TIMEOUT))
+        .max_redirects(0)
+        .build()
+        .into();
     let node = reachable(&agent, node);
     Comparison {
         // 节点服务器可达同样证明物理网络可用
@@ -139,7 +139,7 @@ fn reachable(agent: &ureq::Agent, targets: &[&str; 2]) -> bool {
 /// 只有预期的 204 才算通。经 HTTP 代理访问明文目标时，内核拨号失败会以
 /// 5xx 响应，不能把「有响应」当作可达（隧道探测没有这一层，任意响应
 /// 都说明隧道本身通）。
-fn expected_status(outcome: Result<ureq::Response, ureq::Error>) -> bool {
+fn expected_status(outcome: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> bool {
     outcome.is_ok_and(|response| response.status() == EXPECTED_STATUS)
 }
 
@@ -340,18 +340,34 @@ mod tests {
                         return;
                     };
                     let mut reader = BufReader::new(reader);
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).is_err() {
-                        return;
-                    }
-                    // 读完并丢弃请求头，客户端才会等响应
-                    loop {
-                        let mut header = String::new();
-                        match reader.read_line(&mut header) {
-                            Ok(0) | Err(_) => break,
-                            Ok(_) if header == "\r\n" || header == "\n" => break,
-                            Ok(_) => {}
+                    let read_request = |reader: &mut BufReader<std::net::TcpStream>| {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).is_err() {
+                            return None;
                         }
+                        // 读完并丢弃请求头，客户端才会等响应
+                        loop {
+                            let mut header = String::new();
+                            match reader.read_line(&mut header) {
+                                Ok(0) | Err(_) => break,
+                                Ok(_) if header == "\r\n" || header == "\n" => break,
+                                Ok(_) => {}
+                            }
+                        }
+                        Some(line)
+                    };
+                    let Some(mut line) = read_request(&mut reader) else {
+                        return;
+                    };
+                    if line.starts_with("CONNECT ") {
+                        if write!(stream, "HTTP/1.1 200 Connection Established\r\n\r\n").is_err() {
+                            return;
+                        }
+                        let _ = stream.flush();
+                        let Some(next) = read_request(&mut reader) else {
+                            return;
+                        };
+                        line = next;
                     }
                     let status = rules
                         .iter()

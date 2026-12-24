@@ -100,11 +100,12 @@ impl Controller {
     fn reload_agent() -> &'static ureq::Agent {
         static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
         AGENT.get_or_init(|| {
-            ureq::AgentBuilder::new()
-                .try_proxy_from_env(false)
+            ureq::Agent::config_builder()
+                .proxy(None)
                 .max_idle_connections(0)
-                .timeout(Duration::from_secs(60))
+                .timeout_global(Some(Duration::from_secs(60)))
                 .build()
+                .into()
         })
     }
 

@@ -220,12 +220,23 @@ pub fn classify_transport(text: &str) -> &'static str {
         "timeout"
     } else if low.contains("certificate") || low.contains("tls") || low.contains("ssl") {
         "tls"
-    } else if low.contains("dns") {
+    } else if low.contains("dns") || low.contains("host not found") {
         "dns"
     } else if low.contains("refused") || low.contains("connect") {
         "connect"
     } else {
         "unknown"
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn classify_ureq_error(error: &ureq::Error) -> &'static str {
+    match error {
+        ureq::Error::Timeout(_) => "timeout",
+        ureq::Error::HostNotFound => "dns",
+        ureq::Error::Tls(_) | ureq::Error::Rustls(_) => "tls",
+        ureq::Error::ConnectionFailed | ureq::Error::Io(_) => "connect",
+        _ => classify_transport(&error.to_string()),
     }
 }
 
@@ -241,32 +252,37 @@ fn probe_one(proxy: Option<u16>, url: &str, deadline: Instant) -> ProbeOutcome {
     let Some(timeout) = budget(deadline) else {
         return ProbeOutcome::unknown();
     };
-    let mut builder = ureq::AgentBuilder::new()
-        .try_proxy_from_env(false)
-        .redirects(0)
-        .timeout(timeout.min(PROBE_TIMEOUT));
+    let mut builder = ureq::Agent::config_builder()
+        .proxy(None)
+        .max_redirects(0)
+        .timeout_global(Some(timeout.min(PROBE_TIMEOUT)));
     if let Some(port) = proxy {
-        let Ok(proxy) = ureq::Proxy::new(format!("http://127.0.0.1:{port}")) else {
+        let proxy_url = format!("http://127.0.0.1:{port}");
+        let Ok(proxy) = ureq::Proxy::new(&proxy_url) else {
             return ProbeOutcome::unknown();
         };
-        builder = builder.proxy(proxy);
+        builder = builder.proxy(Some(proxy));
     }
-    request_outcome(builder.build().head(url), 204)
+    let agent: ureq::Agent = builder.build().into();
+    request_outcome(agent.head(url), 204)
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn request_outcome(request: ureq::Request, expected_status: u16) -> ProbeOutcome {
+fn request_outcome(
+    request: ureq::RequestBuilder<ureq::typestate::WithoutBody>,
+    expected_status: u16,
+) -> ProbeOutcome {
     match request.call() {
         Ok(resp) => ProbeOutcome {
-            class: classify_status(resp.status(), expected_status).into(),
-            http_status: Some(resp.status()),
+            class: classify_status(resp.status().as_u16(), expected_status).into(),
+            http_status: Some(resp.status().as_u16()),
         },
-        Err(ureq::Error::Status(code, _)) => ProbeOutcome {
+        Err(ureq::Error::StatusCode(code)) => ProbeOutcome {
             class: classify_status(code, expected_status).into(),
             http_status: Some(code),
         },
         Err(error) => ProbeOutcome {
-            class: classify_transport(&error.to_string()).into(),
+            class: classify_ureq_error(&error).into(),
             http_status: None,
         },
     }
@@ -579,12 +595,13 @@ fn run_round(
             let timeout = budget(deadline)?.min(PROBE_TIMEOUT);
             Some(match &handle.endpoint {
                 crossbow_core::ControllerEndpoint::Tcp { port } => request_outcome(
-                    ureq::AgentBuilder::new()
-                        .try_proxy_from_env(false)
-                        .timeout(timeout)
+                    ureq::Agent::config_builder()
+                        .proxy(None)
+                        .timeout_global(Some(timeout))
                         .build()
+                        .new_agent()
                         .get(&format!("http://127.0.0.1:{port}/version"))
-                        .set("Authorization", &format!("Bearer {}", handle.secret)),
+                        .header("Authorization", &format!("Bearer {}", handle.secret)),
                     200,
                 ),
                 crossbow_core::ControllerEndpoint::Unix { .. }
@@ -829,22 +846,36 @@ mod tests {
                 };
                 conn.set_nonblocking(false).unwrap();
                 conn.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
-                let mut request = Vec::new();
-                let mut byte = [0u8];
-                while !request.ends_with(b"\r\n\r\n") {
-                    if conn.read(&mut byte).unwrap() == 0 {
-                        break;
+                let read_headers = |conn: &mut std::net::TcpStream| {
+                    let mut request = Vec::new();
+                    let mut byte = [0u8];
+                    while !request.ends_with(b"\r\n\r\n") {
+                        if conn.read(&mut byte).unwrap() == 0 {
+                            break;
+                        }
+                        request.push(byte[0]);
                     }
-                    request.push(byte[0]);
-                }
-                requests.push(
                     String::from_utf8(request)
                         .unwrap()
                         .lines()
                         .next()
-                        .unwrap()
-                        .to_owned(),
-                );
+                        .unwrap_or("")
+                        .to_owned()
+                };
+                let first = read_headers(&mut conn);
+                requests.push(first.clone());
+                if first.starts_with("CONNECT ") {
+                    if status >= 400 {
+                        write!(
+                            conn,
+                            "HTTP/1.1 {status} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        )
+                        .unwrap();
+                        continue;
+                    }
+                    write!(conn, "HTTP/1.1 200 Connection Established\r\n\r\n").unwrap();
+                    let _ = read_headers(&mut conn);
+                }
                 write!(
                     conn,
                     "HTTP/1.1 {status} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -866,7 +897,11 @@ mod tests {
         assert!(!probe.reachable());
         assert_eq!(decide(None, &gen(), &probe), Action::Capture);
         let requests = worker.join().unwrap();
-        assert!(requests[0].starts_with("HEAD http://"));
+        assert!(
+            requests[0].starts_with("CONNECT ") || requests[0].starts_with("HEAD http://"),
+            "{}",
+            requests[0]
+        );
         assert!(requests[1..]
             .iter()
             .all(|line| line.starts_with("CONNECT ")));
@@ -1014,10 +1049,11 @@ mod tests {
     fn controller_200_is_healthy_but_not_a_successful_204_canary() {
         let (port, worker) = server(vec![200, 200]);
         let url = format!("http://127.0.0.1:{port}/version");
-        let agent = ureq::AgentBuilder::new()
-            .try_proxy_from_env(false)
-            .timeout(Duration::from_secs(1))
-            .build();
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .proxy(None)
+            .timeout_global(Some(Duration::from_secs(1)))
+            .build()
+            .into();
         assert!(request_outcome(agent.get(&url), 200).is_ok());
         assert!(!probe_one(None, &url, Instant::now() + Duration::from_secs(1)).is_ok());
         worker.join().unwrap();

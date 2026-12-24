@@ -458,7 +458,7 @@ pub(super) fn probe_tun_targets(agent: &ureq::Agent, targets: &[&str]) -> Result
             Ok(response) => {
                 last_error = format!("{url}: unexpected status {}", response.status());
             }
-            Err(ureq::Error::Status(code, _)) => {
+            Err(ureq::Error::StatusCode(code)) => {
                 last_error = format!("{url}: HTTP {code}");
             }
             Err(error) => last_error = error.to_string(),

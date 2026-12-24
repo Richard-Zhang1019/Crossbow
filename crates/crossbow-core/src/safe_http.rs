@@ -2,7 +2,7 @@
 //! rebinding checks, and manual redirect verification (including HTTPS downgrade checks).
 
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -23,11 +23,83 @@ pub(crate) enum HostPolicy {
     AllowLoopbackForTests,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TransportFailure {
+    Timeout,
+    Dns,
+    Tls,
+    Connect,
+    Io,
+    Other,
+}
+
 #[derive(Debug)]
 pub(crate) enum FetchError {
     Policy(String),
     HttpStatus(u16),
-    Transport(ureq::ErrorKind),
+    Transport(TransportFailure),
+}
+
+pub(crate) type HttpResponse = ureq::http::Response<ureq::Body>;
+
+pub(crate) fn response_header<'a>(resp: &'a HttpResponse, name: &str) -> Option<&'a str> {
+    resp.headers()
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+}
+
+fn classify_transport(error: &ureq::Error) -> TransportFailure {
+    match error {
+        ureq::Error::Timeout(_) => TransportFailure::Timeout,
+        ureq::Error::HostNotFound => TransportFailure::Dns,
+        ureq::Error::Tls(_) | ureq::Error::Rustls(_) => TransportFailure::Tls,
+        ureq::Error::ConnectionFailed | ureq::Error::ConnectProxyFailed(_) => {
+            TransportFailure::Connect
+        }
+        ureq::Error::Io(_) => TransportFailure::Io,
+        _ => TransportFailure::Other,
+    }
+}
+
+fn uri_host_is_literal_ip(uri: &ureq::http::Uri) -> bool {
+    uri.host().is_some_and(|host| {
+        host.trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<IpAddr>()
+            .is_ok()
+    })
+}
+
+#[derive(Debug)]
+struct CheckedResolver {
+    policy: HostPolicy,
+    blocked_dns: Arc<AtomicBool>,
+}
+
+impl ureq::unversioned::resolver::Resolver for CheckedResolver {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        let addrs = ureq::unversioned::resolver::DefaultResolver::default()
+            .resolve(uri, config, timeout)?;
+        let effective_policy =
+            if self.policy == HostPolicy::PublicOrTunFakeIp && uri_host_is_literal_ip(uri) {
+                HostPolicy::PublicOnly
+            } else {
+                self.policy
+            };
+        let resolved: Vec<SocketAddr> = addrs.iter().copied().collect();
+        check_resolved_addrs(&resolved, effective_policy).map_err(|err| {
+            if err.kind() == io::ErrorKind::PermissionDenied {
+                self.blocked_dns.store(true, Ordering::Relaxed);
+            }
+            ureq::Error::Io(err)
+        })?;
+        Ok(addrs)
+    }
 }
 
 fn allow_loopback(policy: HostPolicy) -> bool {
@@ -139,15 +211,6 @@ fn is_blocked_resolved_ip(ip: IpAddr, policy: HostPolicy) -> bool {
     is_blocked_ip(ip, policy)
 }
 
-fn netloc_is_literal_ip(netloc: &str) -> bool {
-    let host = if let Some(rest) = netloc.strip_prefix('[') {
-        rest.split_once(']').map(|(h, _)| h)
-    } else {
-        netloc.rsplit_once(':').map(|(h, _)| h).or(Some(netloc))
-    };
-    host.is_some_and(|h| h.parse::<IpAddr>().is_ok())
-}
-
 fn is_blocked_domain(host: &str, policy: HostPolicy) -> bool {
     let lower = host.trim_end_matches('.').to_ascii_lowercase();
     if lower.is_empty() {
@@ -237,65 +300,59 @@ pub(crate) fn get_checked(
     timeout: Duration,
     user_agent: Option<&str>,
     policy: HostPolicy,
-) -> Result<ureq::Response, FetchError> {
+) -> Result<HttpResponse, FetchError> {
     let mut current = validate_url(raw_url, policy).map_err(FetchError::Policy)?;
     let blocked_dns = Arc::new(AtomicBool::new(false));
-    let mut builder = ureq::AgentBuilder::new()
-        .try_proxy_from_env(false)
-        .timeout(timeout)
-        .redirects(0);
+    let mut builder = ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_global(Some(timeout))
+        .max_redirects(0)
+        .http_status_as_error(false);
     if let Some(ua) = user_agent {
         builder = builder.user_agent(ua);
     }
-    let blocked_flag = Arc::clone(&blocked_dns);
-    builder = builder.resolver(move |netloc: &str| {
-        let effective_policy =
-            if policy == HostPolicy::PublicOrTunFakeIp && netloc_is_literal_ip(netloc) {
-                HostPolicy::PublicOnly
-            } else {
-                policy
-            };
-        let addrs: Vec<SocketAddr> = netloc.to_socket_addrs()?.collect();
-        check_resolved_addrs(&addrs, effective_policy).inspect_err(|err| {
-            if err.kind() == io::ErrorKind::PermissionDenied {
-                blocked_flag.store(true, Ordering::Relaxed);
-            }
-        })
-    });
-    let agent = builder.build();
+    let agent = ureq::Agent::with_parts(
+        builder.build(),
+        ureq::unversioned::transport::DefaultConnector::new(),
+        CheckedResolver {
+            policy,
+            blocked_dns: Arc::clone(&blocked_dns),
+        },
+    );
 
     let deadline = Instant::now() + timeout;
     let mut hops = 0;
     loop {
         let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            return Err(FetchError::Transport(ureq::ErrorKind::Io));
+            return Err(FetchError::Transport(TransportFailure::Timeout));
         };
         if remaining.is_zero() {
-            return Err(FetchError::Transport(ureq::ErrorKind::Io));
+            return Err(FetchError::Transport(TransportFailure::Timeout));
         }
         blocked_dns.store(false, Ordering::Relaxed);
         let resp = agent
             .get(current.as_str())
-            .timeout(remaining)
+            .config()
+            .timeout_global(Some(remaining))
+            .build()
             .call()
-            .map_err(|e| match e {
-                ureq::Error::Status(code, _) => FetchError::HttpStatus(code),
-                ureq::Error::Transport(err) => {
-                    if blocked_dns.load(Ordering::Relaxed) {
-                        FetchError::Policy(blocked_host_error())
-                    } else {
-                        FetchError::Transport(err.kind())
-                    }
+            .map_err(|error| {
+                if blocked_dns.load(Ordering::Relaxed) {
+                    FetchError::Policy(blocked_host_error())
+                } else if let ureq::Error::StatusCode(code) = error {
+                    FetchError::HttpStatus(code)
+                } else {
+                    FetchError::Transport(classify_transport(&error))
                 }
             })?;
-        let status = resp.status();
+        let status = resp.status().as_u16();
         if matches!(status, 301 | 302 | 303 | 307 | 308) {
             if hops >= MAX_REDIRECTS {
                 return Err(FetchError::Policy(
                     crate::i18n::tr("重定向次数过多", "Too many redirects").into(),
                 ));
             }
-            let Some(location) = resp.header("location") else {
+            let Some(location) = response_header(&resp, "location") else {
                 return Err(FetchError::HttpStatus(status));
             };
             current = validate_redirect(&current, location, policy).map_err(FetchError::Policy)?;
@@ -458,9 +515,98 @@ mod tests {
         )
         .unwrap();
         let mut body = String::new();
-        resp.into_reader().read_to_string(&mut body).unwrap();
+        resp.into_body()
+            .into_reader()
+            .read_to_string(&mut body)
+            .unwrap();
         assert_eq!(body, "ok");
         server.join().unwrap();
+    }
+
+    #[test]
+    fn get_checked_rejects_private_literal_invalid_url_and_unresolved_host() {
+        let private = get_checked(
+            "http://127.0.0.1:9/secret",
+            Duration::from_secs(1),
+            None,
+            HostPolicy::PublicOnly,
+        )
+        .unwrap_err();
+        assert!(matches!(private, FetchError::Policy(_)), "{private:?}");
+
+        let invalid = get_checked(
+            "not a url",
+            Duration::from_secs(1),
+            None,
+            HostPolicy::PublicOnly,
+        )
+        .unwrap_err();
+        assert!(matches!(invalid, FetchError::Policy(_)), "{invalid:?}");
+
+        let unresolved = get_checked(
+            "http://crossbow-ureq-migration-missing.invalid/",
+            Duration::from_secs(2),
+            None,
+            HostPolicy::PublicOnly,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                unresolved,
+                FetchError::Transport(
+                    TransportFailure::Dns
+                        | TransportFailure::Io
+                        | TransportFailure::Timeout
+                        | TransportFailure::Connect
+                ) | FetchError::Policy(_)
+            ),
+            "{unresolved:?}"
+        );
+    }
+
+    #[test]
+    fn transport_classification_maps_dns_timeout_and_tls() {
+        assert_eq!(
+            classify_transport(&ureq::Error::HostNotFound),
+            TransportFailure::Dns
+        );
+        assert_eq!(
+            classify_transport(&ureq::Error::Timeout(ureq::Timeout::Global)),
+            TransportFailure::Timeout
+        );
+        assert_eq!(
+            classify_transport(&ureq::Error::ConnectionFailed),
+            TransportFailure::Connect
+        );
+    }
+
+    #[test]
+    fn checked_resolver_rejects_missing_host_or_blocked_dns_answer() {
+        use ureq::unversioned::resolver::Resolver;
+
+        let blocked_dns = Arc::new(AtomicBool::new(false));
+        let resolver = CheckedResolver {
+            policy: HostPolicy::PublicOnly,
+            blocked_dns: Arc::clone(&blocked_dns),
+        };
+        let config = ureq::Agent::config_builder().proxy(None).build();
+        let uri: ureq::http::Uri = "http://crossbow-ureq-migration-missing.invalid/"
+            .parse()
+            .unwrap();
+        let err = resolver
+            .resolve(
+                &uri,
+                &config,
+                ureq::unversioned::transport::NextTimeout::default(),
+            )
+            .unwrap_err();
+        match err {
+            ureq::Error::HostNotFound => {}
+            ureq::Error::Io(io_err) if io_err.kind() == io::ErrorKind::PermissionDenied => {
+                assert!(blocked_dns.load(Ordering::Relaxed));
+            }
+            other => panic!("unexpected resolver error: {other:?}"),
+        }
     }
 
     #[test]
@@ -577,8 +723,11 @@ mod tests {
         .unwrap_err();
         server.join().unwrap();
         assert!(
-            matches!(err, FetchError::Transport(ureq::ErrorKind::Io)),
-            "expected cumulative deadline Transport(Io), got {err:?}"
+            matches!(
+                err,
+                FetchError::Transport(TransportFailure::Timeout | TransportFailure::Io)
+            ),
+            "expected cumulative deadline timeout, got {err:?}"
         );
     }
 }

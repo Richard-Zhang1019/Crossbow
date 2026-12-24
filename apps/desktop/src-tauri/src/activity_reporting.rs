@@ -180,15 +180,16 @@ fn mixed_port_when_proxy_ready(state: &AppState) -> Option<u16> {
 }
 
 fn send(attempt: &Attempt, version: &str) -> bool {
-    let mut builder = ureq::AgentBuilder::new()
-        .try_proxy_from_env(false)
-        .timeout(REPORT_SEND_TIMEOUT)
-        .redirects(0);
+    let mut builder = ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_global(Some(REPORT_SEND_TIMEOUT))
+        .max_redirects(0);
     if let Route::Proxy(port) = attempt.route {
-        let Ok(proxy) = ureq::Proxy::new(format!("http://127.0.0.1:{port}")) else {
+        let proxy_url = format!("http://127.0.0.1:{port}");
+        let Ok(proxy) = ureq::Proxy::new(&proxy_url) else {
             return false;
         };
-        builder = builder.proxy(proxy);
+        builder = builder.proxy(Some(proxy));
     }
     let payload = serde_json::json!({
         "day": attempt.day,
@@ -196,11 +197,11 @@ fn send(attempt: &Attempt, version: &str) -> bool {
         "platform": std::env::consts::OS,
         "version": version,
     });
-    builder
-        .build()
+    let agent: ureq::Agent = builder.build().into();
+    agent
         .post(ENDPOINT)
-        .set("Content-Type", "application/json")
-        .send_string(&payload.to_string())
+        .header("Content-Type", "application/json")
+        .send(payload.to_string())
         .is_ok_and(|response| response.status() == 204)
 }
 

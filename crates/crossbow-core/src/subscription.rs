@@ -60,11 +60,11 @@ pub(crate) fn fetch_subscription_with_policy(
             "Subscription fetch failed: {kind:?}"
         )),
     })?;
-    let traffic = resp
-        .header("subscription-userinfo")
-        .and_then(parse_userinfo);
+    let traffic =
+        crate::safe_http::response_header(&resp, "subscription-userinfo").and_then(parse_userinfo);
     let mut bytes = Vec::new();
-    resp.into_reader()
+    resp.into_body()
+        .into_reader()
         .take((MAX_SUBSCRIPTION_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|_| {
