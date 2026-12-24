@@ -25,6 +25,7 @@ jobs:
     name: Dependency review (new changes)
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - name: Check dependency graph
@@ -63,8 +64,20 @@ jobs:
       - name: Rust advisory audit
         continue-on-error: true
         run: |
-          cargo install cargo-audit --locked
-          if ! cargo audit; then
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          archive="$tmp/cargo-audit-x86_64-unknown-linux-musl-v0.23.0.tgz"
+          curl -fsSL --retry 3 --retry-delay 5 \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/cargo-audit-x86_64-unknown-linux-musl-v0.23.0.tgz" \
+            -o "$archive"
+          printf '%s  %s\n' "4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811" "$archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$tmp"
+          audit_bin="$(find "$tmp" -type f -name cargo-audit -print -quit)"
+          if [ -z "$audit_bin" ]; then
+            echo "::error::cargo-audit binary not found in archive"
+            exit 1
+          fi
+          if ! "$audit_bin" audit; then
             echo "cargo audit found advisories (see job log); review before the next release." >> "$GITHUB_STEP_SUMMARY"
           fi
 
@@ -102,7 +115,7 @@ jobs:
       - name: Go vulnerability check (TunnelCore)
         continue-on-error: true
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@latest
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           cd apps/ios/TunnelCore
           if ! govulncheck ./...; then
             echo "govulncheck found vulnerabilities in TunnelCore (see job log)." >> "$GITHUB_STEP_SUMMARY"

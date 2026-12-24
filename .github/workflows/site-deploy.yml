@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - "apps/site/**"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "package.json"
       - ".github/workflows/site-deploy.yml"
   workflow_dispatch:
 
@@ -21,6 +24,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

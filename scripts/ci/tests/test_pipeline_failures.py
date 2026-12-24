@@ -650,11 +650,11 @@ class WorkflowEfficiencyGuardsTest(unittest.TestCase):
         )
         self.assertEqual(build_text.count('save-if: "false"'), 2)
 
-        # rust-cache 把 CARGO_* 编进 key；Linux 只读 job 必须与写入方同一并行度。
+        # rust-cache 把 CARGO_* 编进 key；三份 Linux 工作流统一不限流 CARGO_BUILD_JOBS。
         for workflow in (BUILD_WORKFLOW, RELEASE_WORKFLOW, LINUX_E2E_WORKFLOW):
             with self.subTest(cargo_jobs=workflow.name):
-                self.assertIn(
-                    'CARGO_BUILD_JOBS: 2',
+                self.assertNotIn(
+                    'CARGO_BUILD_JOBS',
                     workflow.read_text(encoding='utf-8'),
                 )
 
@@ -735,6 +735,43 @@ class WorkflowEfficiencyGuardsTest(unittest.TestCase):
         self.assertEqual(listed[0], 'scripts/dev/verify-scenarios.mjs')
         self.assertEqual(sorted(listed), expected)
         self.assertEqual(len(listed), 29)
+
+    def test_release_profile_and_workflow_tools_and_filters(self):
+        root = Path(__file__).resolve().parents[3]
+        cargo_text = (root / 'Cargo.toml').read_text(encoding='utf-8')
+        release_profile = cargo_text.split('[profile.release]', 1)[1]
+        self.assertIn('lto = "thin"', release_profile)
+        self.assertNotIn('codegen-units = 1', release_profile)
+        self.assertIn('strip = true', release_profile)
+
+        build_text = BUILD_WORKFLOW.read_text(encoding='utf-8')
+        for expected in (
+            'apps/desktop/tauri.ci.conf.json',
+            'apps/desktop/public/**',
+            'pnpm-workspace.yaml',
+            'scripts/ci/run_node_tests.mjs',
+            'scripts/ci/run_desktop_scenarios.mjs',
+            'actionlint_1.7.7_linux_amd64.tar.gz',
+            '023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757',
+        ):
+            self.assertIn(expected, build_text)
+        self.assertNotIn('go install github.com/rhysd/actionlint', build_text)
+        self.assertNotIn('msi/*.msi', build_text)
+        build_job = build_text.split('\n  build:\n', 1)[1]
+        self.assertNotIn('run_node_tests.mjs', build_job)
+
+        audit_text = SECURITY_AUDIT_WORKFLOW.read_text(encoding='utf-8')
+        dep_review = audit_text.split('  dependency-review:\n', 1)[1].split('\n  audits:\n', 1)[0]
+        self.assertIn('timeout-minutes: 10', dep_review)
+        self.assertNotIn('cargo install cargo-audit', audit_text)
+        self.assertIn('cargo-audit-x86_64-unknown-linux-musl-v0.23.0.tgz', audit_text)
+        self.assertIn('4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811', audit_text)
+        self.assertIn('govulncheck@v1.11.0', audit_text)
+        self.assertNotIn('govulncheck@latest', audit_text)
+
+        site_deploy = (root / '.github/workflows/site-deploy.yml').read_text(encoding='utf-8')
+        for expected in ('"pnpm-lock.yaml"', '"pnpm-workspace.yaml"', '"package.json"', 'timeout-minutes: 15'):
+            self.assertIn(expected, site_deploy)
 
 
 if __name__ == '__main__':
