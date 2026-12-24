@@ -54,9 +54,15 @@ def check_app(app, version):
     return executable
 
 
-def check_updater(archive, signature, manifest, app, version, tag, repo, win_signature=None):
-    check_app(app, version)
-    require(archive.is_file() and archive.stat().st_size > 0, 'Updater archive is missing or empty')
+def check_manifest(
+    manifest,
+    signature,
+    version,
+    tag,
+    repo,
+    win_signature=None,
+    archive_name='Crossbow.app.tar.gz',
+):
     sig = signature.read_text(encoding='utf-8').strip()
     require(bool(sig), 'Updater signature is empty')
     data = json.loads(manifest.read_text(encoding='utf-8'))
@@ -65,7 +71,7 @@ def check_updater(archive, signature, manifest, app, version, tag, repo, win_sig
     require({'darwin-aarch64'} <= set(data['platforms']) <= allowed_platforms,
             'Unexpected updater platform list')
     platform = data['platforms']['darwin-aarch64']
-    expected = f'https://github.com/{repo}/releases/download/{tag}/{archive.name}'
+    expected = f'https://github.com/{repo}/releases/download/{tag}/{archive_name}'
     require(platform['url'] == expected and urlparse(expected).scheme == 'https', 'Updater URL mismatch')
     require(platform['signature'] == sig, 'latest.json signature does not match signature file')
     windows = data['platforms'].get('windows-x86_64')
@@ -81,6 +87,14 @@ def check_updater(archive, signature, manifest, app, version, tag, repo, win_sig
         require(windows['url'] == expected_win and urlparse(expected_win).scheme == 'https',
                 'Windows updater URL mismatch')
         require(bool(str(windows['signature']).strip()), 'Windows updater signature is empty')
+
+
+def check_updater_archive(archive, signature, app, version):
+    check_app(app, version)
+    require(archive.is_file() and archive.stat().st_size > 0, 'Updater archive is missing or empty')
+    require(signature.is_file(), 'Updater signature is missing')
+    sig = signature.read_text(encoding='utf-8').strip()
+    require(bool(sig), 'Updater signature is empty')
     # Compare every bundle entry, including permissions/symlinks. A valid signed
     # DMG must not be paired with an older or differently signed updater archive.
     with tarfile.open(archive, 'r:gz') as tar:
@@ -112,9 +126,22 @@ def check_updater(archive, signature, manifest, app, version, tag, repo, win_sig
                 require(member.isdir() and path.is_dir(), f'Directory mismatch: {name}')
 
 
+def check_updater(archive, signature, manifest, app, version, tag, repo, win_signature=None):
+    check_manifest(
+        manifest,
+        signature,
+        version,
+        tag,
+        repo,
+        win_signature=win_signature,
+        archive_name=archive.name,
+    )
+    check_updater_archive(archive, signature, app, version)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=['source', 'app', 'updater'])
+    parser.add_argument('mode', choices=['source', 'app', 'archive', 'manifest', 'updater'])
     parser.add_argument('app', nargs='?', type=Path)
     parser.add_argument('--tag')
     parser.add_argument('--archive', type=Path)
@@ -126,9 +153,16 @@ def main():
     version = source_version(tag=args.tag)
     if args.mode == 'source':
         check_core_assets.check()
-    if args.mode != 'source':
+    if args.mode in ('app', 'archive', 'updater'):
         require(args.app is not None, 'App path required')
         check_app(args.app, version)
+    if args.mode == 'archive':
+        require(all([args.archive, args.signature]), 'Archive check arguments missing')
+        check_updater_archive(args.archive, args.signature, args.app, version)
+    if args.mode == 'manifest':
+        require(all([args.tag, args.signature, args.manifest]), 'Manifest check arguments missing')
+        check_manifest(args.manifest, args.signature, version, args.tag, args.repo,
+                       win_signature=args.win_signature)
     if args.mode == 'updater':
         require(all([args.tag, args.archive, args.signature, args.manifest]), 'Updater check arguments missing')
         check_updater(args.archive, args.signature, args.manifest, args.app, version, args.tag, args.repo,

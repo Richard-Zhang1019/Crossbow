@@ -55,6 +55,41 @@ class ReleaseChecks(unittest.TestCase):
     def test_matching_bundle_archive_and_manifest(self):
         self.validate()
 
+    def test_archive_mode_checks_bundle_and_sig_without_manifest(self):
+        checks.check_updater_archive(self.archive, self.signature, self.app, '1.2.3')
+        self.signature.write_text('   \n')
+        with self.assertRaisesRegex(ValueError, 'empty'):
+            checks.check_updater_archive(self.archive, self.signature, self.app, '1.2.3')
+        self.signature.write_text('signed-archive\n')
+        (self.macos / 'crossbow-desktop').write_bytes(b'tampered')
+        with self.assertRaisesRegex(ValueError, 'content differs'):
+            checks.check_updater_archive(self.archive, self.signature, self.app, '1.2.3')
+
+    def test_manifest_mode_validates_dual_platform_signatures(self):
+        win_sig = self.root / 'Crossbow_1.2.3_x64-setup.exe.sig'
+        win_sig.write_text('win-signed\n')
+        with self.assertRaisesRegex(ValueError, 'lacks windows-x86_64'):
+            checks.check_manifest(
+                self.manifest, self.signature, '1.2.3', 'v1.2.3', 'example/app',
+                win_signature=win_sig,
+            )
+        self.data['platforms']['windows-x86_64'] = {
+            'signature': 'win-wrong',
+            'url': 'https://github.com/example/app/releases/download/v1.2.3/Crossbow_1.2.3_x64-setup.exe',
+        }
+        self.write_manifest()
+        with self.assertRaisesRegex(ValueError, 'Windows signature'):
+            checks.check_manifest(
+                self.manifest, self.signature, '1.2.3', 'v1.2.3', 'example/app',
+                win_signature=win_sig,
+            )
+        self.data['platforms']['windows-x86_64']['signature'] = 'win-signed'
+        self.write_manifest()
+        checks.check_manifest(
+            self.manifest, self.signature, '1.2.3', 'v1.2.3', 'example/app',
+            win_signature=win_sig,
+        )
+
     def test_stale_updater_is_rejected(self):
         (self.macos / 'crossbow-desktop').write_bytes(b'new-signature-or-build')
         with self.assertRaisesRegex(ValueError, 'content differs'):

@@ -674,6 +674,64 @@ class WorkflowEfficiencyGuardsTest(unittest.TestCase):
         self.assertIn('branches: [main]', text)
         self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", text)
 
+    def test_release_pipeline_runs_macos_in_parallel_and_publishes_on_ubuntu(self):
+        release_text = RELEASE_WORKFLOW.read_text(encoding='utf-8')
+        macos_block = release_text.split('  release-macos:\n', 1)[1].split('\n  publish:\n', 1)[0]
+        publish_block = release_text.split('\n  publish:\n', 1)[1]
+
+        self.assertIn('needs: [preflight, checks]', macos_block)
+        self.assertNotIn('release-windows', macos_block)
+        self.assertNotIn('release-linux', macos_block)
+        self.assertIn('contents: read', macos_block)
+        self.assertNotIn('contents: write', macos_block)
+        self.assertIn('macos-release-${{ env.VERSION }}', macos_block)
+
+        self.assertIn('runs-on: ubuntu-latest', publish_block)
+        self.assertIn('needs: [preflight, release-windows, release-linux, release-macos]', publish_block)
+        self.assertIn('contents: write', publish_block)
+        self.assertIn('scripts/ci/release_checks.py manifest', publish_block)
+        self.assertIn('gh release create "$VERSION" dist-release/*', publish_block)
+
+        verify_macos = (Path(__file__).resolve().parents[1] / 'verify_macos_release.sh').read_text(encoding='utf-8')
+        self.assertIn('scripts/ci/release_checks.py archive', verify_macos)
+        self.assertIn('dist-macos/', verify_macos)
+        self.assertNotIn('latest.json', verify_macos)
+
+    def test_build_workflow_decouples_frontend_and_uses_shared_scenario_runner(self):
+        build_text = BUILD_WORKFLOW.read_text(encoding='utf-8')
+        frontend_block = build_text.split('  frontend:\n', 1)[1].split('\n  linux-foundation:\n', 1)[0]
+        linux_block = build_text.split('\n  linux-foundation:\n', 1)[1].split('\n  pipeline-check:\n', 1)[0]
+
+        self.assertIn("if: needs.changes.outputs.frontend == 'true'", frontend_block)
+        self.assertNotIn("needs.changes.outputs.rust != 'true'", frontend_block)
+        self.assertIn('pnpm --filter @crossbow/site exec astro check', frontend_block)
+        self.assertIn('node scripts/ci/run_desktop_scenarios.mjs', frontend_block)
+        self.assertNotIn('scripts/dev/verify-', build_text)
+        self.assertNotIn('Biome check', linux_block)
+        self.assertNotIn('Astro check', linux_block)
+        self.assertNotIn('Reproducible desktop scenarios', linux_block)
+        self.assertIn("if: env.BUILD_LINUX_ARCHIVE == 'true'", linux_block)
+
+    def test_desktop_scenario_runner_discovers_all_desktop_scripts(self):
+        runner = Path(__file__).resolve().parents[1] / 'run_desktop_scenarios.mjs'
+        result = subprocess.run(
+            ['node', str(runner), '--list'],
+            cwd=Path(__file__).resolve().parents[3],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        listed = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+        dev_dir = Path(__file__).resolve().parents[3] / 'scripts/dev'
+        expected = sorted(
+            f'scripts/dev/{p.name}'
+            for p in dev_dir.glob('verify-*.mjs')
+            if p.name != 'verify-lib.mjs' and not p.name.startswith('verify-site-')
+        )
+        self.assertEqual(listed[0], 'scripts/dev/verify-scenarios.mjs')
+        self.assertEqual(sorted(listed), expected)
+        self.assertEqual(len(listed), 29)
+
 
 if __name__ == '__main__':
     unittest.main()
