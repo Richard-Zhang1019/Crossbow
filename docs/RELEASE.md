@@ -28,7 +28,8 @@
 ### CI 门禁
 
 - 开始构建前检查凭据是否存在，解析 tag 的不可变 commit，校验源码版本一致。
-- 复用 build 工作流，在同一 commit 上运行脚本回归、workflow 静态检查、双平台 core clippy/test、桌面后端测试与 unsigned 构建。
+- 复用 build 工作流（`skip_build: true`），在同一 commit 上运行脚本回归、workflow 静态检查、`linux-foundation`、前端类型/构建/场景测试以及双平台 core/service clippy 与测试；无签名双平台构建跳过，改由签名构建（`release-windows` / `release-macos`）承担更强验证。
+- `release-macos`、`release-windows`、`release-linux` 三端并行构建并各自完成独立验收；全部通过后由独立 `publish`（Ubuntu）任务汇总产物、生成中文更新日志与 `latest.json`、校验双端签名一致性与 `SHA256SUMS` 并创建 GitHub Release。
 - PR/分支 CI 取消旧运行；正式发版不取消正在运行的同版本任务。
 - Tauri 完成应用与 DMG 签名、应用公证；DMG 再独立提交公证和装订。
 - 校验实际 `.app` 的版本、主程序和 sidecar 执行权限、arm64 架构、签名、公证票据和 Gatekeeper 接受状态。
@@ -60,7 +61,7 @@
 
 ## Windows
 
-正式 `release.yml` 在双平台检查通过后构建 Windows x64 NSIS 安装程序及更新器签名，由 macOS 发布任务统一附加到 Release，并写入 `latest.json` 与 `SHA256SUMS`。可选 `WINDOWS_PFX_BASE64` / `WINDOWS_PFX_PASSWORD` 用于 Authenticode，未配置时发布未签名安装包；更新器签名不等同于 Windows 代码签名。Windows 发布使用系统级 NSIS 安装器，同时打包服务与 wintun。
+正式 `release.yml` 在 `checks` 通过后与 macOS/Linux 并行构建 Windows x64 NSIS 安装程序及更新器签名，全部通过后由独立 `publish`（Ubuntu）任务统一附加到 Release，并写入 `latest.json` 与 `SHA256SUMS`。可选 `WINDOWS_PFX_BASE64` / `WINDOWS_PFX_PASSWORD` 用于 Authenticode，未配置时发布未签名安装包；更新器签名不等同于 Windows 代码签名。Windows 发布使用系统级 NSIS 安装器，同时打包服务与 wintun。
 
 PR 的 build 工作流上传 NSIS 测试包，并在临时 Windows runner 上验证服务安装、升级、启停及拒绝非 GUI 调用。Windows 编译与后端测试通过 Actions 验证，GUI 和真实联网需按 [Windows 验收说明](WINDOWS-TESTING.md) 在实机测试。
 

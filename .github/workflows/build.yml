@@ -74,6 +74,7 @@ jobs:
               - 'crates/**'
               - 'apps/service/**'
               - 'apps/desktop/src-tauri/**'
+              - 'apps/desktop/tauri.ci.conf.json'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'rust-toolchain.toml'
@@ -82,12 +83,16 @@ jobs:
               - '.github/workflows/build.yml'
             frontend:
               - 'apps/desktop/src/**'
+              - 'apps/desktop/public/**'
               - 'apps/desktop/index.html'
               - 'apps/desktop/package.json'
               - 'apps/desktop/vite.config.ts'
               - 'apps/desktop/tsconfig.json'
               - 'scripts/dev/**'
+              - 'scripts/ci/run_node_tests.mjs'
+              - 'scripts/ci/run_desktop_scenarios.mjs'
               - 'package.json'
+              - 'pnpm-workspace.yaml'
               - 'biome.json'
               - '.github/workflows/build.yml'
               - 'pnpm-lock.yaml'
@@ -153,7 +158,6 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.rust == 'true'
     env:
-      CARGO_BUILD_JOBS: 2
       # Release builds and uploads its own versioned archive in release-linux.
       BUILD_LINUX_ARCHIVE: ${{ inputs.ref == '' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     steps:
@@ -235,15 +239,18 @@ jobs:
         run: cargo fmt --all --check
       - run: python -m unittest discover -s scripts/ci/tests -v
       - run: python -m unittest discover -s scripts/tests -v
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: apps/ios/TunnelCore/go.mod
-          cache: false
       - name: Check workflows
         run: |
-          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          archive="$tmp/actionlint_1.7.7_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 --retry-delay 5 \
+            "https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz" \
+            -o "$archive"
+          printf '%s  %s\n' "023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757" "$archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$tmp" actionlint
           # runner 自带 ShellCheck；工作流 run 脚本不得残留 SC2016/SC2086。
-          "$(go env GOPATH)/bin/actionlint"
+          "$tmp/actionlint"
 
   # Release-only fallback: normal PR/main runs verify Windows core/service in
   # the Windows build job (see below), so they do not need a second runner.
@@ -364,9 +371,6 @@ jobs:
       - name: Install frontend deps
         run: pnpm install --frozen-lockfile
 
-      - name: Desktop node tests
-        run: node scripts/ci/run_node_tests.mjs
-
       - name: Clippy (crossbow-desktop, cfg(macos/windows) code)
         run: cargo clippy --locked -p crossbow-desktop --all-targets -- -D warnings
 
@@ -422,7 +426,6 @@ jobs:
           retention-days: 7
           path: |
             target/release/bundle/nsis/*.exe
-            target/release/bundle/msi/*.msi
 
       - name: Upload startup diagnostics
         if: failure() && matrix.os == 'macos-15'
