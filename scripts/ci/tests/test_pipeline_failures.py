@@ -515,6 +515,10 @@ exit 0
         self.assertIn('workflow_dispatch', text)
         self.assertNotIn('pull_request:', text)
         self.assertIn('scripts/ios/distribute.py preflight', text)
+        self.assertIn('runs-on: macos-latest', text)
+        self.assertNotIn('runs-on: macos-15', text)
+        self.assertIn('CROSSBOW_APPLE_TARGETS: ios', text)
+        self.assertIn('Xcode 26+', text)
         for name in (
             'APPLE_TEAM_ID',
             'IOS_DISTRIBUTION_CERTIFICATE',

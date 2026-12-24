@@ -194,6 +194,10 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn('pull_request:', text)
         self.assertIn('scripts/ios/distribute.py preflight', text)
         self.assertIn('scripts/ios/build-core.sh', text)
+        self.assertIn('runs-on: macos-latest', text)
+        self.assertNotIn('runs-on: macos-15', text)
+        self.assertIn('CROSSBOW_APPLE_TARGETS: ios', text)
+        self.assertIn('Xcode 26+', text)
         for name in distribute.ARCHIVE_SECRETS + distribute.UPLOAD_SECRETS:
             self.assertIn(name, text)
             self.assertIn(f'secrets.{name}', text)
