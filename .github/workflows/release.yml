@@ -85,7 +85,7 @@ jobs:
     needs: [preflight, checks]
     permissions:
       contents: read
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 75
     env:
       VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
@@ -97,6 +97,9 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: rust-v1
+          save-if: "false"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 9
@@ -114,9 +117,9 @@ jobs:
       - name: Build crossbow-service sidecar
         shell: pwsh
         run: |
-          cargo build --locked --release -p crossbow-service --target x86_64-pc-windows-msvc
+          cargo build --locked --release -p crossbow-service
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Copy-Item target/x86_64-pc-windows-msvc/release/crossbow-service.exe apps/desktop/src-tauri/binaries/crossbow-service-x86_64-pc-windows-msvc.exe
+          Copy-Item target/release/crossbow-service.exe apps/desktop/src-tauri/binaries/crossbow-service-x86_64-pc-windows-msvc.exe
 
       - name: Prepare Authenticode certificate (optional, B-plan self-signed)
         shell: pwsh
@@ -203,6 +206,9 @@ jobs:
           ref: ${{ needs.preflight.outputs.commit }}
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: rust-v1
+          save-if: "false"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         with:
           version: 9
@@ -245,6 +251,9 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: rust-v1
+          save-if: "false"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 9
