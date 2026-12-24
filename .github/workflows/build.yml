@@ -108,10 +108,10 @@ jobs:
   frontend:
     name: Frontend (typecheck, build, tests)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     needs: [changes]
-    # 纯前端 PR：跳过三平台桌面矩阵，用轻量 Linux job 反馈 tsc/vite/前端测试。
-    if: needs.changes.outputs.frontend == 'true' && needs.changes.outputs.rust != 'true'
+    # 与 linux-foundation 并行执行，避免全栈 PR/main/release 串行排队。
+    if: needs.changes.outputs.frontend == 'true'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -129,44 +129,15 @@ jobs:
         run: pnpm build
       - name: Biome check (desktop + site sources)
         run: pnpm exec biome ci .
+      - name: Astro check (site)
+        run: pnpm --filter @crossbow/site exec astro check
       - name: Frontend node tests
         run: node scripts/ci/run_node_tests.mjs
       - name: Reproducible desktop scenarios
         id: desktop-scenarios
         env:
           CB_VERIFY_ARTIFACTS_ROOT: ${{ runner.temp }}/crossbow-desktop-evidence
-          CB_RULESETS_OUT: ${{ runner.temp }}/crossbow-rulesets
-          CB_PACKAGE_EVIDENCE: ${{ runner.temp }}/crossbow-package-policies
-        run: |
-          pnpm verify:desktop
-          node scripts/dev/verify-stats.mjs
-          node scripts/dev/verify-import-capabilities.mjs
-          node scripts/dev/verify-process-rules.mjs
-          node scripts/dev/verify-icon-actions.mjs
-          node scripts/dev/verify-lan.mjs
-          node scripts/dev/verify-user-rules.mjs
-          node scripts/dev/verify-dns-settings.mjs
-          node scripts/dev/verify-dns-probe.mjs
-          node scripts/dev/verify-modal.mjs
-          node scripts/dev/verify-design-tokens.mjs
-          node scripts/dev/verify-design-system.mjs
-          node scripts/dev/verify-diagnostics-layout.mjs
-          node scripts/dev/verify-custom-groups.mjs
-          node scripts/dev/verify-import-notification.mjs
-          node scripts/dev/verify-core-restart-hint.mjs
-          node scripts/dev/verify-engine-preflight.mjs
-          node scripts/dev/verify-validation-notices.mjs
-          node scripts/dev/verify-choice-node-actions.mjs
-          node scripts/dev/verify-bypass-and-terminal.mjs
-          node scripts/dev/verify-ia-consolidation.mjs
-          node scripts/dev/verify-home-rate-card.mjs
-          node scripts/dev/verify-copy-fit.mjs
-          node scripts/dev/verify-window-drag.mjs
-          node scripts/dev/verify-logs.mjs
-          node scripts/dev/verify-csp.mjs
-          node scripts/dev/verify-rule-sets.mjs
-          node scripts/dev/verify-package-policies.mjs
-          node scripts/dev/verify-a11y.mjs
+        run: node scripts/ci/run_desktop_scenarios.mjs
       - uses: actions/upload-artifact@v7
         if: failure() && steps.desktop-scenarios.outcome == 'failure'
         with:
@@ -196,20 +167,12 @@ jobs:
         with:
           shared-key: rust-v1
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
-        with:
-          version: 9
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
       - name: Install native dependencies
         # 清理 runner 预装第三方源（避免外部源 403）并带重试安装 Ubuntu 官方依赖
         run: bash scripts/ci/apt_install.sh libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf
       - run: python3 scripts/ci/download_sidecar.py x86_64-unknown-linux-gnu
         env:
           GITHUB_TOKEN: ${{ github.token }}
-      - run: pnpm install --frozen-lockfile
       - name: Clippy (workspace, all targets, deny warnings)
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked -p crossbow-core
@@ -217,64 +180,17 @@ jobs:
       - run: cargo test --locked --lib -p crossbow-desktop
       - name: Real mihomo tests (pinned sidecar)
         run: python3 scripts/ci/run_real_core_tests.py x86_64-unknown-linux-gnu
-      - name: Biome check (desktop + site sources)
-        if: needs.changes.outputs.frontend == 'true'
-        run: pnpm exec biome ci .
-      - name: Astro check (site)
-        if: needs.changes.outputs.frontend == 'true'
-        run: pnpm --filter @crossbow/site exec astro check
-      - name: Frontend node tests
-        if: needs.changes.outputs.frontend == 'true'
-        run: node scripts/ci/run_node_tests.mjs
-      - name: Build frontend for scenarios
-        if: needs.changes.outputs.frontend == 'true'
-        working-directory: apps/desktop
-        run: pnpm build
-      - name: Reproducible desktop scenarios
-        id: desktop-scenarios
-        if: needs.changes.outputs.frontend == 'true'
-        env:
-          CB_VERIFY_ARTIFACTS_ROOT: ${{ runner.temp }}/crossbow-desktop-evidence
-          CB_RULESETS_OUT: ${{ runner.temp }}/crossbow-rulesets
-          CB_PACKAGE_EVIDENCE: ${{ runner.temp }}/crossbow-package-policies
-        run: |
-          pnpm verify:desktop
-          node scripts/dev/verify-stats.mjs
-          node scripts/dev/verify-import-capabilities.mjs
-          node scripts/dev/verify-process-rules.mjs
-          node scripts/dev/verify-icon-actions.mjs
-          node scripts/dev/verify-lan.mjs
-          node scripts/dev/verify-user-rules.mjs
-          node scripts/dev/verify-dns-settings.mjs
-          node scripts/dev/verify-dns-probe.mjs
-          node scripts/dev/verify-modal.mjs
-          node scripts/dev/verify-design-tokens.mjs
-          node scripts/dev/verify-design-system.mjs
-          node scripts/dev/verify-diagnostics-layout.mjs
-          node scripts/dev/verify-custom-groups.mjs
-          node scripts/dev/verify-import-notification.mjs
-          node scripts/dev/verify-core-restart-hint.mjs
-          node scripts/dev/verify-engine-preflight.mjs
-          node scripts/dev/verify-validation-notices.mjs
-          node scripts/dev/verify-choice-node-actions.mjs
-          node scripts/dev/verify-bypass-and-terminal.mjs
-          node scripts/dev/verify-ia-consolidation.mjs
-          node scripts/dev/verify-home-rate-card.mjs
-          node scripts/dev/verify-copy-fit.mjs
-          node scripts/dev/verify-window-drag.mjs
-          node scripts/dev/verify-logs.mjs
-          node scripts/dev/verify-csp.mjs
-          node scripts/dev/verify-rule-sets.mjs
-          node scripts/dev/verify-package-policies.mjs
-          node scripts/dev/verify-a11y.mjs
-      - uses: actions/upload-artifact@v7
-        if: failure() && steps.desktop-scenarios.outcome == 'failure'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        if: env.BUILD_LINUX_ARCHIVE == 'true'
         with:
-          name: desktop-scenario-evidence
-          path: ${{ runner.temp }}/crossbow-desktop-evidence
-          if-no-files-found: ignore
-          retention-days: 7
-
+          version: 9
+      - uses: actions/setup-node@v7
+        if: env.BUILD_LINUX_ARCHIVE == 'true'
+        with:
+          node-version: 22
+          cache: pnpm
+      - if: env.BUILD_LINUX_ARCHIVE == 'true'
+        run: pnpm install --frozen-lockfile
       - name: Build and package Linux experimental archive
         if: env.BUILD_LINUX_ARCHIVE == 'true'
         run: |

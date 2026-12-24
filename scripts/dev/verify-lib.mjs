@@ -22,6 +22,10 @@ export const DESKTOP_DIR = path.join(REPO_ROOT, "apps/desktop");
 export const STUB_APP_VERSION = "0.14.4-verify";
 
 export async function startVite() {
+  const sharedUrl = process.env.CB_VERIFY_VITE_URL?.trim();
+  if (sharedUrl) {
+    return { url: sharedUrl, close: async () => {} };
+  }
   // Resolve Vite from the desktop workspace, without a package-manager
   // subprocess or a fixed port shared by concurrent verification runs.
   const require = createRequire(path.join(DESKTOP_DIR, "package.json"));

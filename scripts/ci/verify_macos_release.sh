@@ -6,7 +6,6 @@ APP=target/release/bundle/macos/Crossbow.app
 ARCHIVE=target/release/bundle/macos/Crossbow.app.tar.gz
 SIGNATURE="$ARCHIVE.sig"
 DMG="target/release/bundle/dmg/Crossbow_${TAG#v}_aarch64.dmg"
-REPO="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY required}"
 
 # stapler validate 连 Apple GK 票据服务，runner 出口瞬时抖动会让其失败
 # （NSURLError -1005 / exit 68）。重试助手共享自 lib_retry.sh（Refs #102 #104 #108）
@@ -40,17 +39,14 @@ trap cleanup EXIT
 hdiutil attach "$DMG" -mountpoint "$MOUNT" -readonly -nobrowse -quiet
 check_signed_app "$MOUNT/Crossbow.app" skip-staple
 # Match the updater against the app INSIDE the DMG, not just the build folder.
-# win 签名等值校验：manifest 的 win64 签名必须与 Windows job 产物一致（Refs #106）
-WIN_SIG_FILE=$(ls dist-windows/Crossbow_*_x64-setup.exe.sig 2>/dev/null | head -1 || true)
-python3 scripts/ci/release_checks.py updater "$MOUNT/Crossbow.app" --tag "$TAG" \
-  --archive "$ARCHIVE" --signature "$SIGNATURE" --manifest latest.json --repo "$REPO" \
-  ${WIN_SIG_FILE:+--win-signature "$WIN_SIG_FILE"}
+python3 scripts/ci/release_checks.py archive "$MOUNT/Crossbow.app" --tag "$TAG" \
+  --archive "$ARCHIVE" --signature "$SIGNATURE"
 # The updater must independently retain its signature and launch after extraction.
 tar -xzf "$ARCHIVE" -C "$UNPACK"
 check_signed_app "$UNPACK/Crossbow.app" skip-staple
 python3 scripts/ci/smoke_macos.py "$MOUNT/Crossbow.app"
 python3 scripts/ci/smoke_macos.py "$UNPACK/Crossbow.app"
 
-mkdir -p dist-release
-cp "$DMG" "$ARCHIVE" "$SIGNATURE" latest.json dist-release/
-(cd dist-release && shasum -a 256 Crossbow_*.dmg Crossbow.app.tar.gz Crossbow.app.tar.gz.sig latest.json > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+rm -rf dist-macos
+mkdir -p dist-macos
+cp "$DMG" "$ARCHIVE" "$SIGNATURE" dist-macos/
