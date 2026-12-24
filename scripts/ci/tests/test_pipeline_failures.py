@@ -39,6 +39,10 @@ LINUX_E2E_WORKFLOW = (
     Path(__file__).resolve().parents[3]
     / '.github/workflows/linux-e2e.yml'
 )
+IOS_CI_WORKFLOW = (
+    Path(__file__).resolve().parents[3]
+    / '.github/workflows/ios-ci.yml'
+)
 APT_INSTALL_SCRIPT = Path(__file__).resolve().parents[1] / 'apt_install.sh'
 
 
@@ -597,6 +601,78 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; fin
                 output, 'desktop --ignored real_core', min_passed=9
             )
         self.assertIn('expected at least 9 passed, got 2', str(raised.exception))
+
+
+class WorkflowEfficiencyGuardsTest(unittest.TestCase):
+    @staticmethod
+    def _rust_cache_blocks(workflow: Path):
+        lines = workflow.read_text(encoding='utf-8').splitlines()
+        blocks = []
+        for idx, line in enumerate(lines):
+            if 'uses: Swatinem/rust-cache@' not in line:
+                continue
+            step_indent = len(line) - len(line.lstrip())
+            body = []
+            for follow in lines[idx + 1:]:
+                if not follow.strip():
+                    continue
+                if len(follow) - len(follow.lstrip()) <= step_indent:
+                    break
+                body.append(follow.strip())
+            blocks.append('\n'.join(body))
+        return blocks
+
+    def test_rust_cache_uses_shared_key_and_readonly_outside_main(self):
+        for workflow, expect_readonly in (
+            (BUILD_WORKFLOW, False),
+            (RELEASE_WORKFLOW, True),
+            (LINUX_E2E_WORKFLOW, True),
+        ):
+            with self.subTest(workflow=workflow.name):
+                blocks = self._rust_cache_blocks(workflow)
+                self.assertTrue(blocks, f'no rust-cache step found in {workflow.name}')
+                for block in blocks:
+                    self.assertIn('shared-key: rust-v1', block)
+                    if expect_readonly:
+                        self.assertIn('save-if: "false"', block)
+                    else:
+                        self.assertIn('save-if:', block)
+
+        build_text = BUILD_WORKFLOW.read_text(encoding='utf-8')
+        self.assertIn("save-if: ${{ github.ref == 'refs/heads/main' }}", build_text)
+        self.assertEqual(
+            build_text.count("save-if: ${{ github.ref == 'refs/heads/main' }}"),
+            2,
+        )
+        self.assertEqual(build_text.count('save-if: "false"'), 2)
+
+        # rust-cache 把 CARGO_* 编进 key；Linux 只读 job 必须与写入方同一并行度。
+        for workflow in (BUILD_WORKFLOW, RELEASE_WORKFLOW, LINUX_E2E_WORKFLOW):
+            with self.subTest(cargo_jobs=workflow.name):
+                self.assertIn(
+                    'CARGO_BUILD_JOBS: 2',
+                    workflow.read_text(encoding='utf-8'),
+                )
+
+    def test_windows_runner_pinned_and_no_double_service_compile(self):
+        release_text = RELEASE_WORKFLOW.read_text(encoding='utf-8')
+        self.assertIn('runs-on: windows-2022', release_text)
+        self.assertNotIn('runs-on: windows-latest', release_text)
+
+        for workflow in (BUILD_WORKFLOW, RELEASE_WORKFLOW):
+            with self.subTest(workflow=workflow.name):
+                text = workflow.read_text(encoding='utf-8')
+                self.assertNotIn('cargo build --locked --release -p crossbow-service --target x86_64-pc-windows-msvc', text)
+                self.assertIn('Copy-Item target/release/crossbow-service.exe apps/desktop/src-tauri/binaries/crossbow-service-x86_64-pc-windows-msvc.exe', text)
+
+    def test_ios_ci_merges_macos_jobs_and_warms_main_cache(self):
+        text = IOS_CI_WORKFLOW.read_text(encoding='utf-8')
+        self.assertEqual(text.count('runs-on: macos-15'), 1)
+        self.assertIn('swift test --package-path apps/ios', text)
+        self.assertIn('go test -tags "$tags" ./...', text)
+        self.assertIn('push:', text)
+        self.assertIn('branches: [main]', text)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", text)
 
 
 if __name__ == '__main__':

@@ -4,6 +4,13 @@ name: ios-ci
 # 适配层；Go 版本取自 go.mod（go 1.25.5），构建标签取自 scripts/ios/build-core.sh，
 # 都不在工作流里另写一份。分发脚本测试在 Linux 上跑，不读取签名密钥。
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/ios/**'
+      - 'scripts/ios/**'
+      - '.github/workflows/ios-ci.yml'
+      - '.github/workflows/ios-release.yml'
   pull_request:
     paths:
       - 'apps/ios/**'
@@ -16,8 +23,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ios-ci-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   distribute-scripts:
@@ -51,21 +58,23 @@ jobs:
             echo "::error::preflight succeeded without distribution secrets"
             exit 1
           fi
-          printf '%s\n' "$output" | grep -q 'Missing iOS distribution secret: APPLE_TEAM_ID'
+          grep -q 'Missing iOS distribution secret: APPLE_TEAM_ID' <<< "$output"
 
-  tunnelcore-go:
-    name: TunnelCore go test
+  ios-macos:
+    name: iOS tests (Swift + TunnelCore Go)
     # TunnelCore 依赖 libbox 的 Apple 专属接口（GetTunnelFileDescriptor），go.mod 也只对
-    # Apple 平台 tidy；Linux 上过不了 -mod=readonly，也编译不过，所以必须在 macOS 上跑。
+    # Apple 平台 tidy；合并 swift test 与 go test 到单台 macos-15，减少 macOS 并发槽位占用。
     runs-on: macos-15
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - name: swift test
+        run: swift test --package-path apps/ios
       - uses: actions/setup-go@v7
         with:
           go-version-file: apps/ios/TunnelCore/go.mod
           cache-dependency-path: apps/ios/TunnelCore/go.sum
-      - name: go test
+      - name: TunnelCore go test
         working-directory: apps/ios/TunnelCore
         run: |
           tags="$(sed -n 's/.*-tags=\([^ ]*\).*/\1/p' "$GITHUB_WORKSPACE/scripts/ios/build-core.sh")"
@@ -74,11 +83,3 @@ jobs:
             exit 1
           fi
           go test -tags "$tags" ./...
-
-  swift-test:
-    name: swift test
-    runs-on: macos-15
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - run: swift test --package-path apps/ios
