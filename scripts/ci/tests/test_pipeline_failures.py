@@ -609,6 +609,10 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; fin
 
 class WorkflowEfficiencyGuardsTest(unittest.TestCase):
     EXPECTED_RUST_CACHE_SHARED_KEY = 'rust-v2'
+    EXPECTED_RELEASE_PROFILE_LINES = (
+        'lto = "thin"',
+        'strip = true',
+    )
 
     @staticmethod
     def _rust_cache_blocks(workflow: Path):
@@ -746,14 +750,31 @@ class WorkflowEfficiencyGuardsTest(unittest.TestCase):
     def test_release_profile_and_workflow_tools_and_filters(self):
         root = Path(__file__).resolve().parents[3]
         cargo_text = (root / 'Cargo.toml').read_text(encoding='utf-8')
-        cargo_before_profile, release_profile = cargo_text.split('[profile.release]', 1)
+        cargo_before_profile, release_profile = cargo_text.split('\n[profile.release]\n', 1)
         self.assertIn(self.EXPECTED_RUST_CACHE_SHARED_KEY, cargo_before_profile)
         self.assertIn('shared-key', cargo_before_profile)
-        self.assertIn('lto = "thin"', release_profile)
-        self.assertNotIn('codegen-units = 1', release_profile)
-        self.assertIn('strip = true', release_profile)
+        profile_lines = []
+        for raw_line in release_profile.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith('#'):
+                continue
+            if line.startswith('['):
+                break
+            profile_lines.append(line)
+        self.assertEqual(
+            tuple(profile_lines),
+            self.EXPECTED_RELEASE_PROFILE_LINES,
+            'If [profile.release] changed, bump EXPECTED_RUST_CACHE_SHARED_KEY and all workflow shared-keys.',
+        )
 
         build_text = BUILD_WORKFLOW.read_text(encoding='utf-8')
+        push_paths = build_text.split('  pull_request:', 1)[0]
+        self.assertNotIn("- 'scripts/**'", push_paths)
+        self.assertIn("'!scripts/ci/tests/**'", push_paths)
+        rust_filter = build_text.split('            rust:\n', 1)[1].split('            frontend:\n', 1)[0]
+        self.assertNotIn("- 'scripts/ci/**'", rust_filter)
+        self.assertIn("'scripts/ci/build_desktop.py'", rust_filter)
+        self.assertIn("'scripts/ci/package_linux.py'", rust_filter)
         for expected in (
             'apps/desktop/tauri.ci.conf.json',
             'apps/desktop/public/**',
@@ -781,6 +802,7 @@ class WorkflowEfficiencyGuardsTest(unittest.TestCase):
         self.assertIn('GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 govulncheck -tags "$tags" ./...', audit_text)
         self.assertIn('if [ "$status" -eq 3 ]; then', audit_text)
         self.assertIn('elif [ "$status" -ne 0 ]; then', audit_text)
+        self.assertIn('echo "::remove-matcher owner=go::"', audit_text)
 
         site_deploy = (root / '.github/workflows/site-deploy.yml').read_text(encoding='utf-8')
         for expected in ('"pnpm-lock.yaml"', '"pnpm-workspace.yaml"', '"package.json"', 'timeout-minutes: 15'):
