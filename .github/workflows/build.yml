@@ -169,7 +169,7 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          shared-key: rust-v1
+          shared-key: rust-v2
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install native dependencies
         # 清理 runner 预装第三方源（避免外部源 403）并带重试安装 Ubuntu 官方依赖
@@ -267,7 +267,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          shared-key: rust-v1
+          shared-key: rust-v2
           save-if: "false"
       - name: Clippy (crossbow-core, Windows cfg)
         run: cargo clippy --locked -p crossbow-core -- -D warnings
@@ -292,7 +292,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          shared-key: rust-v1
+          shared-key: rust-v2
           save-if: "false"
       - name: Clippy (crossbow-core, macOS cfg)
         run: cargo clippy --locked -p crossbow-core -- -D warnings
@@ -325,7 +325,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          shared-key: rust-v1
+          shared-key: rust-v2
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Core/service clippy and tests (macOS)

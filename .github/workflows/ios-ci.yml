@@ -69,12 +69,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: swift test
+        id: swift-test
+        continue-on-error: true
         run: swift test --package-path apps/ios
       - uses: actions/setup-go@v7
         with:
           go-version-file: apps/ios/TunnelCore/go.mod
           cache-dependency-path: apps/ios/TunnelCore/go.sum
       - name: TunnelCore go test
+        id: go-test
+        continue-on-error: true
         working-directory: apps/ios/TunnelCore
         run: |
           tags="$(sed -n 's/.*-tags=\([^ ]*\).*/\1/p' "$GITHUB_WORKSPACE/scripts/ios/build-core.sh")"
@@ -83,3 +87,11 @@ jobs:
             exit 1
           fi
           go test -tags "$tags" ./...
+      - name: Fail if Swift or Go tests failed
+        if: steps.swift-test.outcome == 'failure' || steps.go-test.outcome == 'failure'
+        env:
+          SWIFT_OUTCOME: ${{ steps.swift-test.outcome }}
+          GO_OUTCOME: ${{ steps.go-test.outcome }}
+        run: |
+          echo "::error::iOS tests failed (swift-test=${SWIFT_OUTCOME}, go-test=${GO_OUTCOME})"
+          exit 1

@@ -636,7 +636,7 @@ class WorkflowEfficiencyGuardsTest(unittest.TestCase):
                 blocks = self._rust_cache_blocks(workflow)
                 self.assertTrue(blocks, f'no rust-cache step found in {workflow.name}')
                 for block in blocks:
-                    self.assertIn('shared-key: rust-v1', block)
+                    self.assertIn('shared-key: rust-v2', block)
                     if expect_readonly:
                         self.assertIn('save-if: "false"', block)
                     else:
@@ -674,6 +674,10 @@ class WorkflowEfficiencyGuardsTest(unittest.TestCase):
         self.assertEqual(text.count('runs-on: macos-15'), 1)
         self.assertIn('swift test --package-path apps/ios', text)
         self.assertIn('go test -tags "$tags" ./...', text)
+        self.assertIn('id: swift-test', text)
+        self.assertIn('id: go-test', text)
+        self.assertEqual(text.count('continue-on-error: true'), 2)
+        self.assertIn('Fail if Swift or Go tests failed', text)
         self.assertIn('push:', text)
         self.assertIn('branches: [main]', text)
         self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", text)
@@ -734,7 +738,7 @@ class WorkflowEfficiencyGuardsTest(unittest.TestCase):
         )
         self.assertEqual(listed[0], 'scripts/dev/verify-scenarios.mjs')
         self.assertEqual(sorted(listed), expected)
-        self.assertEqual(len(listed), 29)
+        self.assertGreaterEqual(len(listed), 1)
 
     def test_release_profile_and_workflow_tools_and_filters(self):
         root = Path(__file__).resolve().parents[3]
