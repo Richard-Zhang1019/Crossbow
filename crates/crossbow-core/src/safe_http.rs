@@ -48,6 +48,25 @@ pub(crate) fn response_header<'a>(resp: &'a HttpResponse, name: &str) -> Option<
         .and_then(|value| value.to_str().ok())
 }
 
+fn is_dns_io_error(error: &io::Error) -> bool {
+    if matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::AddrNotAvailable
+    ) {
+        return true;
+    }
+    // Windows WSAHOST_NOT_FOUND; Unix getaddrinfo failures often arrive as Io.
+    if error.raw_os_error() == Some(11001) {
+        return true;
+    }
+    let text = error.to_string().to_lowercase();
+    text.contains("no such host")
+        || text.contains("name or service not known")
+        || text.contains("nodename nor servname")
+        || text.contains("failed to lookup")
+        || text.contains("temporary failure in name resolution")
+}
+
 fn classify_transport(error: &ureq::Error) -> TransportFailure {
     match error {
         ureq::Error::Timeout(_) => TransportFailure::Timeout,
@@ -56,6 +75,7 @@ fn classify_transport(error: &ureq::Error) -> TransportFailure {
         ureq::Error::ConnectionFailed | ureq::Error::ConnectProxyFailed(_) => {
             TransportFailure::Connect
         }
+        ureq::Error::Io(io_err) if is_dns_io_error(io_err) => TransportFailure::Dns,
         ureq::Error::Io(_) => TransportFailure::Io,
         _ => TransportFailure::Other,
     }
@@ -605,6 +625,7 @@ mod tests {
             ureq::Error::Io(io_err) if io_err.kind() == io::ErrorKind::PermissionDenied => {
                 assert!(blocked_dns.load(Ordering::Relaxed));
             }
+            ureq::Error::Io(io_err) if is_dns_io_error(&io_err) => {}
             other => panic!("unexpected resolver error: {other:?}"),
         }
     }

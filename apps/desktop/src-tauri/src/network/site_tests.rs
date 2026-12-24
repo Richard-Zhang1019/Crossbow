@@ -73,6 +73,18 @@ fn request(id: &str, url: &str, port: u16) -> SiteResult {
             let reason = match &error {
                 ureq::Error::Timeout(_) => "timeout",
                 ureq::Error::HostNotFound => "dns",
+                ureq::Error::Io(io_err)
+                    if {
+                        let text = io_err.to_string().to_lowercase();
+                        io_err.raw_os_error() == Some(11001)
+                            || text.contains("no such host")
+                            || text.contains("name or service not known")
+                            || text.contains("nodename nor servname")
+                            || text.contains("failed to lookup")
+                    } =>
+                {
+                    "dns"
+                }
                 ureq::Error::TooManyRedirects => "redirect",
                 ureq::Error::ConnectProxyFailed(_) | ureq::Error::InvalidProxyUrl => "proxy",
                 ureq::Error::ConnectionFailed => "connection",
@@ -135,7 +147,7 @@ mod tests {
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut first = String::new();
                 reader.read_line(&mut first).unwrap();
-                let mut drain_headers = |reader: &mut BufReader<std::net::TcpStream>| {
+                let drain_headers = |reader: &mut BufReader<std::net::TcpStream>| {
                     let mut line = String::new();
                     loop {
                         line.clear();

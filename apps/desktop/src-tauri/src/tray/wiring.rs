@@ -453,7 +453,7 @@ pub(super) const TUN_PROBE_TARGETS: [&str; 3] = [
 pub(super) fn probe_tun_targets(agent: &ureq::Agent, targets: &[&str]) -> Result<(), String> {
     let mut last_error = String::new();
     for url in targets {
-        match agent.head(url).call() {
+        match agent.head(*url).call() {
             Ok(response) if response.status() == 204 => return Ok(()),
             Ok(response) => {
                 last_error = format!("{url}: unexpected status {}", response.status());

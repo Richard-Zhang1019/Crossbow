@@ -235,6 +235,18 @@ fn classify_ureq_error(error: &ureq::Error) -> &'static str {
         ureq::Error::Timeout(_) => "timeout",
         ureq::Error::HostNotFound => "dns",
         ureq::Error::Tls(_) | ureq::Error::Rustls(_) => "tls",
+        ureq::Error::Io(io_err)
+            if {
+                let text = io_err.to_string().to_lowercase();
+                io_err.raw_os_error() == Some(11001)
+                    || text.contains("no such host")
+                    || text.contains("name or service not known")
+                    || text.contains("nodename nor servname")
+                    || text.contains("failed to lookup")
+            } =>
+        {
+            "dns"
+        }
         ureq::Error::ConnectionFailed | ureq::Error::Io(_) => "connect",
         _ => classify_transport(&error.to_string()),
     }

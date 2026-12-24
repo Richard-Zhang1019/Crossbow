@@ -133,7 +133,7 @@ fn compare(proxy_url: &str, physical: &[&str; 2], node: &[&str; 2]) -> Compariso
 fn reachable(agent: &ureq::Agent, targets: &[&str; 2]) -> bool {
     targets
         .iter()
-        .any(|url| expected_status(agent.head(url).call()))
+        .any(|url| expected_status(agent.head(*url).call()))
 }
 
 /// 只有预期的 204 才算通。经 HTTP 代理访问明文目标时，内核拨号失败会以
