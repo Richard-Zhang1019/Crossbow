@@ -28,6 +28,11 @@ jobs:
     name: VM e2e (systemd TUN lifecycle)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      # Swatinem/rust-cache 会把 CARGO_* 环境变量编进缓存键。linux-foundation
+      # 与 release-linux 都设置了 CARGO_BUILD_JOBS=2；这里必须对齐，否则
+      # shared-key: rust-v1 + save-if: false 无法命中 main 上的 Linux 缓存。
+      CARGO_BUILD_JOBS: 2
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec

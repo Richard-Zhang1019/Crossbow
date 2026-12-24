@@ -640,6 +640,19 @@ class WorkflowEfficiencyGuardsTest(unittest.TestCase):
 
         build_text = BUILD_WORKFLOW.read_text(encoding='utf-8')
         self.assertIn("save-if: ${{ github.ref == 'refs/heads/main' }}", build_text)
+        self.assertEqual(
+            build_text.count("save-if: ${{ github.ref == 'refs/heads/main' }}"),
+            2,
+        )
+        self.assertEqual(build_text.count('save-if: "false"'), 2)
+
+        # rust-cache 把 CARGO_* 编进 key；Linux 只读 job 必须与写入方同一并行度。
+        for workflow in (BUILD_WORKFLOW, RELEASE_WORKFLOW, LINUX_E2E_WORKFLOW):
+            with self.subTest(cargo_jobs=workflow.name):
+                self.assertIn(
+                    'CARGO_BUILD_JOBS: 2',
+                    workflow.read_text(encoding='utf-8'),
+                )
 
     def test_windows_runner_pinned_and_no_double_service_compile(self):
         release_text = RELEASE_WORKFLOW.read_text(encoding='utf-8')
