@@ -608,6 +608,8 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; fin
 
 
 class WorkflowEfficiencyGuardsTest(unittest.TestCase):
+    EXPECTED_RUST_CACHE_SHARED_KEY = 'rust-v2'
+
     @staticmethod
     def _rust_cache_blocks(workflow: Path):
         lines = workflow.read_text(encoding='utf-8').splitlines()
@@ -636,7 +638,7 @@ class WorkflowEfficiencyGuardsTest(unittest.TestCase):
                 blocks = self._rust_cache_blocks(workflow)
                 self.assertTrue(blocks, f'no rust-cache step found in {workflow.name}')
                 for block in blocks:
-                    self.assertIn('shared-key: rust-v2', block)
+                    self.assertIn(f'shared-key: {self.EXPECTED_RUST_CACHE_SHARED_KEY}', block)
                     if expect_readonly:
                         self.assertIn('save-if: "false"', block)
                     else:
@@ -678,6 +680,7 @@ class WorkflowEfficiencyGuardsTest(unittest.TestCase):
         self.assertIn('id: go-test', text)
         self.assertEqual(text.count('continue-on-error: true'), 2)
         self.assertIn('Fail if Swift or Go tests failed', text)
+        self.assertIn("if: steps.swift-test.outcome == 'failure' || steps.go-test.outcome == 'failure'", text)
         self.assertIn('push:', text)
         self.assertIn('branches: [main]', text)
         self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", text)
@@ -743,7 +746,9 @@ class WorkflowEfficiencyGuardsTest(unittest.TestCase):
     def test_release_profile_and_workflow_tools_and_filters(self):
         root = Path(__file__).resolve().parents[3]
         cargo_text = (root / 'Cargo.toml').read_text(encoding='utf-8')
-        release_profile = cargo_text.split('[profile.release]', 1)[1]
+        cargo_before_profile, release_profile = cargo_text.split('[profile.release]', 1)
+        self.assertIn(self.EXPECTED_RUST_CACHE_SHARED_KEY, cargo_before_profile)
+        self.assertIn('shared-key', cargo_before_profile)
         self.assertIn('lto = "thin"', release_profile)
         self.assertNotIn('codegen-units = 1', release_profile)
         self.assertIn('strip = true', release_profile)
@@ -772,6 +777,10 @@ class WorkflowEfficiencyGuardsTest(unittest.TestCase):
         self.assertIn('4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811', audit_text)
         self.assertIn('govulncheck@v1.11.0', audit_text)
         self.assertNotIn('govulncheck@latest', audit_text)
+        self.assertIn('scripts/ios/build-core.sh', audit_text)
+        self.assertIn('GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 govulncheck -tags "$tags" ./...', audit_text)
+        self.assertIn('if [ "$status" -eq 3 ]; then', audit_text)
+        self.assertIn('elif [ "$status" -ne 0 ]; then', audit_text)
 
         site_deploy = (root / '.github/workflows/site-deploy.yml').read_text(encoding='utf-8')
         for expected in ('"pnpm-lock.yaml"', '"pnpm-workspace.yaml"', '"package.json"', 'timeout-minutes: 15'):
