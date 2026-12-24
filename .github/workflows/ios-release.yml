@@ -74,7 +74,9 @@ jobs:
   distribute:
     name: Archive, export, and upload iOS
     needs: preflight
-    runs-on: macos-15
+    # App Store Connect requires iOS 26 SDK (Xcode 26+) and iOS 27 SDK starting April 2027.
+    # macos-latest tracks macos-26+ (Apple Silicon) and passes actionlint v1.7.7.
+    runs-on: macos-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
@@ -85,9 +87,47 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - name: Select Xcode 26+
+        run: |
+          best="$(python3 - <<'PY'
+          import pathlib, re, subprocess, sys
+          candidates = []
+          for app in sorted(pathlib.Path('/Applications').glob('Xcode*.app')):
+              dev = app / 'Contents/Developer'
+              if not dev.is_dir():
+                  continue
+              res = subprocess.run(
+                  ['xcodebuild', '-version'],
+                  env={'DEVELOPER_DIR': str(dev), 'PATH': '/usr/bin:/bin'},
+                  capture_output=True, text=True,
+              )
+              if res.returncode != 0:
+                  continue
+              match = re.search(r'Xcode\s+(\d+(?:\.\d+)*)', res.stdout)
+              if not match:
+                  continue
+              ver = tuple(int(p) for p in match.group(1).split('.'))
+              is_stable = 'beta' not in app.name.lower()
+              candidates.append((ver[0] >= 26, is_stable, ver, dev))
+          eligible = [c for c in candidates if c[0]]
+          if not eligible:
+              found = ', '.join('.'.join(map(str, c[2])) for c in candidates) or 'none'
+              print(f'::error::App Store Connect requires Xcode 26+ (iOS 26 SDK+); found: {found}', file=sys.stderr)
+              sys.exit(1)
+          eligible.sort(key=lambda c: (c[1], c[2]))
+          print(eligible[-1][3])
+          PY
+          )"
+          sudo xcode-select -s "$best"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
       - name: Install XcodeGen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
         run: brew install xcodegen
       - name: Build Tunnelcore XCFramework
+        env:
+          CROSSBOW_APPLE_TARGETS: ios
         run: scripts/ios/build-core.sh
       - name: Archive, export, and maybe upload
         env:
