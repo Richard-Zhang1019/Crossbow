@@ -116,9 +116,22 @@ jobs:
         continue-on-error: true
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          tags="$(sed -n 's/.*-tags=\([^ ]*\).*/\1/p' "$GITHUB_WORKSPACE/scripts/ios/build-core.sh")"
+          if [ -z "$tags" ]; then
+            echo "::error::无法从 scripts/ios/build-core.sh 提取构建标签"
+            exit 1
+          fi
           cd apps/ios/TunnelCore
-          if ! govulncheck ./...; then
+          set +e
+          GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 govulncheck -tags "$tags" ./...
+          status=$?
+          set -e
+          if [ "$status" -eq 3 ]; then
             echo "govulncheck found vulnerabilities in TunnelCore (see job log)." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$status" -ne 0 ]; then
+            echo "::error::govulncheck failed to scan TunnelCore (exit ${status})"
+            echo "govulncheck failed to scan TunnelCore (exit ${status}; see job log)." >> "$GITHUB_STEP_SUMMARY"
+            exit "$status"
           fi
 
       - name: Explain report semantics
