@@ -122,6 +122,9 @@ jobs:
             exit 1
           fi
           cd apps/ios/TunnelCore
+          # actions/setup-go 注册的 go problem matcher 会把 govulncheck 调用链
+          # ("#1: tunnelcore.go:78:17: ...") 误判为编译报错并刷出 10 条伪红色注解。
+          echo "::remove-matcher owner=go::"
           set +e
           GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 govulncheck -tags "$tags" ./...
           status=$?
