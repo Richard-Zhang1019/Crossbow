@@ -18,6 +18,7 @@ serde_json = "1"
 serde_yaml = "0.9"
 thiserror = "2"
 
+# Swatinem/rust-cache does not hash virtual workspace root Cargo.toml; bump shared-key (rust-v2 -> rust-v3) when changing [profile.release].
 [profile.release]
 lto = "thin"
 strip = true
