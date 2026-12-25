@@ -321,18 +321,36 @@ impl Controller {
                         true,
                     )
                     .send(bytes),
+                    ("PUT", None) => Self::apply_call_options(
+                        agent.put(&url).header("Authorization", &auth),
+                        timeout,
+                        true,
+                    )
+                    .send_empty(),
                     ("PATCH", Some(bytes)) => Self::apply_call_options(
                         agent.patch(&url).header("Authorization", &auth),
                         timeout,
                         true,
                     )
                     .send(bytes),
+                    ("PATCH", None) => Self::apply_call_options(
+                        agent.patch(&url).header("Authorization", &auth),
+                        timeout,
+                        true,
+                    )
+                    .send_empty(),
                     ("POST", Some(bytes)) => Self::apply_call_options(
                         agent.post(&url).header("Authorization", &auth),
                         timeout,
                         true,
                     )
                     .send(bytes),
+                    ("POST", None) => Self::apply_call_options(
+                        agent.post(&url).header("Authorization", &auth),
+                        timeout,
+                        true,
+                    )
+                    .send_empty(),
                     _ => {
                         return Err(HttpCallError::Transport(format!(
                             "unsupported controller method {method}"

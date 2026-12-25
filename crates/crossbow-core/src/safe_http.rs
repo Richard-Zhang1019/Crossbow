@@ -49,12 +49,6 @@ pub(crate) fn response_header<'a>(resp: &'a HttpResponse, name: &str) -> Option<
 }
 
 fn is_dns_io_error(error: &io::Error) -> bool {
-    if matches!(
-        error.kind(),
-        io::ErrorKind::NotFound | io::ErrorKind::AddrNotAvailable
-    ) {
-        return true;
-    }
     // Windows WSAHOST_NOT_FOUND; Unix getaddrinfo failures often arrive as Io.
     if error.raw_os_error() == Some(11001) {
         return true;
@@ -90,6 +84,8 @@ fn uri_host_is_literal_ip(uri: &ureq::http::Uri) -> bool {
     })
 }
 
+// Note: `ureq::unversioned` is semver-exempt across `ureq` minor releases;
+// re-verify the `Resolver` and `Transport` trait signatures when bumping `ureq`.
 #[derive(Debug)]
 struct CheckedResolver {
     policy: HostPolicy,
@@ -115,6 +111,9 @@ impl ureq::unversioned::resolver::Resolver for CheckedResolver {
         check_resolved_addrs(&resolved, effective_policy).map_err(|err| {
             if err.kind() == io::ErrorKind::PermissionDenied {
                 self.blocked_dns.store(true, Ordering::Relaxed);
+            }
+            if err.kind() == io::ErrorKind::AddrNotAvailable {
+                return ureq::Error::HostNotFound;
             }
             ureq::Error::Io(err)
         })?;
@@ -597,6 +596,17 @@ mod tests {
         assert_eq!(
             classify_transport(&ureq::Error::ConnectionFailed),
             TransportFailure::Connect
+        );
+        assert_eq!(
+            classify_transport(&ureq::Error::Io(io::Error::new(
+                io::ErrorKind::AddrNotAvailable,
+                "cannot assign requested address",
+            ))),
+            TransportFailure::Io
+        );
+        assert_eq!(
+            classify_transport(&ureq::Error::Io(io::Error::from_raw_os_error(11001))),
+            TransportFailure::Dns
         );
     }
 
