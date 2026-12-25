@@ -276,9 +276,11 @@ pub fn install_core(
     std::fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
     let dest = dest_dir.join(kind.binary_name());
 
-    let agent = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(180))
-        .build();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_global(Some(std::time::Duration::from_secs(180)))
+        .build()
+        .into();
     let mut last_err = String::from("no source attempted");
     for base in kind.sources() {
         let url = format!("{base}/{url_path}");
@@ -292,7 +294,9 @@ pub fn install_core(
             .map_err(|e| e.to_string())
             .and_then(|resp| {
                 if let Some(len) = resp
-                    .header("content-length")
+                    .headers()
+                    .get("content-length")
+                    .and_then(|value| value.to_str().ok())
                     .and_then(|value| value.trim().parse::<u64>().ok())
                     .filter(|&len| len > MAX_ARCHIVE_BYTES)
                 {
@@ -301,12 +305,18 @@ pub fn install_core(
                         "Download archive size exceeds limit ({len} > {MAX_ARCHIVE_BYTES} bytes)"
                     ));
                 }
-                install_archive(&mut resp.into_reader(), &dest, kind, expected, || {
-                    emit(InstallProgress {
-                        stage: "verifying".into(),
-                        detail: url.clone(),
-                    });
-                })
+                install_archive(
+                    &mut resp.into_body().into_reader(),
+                    &dest,
+                    kind,
+                    expected,
+                    || {
+                        emit(InstallProgress {
+                            stage: "verifying".into(),
+                            detail: url.clone(),
+                        });
+                    },
+                )
             });
         match result {
             Ok(()) => {

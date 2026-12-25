@@ -499,3 +499,142 @@ fn write_requests_do_not_reuse_stale_keepalive_connections() {
     stop.store(true, Ordering::Release);
     server.join().unwrap();
 }
+
+#[test]
+fn get_succeeds_after_server_closes_idle_keepalive() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let deadline = std::time::Instant::now() + Duration::from_secs(8);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(Duration::from_millis(5))
+                    }
+                    Err(e) => panic!("expected a fresh GET connection: {e}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0_u8; 1024];
+            loop {
+                let n = stream.read(&mut buf).unwrap();
+                assert!(n > 0);
+                request.extend_from_slice(&buf[..n]);
+                if request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let request = String::from_utf8(request).unwrap();
+            assert!(request.starts_with("GET /version "), "{request}");
+            let body = r#"{"version":"1.0"}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            stream.flush().unwrap();
+            drop(stream);
+        }
+    });
+
+    let c = Controller::tcp(port, "test-secret");
+    assert_eq!(c.version().unwrap(), "1.0");
+    assert_eq!(c.version().unwrap(), "1.0");
+    server.join().unwrap();
+}
+
+#[test]
+fn tcp_controller_allows_empty_body_for_write_methods() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let mut methods = Vec::new();
+        for _ in 0..3 {
+            let deadline = std::time::Instant::now() + Duration::from_secs(8);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(Duration::from_millis(5))
+                    }
+                    Err(e) => panic!("expected an empty-body write connection: {e}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0_u8; 1024];
+            loop {
+                let n = stream.read(&mut buf).unwrap();
+                assert!(n > 0);
+                request.extend_from_slice(&buf[..n]);
+                if request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let request = String::from_utf8(request).unwrap();
+            let lower = request.to_ascii_lowercase();
+            assert!(
+                lower.contains("connection: close"),
+                "expected Connection: close for empty write request: {request}"
+            );
+            assert!(
+                lower.contains("authorization: bearer test-secret"),
+                "expected Authorization header for empty write request: {request}"
+            );
+            let method = request
+                .lines()
+                .next()
+                .and_then(|line| line.split_whitespace().next())
+                .unwrap_or_default()
+                .to_string();
+            methods.push(method);
+            write!(
+                stream,
+                "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+            stream.flush().unwrap();
+        }
+        methods
+    });
+
+    let controller = Controller::tcp(port, "test-secret");
+    for method in ["POST", "PUT", "PATCH"] {
+        let resp = controller
+            .call_raw(
+                Controller::write_agent(),
+                method,
+                "/test",
+                None,
+                None,
+                transport::DEFAULT_MAX_RESPONSE_BYTES,
+            )
+            .unwrap_or_else(|e| panic!("unexpected error for {method}: {e}"));
+        assert_eq!(resp.status, 204, "unexpected status for {method}");
+    }
+    assert_eq!(server.join().unwrap(), vec!["POST", "PUT", "PATCH"]);
+}

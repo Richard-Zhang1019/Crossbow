@@ -47,15 +47,19 @@ pub(crate) fn probe_controller_version(
     timeout: Duration,
 ) -> bool {
     match endpoint {
-        ControllerEndpoint::Tcp { port } => ureq::AgentBuilder::new()
-            .try_proxy_from_env(false)
-            .redirects(0)
-            .timeout(timeout)
-            .build()
-            .get(&format!("http://127.0.0.1:{port}/version"))
-            .set("Authorization", &format!("Bearer {secret}"))
-            .call()
-            .is_ok_and(|response| response.status() == 200),
+        ControllerEndpoint::Tcp { port } => {
+            let agent: ureq::Agent = ureq::Agent::config_builder()
+                .proxy(None)
+                .max_redirects(0)
+                .timeout_global(Some(timeout))
+                .build()
+                .into();
+            agent
+                .get(&format!("http://127.0.0.1:{port}/version"))
+                .header("Authorization", &format!("Bearer {secret}"))
+                .call()
+                .is_ok_and(|response| response.status() == 200)
+        }
         ControllerEndpoint::Unix { .. } | ControllerEndpoint::NamedPipe { .. } => {
             transport::http_request(endpoint, "", "GET", "/version", None, timeout, 64 * 1024)
                 .is_ok_and(|response| response.status == 200)
@@ -215,16 +219,18 @@ fn comparable_delay(node: &serde_json::Value) -> Option<u64> {
 }
 
 impl Controller {
-    /// 共享 agent = 共享连接池（仅用于幂等无体 GET/DELETE）；每次请求新建 agent
-    /// 会为每个调用重新建连、反复握手。匹配测速 10 并发把每主机空闲连接上限调到 12。
+    /// TCP 控制器不复用空闲连接。ureq 3 不再自动重试 GET/HEAD/DELETE，
+    /// 内核重启、热重载或空闲回收后，池内半关闭 socket 会让下一次请求直接失败。
+    /// 回环建连成本很低，读写与测速共用这一约定。
     fn agent() -> &'static ureq::Agent {
         static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
         AGENT.get_or_init(|| {
-            ureq::AgentBuilder::new()
-                .try_proxy_from_env(false)
-                .max_idle_connections_per_host(12)
-                .timeout(Duration::from_secs(5))
+            ureq::Agent::config_builder()
+                .proxy(None)
+                .max_idle_connections(0)
+                .timeout_global(Some(Duration::from_secs(5)))
                 .build()
+                .into()
         })
     }
 
@@ -232,11 +238,12 @@ impl Controller {
     fn slow_agent() -> &'static ureq::Agent {
         static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
         AGENT.get_or_init(|| {
-            ureq::AgentBuilder::new()
-                .try_proxy_from_env(false)
-                .max_idle_connections_per_host(4)
-                .timeout(Duration::from_secs(30))
+            ureq::Agent::config_builder()
+                .proxy(None)
+                .max_idle_connections(0)
+                .timeout_global(Some(Duration::from_secs(30)))
                 .build()
+                .into()
         })
     }
 
@@ -244,38 +251,41 @@ impl Controller {
     fn no_redirect_agent() -> &'static ureq::Agent {
         static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
         AGENT.get_or_init(|| {
-            ureq::AgentBuilder::new()
-                .try_proxy_from_env(false)
-                .redirects(0)
-                .max_idle_connections_per_host(12)
-                .timeout(Duration::from_secs(30))
+            ureq::Agent::config_builder()
+                .proxy(None)
+                .max_redirects(0)
+                .max_idle_connections(0)
+                .timeout_global(Some(Duration::from_secs(30)))
                 .build()
+                .into()
         })
     }
 
-    /// 带非空 body 的 PATCH/PUT 写请求不被 ureq 2.12 视作可自动重试；禁用
-    /// 空闲池复用，避免命中半关闭/重启后陈旧连接导致切换偶发失败。
+    /// 带非空 body 的 PATCH/PUT 写请求同样禁用空闲池复用。
     fn write_agent() -> &'static ureq::Agent {
         static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
         AGENT.get_or_init(|| {
-            ureq::AgentBuilder::new()
-                .try_proxy_from_env(false)
+            ureq::Agent::config_builder()
+                .proxy(None)
                 .max_idle_connections(0)
-                .timeout(Duration::from_secs(5))
+                .timeout_global(Some(Duration::from_secs(5)))
                 .build()
+                .into()
         })
     }
 
-    fn req_on(
-        agent: &ureq::Agent,
-        port: u16,
-        secret: &str,
-        method: &str,
-        path: &str,
-    ) -> ureq::Request {
-        agent
-            .request(method, &format!("http://127.0.0.1:{port}{path}"))
-            .set("Authorization", &format!("Bearer {secret}"))
+    fn apply_call_options<B>(
+        mut request: ureq::RequestBuilder<B>,
+        timeout: Option<Duration>,
+        close: bool,
+    ) -> ureq::RequestBuilder<B> {
+        if let Some(timeout) = timeout {
+            request = request.config().timeout_global(Some(timeout)).build();
+        }
+        if close {
+            request = request.header("Connection", "close");
+        }
+        request
     }
 
     pub(super) fn call_raw(
@@ -289,33 +299,80 @@ impl Controller {
     ) -> Result<transport::HttpResponse, HttpCallError> {
         match &self.endpoint {
             ControllerEndpoint::Tcp { port } => {
-                let mut req = Self::req_on(agent, *port, &self.secret, method, path);
-                if let Some(t) = timeout {
-                    req = req.timeout(t);
-                }
-                if body.is_some() {
-                    req = req.set("Connection", "close");
-                }
-                let result = match body {
-                    Some(bytes) => req.send_bytes(bytes),
-                    None => req.call(),
+                let url = format!("http://127.0.0.1:{port}{path}");
+                let auth = format!("Bearer {}", self.secret);
+                let close = body.is_some();
+                let result = match (method, body) {
+                    ("GET", None) => Self::apply_call_options(
+                        agent.get(&url).header("Authorization", &auth),
+                        timeout,
+                        close,
+                    )
+                    .call(),
+                    ("DELETE", None) => Self::apply_call_options(
+                        agent.delete(&url).header("Authorization", &auth),
+                        timeout,
+                        close,
+                    )
+                    .call(),
+                    ("PUT", Some(bytes)) => Self::apply_call_options(
+                        agent.put(&url).header("Authorization", &auth),
+                        timeout,
+                        true,
+                    )
+                    .send(bytes),
+                    ("PUT", None) => Self::apply_call_options(
+                        agent.put(&url).header("Authorization", &auth),
+                        timeout,
+                        true,
+                    )
+                    .send_empty(),
+                    ("PATCH", Some(bytes)) => Self::apply_call_options(
+                        agent.patch(&url).header("Authorization", &auth),
+                        timeout,
+                        true,
+                    )
+                    .send(bytes),
+                    ("PATCH", None) => Self::apply_call_options(
+                        agent.patch(&url).header("Authorization", &auth),
+                        timeout,
+                        true,
+                    )
+                    .send_empty(),
+                    ("POST", Some(bytes)) => Self::apply_call_options(
+                        agent.post(&url).header("Authorization", &auth),
+                        timeout,
+                        true,
+                    )
+                    .send(bytes),
+                    ("POST", None) => Self::apply_call_options(
+                        agent.post(&url).header("Authorization", &auth),
+                        timeout,
+                        true,
+                    )
+                    .send_empty(),
+                    _ => {
+                        return Err(HttpCallError::Transport(format!(
+                            "unsupported controller method {method}"
+                        )));
+                    }
                 };
                 let resp = match result {
                     Ok(resp) => resp,
-                    Err(ureq::Error::Status(code, _)) => {
+                    Err(ureq::Error::StatusCode(code)) => {
                         return Err(HttpCallError::Status(code));
                     }
-                    Err(ureq::Error::Transport(transport)) => {
-                        let msg = transport.to_string();
-                        if msg.to_ascii_lowercase().contains("timed out") {
-                            return Err(HttpCallError::Timeout(msg));
-                        }
-                        return Err(HttpCallError::Transport(msg));
+                    Err(ureq::Error::Timeout(timeout)) => {
+                        return Err(HttpCallError::Timeout(timeout.to_string()));
+                    }
+                    Err(error) => {
+                        return Err(HttpCallError::Transport(error.to_string()));
                     }
                 };
-                let status = resp.status();
+                let status = resp.status().as_u16();
                 let mut bytes = Vec::new();
-                resp.into_reader()
+                resp.into_body()
+                    .into_reader()
                     .take((max_bytes as u64).saturating_add(1))
                     .read_to_end(&mut bytes)
                     .map_err(|e| HttpCallError::Transport(e.to_string()))?;

@@ -36,7 +36,8 @@ pub fn probe(id: &str, port: u16, running: bool) -> Result<SiteResult, String> {
 
 fn request(id: &str, url: &str, port: u16) -> SiteResult {
     let started = Instant::now();
-    let proxy = match ureq::Proxy::new(format!("http://127.0.0.1:{port}")) {
+    let proxy_url = format!("http://127.0.0.1:{port}");
+    let proxy = match ureq::Proxy::new(&proxy_url) {
         Ok(proxy) => proxy,
         Err(error) => {
             return SiteResult {
@@ -48,18 +49,18 @@ fn request(id: &str, url: &str, port: u16) -> SiteResult {
             };
         }
     };
-    let agent = ureq::AgentBuilder::new()
-        .try_proxy_from_env(false)
-        .proxy(proxy)
-        .timeout_connect(Duration::from_secs(3))
-        .timeout(Duration::from_secs(8))
-        .redirects(3)
-        .build();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .proxy(Some(proxy))
+        .timeout_connect(Some(Duration::from_secs(3)))
+        .timeout_global(Some(Duration::from_secs(8)))
+        .max_redirects(3)
+        .build()
+        .into();
     let response = agent.head(url).call();
     let elapsed = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
     let (status, http_status, error) = match response {
-        Ok(response) => ("ok", Some(response.status()), None),
-        Err(ureq::Error::Status(code, _)) => (
+        Ok(response) => ("ok", Some(response.status().as_u16()), None),
+        Err(ureq::Error::StatusCode(code)) => (
             if matches!(code, 401 | 403 | 429) {
                 "restricted"
             } else {
@@ -68,26 +69,7 @@ fn request(id: &str, url: &str, port: u16) -> SiteResult {
             Some(code),
             None,
         ),
-        Err(ureq::Error::Transport(error)) => {
-            let text = error.to_string().to_lowercase();
-            let reason = if text.contains("timed out")
-                || text.contains("timeout")
-                || text.contains("deadline")
-            {
-                "timeout"
-            } else if text.contains("tls") || text.contains("certificate") || text.contains("ssl") {
-                "tls"
-            } else {
-                match error.kind() {
-                    ureq::ErrorKind::Dns => "dns",
-                    ureq::ErrorKind::TooManyRedirects => "redirect",
-                    ureq::ErrorKind::ProxyConnect | ureq::ErrorKind::ProxyUnauthorized => "proxy",
-                    ureq::ErrorKind::ConnectionFailed => "connection",
-                    _ => "network",
-                }
-            };
-            ("error", None, Some(reason.into()))
-        }
+        Err(error) => ("error", None, Some(classify_site_error(&error).into())),
     };
     SiteResult {
         id: id.into(),
@@ -99,6 +81,60 @@ fn request(id: &str, url: &str, port: u16) -> SiteResult {
             None
         },
         error,
+    }
+}
+
+fn classify_site_error(error: &ureq::Error) -> &'static str {
+    match error {
+        ureq::Error::Timeout(_) => "timeout",
+        ureq::Error::Io(io_err)
+            if matches!(
+                io_err.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            ) =>
+        {
+            "timeout"
+        }
+        ureq::Error::HostNotFound => "dns",
+        ureq::Error::Io(io_err)
+            if {
+                let text = io_err.to_string().to_lowercase();
+                io_err.raw_os_error() == Some(11001)
+                    || text.contains("no such host")
+                    || text.contains("name or service not known")
+                    || text.contains("nodename nor servname")
+                    || text.contains("failed to lookup")
+                    || text.contains("temporary failure in name resolution")
+            } =>
+        {
+            "dns"
+        }
+        ureq::Error::TooManyRedirects => "redirect",
+        ureq::Error::ConnectProxyFailed(_) | ureq::Error::InvalidProxyUrl => "proxy",
+        ureq::Error::ConnectionFailed => "connection",
+        ureq::Error::Io(io_err)
+            if matches!(
+                io_err.kind(),
+                std::io::ErrorKind::ConnectionRefused
+                    | std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::ConnectionAborted
+                    | std::io::ErrorKind::BrokenPipe
+                    | std::io::ErrorKind::NotConnected
+            ) =>
+        {
+            "connection"
+        }
+        ureq::Error::Tls(_) | ureq::Error::Rustls(_) => "tls",
+        _ => {
+            let text = error.to_string().to_lowercase();
+            if text.contains("timed out") || text.contains("timeout") || text.contains("deadline") {
+                "timeout"
+            } else if text.contains("tls") || text.contains("certificate") || text.contains("ssl") {
+                "tls"
+            } else {
+                "network"
+            }
+        }
     }
 }
 
@@ -127,14 +163,28 @@ mod tests {
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut first = String::new();
                 reader.read_line(&mut first).unwrap();
-                assert!(first.starts_with("HEAD http://site.invalid/ HTTP/1.1"));
-                let mut line = String::new();
-                loop {
-                    line.clear();
-                    reader.read_line(&mut line).unwrap();
-                    if line == "\r\n" {
-                        break;
+                let drain_headers = |reader: &mut BufReader<std::net::TcpStream>| {
+                    let mut line = String::new();
+                    loop {
+                        line.clear();
+                        reader.read_line(&mut line).unwrap();
+                        if line == "\r\n" {
+                            break;
+                        }
                     }
+                };
+                drain_headers(&mut reader);
+                if first.starts_with("CONNECT site.invalid:") {
+                    write!(stream, "HTTP/1.1 200 Connection Established\r\n\r\n").unwrap();
+                    first.clear();
+                    reader.read_line(&mut first).unwrap();
+                    drain_headers(&mut reader);
+                    assert!(first.starts_with("HEAD / HTTP/1.1"), "{first}");
+                } else {
+                    assert!(
+                        first.starts_with("HEAD http://site.invalid/ HTTP/1.1"),
+                        "{first}"
+                    );
                 }
                 write!(
                     stream,
@@ -148,5 +198,43 @@ mod tests {
             assert_eq!(result.http_status, Some(code));
             assert!(result.latency_ms.is_some());
         }
+    }
+
+    #[test]
+    fn classify_site_error_distinguishes_connection_timeout_and_dns_io() {
+        assert_eq!(
+            classify_site_error(&ureq::Error::Io(std::io::Error::from(
+                std::io::ErrorKind::TimedOut
+            ))),
+            "timeout"
+        );
+        assert_eq!(
+            classify_site_error(&ureq::Error::Io(std::io::Error::from(
+                std::io::ErrorKind::WouldBlock
+            ))),
+            "timeout"
+        );
+        assert_eq!(
+            classify_site_error(&ureq::Error::Io(std::io::Error::from(
+                std::io::ErrorKind::ConnectionRefused
+            ))),
+            "connection"
+        );
+        assert_eq!(
+            classify_site_error(&ureq::Error::Io(std::io::Error::from(
+                std::io::ErrorKind::ConnectionReset
+            ))),
+            "connection"
+        );
+        assert_eq!(
+            classify_site_error(&ureq::Error::Io(std::io::Error::other(
+                "temporary failure in name resolution"
+            ))),
+            "dns"
+        );
+        assert_eq!(
+            classify_site_error(&ureq::Error::ConnectProxyFailed("proxy denied".into())),
+            "proxy"
+        );
     }
 }

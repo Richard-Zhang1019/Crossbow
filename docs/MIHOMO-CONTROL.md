@@ -31,7 +31,7 @@ Windows 和 Linux 的 TUN 内核可由平台服务拉起。
   - **`sing-box` 与 Windows/Linux 特权服务托管 mihomo**：保留 `external-controller: 127.0.0.1:<controller_port>` + 随机 `secret`（`sing-box v1.14.2` `clash_api` 仅支持 TCP；特权服务保留 `ControllerProxy` 白名单代理）。
   - 无有效控制器端点（测试/无头场景）时不注入控制器键。
 - **TCP 端口与密钥**：回退 TCP 路径由 `free_port()` 分配（先 `bind 127.0.0.1:0` 拿空闲端口再释放）并避开 `mixed_port`；密钥为 `Uuid::new_v4().simple()`（32 位 hex）。
-- **REST 鉴权与传输**：TCP 走 `ureq` + `Authorization: Bearer <secret>`（关闭 env 代理）；Unix/Named Pipe 走 `engine/api/transport.rs` 的轻量本地 HTTP/1.1 客户端（支持 `Content-Length`、`Transfer-Encoding: chunked`、`204`、超时与响应体上限）。
+- **REST 鉴权与传输**：TCP 走 `ureq` + `Authorization: Bearer <secret>`（`.proxy(None)`，不读环境代理）；Unix/Named Pipe 走 `engine/api/transport.rs` 的轻量本地 HTTP/1.1 客户端（支持 `Content-Length`、`Transfer-Encoding: chunked`、`204`、超时与响应体上限）。
 - **WS 鉴权与传输**：`LocalStream` 统一 Tcp/Unix/Named Pipe 供 `tungstenite` 复用。TCP 使用 `ws://127.0.0.1:<port><path>?token=<secret>`（已有查询串用 `&token=`）；Unix/Pipe 使用 `ws://localhost<path>...`。`ws_url_includes_token` 覆盖两种拼接方式。
 - **会话代次（`session_generation`）**：`CoreManager` 维护单调递增 `AtomicU64`，在启动、收养、崩溃重拉、停止与外部进程死亡时递增。就绪探测、`fail_batch`、`WsHub`（拒绝过期订阅并在 `<=50ms` 内终止旧读线程）以及热重载缓存写回（`reload_final_config`）均校验代次，杜绝重启竞态。
 - **描述符兼容**：`core-descriptor.json` 写入 `endpoint` 同时保留 `port` 兼容字段；读取时若无 `endpoint` 且 `port != 0`，自动兼容为 `ControllerEndpoint::Tcp { port }`，支持从旧版本轻量交接无缝收养。

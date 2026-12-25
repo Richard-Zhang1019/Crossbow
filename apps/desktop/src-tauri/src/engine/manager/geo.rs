@@ -187,22 +187,24 @@ pub(super) fn fetch_first_ok(
     min_bytes: u64,
     kill_leftovers: &dyn Fn() -> usize,
 ) -> Result<(), String> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(90))
-        .build();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_global(Some(Duration::from_secs(90)))
+        .build()
+        .into();
     let mut last_err = String::from("no source attempted");
     for url in urls {
         append_core_log(
             dest.parent().unwrap_or(std::path::Path::new(".")),
             &format!("Downloading {name} from {url}"),
         );
-        match agent.get(url).call() {
+        match agent.get(*url).call() {
             Ok(resp) => {
-                if resp.status() >= 400 {
+                if resp.status().as_u16() >= 400 {
                     last_err = format!("{url}: HTTP {}", resp.status());
                     continue;
                 }
-                let reader = resp.into_reader();
+                let reader = resp.into_body().into_reader();
                 let tmp = dest.with_extension("part");
                 let file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
                 let copied = match write_download(reader, file, MAX_GEO_FILE_BYTES) {
