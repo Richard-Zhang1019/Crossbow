@@ -233,6 +233,14 @@ pub fn classify_transport(text: &str) -> &'static str {
 fn classify_ureq_error(error: &ureq::Error) -> &'static str {
     match error {
         ureq::Error::Timeout(_) => "timeout",
+        ureq::Error::Io(io_err)
+            if matches!(
+                io_err.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            ) =>
+        {
+            "timeout"
+        }
         ureq::Error::HostNotFound => "dns",
         ureq::Error::Tls(_) | ureq::Error::Rustls(_) => "tls",
         ureq::Error::Io(io_err)
@@ -247,7 +255,9 @@ fn classify_ureq_error(error: &ureq::Error) -> &'static str {
         {
             "dns"
         }
-        ureq::Error::ConnectionFailed | ureq::Error::Io(_) => "connect",
+        ureq::Error::ConnectionFailed | ureq::Error::ConnectProxyFailed(_) | ureq::Error::Io(_) => {
+            "connect"
+        }
         _ => classify_transport(&error.to_string()),
     }
 }
@@ -1055,6 +1065,24 @@ mod tests {
         );
         assert_eq!(classify_transport("Network timeout"), "timeout");
         assert_eq!(classify_transport("Dns failed"), "dns");
+        assert_eq!(
+            classify_ureq_error(&ureq::Error::Io(std::io::Error::from(
+                std::io::ErrorKind::TimedOut
+            ))),
+            "timeout"
+        );
+        assert_eq!(
+            classify_ureq_error(&ureq::Error::Io(std::io::Error::from(
+                std::io::ErrorKind::WouldBlock
+            ))),
+            "timeout"
+        );
+        assert_eq!(
+            classify_ureq_error(&ureq::Error::Io(std::io::Error::from(
+                std::io::ErrorKind::ConnectionRefused
+            ))),
+            "connect"
+        );
     }
 
     #[test]

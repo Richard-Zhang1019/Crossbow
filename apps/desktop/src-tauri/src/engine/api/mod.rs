@@ -219,14 +219,15 @@ fn comparable_delay(node: &serde_json::Value) -> Option<u64> {
 }
 
 impl Controller {
-    /// 共享 agent = 共享连接池（仅用于幂等无体 GET/DELETE）；每次请求新建 agent
-    /// 会为每个调用重新建连、反复握手。匹配测速 10 并发把每主机空闲连接上限调到 12。
+    /// TCP 控制器不复用空闲连接。ureq 3 不再自动重试 GET/HEAD/DELETE，
+    /// 内核重启、热重载或空闲回收后，池内半关闭 socket 会让下一次请求直接失败。
+    /// 回环建连成本很低，读写与测速共用这一约定。
     fn agent() -> &'static ureq::Agent {
         static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
         AGENT.get_or_init(|| {
             ureq::Agent::config_builder()
                 .proxy(None)
-                .max_idle_connections_per_host(12)
+                .max_idle_connections(0)
                 .timeout_global(Some(Duration::from_secs(5)))
                 .build()
                 .into()
@@ -239,7 +240,7 @@ impl Controller {
         AGENT.get_or_init(|| {
             ureq::Agent::config_builder()
                 .proxy(None)
-                .max_idle_connections_per_host(4)
+                .max_idle_connections(0)
                 .timeout_global(Some(Duration::from_secs(30)))
                 .build()
                 .into()
@@ -253,15 +254,14 @@ impl Controller {
             ureq::Agent::config_builder()
                 .proxy(None)
                 .max_redirects(0)
-                .max_idle_connections_per_host(12)
+                .max_idle_connections(0)
                 .timeout_global(Some(Duration::from_secs(30)))
                 .build()
                 .into()
         })
     }
 
-    /// 带非空 body 的 PATCH/PUT 写请求禁用空闲池复用，避免命中半关闭/重启后
-    /// 陈旧连接导致切换偶发失败。ureq 3 不再自动重试 GET/HEAD。
+    /// 带非空 body 的 PATCH/PUT 写请求同样禁用空闲池复用。
     fn write_agent() -> &'static ureq::Agent {
         static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
         AGENT.get_or_init(|| {
