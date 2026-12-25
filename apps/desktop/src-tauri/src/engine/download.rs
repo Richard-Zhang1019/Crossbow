@@ -586,7 +586,10 @@ fn unpack_zip(download_path: &Path, dest: &Path, kind: CoreKind) -> Result<(), S
     let mut archive = zip::ZipArchive::new(f).map_err(|e| format!("zip: {e}"))?;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| format!("zip entry: {e}"))?;
-        let name = entry.name().to_string();
+        let name = entry
+            .name()
+            .map_err(|e| format!("zip entry name: {e}"))?
+            .into_owned();
         let stem = kind.binary_name().trim_end_matches(".exe").to_string();
         let hit = name.ends_with(".exe")
             && (name.starts_with(&format!("{stem}-")) || name.starts_with(&stem));
