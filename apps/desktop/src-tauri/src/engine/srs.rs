@@ -288,13 +288,19 @@ fn verify_cached_file(
 }
 
 fn download_srs_http(url: &str, timeout: Duration) -> Result<Vec<u8>, String> {
-    let agent = ureq::AgentBuilder::new().timeout(timeout).build();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_global(Some(timeout))
+        .build()
+        .into();
     let resp = agent.get(url).call().map_err(|e| e.to_string())?;
-    if resp.status() >= 400 {
+    if resp.status().as_u16() >= 400 {
         return Err(format!("HTTP {}", resp.status()));
     }
     if let Some(len) = resp
-        .header("content-length")
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|&len| len > MAX_SRS_FILE_BYTES)
     {
@@ -303,6 +309,7 @@ fn download_srs_http(url: &str, timeout: Duration) -> Result<Vec<u8>, String> {
         ));
     }
     let mut reader = resp
+        .into_body()
         .into_reader()
         .take(MAX_SRS_FILE_BYTES.saturating_add(1));
     let mut buf = Vec::new();

@@ -22,11 +22,12 @@ fn probe_tun_targets_requires_204_and_falls_back_on_failure() {
         (url, handle)
     };
 
-    let agent = ureq::AgentBuilder::new()
-        .try_proxy_from_env(false)
-        .timeout(Duration::from_secs(2))
-        .redirects(0)
-        .build();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_global(Some(Duration::from_secs(2)))
+        .max_redirects(0)
+        .build()
+        .into();
 
     // 200 / 302 门户劫持均不算通过，直到命中真正的 204 回退目标
     let (u200, h1) = spawn_status("200 OK");
@@ -192,12 +193,13 @@ fn baseline_accepts_a_response_without_following_redirects() {
             .write_all(b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             .unwrap();
     });
-    let agent = ureq::builder()
-        .try_proxy_from_env(false)
-        .timeout_connect(Duration::from_secs(2))
-        .timeout(Duration::from_secs(2))
-        .redirects(0)
-        .build();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_connect(Some(Duration::from_secs(2)))
+        .timeout_global(Some(Duration::from_secs(2)))
+        .max_redirects(0)
+        .build()
+        .into();
     assert!(baseline_probe_one(&agent, &url));
     server.join().unwrap();
     assert!(!baseline_probe_one(&agent, &url));

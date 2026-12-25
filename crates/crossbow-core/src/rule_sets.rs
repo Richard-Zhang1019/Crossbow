@@ -286,6 +286,7 @@ pub(crate) fn fetch_with_policy(
             })?;
     let mut bytes = Vec::new();
     response
+        .into_body()
         .into_reader()
         .take((MAX_BYTES + 1) as u64)
         .read_to_end(&mut bytes)

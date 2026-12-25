@@ -33,7 +33,7 @@ impl Controller {
             "{}?url={url}&timeout=5000",
             build_path(&["/proxies", node, "delay"])
         );
-        // 复用共享连接池；请求级 timeout 覆盖 agent 默认值。
+        // 复用共享 Agent 配置（禁用空闲连接池）；请求级 timeout 覆盖 agent 默认值。
         let resp = self
             .call_raw(
                 Self::no_redirect_agent(),

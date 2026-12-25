@@ -89,21 +89,22 @@ pub(super) fn logged_tun_interface(log: &str) -> Option<&str> {
 
 #[cfg(target_os = "macos")]
 pub(super) fn tun_path_differs(mixed_port: u16, own_interface: &str) -> bool {
-    let Ok(proxy) = ureq::Proxy::new(format!("http://127.0.0.1:{mixed_port}")) else {
+    let proxy_url = format!("http://127.0.0.1:{mixed_port}");
+    let Ok(proxy) = ureq::Proxy::new(&proxy_url) else {
         return false;
     };
     let builder = || {
-        ureq::AgentBuilder::new()
-            .try_proxy_from_env(false)
-            .timeout(Duration::from_secs(4))
-            .redirects(0)
+        ureq::Agent::config_builder()
+            .proxy(None)
+            .timeout_global(Some(Duration::from_secs(4)))
+            .max_redirects(0)
     };
-    let direct = builder().build();
-    let mixed = builder().proxy(proxy).build();
+    let direct: ureq::Agent = builder().build().into();
+    let mixed: ureq::Agent = builder().proxy(Some(proxy)).build().into();
     let reachable = |agent: &ureq::Agent, url: &str| {
         matches!(
             agent.head(url).call(),
-            Ok(_) | Err(ureq::Error::Status(_, _))
+            Ok(_) | Err(ureq::Error::StatusCode(_))
         )
     };
     TUN_PROBE_HOSTS.iter().all(|host| {

@@ -20,11 +20,12 @@ const TUN_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// fail even while normal websites work, so it must not disable a healthy TUN.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) fn probe_tun_network() -> Result<(), String> {
-    let agent = ureq::AgentBuilder::new()
-        .try_proxy_from_env(false)
-        .timeout(TUN_PROBE_TIMEOUT)
-        .redirects(0)
-        .build();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_global(Some(TUN_PROBE_TIMEOUT))
+        .max_redirects(0)
+        .build()
+        .into();
     probe_tun_targets(&agent, &TUN_PROBE_TARGETS)
 }
 
@@ -60,7 +61,7 @@ pub(super) fn baseline_probe_one(agent: &ureq::Agent, url: &str) -> bool {
     // endpoint. A redirect doesn't require probing an unrelated destination.
     matches!(
         agent.head(url).call(),
-        Ok(_) | Err(ureq::Error::Status(_, _))
+        Ok(_) | Err(ureq::Error::StatusCode(_))
     )
 }
 
@@ -104,12 +105,13 @@ pub(super) fn report_speed_test_baseline(handle: &AppHandle, generation: u64, co
             // Disabling HTTP proxy discovery does not bypass the OS tunnel.
             None
         } else {
-            let agent = ureq::AgentBuilder::new()
-                .try_proxy_from_env(false)
-                .timeout_connect(TUN_PROBE_TIMEOUT)
-                .timeout(TUN_PROBE_TIMEOUT)
-                .redirects(0)
-                .build();
+            let agent: ureq::Agent = ureq::Agent::config_builder()
+                .proxy(None)
+                .timeout_connect(Some(TUN_PROBE_TIMEOUT))
+                .timeout_global(Some(TUN_PROBE_TIMEOUT))
+                .max_redirects(0)
+                .build()
+                .into();
             Some(
                 BASELINE_TARGETS
                     .iter()

@@ -590,12 +590,14 @@ fn resolve_direct_dns(name: &'static str, port: u16, budget: Duration) -> Result
 
 /// 经混合端口探测 204 端点。
 fn proxied_probe(mixed_port: u16) -> Result<(), String> {
-    let proxy = ureq::Proxy::new(format!("http://127.0.0.1:{mixed_port}"))
+    let proxy_url = format!("http://127.0.0.1:{mixed_port}");
+    let proxy = ureq::Proxy::new(&proxy_url)
         .map_err(|e| crate::trf!("proxy 配置错误：{e}", "Invalid proxy settings: {e}"))?;
-    let agent = ureq::AgentBuilder::new()
-        .proxy(proxy)
-        .timeout(Duration::from_secs(8))
-        .build();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .proxy(Some(proxy))
+        .timeout_global(Some(Duration::from_secs(8)))
+        .build()
+        .into();
     match agent.get("http://www.gstatic.com/generate_204").call() {
         Ok(resp) if resp.status() == 204 => Ok(()),
         Ok(resp) => Err(crate::trf!(
