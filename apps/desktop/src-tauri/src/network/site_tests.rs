@@ -69,45 +69,7 @@ fn request(id: &str, url: &str, port: u16) -> SiteResult {
             Some(code),
             None,
         ),
-        Err(error) => {
-            let reason = match &error {
-                ureq::Error::Timeout(_) => "timeout",
-                ureq::Error::HostNotFound => "dns",
-                ureq::Error::Io(io_err)
-                    if {
-                        let text = io_err.to_string().to_lowercase();
-                        io_err.raw_os_error() == Some(11001)
-                            || text.contains("no such host")
-                            || text.contains("name or service not known")
-                            || text.contains("nodename nor servname")
-                            || text.contains("failed to lookup")
-                    } =>
-                {
-                    "dns"
-                }
-                ureq::Error::TooManyRedirects => "redirect",
-                ureq::Error::ConnectProxyFailed(_) | ureq::Error::InvalidProxyUrl => "proxy",
-                ureq::Error::ConnectionFailed => "connection",
-                ureq::Error::Tls(_) | ureq::Error::Rustls(_) => "tls",
-                _ => {
-                    let text = error.to_string().to_lowercase();
-                    if text.contains("timed out")
-                        || text.contains("timeout")
-                        || text.contains("deadline")
-                    {
-                        "timeout"
-                    } else if text.contains("tls")
-                        || text.contains("certificate")
-                        || text.contains("ssl")
-                    {
-                        "tls"
-                    } else {
-                        "network"
-                    }
-                }
-            };
-            ("error", None, Some(reason.into()))
-        }
+        Err(error) => ("error", None, Some(classify_site_error(&error).into())),
     };
     SiteResult {
         id: id.into(),
@@ -119,6 +81,60 @@ fn request(id: &str, url: &str, port: u16) -> SiteResult {
             None
         },
         error,
+    }
+}
+
+fn classify_site_error(error: &ureq::Error) -> &'static str {
+    match error {
+        ureq::Error::Timeout(_) => "timeout",
+        ureq::Error::Io(io_err)
+            if matches!(
+                io_err.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            ) =>
+        {
+            "timeout"
+        }
+        ureq::Error::HostNotFound => "dns",
+        ureq::Error::Io(io_err)
+            if {
+                let text = io_err.to_string().to_lowercase();
+                io_err.raw_os_error() == Some(11001)
+                    || text.contains("no such host")
+                    || text.contains("name or service not known")
+                    || text.contains("nodename nor servname")
+                    || text.contains("failed to lookup")
+                    || text.contains("temporary failure in name resolution")
+            } =>
+        {
+            "dns"
+        }
+        ureq::Error::TooManyRedirects => "redirect",
+        ureq::Error::ConnectProxyFailed(_) | ureq::Error::InvalidProxyUrl => "proxy",
+        ureq::Error::ConnectionFailed => "connection",
+        ureq::Error::Io(io_err)
+            if matches!(
+                io_err.kind(),
+                std::io::ErrorKind::ConnectionRefused
+                    | std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::ConnectionAborted
+                    | std::io::ErrorKind::BrokenPipe
+                    | std::io::ErrorKind::NotConnected
+            ) =>
+        {
+            "connection"
+        }
+        ureq::Error::Tls(_) | ureq::Error::Rustls(_) => "tls",
+        _ => {
+            let text = error.to_string().to_lowercase();
+            if text.contains("timed out") || text.contains("timeout") || text.contains("deadline") {
+                "timeout"
+            } else if text.contains("tls") || text.contains("certificate") || text.contains("ssl") {
+                "tls"
+            } else {
+                "network"
+            }
+        }
     }
 }
 
@@ -182,5 +198,43 @@ mod tests {
             assert_eq!(result.http_status, Some(code));
             assert!(result.latency_ms.is_some());
         }
+    }
+
+    #[test]
+    fn classify_site_error_distinguishes_connection_timeout_and_dns_io() {
+        assert_eq!(
+            classify_site_error(&ureq::Error::Io(std::io::Error::from(
+                std::io::ErrorKind::TimedOut
+            ))),
+            "timeout"
+        );
+        assert_eq!(
+            classify_site_error(&ureq::Error::Io(std::io::Error::from(
+                std::io::ErrorKind::WouldBlock
+            ))),
+            "timeout"
+        );
+        assert_eq!(
+            classify_site_error(&ureq::Error::Io(std::io::Error::from(
+                std::io::ErrorKind::ConnectionRefused
+            ))),
+            "connection"
+        );
+        assert_eq!(
+            classify_site_error(&ureq::Error::Io(std::io::Error::from(
+                std::io::ErrorKind::ConnectionReset
+            ))),
+            "connection"
+        );
+        assert_eq!(
+            classify_site_error(&ureq::Error::Io(std::io::Error::other(
+                "temporary failure in name resolution"
+            ))),
+            "dns"
+        );
+        assert_eq!(
+            classify_site_error(&ureq::Error::ConnectProxyFailed("proxy denied".into())),
+            "proxy"
+        );
     }
 }

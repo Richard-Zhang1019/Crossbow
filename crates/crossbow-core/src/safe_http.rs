@@ -64,12 +64,31 @@ fn is_dns_io_error(error: &io::Error) -> bool {
 fn classify_transport(error: &ureq::Error) -> TransportFailure {
     match error {
         ureq::Error::Timeout(_) => TransportFailure::Timeout,
+        ureq::Error::Io(io_err)
+            if matches!(
+                io_err.kind(),
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+            ) =>
+        {
+            TransportFailure::Timeout
+        }
         ureq::Error::HostNotFound => TransportFailure::Dns,
         ureq::Error::Tls(_) | ureq::Error::Rustls(_) => TransportFailure::Tls,
         ureq::Error::ConnectionFailed | ureq::Error::ConnectProxyFailed(_) => {
             TransportFailure::Connect
         }
         ureq::Error::Io(io_err) if is_dns_io_error(io_err) => TransportFailure::Dns,
+        ureq::Error::Io(io_err)
+            if matches!(
+                io_err.kind(),
+                io::ErrorKind::ConnectionRefused
+                    | io::ErrorKind::ConnectionReset
+                    | io::ErrorKind::ConnectionAborted
+                    | io::ErrorKind::NotConnected
+            ) =>
+        {
+            TransportFailure::Connect
+        }
         ureq::Error::Io(_) => TransportFailure::Io,
         _ => TransportFailure::Other,
     }
@@ -595,6 +614,16 @@ mod tests {
         );
         assert_eq!(
             classify_transport(&ureq::Error::ConnectionFailed),
+            TransportFailure::Connect
+        );
+        assert_eq!(
+            classify_transport(&ureq::Error::Io(io::Error::from(io::ErrorKind::TimedOut))),
+            TransportFailure::Timeout
+        );
+        assert_eq!(
+            classify_transport(&ureq::Error::Io(io::Error::from(
+                io::ErrorKind::ConnectionRefused
+            ))),
             TransportFailure::Connect
         );
         assert_eq!(

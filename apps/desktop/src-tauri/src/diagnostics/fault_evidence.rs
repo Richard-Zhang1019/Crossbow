@@ -251,6 +251,7 @@ fn classify_ureq_error(error: &ureq::Error) -> &'static str {
                     || text.contains("name or service not known")
                     || text.contains("nodename nor servname")
                     || text.contains("failed to lookup")
+                    || text.contains("temporary failure in name resolution")
             } =>
         {
             "dns"
@@ -1082,6 +1083,12 @@ mod tests {
                 std::io::ErrorKind::ConnectionRefused
             ))),
             "connect"
+        );
+        assert_eq!(
+            classify_ureq_error(&ureq::Error::Io(std::io::Error::other(
+                "temporary failure in name resolution"
+            ))),
+            "dns"
         );
     }
 
