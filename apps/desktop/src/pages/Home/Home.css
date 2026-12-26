@@ -118,14 +118,15 @@
     font-weight: var(--cb-weight-medium);
     white-space: nowrap;
   }
-  .cb-path-test:hover:not([aria-disabled="true"]) span {
+  .cb-path-test:hover:not(:disabled) span {
     text-decoration: underline;
     text-underline-offset: 3px;
   }
-  .cb-path-test[aria-disabled="true"] {
+  .cb-path-test:disabled {
     color: var(--cb-text-dim);
   }
-  .cb-path-test[aria-busy="true"] {
+  .cb-path-test[aria-busy="true"],
+  .cb-path-test:disabled[aria-busy="true"] {
     cursor: wait;
   }
   .cb-route-flow {
