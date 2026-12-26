@@ -81,6 +81,7 @@ pub(super) fn record_test_external_start(manager: &CoreManager, pid: u32, port: 
             endpoint: endpoint.clone(),
             secret: secret.into(),
             generation,
+            expected_pid: None,
         });
     }
     manager

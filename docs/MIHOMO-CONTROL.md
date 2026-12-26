@@ -27,7 +27,7 @@ Windows 和 Linux 的 TUN 内核可由平台服务拉起。
 
 - **端点选择**：
   - **macOS / Linux（普通与 macOS setuid TUN mihomo）**：注入 `external-controller-unix: <dir>/c-<12hex>.sock`，并显式移除订阅自带的 `external-controller` / `external-controller-pipe` / `external-controller-tls` / `secret`。上游 mihomo `v1.19.32` 会将 socket 设为 `0666` 且跳过 secret 鉴权，因此访问边界依赖父目录为用户独占 `0700` 且非符号链接（`sun_path` 上限按 100 字节保护，超长或目录校验失败时回退 TCP）。
-  - **Windows（用户态 mihomo）**：注入 `external-controller-pipe: \\.\pipe\crossbow-ctrl-<32hex>`，并显式移除其他控制器键。启动子进程时注入 `LISTEN_NAMEDPIPE_SDDL=D:PAI(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;<CURRENT_USER_SID>)`，拒绝其他普通用户访问；无法获取 SID 时回退 TCP。
+  - **Windows（用户态 mihomo）**：注入 `external-controller-pipe: \\.\pipe\crossbow-ctrl-<32hex>`，并显式移除其他控制器键。启动子进程时注入 `LISTEN_NAMEDPIPE_SDDL=D:PAI(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;<CURRENT_USER_SID>)`，拒绝其他普通用户访问；无法获取 SID 时回退 TCP。客户端建连（`WindowsPipeStream::connect`）使用 `SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS` 并在写入任何请求前调用 `GetNamedPipeServerProcessId` 校验服务端 PID 等于期望 PID（`adopt_external()` 收养时同时强制校验 `process_matches_binary == Some(true)`，后续 REST/WS 复用同一校验；管道缺失、被顶替或 PID 不符时立即拒绝并中止重试）。
   - **`sing-box` 与 Windows/Linux 特权服务托管 mihomo**：保留 `external-controller: 127.0.0.1:<controller_port>` + 随机 `secret`（`sing-box v1.14.2` `clash_api` 仅支持 TCP；特权服务保留 `ControllerProxy` 白名单代理）。
   - 无有效控制器端点（测试/无头场景）时不注入控制器键。
 - **TCP 端口与密钥**：回退 TCP 路径由 `free_port()` 分配（先 `bind 127.0.0.1:0` 拿空闲端口再释放）并避开 `mixed_port`；密钥为 `Uuid::new_v4().simple()`（32 位 hex）。

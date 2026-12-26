@@ -268,6 +268,7 @@ impl WsHub {
             return Ok(());
         }
         let endpoint = handle.endpoint.clone();
+        let expected_pid = handle.expected_pid;
         let url = ws_target(&handle.endpoint, &handle.secret, "/traffic");
         let expected_gen = handle.generation;
         let current_gen = self.generation.clone();
@@ -275,6 +276,7 @@ impl WsHub {
             std::thread::spawn(move || {
                 read_loop(
                     &endpoint,
+                    expected_pid,
                     &url,
                     flag,
                     expected_gen,
@@ -311,6 +313,7 @@ impl WsHub {
             return Ok(());
         }
         let endpoint = handle.endpoint.clone();
+        let expected_pid = handle.expected_pid;
         let url = ws_target(&handle.endpoint, &handle.secret, "/connections");
         let expected_gen = handle.generation;
         let current_gen = self.generation.clone();
@@ -318,6 +321,7 @@ impl WsHub {
             std::thread::spawn(move || {
                 read_loop(
                     &endpoint,
+                    expected_pid,
                     &url,
                     flag,
                     expected_gen,
@@ -348,6 +352,7 @@ impl WsHub {
             return Ok(());
         }
         let endpoint = handle.endpoint.clone();
+        let expected_pid = handle.expected_pid;
         let url = ws_target(&handle.endpoint, &handle.secret, "/traffic");
         let expected_gen = handle.generation;
         let current_gen = self.generation.clone();
@@ -355,6 +360,7 @@ impl WsHub {
             std::thread::spawn(move || {
                 read_loop(
                     &endpoint,
+                    expected_pid,
                     &url,
                     flag,
                     expected_gen,
@@ -383,6 +389,7 @@ impl WsHub {
             return Ok(());
         }
         let endpoint = handle.endpoint.clone();
+        let expected_pid = handle.expected_pid;
         let url = ws_target(&handle.endpoint, &handle.secret, "/connections");
         let expected_gen = handle.generation;
         let current_gen = self.generation.clone();
@@ -401,6 +408,7 @@ impl WsHub {
                 let mut last_emit = Instant::now() - CONN_MIN_INTERVAL;
                 read_loop(
                     &endpoint,
+                    expected_pid,
                     &url,
                     flag.clone(),
                     expected_gen,
@@ -464,6 +472,7 @@ impl WsHub {
             .unwrap_or_else(|e| e.into_inner())
             .begin_stream();
         let endpoint = handle.endpoint.clone();
+        let expected_pid = handle.expected_pid;
         let url = ws_target(&handle.endpoint, &handle.secret, "/logs?level=info");
         let expected_gen = handle.generation;
         let current_gen = self.generation.clone();
@@ -485,7 +494,7 @@ impl WsHub {
                         }
                     }
                 };
-                read_loop(&endpoint, &url, flag, expected_gen, current_gen, None, None, Some(&mut on_status), |msg| {
+                read_loop(&endpoint, expected_pid, &url, flag, expected_gen, current_gen, None, None, Some(&mut on_status), |msg| {
                     if let Some(Message::Text(txt)) = msg {
                         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
                             if let Some(entry) = cache.lock().unwrap_or_else(|e| e.into_inner()).append(log_gen, &v) {
@@ -547,6 +556,7 @@ impl WsHub {
             return Ok(());
         }
         let endpoint = handle.endpoint.clone();
+        let expected_pid = handle.expected_pid;
         let url = ws_target(&handle.endpoint, &handle.secret, "/logs?level=info");
         let expected_gen = handle.generation;
         let current_gen = self.generation.clone();
@@ -554,6 +564,7 @@ impl WsHub {
             std::thread::spawn(move || {
                 read_loop(
                     &endpoint,
+                    expected_pid,
                     &url,
                     flag,
                     expected_gen,

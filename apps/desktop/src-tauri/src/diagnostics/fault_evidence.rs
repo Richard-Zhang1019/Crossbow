@@ -629,7 +629,7 @@ fn run_round(
                 ),
                 crossbow_core::ControllerEndpoint::Unix { .. }
                 | crossbow_core::ControllerEndpoint::NamedPipe { .. } => {
-                    match crate::engine::api::transport::http_request(
+                    match crate::engine::api::transport::http_request_verified(
                         &handle.endpoint,
                         "",
                         "GET",
@@ -637,6 +637,7 @@ fn run_round(
                         None,
                         timeout,
                         64 * 1024,
+                        handle.expected_pid,
                     ) {
                         Ok(resp) => ProbeOutcome {
                             class: classify_status(resp.status, 200).into(),

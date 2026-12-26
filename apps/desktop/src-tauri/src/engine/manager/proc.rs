@@ -445,6 +445,7 @@ fn verified_updated_core(pid: u32, expected: &Path, work_dir: &Path) -> bool {
     let probe = ControllerProbe {
         endpoint,
         secret: d.secret,
+        expected_pid: Some(pid),
     };
     probe.wait_ready(Duration::from_secs(2), || false, || !pid_is_alive(pid))
 }

@@ -394,9 +394,11 @@ impl Shared {
         cmd.stdout(log_file).stderr(log_err);
         let child = cmd.spawn().map_err(|e| format!("spawn core: {e}"))?;
         let pid = child.id();
+        handle.expected_pid = Some(pid);
         inner.external_pid = None;
         inner.detached = false;
         inner.child = Some(child);
+        inner.controller = Some(handle.clone());
         if let Err(error) =
             self.write_descriptor(pid, &handle.endpoint, &handle.secret, &self.binary_path)
         {

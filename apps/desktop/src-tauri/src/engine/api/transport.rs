@@ -22,15 +22,33 @@ pub(crate) struct HttpResponse {
 pub(crate) enum HttpError {
     Timeout(String),
     Transport(String),
+    PermissionDenied(String),
     ResponseTooLarge,
 }
 
 impl std::fmt::Display for HttpError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Timeout(msg) | Self::Transport(msg) => f.write_str(msg),
+            Self::Timeout(msg) | Self::Transport(msg) | Self::PermissionDenied(msg) => {
+                f.write_str(msg)
+            }
             Self::ResponseTooLarge => f.write_str("response body exceeded limit"),
         }
+    }
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn verify_pipe_server_pid(actual_pid: Option<u32>, expected_pid: u32) -> io::Result<()> {
+    match actual_pid {
+        Some(pid) if pid == expected_pid => Ok(()),
+        Some(pid) => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("named pipe server pid mismatch: expected {expected_pid}, got {pid}"),
+        )),
+        None => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("unable to identify named pipe server pid (expected {expected_pid})"),
+        )),
     }
 }
 
@@ -43,7 +61,12 @@ pub(crate) enum LocalStream {
 }
 
 impl LocalStream {
-    pub(crate) fn connect(endpoint: &ControllerEndpoint, timeout: Duration) -> io::Result<Self> {
+    pub(crate) fn connect_verified(
+        endpoint: &ControllerEndpoint,
+        expected_server_pid: Option<u32>,
+        timeout: Duration,
+    ) -> io::Result<Self> {
+        let _ = expected_server_pid;
         let deadline = Instant::now() + timeout;
         match endpoint {
             ControllerEndpoint::Tcp { port } => {
@@ -74,7 +97,7 @@ impl LocalStream {
             )),
             #[cfg(windows)]
             ControllerEndpoint::NamedPipe { name } => {
-                WindowsPipeStream::connect(name, deadline).map(Self::Pipe)
+                WindowsPipeStream::connect(name, expected_server_pid, deadline).map(Self::Pipe)
             }
             #[cfg(not(windows))]
             ControllerEndpoint::NamedPipe { .. } => Err(io::Error::new(
@@ -166,13 +189,30 @@ impl Drop for WindowsPipeStream {
 
 #[cfg(windows)]
 impl WindowsPipeStream {
-    fn connect(name: &str, deadline: Instant) -> io::Result<Self> {
+    fn server_pid(&self) -> io::Result<u32> {
+        let mut pid: u32 = 0;
+        let ok = unsafe {
+            windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId(self.handle, &mut pid)
+        };
+        if ok == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(pid)
+        }
+    }
+
+    fn connect(
+        name: &str,
+        expected_server_pid: Option<u32>,
+        deadline: Instant,
+    ) -> io::Result<Self> {
         use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::Foundation::{
             ERROR_PIPE_BUSY, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE,
         };
         use windows_sys::Win32::Storage::FileSystem::{
-            CreateFileW, FILE_FLAG_OVERLAPPED, OPEN_EXISTING,
+            CreateFileW, FILE_FLAG_OVERLAPPED, OPEN_EXISTING, SECURITY_ANONYMOUS,
+            SECURITY_SQOS_PRESENT,
         };
         use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
 
@@ -188,16 +228,20 @@ impl WindowsPipeStream {
                     0,
                     std::ptr::null(),
                     OPEN_EXISTING,
-                    FILE_FLAG_OVERLAPPED,
+                    FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS,
                     std::ptr::null_mut(),
                 )
             };
-            if handle != INVALID_HANDLE_VALUE {
-                return Ok(Self {
+            if handle != INVALID_HANDLE_VALUE && !handle.is_null() {
+                let stream = Self {
                     handle,
                     read_timeout: std::sync::Mutex::new(None),
                     write_timeout: std::sync::Mutex::new(None),
-                });
+                };
+                if let Some(expected_pid) = expected_server_pid {
+                    verify_pipe_server_pid(stream.server_pid().ok(), expected_pid)?;
+                }
+                return Ok(stream);
             }
             let err = io::Error::last_os_error();
             if err.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) {
@@ -412,6 +456,8 @@ fn map_io_error(err: io::Error) -> HttpError {
         io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
     ) {
         HttpError::Timeout(err.to_string())
+    } else if err.kind() == io::ErrorKind::PermissionDenied {
+        HttpError::PermissionDenied(err.to_string())
     } else {
         HttpError::Transport(err.to_string())
     }
@@ -428,6 +474,7 @@ fn set_read_timeout_best_effort(stream: &LocalStream, timeout: Duration) -> Resu
     }
 }
 
+#[cfg(test)]
 pub(crate) fn http_request(
     endpoint: &ControllerEndpoint,
     secret: &str,
@@ -437,9 +484,26 @@ pub(crate) fn http_request(
     timeout: Duration,
     max_bytes: usize,
 ) -> Result<HttpResponse, HttpError> {
+    http_request_verified(
+        endpoint, secret, method, path, body, timeout, max_bytes, None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn http_request_verified(
+    endpoint: &ControllerEndpoint,
+    secret: &str,
+    method: &str,
+    path: &str,
+    body: Option<&[u8]>,
+    timeout: Duration,
+    max_bytes: usize,
+    expected_server_pid: Option<u32>,
+) -> Result<HttpResponse, HttpError> {
     let deadline = Instant::now() + timeout;
     let connect_timeout = remaining_budget(deadline)?;
-    let mut stream = LocalStream::connect(endpoint, connect_timeout).map_err(map_io_error)?;
+    let mut stream = LocalStream::connect_verified(endpoint, expected_server_pid, connect_timeout)
+        .map_err(map_io_error)?;
     let write_timeout = remaining_budget(deadline)?;
     stream
         .set_write_timeout(Some(write_timeout))
@@ -912,5 +976,172 @@ mod tests {
         assert_eq!(resp.status, 200);
         assert_eq!(resp.body, b"hello world");
         server.join().unwrap();
+    }
+
+    #[test]
+    fn verify_pipe_server_pid_accepts_match_and_rejects_mismatch_or_missing() {
+        assert!(verify_pipe_server_pid(Some(4242), 4242).is_ok());
+        let mismatch = verify_pipe_server_pid(Some(9999), 4242).unwrap_err();
+        assert_eq!(mismatch.kind(), io::ErrorKind::PermissionDenied);
+        assert!(mismatch.to_string().contains("expected 4242"));
+        assert!(mismatch.to_string().contains("got 9999"));
+        let missing = verify_pipe_server_pid(None, 4242).unwrap_err();
+        assert_eq!(missing.kind(), io::ErrorKind::PermissionDenied);
+        assert!(missing.to_string().contains("expected 4242"));
+    }
+
+    #[cfg(windows)]
+    fn spawn_single_shot_pipe_server(
+        name: &str,
+        reply: &'static [u8],
+    ) -> (
+        std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        std::thread::JoinHandle<()>,
+    ) {
+        use std::os::windows::ffi::OsStrExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use windows_sys::Win32::Foundation::{
+            CloseHandle, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE,
+        };
+        use windows_sys::Win32::Storage::FileSystem::{ReadFile, WriteFile, PIPE_ACCESS_DUPLEX};
+        use windows_sys::Win32::System::Pipes::{
+            ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
+            PIPE_TYPE_BYTE, PIPE_WAIT,
+        };
+
+        let wide: Vec<u16> = std::ffi::OsStr::new(name)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let bytes_read = Arc::new(AtomicUsize::new(0));
+        let recorded = bytes_read.clone();
+        let pipe = unsafe {
+            CreateNamedPipeW(
+                wide.as_ptr(),
+                PIPE_ACCESS_DUPLEX,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                1,
+                4096,
+                4096,
+                0,
+                std::ptr::null(),
+            )
+        };
+        assert!(pipe != INVALID_HANDLE_VALUE && !pipe.is_null());
+        let pipe_addr = pipe as usize;
+        let handle = std::thread::spawn(move || {
+            let pipe = pipe_addr as windows_sys::Win32::Foundation::HANDLE;
+            let connected = unsafe { ConnectNamedPipe(pipe, std::ptr::null_mut()) };
+            if connected != 0
+                || io::Error::last_os_error().raw_os_error() == Some(ERROR_PIPE_CONNECTED as i32)
+            {
+                let mut buf = [0u8; 512];
+                let mut n: u32 = 0;
+                let ok = unsafe {
+                    ReadFile(
+                        pipe,
+                        buf.as_mut_ptr(),
+                        buf.len() as u32,
+                        &mut n,
+                        std::ptr::null_mut(),
+                    )
+                };
+                if ok != 0 && n > 0 {
+                    recorded.fetch_add(n as usize, Ordering::SeqCst);
+                    let mut written: u32 = 0;
+                    unsafe {
+                        let _ = WriteFile(
+                            pipe,
+                            reply.as_ptr(),
+                            reply.len() as u32,
+                            &mut written,
+                            std::ptr::null_mut(),
+                        );
+                    }
+                }
+                unsafe {
+                    let _ = DisconnectNamedPipe(pipe);
+                }
+            }
+            unsafe {
+                let _ = CloseHandle(pipe);
+            }
+        });
+        (bytes_read, handle)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_named_pipe_accepts_matching_server_pid() {
+        let name = format!(r"\\.\pipe\crossbow-test-{}", uuid::Uuid::new_v4().simple());
+        let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+        let (bytes_read, server) = spawn_single_shot_pipe_server(&name, reply);
+        let ep = ControllerEndpoint::NamedPipe { name };
+        let resp = http_request_verified(
+            &ep,
+            "",
+            "GET",
+            "/version",
+            None,
+            Duration::from_secs(2),
+            1024,
+            Some(std::process::id()),
+        )
+        .unwrap();
+        assert_eq!(resp.status, 200);
+        assert_eq!(resp.body, b"{}");
+        assert!(bytes_read.load(std::sync::atomic::Ordering::SeqCst) > 0);
+        server.join().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_named_pipe_rejects_mismatched_server_pid_without_sending_request() {
+        let name = format!(r"\\.\pipe\crossbow-test-{}", uuid::Uuid::new_v4().simple());
+        let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+        let (bytes_read, server) = spawn_single_shot_pipe_server(&name, reply);
+        let ep = ControllerEndpoint::NamedPipe { name };
+        let wrong_pid = std::process::id().wrapping_add(1);
+        let err = http_request_verified(
+            &ep,
+            "",
+            "GET",
+            "/version",
+            None,
+            Duration::from_secs(2),
+            1024,
+            Some(wrong_pid),
+        )
+        .unwrap_err();
+        assert!(matches!(err, HttpError::PermissionDenied(_)), "{err:?}");
+        server.join().unwrap();
+        assert_eq!(
+            bytes_read.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "mismatched pipe server must never receive HTTP request bytes"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_named_pipe_missing_returns_transport_error() {
+        let name = format!(
+            r"\\.\pipe\crossbow-missing-{}",
+            uuid::Uuid::new_v4().simple()
+        );
+        let ep = ControllerEndpoint::NamedPipe { name };
+        let err = http_request_verified(
+            &ep,
+            "",
+            "GET",
+            "/version",
+            None,
+            Duration::from_secs(1),
+            1024,
+            Some(std::process::id()),
+        )
+        .unwrap_err();
+        assert!(matches!(err, HttpError::Transport(_)), "{err:?}");
     }
 }

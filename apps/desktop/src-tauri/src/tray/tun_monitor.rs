@@ -173,6 +173,7 @@ fn core_answers(state: &AppState) -> bool {
         crate::engine::api::probe_controller_version(
             &handle.endpoint,
             &handle.secret,
+            handle.expected_pid,
             CORE_ANSWER_TIMEOUT,
         )
     })

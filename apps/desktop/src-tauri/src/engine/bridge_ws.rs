@@ -75,11 +75,13 @@ pub(super) fn sleep_while_running(flag: &AtomicBool, total: Duration) -> bool {
 /// 注意：握手成功后读循环会重新设置自己的读超时。
 pub(super) fn connect_bounded_with(
     endpoint: &ControllerEndpoint,
+    expected_pid: Option<u32>,
     url: &str,
     connect_timeout: Duration,
     handshake_timeout: Duration,
 ) -> Result<tungstenite::WebSocket<LocalStream>, ()> {
-    let stream = LocalStream::connect(endpoint, connect_timeout).map_err(|_| ())?;
+    let stream =
+        LocalStream::connect_verified(endpoint, expected_pid, connect_timeout).map_err(|_| ())?;
     stream
         .set_read_timeout(Some(handshake_timeout))
         .map_err(|_| ())?;
@@ -93,15 +95,23 @@ pub(super) fn connect_bounded_with(
 
 fn connect_bounded(
     endpoint: &ControllerEndpoint,
+    expected_pid: Option<u32>,
     url: &str,
 ) -> Result<tungstenite::WebSocket<LocalStream>, ()> {
-    connect_bounded_with(endpoint, url, WS_CONNECT_TIMEOUT, WS_HANDSHAKE_TIMEOUT)
+    connect_bounded_with(
+        endpoint,
+        expected_pid,
+        url,
+        WS_CONNECT_TIMEOUT,
+        WS_HANDSHAKE_TIMEOUT,
+    )
 }
 
 /// 阻塞式 WS 读循环：断线自动重连，退订或 `session_generation` 推进后立即退出。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn read_loop(
     endpoint: &ControllerEndpoint,
+    expected_pid: Option<u32>,
     url: &str,
     flag: Arc<AtomicBool>,
     expected_gen: u64,
@@ -113,7 +123,7 @@ pub(super) fn read_loop(
 ) {
     const READ_TIMEOUT: Duration = Duration::from_secs(2);
     'outer: while is_active(&flag, expected_gen, &current_gen) {
-        let mut ws = match connect_bounded(endpoint, url) {
+        let mut ws = match connect_bounded(endpoint, expected_pid, url) {
             Ok(ws) => ws,
             Err(()) => {
                 if is_active(&flag, expected_gen, &current_gen) {
