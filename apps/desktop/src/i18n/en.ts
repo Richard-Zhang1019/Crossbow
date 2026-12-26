@@ -162,7 +162,6 @@ export const en = {
   "logs.exportHint": "Preview {n} filtered log entries with redaction",
   "logs.shareScope":
     "The preview includes levels and recognized event categories. Destinations, node names, and raw details are omitted.",
-  "logs.exported": "Redacted logs exported",
   "profiles.lastSuccess": "Last successful update",
   "profiles.nextUpdate": "Next automatic update",
   "profiles.retryAt": "Next retry",
@@ -188,14 +187,12 @@ export const en = {
   "pkg.exportHint":
     "Unencrypted JSON: profiles/subscription credentials, overrides/bindings, process rules and rule-set metadata with validated cache. Excludes SSIDs, DNS, core/ports, system proxy/TUN, permissions, logs and diagnostics. Store privately.",
   "pkg.chooseSave": "Choose Save Location",
-  "pkg.exported": "Config package exported.",
   "pkg.importHint":
     "Matching IDs are replaced; others remain. Rules keep unrelated local entries first, then package order. Missing targets never become DIRECT; confirmation validates the effective configuration and rolls back failures. Preview downloads nothing; retained update schedules may access the network after confirmation. Trust the source: overrides may contain scripts.",
   "pkg.report":
     "Profiles added {added} · replaced {replaced} · overrides added {addedOv} · replaced {replacedOv}",
   "pkg.selectsProfile": "The profile selected in the package becomes active.",
   "pkg.keepsProfile": "The current profile selection on this device is kept.",
-  "pkg.imported": "Config package imported.",
   "pkg.errorSize": "The config package exceeds the 8 MiB limit.",
   "pkg.errorFormat": "The config package is damaged or has an invalid format.",
   "pkg.errorVersion": "This config package version is unsupported.",
@@ -433,13 +430,10 @@ export const en = {
     "Snapshot estimates: long tails grouped as Other; tracks up to 8192 connections, skipping oversized IDs. First frame after pause/clear establishes a baseline. Not a billing meter.",
   "stats.pauseRecord": "Pause recording",
   "stats.resumeRecord": "Resume recording",
-  "stats.pausedNotice": "Paused local traffic recording",
-  "stats.resumed": "Local traffic recording resumed",
   "stats.pausedActive":
     "Recording is paused: new traffic is not aggregated; existing stats are kept.",
   "stats.clearLocal": "Clear local stats",
   "stats.clearConfirm": "Cleared local stats cannot be restored.",
-  "stats.cleared": "Local stats cleared",
   "stats.otherBucket": "Others (hosts/nodes beyond the per-day cap)",
   "stats.loading": "Loading statistics…",
   "stats.previous": "Showing previous results",
@@ -751,7 +745,6 @@ export const en = {
     "IPv6 follows configuration and runtime detection. TUN DNS mode and AAAA policy take precedence.",
   "dns.noteSingbox":
     "sing-box: one upstream per intent. Custom DNS for native JSON, and conversion of subscription DNS/hosts, are rejected until supported.",
-  "dns.saved": "DNS settings saved; applied to the core if running",
   "dns.loadFailed": "Failed to load DNS settings, please retry",
   "dns.retry": "Retry",
   "dns.save": "Save & apply",
@@ -864,8 +857,6 @@ export const en = {
   "settings.bypass.save": "Save bypass list",
   "settings.bypass.reset": "Discard",
   "settings.bypass.clear": "Clear custom",
-  "settings.bypass.saved": "System proxy bypass list saved",
-  "settings.bypass.cleared": "Custom bypass entries cleared (defaults preserved)",
   "settings.bypass.count": "{n} custom entries",
   "settings.bypass.errTooMany": "Up to {max} custom bypass entries are supported",
   "settings.bypass.errTooLong": "Each entry must be at most {max} characters",

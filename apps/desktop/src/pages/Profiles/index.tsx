@@ -218,9 +218,10 @@ export default function ProfilesPage({
   const exportPackage = () =>
     runPackageOperation("export", async () => {
       const saved = await ipc.exportConfigPackage();
-      if (mounted.current) setExportingPackage(false);
-      if (saved) notify.success("pkg.exported", "pkg-export");
-      else void notify.resolve("pkg-export");
+      if (saved) {
+        if (mounted.current) setExportingPackage(false);
+        void notify.resolve("pkg-export");
+      }
     });
   const importPackage = () =>
     runPackageOperation("preview", async () => {
@@ -238,7 +239,8 @@ export default function ProfilesPage({
       if (!pkgPreview) return;
       try {
         await ipc.importConfigPackage(pkgPreview.id);
-        notify.success("pkg.imported", "pkg-import");
+        void notify.resolve("pkg-import");
+        await refresh();
       } finally {
         // The backend consumes the preview even if commit fails. Retry starts
         // with a fresh preview and current conflict counts.
