@@ -28,7 +28,8 @@ Windows 和 Linux 的 TUN 内核可由平台服务拉起。
 - **端点选择**：
   - **macOS / Linux（普通与 macOS setuid TUN mihomo）**：注入 `external-controller-unix: <dir>/c-<12hex>.sock`，并显式移除订阅自带的 `external-controller` / `external-controller-pipe` / `external-controller-tls` / `secret`。上游 mihomo `v1.19.32` 会将 socket 设为 `0666` 且跳过 secret 鉴权，因此访问边界依赖父目录为用户独占 `0700` 且非符号链接（`sun_path` 上限按 100 字节保护，超长或目录校验失败时回退 TCP）。
   - **Windows（用户态 mihomo）**：注入 `external-controller-pipe: \\.\pipe\crossbow-ctrl-<32hex>`，并显式移除其他控制器键。启动子进程时注入 `LISTEN_NAMEDPIPE_SDDL=D:PAI(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;<CURRENT_USER_SID>)`，拒绝其他普通用户访问；无法获取 SID 时回退 TCP。
-  - **`sing-box` 与 Windows/Linux 特权服务托管 mihomo**：保留 `external-controller: 127.0.0.1:<controller_port>` + 随机 `secret`（`sing-box v1.14.2` `clash_api` 仅支持 TCP；特权服务保留 `ControllerProxy` 白名单代理）。
+  - **`sing-box` 保留 `127.0.0.1` TCP + 强制 `secret`**：上游 `sing-box v1.14.2` 的 `experimental.clash_api.external_controller` 仅支持 TCP，不支持 Unix domain socket 或 Named Pipe。渲染层强制绑定 `127.0.0.1:<controller_port>`（即使 `allow-lan: true` 也不改绑 `0.0.0.0`/`::`）、要求非特权端口 `>= 1024`、拒绝空或含空白/控制字符的 `secret`，并在未配置控制器端点时显式移除订阅自带的 `experimental.clash_api`。
+  - **Windows / Linux 特权服务托管 mihomo 保留 `ControllerProxy`（`127.0.0.1` TCP + 双密钥）**：特权内核以 `SYSTEM`/`root` 身份运行，不能把内核的 Unix socket / Named Pipe 直接暴露给非特权 GUI（mihomo 在 UDS/Pipe 上跳过 secret 鉴权且开放 `PUT /configs?force=true`、`/upgrade`，会构成提权）。`ControllerProxy` 在启动时强制校验监听/上游均为 loopback、`port >= 1024`、监听与上游地址不同、且 `client_secret` 与 OS 随机 64 位 hex `internal_secret` 均通过 `policy::validate_secret`；运行时在路由分发前执行常量时间鉴权、回环 `Host` 白名单、拒绝任意 `Origin`、严格 HTTP/WS 路由白名单及 `/configs` 响应脱敏。将 `ControllerProxy` 客户端监听本身迁往 Linux `SO_PEERCRED` UDS / Windows overlapped Named Pipe 涉及跨平台服务协议与安装包升级兼容，暂保留此 TCP 代理边界并在后续专项评估。
   - 无有效控制器端点（测试/无头场景）时不注入控制器键。
 - **TCP 端口与密钥**：回退 TCP 路径由 `free_port()` 分配（先 `bind 127.0.0.1:0` 拿空闲端口再释放）并避开 `mixed_port`；密钥为 `Uuid::new_v4().simple()`（32 位 hex）。
 - **REST 鉴权与传输**：TCP 走 `ureq` + `Authorization: Bearer <secret>`（`.proxy(None)`，不读环境代理）；Unix/Named Pipe 走 `engine/api/transport.rs` 的轻量本地 HTTP/1.1 客户端（支持 `Content-Length`、`Transfer-Encoding: chunked`、`204`、超时与响应体上限）。
@@ -264,8 +265,8 @@ Windows 下附加 `CREATE_NO_WINDOW`，避免 GUI 进程弹控制台。Windows T
 | `allow-lan` / `bind-address` | false / `"127.0.0.1"`（true 时为 `"*"`） | 是否允许局域网接入 |
 | `mode` | `"rule"` | 初始运行模式 |
 | `log-level` | `"info"`（可 debug/info/warning/error/silent） | 内核日志级别 |
-| `external-controller` | `"127.0.0.1:<controller_port>"` | 控制器监听（仅 loopback） |
-| `secret` | 随机 UUID v4 | 控制器访问密钥 |
+| `external-controller-unix` / `external-controller-pipe` / `external-controller` | 普通 mihomo 优先用私有 UDS / Named Pipe；`sing-box`、特权服务与回退路径用 `"127.0.0.1:<controller_port>"`（`>= 1024`） | 控制器监听（私有 IPC 或仅 loopback TCP） |
+| `secret` | 仅 TCP 路径注入（强制非空 ASCII 无空白；特权服务要求 16–128 字符） | 控制器 Bearer / WS token 访问密钥 |
 | `profile.store-selected` | `true` | 内核把手工选择持久化到工作目录（重启不丢） |
 | `tun.enable` | true（开启 TUN 时） | mihomo 内置 sing-tun（gVisor）接管全局流量 |
 | `tun.stack` | `"gvisor"` | TUN 协议栈 |
