@@ -511,41 +511,16 @@ pub(crate) fn handle_menu(app: &AppHandle, id: &str) {
             Ok(())
         }
         "toggle-tun" => {
-            #[cfg(target_os = "macos")]
-            {
+            if crate::platform::capabilities().tun {
                 let handle = app.clone();
                 std::thread::spawn(move || {
-                    notifications::publish(
-                        &handle,
-                        notifications::Notice::new(
-                            notifications::Kind::Progress,
-                            "tray.tun",
-                            "tray-tun",
-                        ),
-                    );
                     let state = handle.state::<AppState>();
-                    let enabled = state
-                        .store
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .data()
-                        .engine
-                        .tun_enable;
-                    let result = crate::network::tun::toggle_tun(&state, !enabled);
-                    let actual = state
-                        .store
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .data()
-                        .engine
-                        .tun_enable;
-                    let _ = handle.emit("tun://status", actual);
-                    let _ = handle.emit("sysproxy://status", state.sysproxy.status());
-                    refresh_tray(&handle);
-                    if let Err(error) = &result {
+                    let enabled = crate::commands::takeover::effective_tun_enabled(&state);
+                    if let Err(error) = crate::commands::takeover::set_tun_with_source(
+                        &handle, &state, !enabled, "tray-tun",
+                    ) {
                         eprintln!("tray TUN toggle failed: {error}");
                     }
-                    notifications::tun_result(&handle, &state, "tray-tun", "tray.tun", result);
                 });
             }
             Ok(())
