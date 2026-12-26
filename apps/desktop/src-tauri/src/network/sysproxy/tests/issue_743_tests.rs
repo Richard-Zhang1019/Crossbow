@@ -501,12 +501,10 @@ fn strip_own_endpoints_clears_windows_config_when_crossbow_port_is_stripped() {
     assert_eq!(kept.windows, Some(win_cfg));
 }
 
-static PANIC_HOOK_TEST_LOCK: Mutex<()> = Mutex::new(());
-
 /// #851 验收测试：注入真实 panic 后，panic hook 必须自动无人值守恢复系统代理快照并清理 journal。
 #[test]
 fn panic_hook_restores_system_proxy_on_injected_panic() {
-    let _guard = PANIC_HOOK_TEST_LOCK
+    let _guard = super::PANIC_HOOK_TEST_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
 
@@ -574,7 +572,7 @@ fn panic_hook_restores_system_proxy_on_injected_panic() {
 /// 恢复回调本身发生 panic 时必须被隔离，不能二次 panic 且不能锁死后续恢复。
 #[test]
 fn panic_recovery_isolates_panic_inside_recovery_hook() {
-    let _guard = PANIC_HOOK_TEST_LOCK
+    let _guard = super::PANIC_HOOK_TEST_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
 

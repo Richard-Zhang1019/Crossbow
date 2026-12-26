@@ -401,7 +401,6 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
         self.restore_suspended_proxy_locked(suspended, true, false)
     }
 
-    #[cfg(any(target_os = "macos", test))]
     pub(super) fn recover_tun_without_core_unattended_locked(&self) -> Result<(), String> {
         let path = self.tun_journal_path();
         let saved = match std::fs::read(path) {

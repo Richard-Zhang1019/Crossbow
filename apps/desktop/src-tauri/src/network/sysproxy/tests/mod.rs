@@ -155,6 +155,7 @@ struct FakeState {
     restore_fail_on: Mutex<Vec<String>>,
     snapshot_fail_on: Mutex<Vec<String>>,
     unattended_restore_on: Mutex<Vec<String>>,
+    unattended_disable_on: Mutex<Vec<String>>,
     restore_needs_auth: AtomicBool,
     before_enable: Mutex<Option<std::sync::Arc<dyn Fn() + Send + Sync>>>,
     /// 各服务 enable 前的原设置（模拟第三方客户端已配置的场景）。
@@ -178,6 +179,7 @@ impl FakeBackend {
                 restore_fail_on: Mutex::new(vec![]),
                 snapshot_fail_on: Mutex::new(vec![]),
                 unattended_restore_on: Mutex::new(vec![]),
+                unattended_disable_on: Mutex::new(vec![]),
                 restore_needs_auth: AtomicBool::new(false),
                 before_enable: Mutex::new(None),
                 presets: Mutex::new(BTreeMap::new()),
@@ -241,6 +243,11 @@ impl SysProxyBackend for FakeBackend {
         self.restore_service(service, snap)
     }
     fn disable_service_unattended(&self, service: &str) -> Result<(), String> {
+        self.inner
+            .unattended_disable_on
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(service.to_string());
         self.disable_service(service)
     }
     fn restoration_requires_authorization(
@@ -393,9 +400,12 @@ fn manager_with(backend: FakeBackend, dir: &tempfile::TempDir) -> FakeManager {
     SysProxyManager::new(backend, dir.path().join("journal.json"))
 }
 
+pub(super) static PANIC_HOOK_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 mod issue_743_tests;
 mod lifecycle_tests;
 #[cfg(target_os = "macos")]
 mod macos_networksetup;
 mod ownership_tests;
+mod panic_recovery_tests;
 mod reapply_and_conflict_tests;

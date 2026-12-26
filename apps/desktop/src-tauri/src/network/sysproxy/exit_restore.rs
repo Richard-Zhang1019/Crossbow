@@ -29,28 +29,18 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
     /// 无人值守恢复路径，避免在 panic hook 中阻塞。
     pub(crate) fn recover_on_panic(&self) {
         self.begin_shutdown();
+        // Panic 路径绝不允许唤起交互式管理员授权窗口。
+        let _background = crate::lifecycle::authorization::BackgroundGuard::enter();
         let _operation = match self.operation.try_lock() {
             Ok(guard) => Some(guard),
             Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
             Err(std::sync::TryLockError::WouldBlock) => None,
         };
-        #[cfg(target_os = "macos")]
-        {
-            if let Err(error) = self.exit_restore_locked() {
-                eprintln!("panic system proxy recovery failed: {error}");
-            }
-            if let Err(error) = self.recover_tun_without_core_unattended_locked() {
-                eprintln!("panic TUN proxy recovery failed: {error}");
-            }
+        if let Err(error) = self.exit_restore_locked() {
+            eprintln!("panic system proxy recovery failed: {error}");
         }
-        #[cfg(not(target_os = "macos"))]
-        {
-            if let Err(error) = self.disable_locked() {
-                eprintln!("panic system proxy recovery failed: {error}");
-            }
-            if let Err(error) = self.recover_tun_without_core_locked() {
-                eprintln!("panic TUN proxy recovery failed: {error}");
-            }
+        if let Err(error) = self.recover_tun_without_core_unattended_locked() {
+            eprintln!("panic TUN proxy recovery failed: {error}");
         }
     }
 
@@ -64,9 +54,9 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
         #[cfg(target_os = "macos")]
         let result = self.prepare_exit_unattended_locked(tun_enabled);
         #[cfg(not(target_os = "macos"))]
-        let result = self.disable_locked().and_then(|()| {
+        let result = self.exit_restore_locked().and_then(|()| {
             if tun_enabled {
-                self.recover_tun_without_core_locked()
+                self.recover_tun_without_core_unattended_locked()
             } else {
                 Ok(())
             }
@@ -105,16 +95,29 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
     /// #519：快照写回前的死端口清理——127.0.0.1 目标端口已无监听时不写回
     /// 死端口（改为清空该槽位）；非本机目标不判死，按原样写回。
     pub(super) fn exit_snapshot_target(snapshot: &ServiceSnapshot) -> ServiceSnapshot {
-        let alive = |ep: &Option<ProxyEndpoint>| -> Option<ProxyEndpoint> {
+        let mut cache = BTreeMap::new();
+        Self::exit_snapshot_target_with(snapshot, |port| {
+            *cache.entry(port).or_insert_with(|| port_has_listener(port))
+        })
+    }
+
+    pub(super) fn exit_snapshot_target_with(
+        snapshot: &ServiceSnapshot,
+        mut is_alive: impl FnMut(u16) -> bool,
+    ) -> ServiceSnapshot {
+        let mut alive = |ep: &Option<ProxyEndpoint>| -> Option<ProxyEndpoint> {
             ep.as_ref()
-                .filter(|e| e.host != "127.0.0.1" || port_has_listener(e.port))
+                .filter(|e| e.host != "127.0.0.1" || is_alive(e.port))
                 .cloned()
         };
         ServiceSnapshot {
-            windows: snapshot.windows.clone(),
             web: alive(&snapshot.web),
             secure: alive(&snapshot.secure),
             socks: alive(&snapshot.socks),
+            windows: snapshot
+                .windows
+                .as_ref()
+                .map(|cfg| cfg.without_dead_loopback_proxies(&mut is_alive)),
             bypass: snapshot.bypass.clone(),
         }
     }
@@ -123,14 +126,16 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
     /// unattended 变体），不弹授权窗；快照端口已无监听时不写回死端口，
     /// 改为关闭接管；失败保留 journal，由下次启动的启动自愈兜底。
     /// 归属核对与 `disable_locked` 同源（#458）：第三方接管的服务跳过。
-    #[cfg(any(target_os = "macos", test))]
     pub(super) fn exit_restore_locked(&self) -> Result<(), String> {
         crate::diagnostics::fault_evidence::invalidate();
         let journal = self.read_journal();
         if self.journal_path.exists() && journal.is_none() {
-            // 恢复日志损坏：无人值守不能盲改，保留日志交给启动自愈。
-            eprintln!("system proxy recovery journal is unreadable; retaining it for next launch");
-            return Ok(());
+            // 恢复日志损坏：无人值守不能盲改，保留日志并报告失败。
+            return Err(crate::tr_msg(
+                "系统代理恢复日志无法读取，未覆盖现有代理设置",
+                "System proxy recovery journal could not be read; existing proxy settings left intact",
+            )
+            .into());
         }
         if journal.is_none()
             && self

@@ -109,7 +109,6 @@ pub trait SysProxyBackend: Send + Sync {
         )
         .into())
     }
-    #[cfg(any(target_os = "macos", test))]
     fn disable_service_unattended(&self, _: &str) -> Result<(), String> {
         Err(crate::tr_msg(
             "后台系统代理关闭需要手动授权",
@@ -210,6 +209,12 @@ impl SysProxyBackend for UnsupportedBackend {
     fn restore_service(&self, _: &str, _: &ServiceSnapshot) -> Result<(), String> {
         Err("sysproxy: platform backend not implemented yet".into())
     }
+    fn restore_service_unattended(&self, _: &str, _: &ServiceSnapshot) -> Result<(), String> {
+        Err("sysproxy: platform backend not implemented yet".into())
+    }
+    fn disable_service_unattended(&self, _: &str) -> Result<(), String> {
+        Err("sysproxy: platform backend not implemented yet".into())
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -250,6 +255,11 @@ pub struct ProxyEndpoint {
     pub port: u16,
 }
 
+pub(super) const WININET_PROXY_TYPE_DIRECT: u32 = 1;
+pub(super) const WININET_PROXY_TYPE_PROXY: u32 = 2;
+pub(super) const WININET_PROXY_TYPE_AUTO_PROXY_URL: u32 = 4;
+pub(super) const WININET_PROXY_TYPE_AUTO_DETECT: u32 = 8;
+
 /// Preserve Windows per-connection settings verbatim, including PAC/WPAD.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowsProxyConfig {
@@ -257,6 +267,67 @@ pub struct WindowsProxyConfig {
     pub server: String,
     pub bypass: String,
     pub pac_url: String,
+}
+
+impl WindowsProxyConfig {
+    fn parse_host_port(raw: &str) -> Option<(String, u16)> {
+        let trimmed = raw.trim();
+        let addr = trimmed.split_once("://").map_or(trimmed, |(_, rest)| rest);
+        let (host, port) = addr.rsplit_once(':')?;
+        let host = host.trim().trim_matches(['[', ']']).to_string();
+        let port = port.trim().parse().ok()?;
+        Some((host, port))
+    }
+
+    pub(super) fn without_dead_loopback_proxies(
+        &self,
+        mut is_alive: impl FnMut(u16) -> bool,
+    ) -> Self {
+        if self.flags & WININET_PROXY_TYPE_PROXY == 0 {
+            return self.clone();
+        }
+        let mut is_dead_loopback = |raw: &str| {
+            Self::parse_host_port(raw)
+                .is_some_and(|(host, port)| host == "127.0.0.1" && !is_alive(port))
+        };
+        let cleared = || Self {
+            flags: (self.flags & !WININET_PROXY_TYPE_PROXY) | WININET_PROXY_TYPE_DIRECT,
+            server: String::new(),
+            bypass: self.bypass.clone(),
+            pac_url: self.pac_url.clone(),
+        };
+        if self.server.contains('=') {
+            let mut kept = Vec::new();
+            let mut dropped_any = false;
+            for segment in self.server.split(';') {
+                let entry = segment.trim();
+                if entry.is_empty() {
+                    continue;
+                }
+                if let Some((_, addr)) = entry.split_once('=') {
+                    if is_dead_loopback(addr) {
+                        dropped_any = true;
+                        continue;
+                    }
+                }
+                kept.push(entry);
+            }
+            if !dropped_any {
+                self.clone()
+            } else if kept.is_empty() {
+                cleared()
+            } else {
+                Self {
+                    server: kept.join(";"),
+                    ..self.clone()
+                }
+            }
+        } else if is_dead_loopback(&self.server) {
+            cleared()
+        } else {
+            self.clone()
+        }
+    }
 }
 
 #[cfg(any(windows, test))]
