@@ -5,7 +5,7 @@ const out=process.env.CB_GROUP_EVIDENCE||'/tmp/cb606-ui';mkdirSync(out,{recursiv
 const vite=await startVite(),browser=await launchBrowser(true);
 try{
  const context=await browser.newContext({viewport:{width:1120,height:734}});await context.addInitScript(stubSource());await context.route('**/*',r=>new URL(r.request().url()).origin===new URL(vite.url).origin?r.continue():r.abort());const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(vite.url);await page.locator('.cb-system-foot').waitFor();
- await page.evaluate(()=>{const f=window.__cb.groupFixture={groups:[],fail:false,changed:false,saves:0};window.__cb.setCommands({proxies_test_snapshot:()=>({context:{revision:1,pid:4242},groups:[{name:'Existing',kind:'Selector',now:'A',nodes:[{name:'A',kind:'http',alive:true,delay_ms:12},{name:'B',kind:'http',alive:true,delay_ms:20}]}]}),custom_groups_get:()=>({groups:structuredClone(f.groups),sources:[['p','Synthetic source']],profile_id:'p',profile_name:'Synthetic source',candidates:['A','B'],context:f.changed?'new-source':'source',error:null,resolutions:f.groups.map(g=>[g.id,{members:g.membership==='filter'?['A','B'].filter(n=>n.toLowerCase().includes(g.filter.toLowerCase())):g.members,missing:[],error:null}])}),preview_custom_group:async({draft,sourceContext})=>{await new Promise(r=>setTimeout(r,60));if(f.changed||sourceContext!=='source')throw Error('Source changed; reload');return {members:draft.membership==='filter'?['A','B'].filter(n=>n.toLowerCase().includes(draft.filter.toLowerCase())):draft.members,missing:[],error:!draft.name?'Name required':draft.membership==='explicit'&&!draft.members.length?'No concrete nodes':null};},custom_groups_set:({groups})=>{f.saves++;if(f.fail)throw Error('Synthetic save failed');f.groups=structuredClone(groups);}});});
+ await page.evaluate(()=>{const f=window.__cb.groupFixture={groups:[],fail:false,readFail:false,changed:false,saves:0,reads:0};window.__cb.setCommands({proxies_test_snapshot:()=>({context:{revision:1,pid:4242},groups:[{name:'Existing',kind:'Selector',now:'A',nodes:[{name:'A',kind:'http',alive:true,delay_ms:12},{name:'B',kind:'http',alive:true,delay_ms:20}]}]}),custom_groups_get:()=>{f.reads++;if(f.readFail)throw Error('Synthetic read failed');return {groups:structuredClone(f.groups),sources:[['p','Synthetic source']],profile_id:'p',profile_name:'Synthetic source',candidates:['A','B'],context:f.changed?'new-source':'source',error:null,resolutions:f.groups.map(g=>[g.id,{members:g.membership==='filter'?['A','B'].filter(n=>n.toLowerCase().includes(g.filter.toLowerCase())):g.members,missing:[],error:null}])};},preview_custom_group:async({draft,sourceContext})=>{await new Promise(r=>setTimeout(r,60));if(f.changed||sourceContext!=='source')throw Error('Source changed; reload');return {members:draft.membership==='filter'?['A','B'].filter(n=>n.toLowerCase().includes(draft.filter.toLowerCase())):draft.members,missing:[],error:!draft.name?'Name required':draft.membership==='explicit'&&!draft.members.length?'No concrete nodes':null};},custom_groups_set:({groups})=>{f.saves++;if(f.fail)throw Error('Synthetic save failed');f.groups=structuredClone(groups);}});});
  await page.locator('.cb-primary-nav button',{hasText:'节点'}).click();await page.locator('.cb-proxies-page').waitFor();await page.locator('.cb-node-card').first().waitFor();
  if(process.env.CB_GROUP_BEFORE){await page.screenshot({path:out+'/before.png'});}else{
  // #634：入口在「策略组」标题行内，不再是标题与导航之间的独立一行。
@@ -19,7 +19,7 @@ try{
  assert.equal(toolbarHeights.length,2,'工具条应有刷新与添加组');assert.equal(toolbarHeights[0],toolbarHeights[1],'刷新与添加组应同高');
  await page.getByRole('button',{name:'添加组',exact:true}).click();await dialog.getByRole('textbox',{name:'组名',exact:true}).fill('Personal');
  const combos=dialog.getByRole('combobox');await combos.nth(1).click();await page.getByRole('option',{name:'名称包含（非正则）',exact:true}).click();await dialog.getByRole('textbox',{name:'名称包含（非正则）',exact:true}).fill('A');await dialog.locator('.cb-custom-preview').getByText('A',{exact:true}).waitFor();await page.screenshot({path:out+'/preview.png'});
- await page.evaluate(()=>window.__cb.groupFixture.fail=true);await dialog.getByRole('button',{name:'保存',exact:true}).click();await page.waitForFunction(()=>window.__cb.groupFixture.saves===1);await page.waitForTimeout(150);assert.equal(await dialog.getByRole('textbox',{name:'组名',exact:true}).inputValue(),'Personal');await page.screenshot({path:out+'/failure.png'});
+ await page.evaluate(()=>{const f=window.__cb.groupFixture;f.fail=true;f.readsBeforeFail=f.reads;});await dialog.getByRole('button',{name:'保存',exact:true}).click();await page.waitForFunction(()=>window.__cb.groupFixture.saves===1);await page.waitForFunction(()=>window.__cb.groupFixture.reads>window.__cb.groupFixture.readsBeforeFail);await page.waitForTimeout(150);assert.equal(await dialog.getByRole('textbox',{name:'组名',exact:true}).inputValue(),'Personal');await page.screenshot({path:out+'/failure.png'});
  await page.evaluate(()=>window.__cb.groupFixture.fail=false);await dialog.getByRole('button',{name:'保存',exact:true}).click();await dialog.getByRole('button',{name:'编辑',exact:true}).waitFor();await page.screenshot({path:out+'/list.png'});
  // #641: only separators between rows, never a trailing rule masquerading as a footer.
  const rowBorders=()=>dialog.locator('.cb-custom-list-row').evaluateAll(rows=>rows.map(row=>Number.parseFloat(getComputedStyle(row).borderBottomWidth)));
@@ -52,6 +52,37 @@ try{
  await dialog.getByRole('button',{name:'保存',exact:true}).click();
  await dialog.getByRole('button',{name:'编辑',exact:true}).waitFor();
  assert.equal(await dialog.locator('.cb-custom-warn').count(),0);
+ // #951: failed save must reload backend baseline so retry succeeds against latest state,
+ // and reload failure must close editor into retry state without showing stale rows.
+ await page.evaluate(()=>{const f=window.__cb.groupFixture;f.fail=false;f.readFail=false;f.conflictOnce=true;f.groups=[{id:'base',profile_id:'p',name:'Base',kind:'select',membership:'explicit',members:['A'],filter:'',url:'https://www.gstatic.com/generate_204',interval:300,tolerance:50}];window.__cb.setCommands({custom_groups_get:()=>{f.reads++;if(f.readFail)throw Error('Synthetic read failed');const c=['A','B'];return {groups:structuredClone(f.groups),sources:[['p','Synthetic source']],profile_id:'p',profile_name:'Synthetic source',candidates:c,context:'source',error:null,resolutions:f.groups.map(g=>[g.id,{members:g.membership==='filter'?c.filter(n=>n.toLowerCase().includes(g.filter.toLowerCase())):g.members,missing:[],error:null}])};},preview_custom_group:({draft})=>{const c=['A','B'];const members=draft.membership==='filter'?c.filter(n=>n.toLowerCase().includes(draft.filter.toLowerCase())):draft.members;return {members,missing:[],error:!draft.name?'Name required':!members.length?'No concrete nodes':null};},custom_groups_set:({expected,groups})=>{f.saves++;if(f.conflictOnce){f.conflictOnce=false;f.groups=[...f.groups,{id:'synced',profile_id:'p',name:'BackendSynced',kind:'select',membership:'explicit',members:['B'],filter:'',url:'https://www.gstatic.com/generate_204',interval:300,tolerance:50}];throw Error('Synthetic conflict');}if(f.fail)throw Error('Synthetic save failed');if(JSON.stringify(expected)!==JSON.stringify(f.groups))throw Error('Stale expected baseline');f.groups=structuredClone(groups);}});});
+ await dialog.getByRole('button',{name:'刷新',exact:true}).click();
+ await dialog.getByText('Base',{exact:true}).waitFor();
+ await dialog.getByRole('button',{name:'添加组',exact:true}).click();
+ await dialog.getByRole('textbox',{name:'组名',exact:true}).fill('Retried');
+ await dialog.getByRole('combobox').nth(1).click();
+ await page.getByRole('option',{name:'名称包含（非正则）',exact:true}).click();
+ await dialog.getByRole('textbox',{name:'名称包含（非正则）',exact:true}).fill('A');
+ await dialog.locator('.cb-custom-preview').getByText('A',{exact:true}).waitFor();
+ await page.evaluate(()=>{window.__cb.groupFixture.readsBeforeConflict=window.__cb.groupFixture.reads;});
+ await dialog.getByRole('button',{name:'保存',exact:true}).click();
+ await page.waitForFunction(()=>window.__cb.groupFixture.reads>window.__cb.groupFixture.readsBeforeConflict);
+ const cgNotice=await page.evaluate(()=>(window.__cb.payloadLog.notification_publish||[]).some(p=>(p.notice??p.input??p).source==='custom-groups-save'));
+ assert(cgNotice,'failed custom group save must publish error notification');
+ assert.equal(await dialog.getByRole('textbox',{name:'组名',exact:true}).inputValue(),'Retried','draft preserved when reload succeeds');
+ await dialog.getByRole('button',{name:'保存',exact:true}).click();
+ await dialog.getByText('BackendSynced',{exact:true}).waitFor();
+ await dialog.getByText('Retried',{exact:true}).waitFor();
+ // Reload failure after save failure closes editor into read-failed state without stale list rows.
+ await dialog.getByRole('button',{name:'编辑',exact:true}).first().click();
+ await dialog.getByRole('textbox',{name:'组名',exact:true}).fill('WillFailReload');
+ await page.evaluate(()=>{window.__cb.groupFixture.fail=true;window.__cb.groupFixture.readFail=true;window.__cb.groupFixture.readsBeforeReloadFail=window.__cb.groupFixture.reads;});
+ await dialog.getByRole('button',{name:'保存',exact:true}).click();
+ await page.waitForFunction(()=>window.__cb.groupFixture.reads>window.__cb.groupFixture.readsBeforeReloadFail);
+ await dialog.getByRole('button',{name:'重新获取状态',exact:true}).waitFor();
+ assert.equal(await dialog.locator('.cb-custom-list-row').count(),0,'stale rows hidden in read-failed state');
+ await page.evaluate(()=>{window.__cb.groupFixture.fail=false;window.__cb.groupFixture.readFail=false;});
+ await dialog.getByRole('button',{name:'重新获取状态',exact:true}).click();
+ await dialog.getByText('BackendSynced',{exact:true}).waitFor();
  assert.deepEqual(errors,[]);console.log('Custom group production checks passed');
  }
 }finally{await browser.close();await vite.close();}

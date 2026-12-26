@@ -26,23 +26,38 @@ try {
       { id: "a", process: "Telegram", target: "国际媒体" },
       { id: "b", process: "BankClient", target: "DIRECT" },
     ];
+    window.__cb.rules = rules;
     window.__cb.failSave = true;
+    window.__cb.failRemove = false;
+    window.__cb.failRead = false;
     window.__cb.saveRequests = 0;
+    window.__cb.removeRequests = 0;
+    window.__cb.readRequests = 0;
     window.__cb.setCommands({
-      process_rules_get: () => ({
-        rules,
-        targets: ["DIRECT", "REJECT", "国际媒体", "自动选择"],
-      }),
+      process_rules_get: () => {
+        window.__cb.readRequests++;
+        if (window.__cb.failRead) throw Error("mock read failure");
+        return {
+          rules: structuredClone(window.__cb.rules),
+          targets: ["DIRECT", "REJECT", "国际媒体", "自动选择"],
+        };
+      },
       process_rule_set: (args) => {
         window.__cb.saveRequests++;
         if (window.__cb.failSave) throw Error("mock failure");
-        const previous = rules.find((r) => r.id === args.id);
+        const previous = window.__cb.rules.find((r) => r.id === args.id);
         if (previous) Object.assign(previous, args);
-        else rules.push({ ...args, id: "new" });
+        else window.__cb.rules.push({ ...args, id: "new" });
       },
       process_rule_remove: ({ id }) => {
-        rules.splice(
-          rules.findIndex((r) => r.id === id),
+        window.__cb.removeRequests++;
+        if (window.__cb.failRemove) {
+          window.__cb.rules = window.__cb.rules.filter((r) => r.id !== id);
+          window.__cb.rules.push({ id: "backend", process: "SyncedApp", target: "自动选择" });
+          throw Error("rule not found");
+        }
+        window.__cb.rules.splice(
+          window.__cb.rules.findIndex((r) => r.id === id),
           1,
         );
       },
@@ -58,8 +73,18 @@ try {
   const dialog = page.getByRole("dialog");
   const input = dialog.getByRole("textbox");
   await input.fill("Telegram Desktop");
+  await page.evaluate(() => {
+    window.__cb.readsBeforeFailedSave = window.__cb.readRequests;
+  });
   await dialog.getByRole("button", { name: "保存", exact: true }).click();
   await page.waitForFunction(() => window.__cb.saveRequests === 1);
+  await page.waitForFunction(() => window.__cb.readRequests > window.__cb.readsBeforeFailedSave);
+  const saveNotice = await page.evaluate(() =>
+    (window.__cb.payloadLog.notification_publish || []).some(
+      (p) => (p.notice ?? p.input ?? p).source === "process-rule-a",
+    ),
+  );
+  assert(saveNotice, "Failed save must still publish error notification");
   await page.waitForTimeout(50);
   assert(await dialog.isVisible(), "Failed save must keep editor open");
   assert.equal(await input.inputValue(), "Telegram Desktop");
@@ -109,6 +134,46 @@ try {
   await page.getByText("为应用指定连接方式", { exact: true }).waitFor();
   await page.waitForTimeout(300);
   if (out) await page.screenshot({ path: `${out}/empty.png` });
+  // #951: failed remove reloads backend truth immediately, and failed save + failed reload
+  // closes the editor into the read-failed state with Retry and no stale table.
+  await page.evaluate(() => {
+    window.__cb.rules = [
+      { id: "r1", process: "OldApp", target: "DIRECT" },
+      { id: "r2", process: "KeepApp", target: "REJECT" },
+    ];
+    window.__cb.failRemove = true;
+    window.__cb.failSave = false;
+    window.__cb.failRead = false;
+  });
+  await page.evaluate(() => window.__cb.emit("profile://updated", null));
+  await page.getByText("OldApp", { exact: true }).waitFor();
+  await page.evaluate(() => {
+    window.__cb.readsBeforeFailedRemove = window.__cb.readRequests;
+  });
+  await page.getByRole("button", { name: "移除", exact: true }).first().click();
+  await page.waitForFunction(() => window.__cb.removeRequests === 3);
+  await page.waitForFunction(() => window.__cb.readRequests > window.__cb.readsBeforeFailedRemove);
+  await page.getByText("SyncedApp", { exact: true }).waitFor();
+  assert.equal(await page.getByText("OldApp", { exact: true }).count(), 0);
+  await page.getByRole("button", { name: "编辑", exact: true }).first().click();
+  const reloadDialog = page.getByRole("dialog");
+  await reloadDialog.getByRole("textbox").fill("WillFailReload");
+  await page.evaluate(() => {
+    window.__cb.failSave = true;
+    window.__cb.failRead = true;
+    window.__cb.readsBeforeReloadFail = window.__cb.readRequests;
+  });
+  await reloadDialog.getByRole("button", { name: "保存", exact: true }).click();
+  await page.waitForFunction(() => window.__cb.readRequests > window.__cb.readsBeforeReloadFail);
+  await reloadDialog.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "重新获取状态", exact: true }).waitFor();
+  assert.equal(await page.getByRole("table").count(), 0, "stale table hidden on read error");
+  await page.evaluate(() => {
+    window.__cb.failSave = false;
+    window.__cb.failRead = false;
+  });
+  await page.getByRole("button", { name: "重新获取状态", exact: true }).click();
+  await page.getByText("SyncedApp", { exact: true }).waitFor();
   await page.locator(".cb-primary-nav button", { hasText: "监测" }).click();
   await page.locator(".cb-connections-page").waitFor();
   await page.evaluate(() =>
