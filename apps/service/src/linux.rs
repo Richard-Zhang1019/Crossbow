@@ -1,5 +1,10 @@
 //! A single-user TUN session. The system manager grants only CAP_NET_ADMIN;
 //! the GUI owns a live socket, while this process owns the core and its routes.
+use crate::linux_peer::{
+    parse_proc_stat, parse_proc_status_uids, resolve_caller_pid_with, AuthorizedCaller,
+    PeerIdentity, ENV_CALLER_EXE_DEV, ENV_CALLER_EXE_INO, ENV_CALLER_PID, ENV_CALLER_STARTTIME,
+    ERR_UNAUTHORIZED_CALLER,
+};
 use crossbow_service::linux_network::{
     self as network, NetworkSnapshot, WireguardPlan, DEVICE, MARK, PRIORITY, PROTOCOL, TABLE,
     WIREGUARD_PRIORITY, WIREGUARD_TABLE,
@@ -20,6 +25,7 @@ use std::time::{Duration, Instant};
 const INSTALL: &str = "/usr/lib/crossbow";
 const SERVICE: &str = "/usr/lib/crossbow/crossbow-service";
 const CORE: &str = "/usr/lib/crossbow/mihomo";
+const PKEXEC: &str = "/usr/bin/pkexec";
 const RUNTIME: &str = "/run/crossbow-tun";
 const SOCKET: &str = "/run/crossbow-tun/control.sock";
 const JOURNAL: &str = "/run/crossbow-tun/network.json";
@@ -70,6 +76,7 @@ fn authorize() -> Result<(), String> {
         .filter(|owner| *owner > 0)
         .ok_or("缺少有效的 pkexec 调用用户")?;
     protected_install()?;
+    let caller = resolve_authorized_caller(owner)?;
     if Path::new(JOURNAL).symlink_metadata().is_ok() {
         return Err("上次 TUN 清理尚未完成，请先由原用户恢复网络；没有覆盖残留记录".into());
     }
@@ -102,9 +109,24 @@ fn authorize() -> Result<(), String> {
             "--property=TimeoutStopSec=10",
             "--property=UMask=0077",
             "--property=ExecStopPost=/usr/lib/crossbow/crossbow-service --cleanup",
-            SERVICE,
-            "--serve",
         ])
+        .arg(format!(
+            "--property=Environment={ENV_CALLER_PID}={}",
+            caller.pid
+        ))
+        .arg(format!(
+            "--property=Environment={ENV_CALLER_STARTTIME}={}",
+            caller.starttime
+        ))
+        .arg(format!(
+            "--property=Environment={ENV_CALLER_EXE_DEV}={}",
+            caller.exe_dev
+        ))
+        .arg(format!(
+            "--property=Environment={ENV_CALLER_EXE_INO}={}",
+            caller.exe_ino
+        ))
+        .args([SERVICE, "--serve"])
         .output()
         .map_err(|e| format!("启动系统服务失败：{e}"))?;
     if !result.status.success() {
@@ -128,7 +150,63 @@ fn own_directory(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn peer_uid(stream: &UnixStream) -> Result<u32, String> {
+fn read_proc_stat(pid: u32) -> Result<(u32, u64), String> {
+    let text = fs::read_to_string(format!("/proc/{pid}/stat"))
+        .map_err(|e| format!("读取进程状态失败：{e}"))?;
+    parse_proc_stat(&text)
+}
+
+fn read_proc_uids(pid: u32) -> Result<(u32, u32), String> {
+    let text = fs::read_to_string(format!("/proc/{pid}/status"))
+        .map_err(|e| format!("读取进程用户身份失败：{e}"))?;
+    parse_proc_status_uids(&text)
+}
+
+fn read_proc_exe_identity(pid: u32) -> Result<(u64, u64), String> {
+    let meta = fs::metadata(format!("/proc/{pid}/exe"))
+        .map_err(|e| format!("读取进程程序身份失败：{e}"))?;
+    Ok((meta.dev(), meta.ino()))
+}
+
+fn resolve_authorized_caller(owner: u32) -> Result<AuthorizedCaller, String> {
+    let immediate_ppid = unsafe { libc::getppid() };
+    if immediate_ppid <= 1 {
+        return Err("无法确认发起授权的桌面进程身份".into());
+    }
+    let pkexec_exe = fs::canonicalize(PKEXEC).map_err(|e| format!("无法定位 pkexec：{e}"))?;
+    let caller_pid = resolve_caller_pid_with(
+        owner,
+        immediate_ppid as u32,
+        &pkexec_exe,
+        read_proc_uids,
+        |pid| {
+            fs::read_link(format!("/proc/{pid}/exe"))
+                .and_then(fs::canonicalize)
+                .map_err(|e| e.to_string())
+        },
+        |pid| read_proc_stat(pid).map(|(ppid, _)| ppid),
+    )?;
+    let (_, starttime) = read_proc_stat(caller_pid)?;
+    let (exe_dev, exe_ino) = read_proc_exe_identity(caller_pid)?;
+    if read_proc_uids(caller_pid)? != (owner, owner) || read_proc_stat(caller_pid)?.1 != starttime {
+        return Err("授权调用进程在认证期间发生变化".into());
+    }
+    Ok(AuthorizedCaller {
+        uid: owner,
+        pid: caller_pid,
+        starttime,
+        exe_dev,
+        exe_ino,
+    })
+}
+
+fn caller_is_alive(caller: &AuthorizedCaller) -> bool {
+    read_proc_stat(caller.pid).is_ok_and(|(_, st)| st == caller.starttime)
+        && read_proc_exe_identity(caller.pid)
+            .is_ok_and(|(dev, ino)| dev == caller.exe_dev && ino == caller.exe_ino)
+}
+
+fn peer_credentials(stream: &UnixStream) -> Result<libc::ucred, String> {
     let mut credentials: libc::ucred = unsafe { std::mem::zeroed() };
     let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
     if unsafe {
@@ -146,7 +224,26 @@ fn peer_uid(stream: &UnixStream) -> Result<u32, String> {
     if len as usize != std::mem::size_of::<libc::ucred>() {
         return Err("invalid peer credentials".into());
     }
-    Ok(credentials.uid)
+    Ok(credentials)
+}
+
+fn verify_peer(stream: &UnixStream, caller: &AuthorizedCaller) -> Result<(), String> {
+    let ucred = peer_credentials(stream)?;
+    let pid = caller
+        .verify_ucred(ucred.uid, ucred.pid)
+        .map_err(str::to_string)?;
+    let (_, starttime) = read_proc_stat(pid).map_err(|_| ERR_UNAUTHORIZED_CALLER.to_string())?;
+    let (exe_dev, exe_ino) =
+        read_proc_exe_identity(pid).map_err(|_| ERR_UNAUTHORIZED_CALLER.to_string())?;
+    caller
+        .verify_identity(&PeerIdentity {
+            uid: ucred.uid,
+            pid,
+            starttime,
+            exe_dev,
+            exe_ino,
+        })
+        .map_err(str::to_string)
 }
 
 fn reply(stream: &mut UnixStream, value: Value) -> Result<(), String> {
@@ -790,10 +887,24 @@ fn controller_ready(address: SocketAddr, secret: &str) -> bool {
         .is_some_and(|n| response[..n].starts_with(b"HTTP/1.1 200"))
 }
 
-/// true means a normal stop: retain the authorized unit briefly for a restart.
-fn connection(mut stream: UnixStream) -> Result<bool, String> {
-    if peer_uid(&stream)? != uid() {
-        return Err("service belongs to another user".into());
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConnectionOutcome {
+    /// Authorized normal stop or status: retain the authorized unit briefly for restart.
+    Idle,
+    /// Unauthorized peer rejected before reading any command; keep serving normally.
+    Rejected,
+    /// Active session ended or service should shut down.
+    Shutdown,
+}
+
+fn connection(
+    mut stream: UnixStream,
+    caller: &AuthorizedCaller,
+) -> Result<ConnectionOutcome, String> {
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+    if let Err(error) = verify_peer(&stream, caller) {
+        let _ = reply(&mut stream, json!({"ok": false, "error": error}));
+        return Ok(ConnectionOutcome::Rejected);
     }
     stream
         .set_read_timeout(Some(Duration::from_millis(500)))
@@ -816,12 +927,12 @@ fn connection(mut stream: UnixStream) -> Result<bool, String> {
         Some("status") => {
             cleanup()?;
             reply(&mut stream, session.status())?;
-            return Ok(true);
+            return Ok(ConnectionOutcome::Idle);
         }
         Some("stop") => {
             session.stop()?;
             reply(&mut stream, json!({"ok":true,"stopped":true}))?;
-            return Ok(true);
+            return Ok(ConnectionOutcome::Idle);
         }
         Some("start") => {}
         _ => {
@@ -829,7 +940,7 @@ fn connection(mut stream: UnixStream) -> Result<bool, String> {
                 &mut stream,
                 json!({"ok":false,"error":"unknown command","stopped":true}),
             )?;
-            return Ok(true);
+            return Ok(ConnectionOutcome::Idle);
         }
     }
     if let Err(error) = session.start(&request) {
@@ -844,7 +955,7 @@ fn connection(mut stream: UnixStream) -> Result<bool, String> {
             json!({"ok":false,"error":error,"stopped":stopped}),
         )?;
         if stopped {
-            return Ok(true);
+            return Ok(ConnectionOutcome::Idle);
         }
     } else {
         reply(&mut stream, session.status())?;
@@ -856,7 +967,7 @@ fn connection(mut stream: UnixStream) -> Result<bool, String> {
         if STOP.load(Ordering::Relaxed) {
             eprintln!("TUN session stopping on service shutdown");
             session.stop()?;
-            return Ok(false);
+            return Ok(ConnectionOutcome::Shutdown);
         }
         if let Some(child) = session.child.as_mut() {
             if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
@@ -866,7 +977,7 @@ fn connection(mut stream: UnixStream) -> Result<bool, String> {
                     &mut stream,
                     json!({"ok":false,"error":"mihomo exited","stopped":true}),
                 );
-                return Ok(false);
+                return Ok(ConnectionOutcome::Shutdown);
             }
             if verify_due(last_verify, Instant::now(), VERIFY_INTERVAL) {
                 last_verify = Instant::now();
@@ -879,7 +990,7 @@ fn connection(mut stream: UnixStream) -> Result<bool, String> {
                         json!({"ok":false,"error":error,"stopped":recovery.is_ok()}),
                     );
                     recovery?;
-                    return Ok(false);
+                    return Ok(ConnectionOutcome::Shutdown);
                 }
             }
         }
@@ -889,7 +1000,7 @@ fn connection(mut stream: UnixStream) -> Result<bool, String> {
                 Some("stop") => match session.stop() {
                     Ok(()) => {
                         reply(&mut stream, json!({"ok":true,"stopped":true}))?;
-                        return Ok(true);
+                        return Ok(ConnectionOutcome::Idle);
                     }
                     Err(error) => reply(
                         &mut stream,
@@ -902,7 +1013,7 @@ fn connection(mut stream: UnixStream) -> Result<bool, String> {
             Err(error) => {
                 eprintln!("TUN session stopping on control connection error: {error}");
                 session.stop()?;
-                return Ok(false);
+                return Ok(ConnectionOutcome::Shutdown);
             }
         }
     }
@@ -910,6 +1021,7 @@ fn connection(mut stream: UnixStream) -> Result<bool, String> {
 
 fn serve() -> Result<(), String> {
     deny_same_uid_inspection()?;
+    let caller = AuthorizedCaller::from_env_with(uid(), |key| std::env::var(key).ok())?;
     own_directory(Path::new(RUNTIME))?;
     protected_install()?;
     cleanup()?;
@@ -937,13 +1049,17 @@ fn serve() -> Result<(), String> {
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let mut idle = Instant::now();
     let result = loop {
-        if STOP.load(Ordering::Relaxed) || idle.elapsed() >= Duration::from_secs(30) {
+        if STOP.load(Ordering::Relaxed)
+            || idle.elapsed() >= Duration::from_secs(30)
+            || !caller_is_alive(&caller)
+        {
             break Ok(());
         }
         match listener.accept() {
-            Ok((stream, _)) => match connection(stream) {
-                Ok(true) => idle = Instant::now(),
-                Ok(false) => break Ok(()),
+            Ok((stream, _)) => match connection(stream, &caller) {
+                Ok(ConnectionOutcome::Idle) => idle = Instant::now(),
+                Ok(ConnectionOutcome::Rejected) => {}
+                Ok(ConnectionOutcome::Shutdown) => break Ok(()),
                 Err(error) => break Err(error),
             },
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {

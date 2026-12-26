@@ -446,7 +446,7 @@ fn socket_identity_and_partial_frames_are_checked_without_network_changes() {
     reader
         .set_read_timeout(Some(Duration::from_millis(10)))
         .unwrap();
-    assert_eq!(peer_uid(&reader).unwrap(), uid());
+    assert_eq!(peer_credentials(&reader).unwrap().uid, uid());
     let mut buffer = Vec::new();
     writer.write_all(b"{\"cmd\":").unwrap();
     assert!(read_frame(&mut reader, &mut buffer).unwrap().is_none());
@@ -722,4 +722,73 @@ fn cleanup_removes_only_verified_own_resources_in_reverse_order() {
     assert_eq!(deleted_order, ["4:rule", "4:route:0"]);
     assert!(deleted_device);
     assert!(removed_journal);
+}
+
+#[test]
+fn control_connection_rejects_same_uid_non_authorized_process_and_accepts_authorized_caller() {
+    let self_pid = std::process::id();
+    let (_, self_starttime) = read_proc_stat(self_pid).unwrap();
+    let (self_dev, self_ino) = read_proc_exe_identity(self_pid).unwrap();
+    let self_caller = AuthorizedCaller {
+        uid: uid(),
+        pid: self_pid,
+        starttime: self_starttime,
+        exe_dev: self_dev,
+        exe_ino: self_ino,
+    };
+
+    let (server, _client) = UnixStream::pair().unwrap();
+    assert!(verify_peer(&server, &self_caller).is_ok());
+
+    let wrong_uid = AuthorizedCaller {
+        uid: uid().wrapping_add(1),
+        ..self_caller
+    };
+    assert_eq!(
+        verify_peer(&server, &wrong_uid).unwrap_err(),
+        crate::linux_peer::ERR_OTHER_USER
+    );
+
+    let wrong_starttime = AuthorizedCaller {
+        starttime: self_starttime.wrapping_add(1),
+        ..self_caller
+    };
+    assert_eq!(
+        verify_peer(&server, &wrong_starttime).unwrap_err(),
+        ERR_UNAUTHORIZED_CALLER
+    );
+
+    // Spawn a real same-UID child process to simulate a different authorized caller.
+    let mut other_proc = Command::new("/bin/sleep").arg("10").spawn().unwrap();
+    let other_pid = other_proc.id();
+    let (_, other_starttime) = read_proc_stat(other_pid).unwrap();
+    let (other_dev, other_ino) = read_proc_exe_identity(other_pid).unwrap();
+    let other_caller = AuthorizedCaller {
+        uid: uid(),
+        pid: other_pid,
+        starttime: other_starttime,
+        exe_dev: other_dev,
+        exe_ino: other_ino,
+    };
+
+    let (server, mut unauthorized_client) = UnixStream::pair().unwrap();
+    unauthorized_client
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    // Write a start request before rejection; connection() must reject before reading it.
+    unauthorized_client
+        .write_all(b"{\"cmd\":\"start\",\"config\":\"/nonexistent\",\"log\":\"/nonexistent\"}\n")
+        .unwrap();
+    assert_eq!(
+        connection(server, &other_caller).unwrap(),
+        ConnectionOutcome::Rejected
+    );
+    let mut reply_bytes = Vec::new();
+    unauthorized_client.read_to_end(&mut reply_bytes).unwrap();
+    let reply_json: Value = serde_json::from_slice(&reply_bytes).unwrap();
+    assert_eq!(reply_json["ok"], false);
+    assert_eq!(reply_json["error"], ERR_UNAUTHORIZED_CALLER);
+
+    let _ = other_proc.kill();
+    let _ = other_proc.wait();
 }

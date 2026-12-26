@@ -11,7 +11,7 @@
 检查通过后才请求系统授权。桌面保持普通用户权限，`pkexec` 只调用固定安装路径的 `crossbow-service --authorize`。它从 `PKEXEC_UID` 取得调用用户，启动固定名称的 systemd 临时服务 `crossbow-tun.service`：
 
 - 服务和 mihomo 以该用户身份运行，仅有 `CAP_NET_ADMIN`；不授予 root 文件访问权限，不给桌面或下载内核设置 setuid/file capability。
-- Unix socket 位于 `/run/crossbow-tun/control.sock`，目录 `0700`、socket `0600`；两端验证所属用户，桌面还验证服务程序身份。请求仅支持启动、状态和停止，不接受可执行程序路径或任意命令。
+- Unix socket 位于 `/run/crossbow-tun/control.sock`，目录 `0700`、socket `0600`。`--authorize` 记录发起 Polkit 授权的桌面进程身份（UID、PID、`/proc/<pid>/stat` 启动时间、`exe` 设备与 inode）并传入临时服务；服务在读取任何请求前通过 `SO_PEERCRED` 与 `/proc` 核对同一调用进程，拒绝其他 UID 及同 UID 的非授权进程且不中断空闲服务，授权进程退出后服务自动回收。桌面端同样验证所属用户与服务程序身份。请求仅支持启动、状态和停止，不接受可执行程序路径或任意命令。
 - 服务读取用户配置并生成受控副本，限制文件大小和 provider 相对路径，固定回环控制器及随机密钥，覆盖网络接管字段。订阅和覆写不能自行启用额外 TUN。
 - 桌面到服务的连接在整个 TUN 会话中保持打开。配置变化复用已有的服务重启流程，重新经过检查，不直接向特权内核热重载未经处理的配置。
 
@@ -80,6 +80,7 @@ GitHub Actions 的 ubuntu-24.04 runner 是一次性真实 VM：完整 systemd、
 | --- | --- | --- |
 | 服务安装（root 保护路径 + polkit action） | `install-service.sh` + 属主/权限断言 | 已验（CI VM） |
 | pkexec 系统授权与临时单元身份 | 真 `pkexec --authorize` + `systemctl show` 属性比对（MainPID/User/Transient/ExecStart） | 已验（CI VM） |
+| 同 UID 非授权进程控制套接字拦截 | 独立子进程发送 `status`/`start`/`stop` 均被拒绝且不中断服务 | 待 CI VM 复验（#947） |
 | TUN 资源注入（设备/表 20220/优先级 12020/protocol 242，双栈） | `ip -j` JSON 断言 | 已验（CI VM） |
 | 核心权限收敛（仅 CAP_NET_ADMIN） | `/proc/<pid>/status` CapEff | 已验（CI VM） |
 | 公网数据面 DIRECT 分流 | 真实 HTTP/HTTPS 请求 + 逐条匹配内核日志的连接地址、端口和 DIRECT 出口 | 已验（CI VM） |

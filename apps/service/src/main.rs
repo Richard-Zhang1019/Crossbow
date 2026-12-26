@@ -9,6 +9,8 @@ mod controller_proxy;
 mod core_process;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(any(target_os = "linux", test))]
+mod linux_peer;
 #[cfg(any(windows, target_os = "linux", test))]
 mod policy;
 #[cfg(windows)]
