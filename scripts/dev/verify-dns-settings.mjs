@@ -63,12 +63,15 @@ try {
     assert.equal(await proxy.inputValue(), "https://changed.test:8443/dns-query", "Failed save must keep the editable draft");
     assert.equal(await page.evaluate(() => window.__cb.dnsFixture.stored.proxy_nameservers[0]), "https://resolver.test/dns-query");
     assert.equal(await page.evaluate(() => window.__cb.calls.apply_overrides ?? 0), 0, "DNS must be one transaction, never two IPC writes");
+    await page.waitForFunction(() => (window.__cb.payloadLog.notification_publish ?? []).some((p) => p?.notice?.source === "dns-settings" && p?.notice?.kind === "error"));
     await capture("apply-failed");
     await page.evaluate(() => { window.__cb.dnsFixture.failSave = false; window.__cb.dnsFixture.delay = 350; });
     await save.click();
     assert(await proxy.isDisabled(), "Pending apply must freeze its draft");
     assert(await card.getByRole("radio", { name: "沿用订阅", exact: true }).isDisabled());
     await page.waitForFunction(() => window.__cb.calls.set_dns_settings === 2 && !document.querySelector(".cb-dns-fields").disabled);
+    await page.waitForFunction(() => (window.__cb.payloadLog.notification_resolve ?? []).filter((p) => p?.source === "dns-settings").length === 1);
+    assert.equal(await page.evaluate(() => (window.__cb.payloadLog.notification_publish ?? []).filter((p) => p?.notice?.source === "dns-settings" && (p?.notice?.kind === "success" || p?.notice?.kind === "info")).length), 0, "DNS save must not emit success/info notification");
     assert(await save.isDisabled());
   }
   await capture("light-custom");
@@ -93,6 +96,8 @@ try {
     await card.getByRole("radio", { name: "Inherit", exact: true }).click();
     await card.getByRole("button", { name: "Save & apply", exact: true }).click();
     await page.waitForFunction(() => window.__cb.dnsFixture.stored.mode === "inherit");
+    await page.waitForFunction(() => (window.__cb.payloadLog.notification_resolve ?? []).filter((p) => p?.source === "dns-settings").length === 2);
+    assert.equal(await page.evaluate(() => (window.__cb.payloadLog.notification_publish ?? []).filter((p) => p?.notice?.source === "dns-settings" && (p?.notice?.kind === "success" || p?.notice?.kind === "info")).length), 0, "DNS save (en) must not emit success/info notification");
     assert.equal(await card.getByRole("textbox").count(), 0);
   }
   assert.deepEqual(await page.evaluate(() => window.__cb.unknown), []);

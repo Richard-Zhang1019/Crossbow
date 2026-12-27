@@ -152,16 +152,16 @@ export default function StatsPage() {
     try {
       if (clear) {
         await ipc.clearTrafficStats();
+        void notify.resolve("stats-clear");
         if (!mounted.current) return;
         setSelected(null);
         setResult(null);
         await loadControl();
-        notify.info("stats.cleared", "stats-clear");
       } else {
         await ipc.setTrafficStatsPaused(!paused);
+        void notify.resolve("stats-control");
         if (!mounted.current) return;
         setPaused(!paused);
-        notify.info(paused ? "stats.resumed" : "stats.pausedNotice", "stats-control");
       }
     } catch (error) {
       if (!mounted.current) return;

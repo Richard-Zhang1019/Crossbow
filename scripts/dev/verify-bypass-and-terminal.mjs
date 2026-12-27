@@ -110,11 +110,19 @@ try {
   await page.evaluate(() => { window.__cb.bypassState.failNext = true; });
   await page.getByRole("button", { name: "保存规则", exact: true }).click();
   await page.waitForFunction(() => (window.__cb.calls.set_proxy_bypass ?? 0) === 1);
+  await page.waitForFunction(() =>
+    (window.__cb.payloadLog.notification_publish ?? []).some(
+      (p) => p?.notice?.source === "proxy-bypass" && p?.notice?.kind === "error",
+    ),
+  );
   assert.equal(await bypassArea.inputValue(), "*.corp.local\n10.20.0.0/16");
 
-  // Retry succeeds and persists entries
+  // Retry succeeds and persists entries without emitting success/info notifications
   await page.getByRole("button", { name: "保存规则", exact: true }).click();
   await page.waitForFunction(() => (window.__cb.calls.set_proxy_bypass ?? 0) === 2);
+  await page.waitForFunction(() =>
+    (window.__cb.payloadLog.notification_resolve ?? []).filter((p) => p?.source === "proxy-bypass").length === 1,
+  );
   assert.deepEqual(
     await page.evaluate(() => window.__cb.bypassState.entries),
     ["*.corp.local", "10.20.0.0/16"],
@@ -137,11 +145,39 @@ try {
   assert.equal(await remountedBypass.inputValue(), "*.corp.local\n10.20.0.0/16");
   assert.equal(await page.getByRole("button", { name: "保存规则", exact: true }).isDisabled(), true);
 
-  // Clear resets saved entries to empty
+  // Clear resets saved entries to empty without emitting success/info notifications
   await page.getByRole("button", { name: "清空自定义", exact: true }).click();
   await page.waitForFunction(() => (window.__cb.calls.set_proxy_bypass ?? 0) === 3);
+  await page.waitForFunction(() =>
+    (window.__cb.payloadLog.notification_resolve ?? []).filter((p) => p?.source === "proxy-bypass").length === 2,
+  );
   assert.deepEqual(await page.evaluate(() => window.__cb.bypassState.entries), []);
   assert.equal(await remountedBypass.inputValue(), "");
+
+  // English pass: save & clear emit no success/info notifications and resolve proxy-bypass
+  await page.evaluate(() => { window.__cb.emit("ui://lang", "en"); });
+  const enBypass = page.getByRole("textbox", { name: "System proxy bypass list", exact: true });
+  await enBypass.waitFor();
+  await enBypass.fill("git.internal");
+  await page.getByRole("button", { name: "Save bypass list", exact: true }).click();
+  await page.waitForFunction(() => (window.__cb.calls.set_proxy_bypass ?? 0) === 4);
+  await page.waitForFunction(() =>
+    (window.__cb.payloadLog.notification_resolve ?? []).filter((p) => p?.source === "proxy-bypass").length === 3,
+  );
+  await page.getByRole("button", { name: "Clear custom", exact: true }).click();
+  await page.waitForFunction(() => (window.__cb.calls.set_proxy_bypass ?? 0) === 5);
+  await page.waitForFunction(() =>
+    (window.__cb.payloadLog.notification_resolve ?? []).filter((p) => p?.source === "proxy-bypass").length === 4,
+  );
+  assert.equal(
+    await page.evaluate(() =>
+      (window.__cb.payloadLog.notification_publish ?? []).filter(
+        (p) => p?.notice?.source === "proxy-bypass" && (p?.notice?.kind === "success" || p?.notice?.kind === "info"),
+      ).length,
+    ),
+    0,
+    "Bypass save/clear must not emit success/info notifications",
+  );
 
   assert.deepEqual(errors, []);
   writeFileSync(
