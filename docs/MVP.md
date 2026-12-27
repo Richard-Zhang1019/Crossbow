@@ -29,7 +29,7 @@
 - **Windows 平台支持（M1.5）**——但 M0 期间 CI 持续验证 Windows 可编译，禁止引入 Windows 破坏性代码
 - JS 脚本覆写、覆写市场（M1）
 - sing-box 引擎切换（M1）
-- WebDAV / iCloud 同步（M1/M2）
+- WebDAV / iCloud 同步（原规划 M1/M2；#952 决策暂缓，当前以本地快照与配置包覆盖备份迁移，#510）
 - 轻量模式（M1）
 - 诊断向导（M1）
 - 规则命中统计（M3）
