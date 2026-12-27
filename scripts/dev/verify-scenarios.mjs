@@ -664,6 +664,77 @@ async function scenarioConnectionPause(page) {
   assert(await calls(page, "subscribe_connections") === subs, "暂停恢复不能重订阅");
   assert(await calls(page, "unsubscribe_connections") === unsubs, "暂停恢复不能退订");
 
+  // Over-1000 connections: default 1000-row window, full-snapshot filtering, and load-more.
+  await page.evaluate(() => {
+    let allRows = Array.from({ length: 1500 }, (_, idx) => {
+      const n = idx + 1;
+      const isTail = n > 1200;
+      return {
+        id: `bulk-${n}`,
+        host: isTail ? `tail-${n}.example.com:443` : `cdn-${n}.example.com:443`,
+        rule: "MATCH",
+        chains: isTail ? "HK-01" : "DIRECT",
+        process: isTail ? "TailApp" : "Chrome",
+        up: n,
+        down: n * 10,
+        network: "tcp",
+        kind: "HTTPS",
+        elapsed_ms: 1000 + n,
+      };
+    });
+    const project = (query = {}) => {
+      const q = (query.filter ?? "").trim().toLowerCase();
+      const filtered = q
+        ? allRows.filter((r) => [r.host, r.rule, r.chains, r.process].some((f) => f.toLowerCase().includes(q)))
+        : allRows;
+      const limit = query.limit && query.limit > 0 ? query.limit : 1000;
+      const sliced = filtered.slice(0, limit);
+      return {
+        rows: sliced,
+        upload_total: 1000,
+        download_total: 2000,
+        memory: 4096,
+        total: allRows.length,
+        matched: filtered.length,
+        truncated: filtered.length > sliced.length ? allRows.length : undefined,
+        apps: [
+          { process: "Chrome", count: 1200, up: 1, down: 2, maxElapsed: 2200 },
+          { process: "TailApp", count: 300, up: 1, down: 2, maxElapsed: 2500 },
+        ],
+      };
+    };
+    window.__cb.setCommands({
+      query_connections: ({ query }) => project(query),
+      close_connection: ({ id }) => {
+        allRows = allRows.filter((r) => r.id !== id);
+      },
+    });
+    window.__cb.emit("connections://data", project({ limit: 1000 }));
+  });
+  await page.locator(".cb-connections-window-bar", { hasText: "1–1000" }).waitFor();
+  await page.getByRole("button", { name: "加载更多（+500）", exact: true }).waitFor();
+  await page.locator(".cb-connection-search input").fill("no-such-host-999");
+  await page.getByText("无匹配连接", { exact: true }).waitFor();
+  assert(await page.getByText("暂无活跃连接", { exact: true }).count() === 0, "零命中搜索应显示无匹配连接而非暂无活跃连接");
+  await page.locator(".cb-connection-search input").fill("tail-1350");
+  await page.locator(".cb-connection-row", { hasText: "tail-1350.example.com:443" }).waitFor();
+  await page.locator(".cb-connection-search input").fill("");
+  await page.getByRole("button", { name: "加载更多（+500）", exact: true }).click();
+  await page.locator(".cb-connections-window-bar", { hasText: "1–1500" }).waitFor();
+  await page.getByRole("button", { name: "收起至前 1000", exact: true }).waitFor();
+  // Closing a single filtered row while paused must sync total/matched and hide stale load-more bar.
+  await page.locator(".cb-connection-search input").fill("tail-1350");
+  const tailRow = page.locator(".cb-connection-row", { hasText: "tail-1350.example.com:443" });
+  await tailRow.waitFor();
+  await page.getByRole("button", { name: "暂停", exact: true }).click();
+  await tailRow.getByRole("button", { name: "操作", exact: true }).click();
+  await page.locator(".cb-row-menu").getByRole("button", { name: "断开", exact: true }).click();
+  await page.getByText("无匹配连接", { exact: true }).waitFor();
+  assert(await page.locator(".cb-connections-window-bar").count() === 0, "断开唯一命中行后不应显示窗口栏或加载更多");
+  await page.getByRole("button", { name: "已暂停（点击恢复）", exact: true }).click();
+  await page.locator(".cb-connection-search input").fill("");
+  await page.evaluate(() => window.__cb.setCommands({ query_connections: null, close_connection: null }));
+
   await page.evaluate(() => {
     window.__cb.releaseProfileReads = [];
     window.__cb.setCommands({ list_profiles: () => new Promise(resolve => window.__cb.releaseProfileReads.push(resolve)) });

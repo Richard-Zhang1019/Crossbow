@@ -220,12 +220,30 @@ export interface ConnRow {
   elapsed_ms: number | null;
 }
 
+export interface ConnProcessAgg {
+  process: string;
+  count: number;
+  up: number;
+  down: number;
+  maxElapsed: number | null;
+}
+
+export interface ConnQuery {
+  filter: string;
+  unknownProcessOnly: boolean;
+  sort: string;
+  limit: number;
+}
+
 export interface ConnSnapshot {
   rows: ConnRow[];
   upload_total: number | null;
   download_total: number | null;
   memory: number | null;
   truncated?: number;
+  total?: number;
+  matched?: number;
+  apps?: ConnProcessAgg[];
 }
 
 export interface LogEntry {
@@ -658,6 +676,8 @@ export const ipc = {
     invoke<void>("subscribe_connections", { subscriber, includeProcesses }),
   unsubscribeConnections: (subscriber: string) =>
     invoke<void>("unsubscribe_connections", { subscriber }),
+  queryConnections: (query: ConnQuery, paused: boolean) =>
+    invoke<ConnSnapshot | null>("query_connections", { query, paused }),
   subscribeLogs: (subscriber: string) => invoke<LogSnapshot>("subscribe_logs", { subscriber }),
   clearLogs: () => invoke<LogSnapshot>("clear_logs"),
   unsubscribeLogs: (subscriber: string) => invoke<void>("unsubscribe_logs", { subscriber }),

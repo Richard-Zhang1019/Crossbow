@@ -412,6 +412,187 @@ fn compact_connections_handles_empty() {
     assert_eq!(v["rows"].as_array().unwrap().len(), 0);
 }
 
+fn synthetic_1500_connections_json() -> String {
+    let conns: Vec<serde_json::Value> = (1..=1500)
+        .map(|n| {
+            let is_tail = n > 1200;
+            serde_json::json!({
+                "id": format!("c{n}"),
+                "upload": n,
+                "download": n * 10,
+                "start": "2026-10-04T12:00:00Z",
+                "chains": [if is_tail { "HK-01" } else { "DIRECT" }],
+                "rule": if is_tail { "DomainSuffix" } else { "MATCH" },
+                "rulePayload": if is_tail { "tail.example.com" } else { "" },
+                "metadata": {
+                    "network": "tcp",
+                    "type": "HTTPS",
+                    "host": if is_tail {
+                        format!("tail-{n}.example.com")
+                    } else {
+                        format!("cdn-{n}.example.com")
+                    },
+                    "destinationPort": "443",
+                    "process": if is_tail { "TailApp" } else { "Chrome" }
+                }
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "uploadTotal": 1000,
+        "downloadTotal": 2000,
+        "memory": 4096,
+        "connections": conns,
+    })
+    .to_string()
+}
+
+#[test]
+fn connections_snapshot_projects_filter_sort_apps_and_window_beyond_1000_rows() {
+    let raw = synthetic_1500_connections_json();
+    let snapshot = connections::parse_connections(&raw, None).unwrap();
+
+    let default_view = serde_json::to_value(snapshot.project(&ConnQuery::default())).unwrap();
+    assert_eq!(default_view["rows"].as_array().unwrap().len(), 1000);
+    assert_eq!(default_view["total"], 1500);
+    assert_eq!(default_view["matched"], 1500);
+    assert_eq!(default_view["truncated"], 1500);
+    let apps = default_view["apps"].as_array().unwrap();
+    let tail_app = apps.iter().find(|a| a["process"] == "TailApp").unwrap();
+    let chrome = apps.iter().find(|a| a["process"] == "Chrome").unwrap();
+    assert_eq!(tail_app["count"], 300);
+    assert_eq!(chrome["count"], 1200);
+
+    let filtered = serde_json::to_value(snapshot.project(&ConnQuery {
+        filter: "tail-1350".into(),
+        unknown_process_only: false,
+        sort: "default".into(),
+        limit: Some(1000),
+    }))
+    .unwrap();
+    assert_eq!(filtered["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered["rows"][0]["id"], "c1350");
+    assert_eq!(filtered["total"], 1500);
+    assert_eq!(filtered["matched"], 1);
+    assert!(filtered.get("truncated").is_none());
+
+    let expanded = serde_json::to_value(snapshot.project(&ConnQuery {
+        filter: String::new(),
+        unknown_process_only: false,
+        sort: "down".into(),
+        limit: Some(2000),
+    }))
+    .unwrap();
+    assert_eq!(expanded["rows"].as_array().unwrap().len(), 1500);
+    assert_eq!(expanded["rows"][0]["id"], "c1500");
+    assert_eq!(expanded["total"], 1500);
+    assert_eq!(expanded["matched"], 1500);
+    assert!(expanded.get("truncated").is_none());
+}
+
+#[test]
+fn wshub_query_connections_supports_pause_freeze_and_prune() {
+    let hub = WsHub::default();
+    let full = connections::parse_connections(&synthetic_1500_connections_json(), None).unwrap();
+    let empty = connections::parse_connections(r#"{"connections":[]}"#, None).unwrap();
+    hub.connections_state.lock().unwrap().latest = Some(full);
+
+    let tail_query = ConnQuery {
+        filter: "tail-1350".into(),
+        unknown_process_only: false,
+        sort: "default".into(),
+        limit: Some(1000),
+    };
+    let paused =
+        serde_json::to_value(hub.query_connections(tail_query.clone(), true).unwrap()).unwrap();
+    assert_eq!(paused["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(paused["rows"][0]["id"], "c1350");
+
+    // Live updates arrive while paused: frozen view must stay intact.
+    hub.connections_state.lock().unwrap().latest = Some(empty);
+    let still_paused =
+        serde_json::to_value(hub.query_connections(tail_query.clone(), true).unwrap()).unwrap();
+    assert_eq!(still_paused["rows"].as_array().unwrap().len(), 1);
+
+    // Pruning a closed connection removes it from frozen view as well.
+    hub.prune_connection("c1350");
+    let after_prune =
+        serde_json::to_value(hub.query_connections(tail_query.clone(), true).unwrap()).unwrap();
+    assert_eq!(after_prune["rows"].as_array().unwrap().len(), 0);
+
+    // Resuming switches back to latest live snapshot.
+    let resumed = serde_json::to_value(hub.query_connections(tail_query, false).unwrap()).unwrap();
+    assert_eq!(resumed["total"], 0);
+}
+
+#[test]
+fn wshub_connections_state_resets_when_last_process_view_releases_and_freezes_lazily() {
+    let hub = WsHub::default();
+    let full = connections::parse_connections(&synthetic_1500_connections_json(), None).unwrap();
+    let empty = connections::parse_connections(r#"{"connections":[]}"#, None).unwrap();
+
+    // Pausing before the first snapshot arrives must lazily freeze the first snapshot
+    // and still record state.query so live ticks match the current filter on resume.
+    let q = ConnQuery {
+        filter: "tail-1350".into(),
+        unknown_process_only: false,
+        sort: "down".into(),
+        limit: Some(3000),
+    };
+    assert!(hub.query_connections(q.clone(), true).is_none());
+    {
+        let state = hub.connections_state.lock().unwrap();
+        assert!(state.paused);
+        assert!(state.frozen.is_none());
+        assert_eq!(state.query, q);
+    }
+    hub.connections_state.lock().unwrap().latest = Some(full);
+    let captured = serde_json::to_value(hub.query_connections(q.clone(), true).unwrap()).unwrap();
+    assert_eq!(captured["total"], 1500);
+    assert_eq!(captured["rows"].as_array().unwrap().len(), 1);
+
+    // Later live updates must not replace the lazily captured frozen snapshot.
+    hub.connections_state.lock().unwrap().latest = Some(empty);
+    let still_frozen =
+        serde_json::to_value(hub.query_connections(q.clone(), true).unwrap()).unwrap();
+    assert_eq!(still_frozen["total"], 1500);
+    assert_eq!(still_frozen["rows"].as_array().unwrap().len(), 1);
+
+    // Releasing Home while ConnectionsPage remains must preserve query/frozen/paused.
+    hub.want_connections("conn-page", true);
+    hub.want_connections("home", false);
+    hub.release("connections", "home");
+    {
+        let state = hub.connections_state.lock().unwrap();
+        assert!(state.paused);
+        assert!(state.frozen.is_some());
+        assert_eq!(state.query, q);
+    }
+
+    // Releasing the last process-aware subscriber (ConnectionsPage) while Home stays
+    // must reset query/frozen/paused while keeping latest for Home.
+    hub.want_connections("home", false);
+    hub.release("connections", "conn-page");
+    {
+        let state = hub.connections_state.lock().unwrap();
+        assert!(!state.paused);
+        assert!(state.frozen.is_none());
+        assert_eq!(state.query, ConnQuery::default());
+        assert!(state.latest.is_some());
+    }
+
+    // unsubscribe_all clears all cached connection state.
+    hub.query_connections(q, true);
+    hub.unsubscribe_all();
+    {
+        let state = hub.connections_state.lock().unwrap();
+        assert!(!state.paused);
+        assert!(state.frozen.is_none());
+        assert!(state.latest.is_none());
+        assert_eq!(state.query, ConnQuery::default());
+    }
+}
+
 /// 页面通道心跳与冻结判定：订阅即有心跳；阈值内不算冻结、归零即冻结；
 /// logs 不参与判定（事件驱动，静默属正常）；退订（wanted 移除）后
 /// 不再参与判定。#111

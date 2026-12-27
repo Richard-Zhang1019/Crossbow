@@ -40,6 +40,7 @@ const SYNC_OK: &[&str] = &[
     "unsubscribe_traffic",
     "subscribe_connections",
     "unsubscribe_connections",
+    "query_connections",
     "subscribe_logs",
     "unsubscribe_logs",
     "clear_logs",
