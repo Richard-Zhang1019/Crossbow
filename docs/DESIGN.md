@@ -82,9 +82,9 @@ Linux 复用 Tauri 壳和 Rust 配置逻辑；第一阶段仅承诺 CachyOS x86_
 | 策略组一键并发基准测速、结果就地排序 | Surge | ✅ 代理页核心交互 |
 | 连接面板（按规则/策略/进程聚合、单连接断开） | Surge | ✅ |
 | Merge + Script 双覆写、按订阅挂载 | Verge Rev / Mihomo Party | ✅ |
-| WebDAV 备份恢复 | Mihomo Party | ✅ + iCloud 快照 |
+| WebDAV 备份恢复 | Mihomo Party | ⏸ 暂缓（#952；当前以本地快照 + 配置包覆盖，#510） |
 | 订阅导入即用（深链接/剪贴板识别） | Shadowrocket | ✅ |
-| iCloud 跨设备配置同步 | 竞品均无（Apple 生态独有机会） | ✅ 差异化 |
+| iCloud 跨设备配置同步 | 竞品均无（Apple 生态独有机会） | ⏸ 暂缓（#952；排在 iOS 首版之后，见 [IOS-ROADMAP.md](IOS-ROADMAP.md)） |
 | 步骤化网络诊断向导 | 自研（竞品均无） | ✅ |
 | MitM 抓包、按需规则等 Surge 高级能力 | Surge | ⏸ 远期评估 |
 
@@ -126,7 +126,7 @@ Linux 复用 Tauri 壳和 Rust 配置逻辑；第一阶段仅承诺 CachyOS x86_
 - NetworkExtension PacketTunnelProvider 承载流量；App 与扩展通过 App Group 共享配置。
 
 **共享大脑：crossbow-core（Rust crate）**
-- 承载：Profile/订阅管理、覆写链（merge/JS）、配置渲染（→ mihomo YAML 或 sing-box JSON）、备份快照、iCloud 同步协议、诊断逻辑。
+- 承载：Profile/订阅管理、覆写链（merge/JS）、配置渲染（→ mihomo YAML 或 sing-box JSON）、备份快照与配置包（#510；远程/iCloud 同步暂缓，#952）、诊断逻辑。
 - macOS / Windows 经 Tauri 直接调用；iOS 经 **UniFFI** 生成 Swift 绑定、以静态链接进 App 与扩展（扩展内只做只读配置消费）。
 
 ### 3.3 内核策略
@@ -152,7 +152,7 @@ Linux 复用 Tauri 壳和 Rust 配置逻辑；第一阶段仅承诺 CachyOS x86_
 | 开机自启 | SMAppService (LoginItem) | 注册表 Run / 计划任务 |
 | 托盘 | Tauri tray 插件 | 同左 |
 | 深链接 | `crossbow://import?url=...` 注册 | 注册表 URL Protocol |
-| 跨设备同步 | iCloud（iOS ↔ macOS） | Windows 暂不同步，配置文件可导入导出（M3 评估 OneDrive/WebDAV 桥） |
+| 跨设备同步 | ⏸ 暂缓（#952；iCloud 排在 iOS 首版之后，见 [IOS-ROADMAP.md](IOS-ROADMAP.md)） | ⏸ 暂缓（#952；当前通过本地配置包导入导出迁移，#510） |
 | 密钥存储 | Keychain | Windows 凭据管理器（Credential Manager，经 `keyring` crate） |
 
 **Windows 服务模式安全细则**（对照 Verge LPE 教训）：
@@ -169,7 +169,7 @@ Profile        订阅/本地配置档案: id, name, type(remote/local), url, int
                content(YAML), chain(覆写链引用), lastUpdated, trafficInfo
 Override       覆写: id, name, type(yaml-merge|js), scope(profiles[]), enabled, content
 EngineConfig   内核: engine(mihomo|singbox), channel(stable|alpha), mixedPort, tunEnabled...
-SyncState      iCloud 同步账本: 实体版本向量、冲突策略(最新胜出+快照兜底)
+SyncState      （暂缓，#952）iCloud 同步账本预留概念，当前未实现
 Diagnostics    诊断报告: 步骤、结果、修复动作
 ```
 
@@ -195,7 +195,7 @@ Diagnostics    诊断报告: 步骤、结果、修复动作
 连接        实时连接表：规则/进程/目标/上下行，过滤、暂停、单条断开
 日志        内核日志分级过滤 + 虚拟滚动
 规则        规则集只读视图 + 命中统计（v1.0）
-设置        内核 / 系统代理 / TUN / 外观 / 热键 / iCloud 同步 / WebDAV / 关于
+设置        内核 / 系统代理 / TUN / 外观 / 热键 / 关于
 ```
 
 ### 4.2 iOS 信息架构（TabView）
@@ -203,7 +203,7 @@ Diagnostics    诊断报告: 步骤、结果、修复动作
 ```
 首页        连接总开关（大按钮）、当前节点、实时速率、已用流量
 代理        策略组 → 节点选择（原生列表 + 测速）
-配置        订阅管理（导入/更新）、与 macOS 同步状态
+配置        订阅管理（导入/更新）
 更多        设置、诊断向导、日志、关于
 ```
 
@@ -219,7 +219,7 @@ Diagnostics    诊断报告: 步骤、结果、修复动作
 
 **M1 · macOS 完整版（口碑线）**
 - ~~TUN~~（暂缓，见 §3.3；真实使用反馈确认需求后再评估）
-- JS 脚本覆写、覆写示例市场；WebDAV + 本地快照备份
+- JS 脚本覆写、覆写示例市场；本地快照与配置包备份（#510；WebDAV 暂缓，#952）
 - 轻量模式（GUI 退出留核）；连接页完整交互（断开、进程聚合）
 - 网络诊断向导；sing-box 引擎切换；图表完整版
 
@@ -231,11 +231,11 @@ Diagnostics    诊断报告: 步骤、结果、修复动作
 
 **M2 · iOS 版（差异化线）**
 - SwiftUI App + PacketTunnelProvider（libbox）+ App Group 配置共享
-- crossbow-core 经 UniFFI 静态链接；iCloud 双端同步（Profile/选择/设置）
+- crossbow-core 经 UniFFI 静态链接；iCloud 双端同步暂缓至 iOS 首版之后（见 [IOS-ROADMAP.md](IOS-ROADMAP.md) / #952）
 - TestFlight 公测 → App Store 上架
 
 **M3 · 打磨**
-- 规则命中统计；请求复制 cURL；DNS 泄漏检测面板；iOS 小组件/快捷指令；Windows OneDrive/WebDAV 同步桥评估
+- 规则命中统计；请求复制 cURL；DNS 泄漏检测面板；iOS 小组件/快捷指令；Windows OneDrive/WebDAV 同步桥暂缓（#952）
 
 ### 4.4 三张「王牌交互」
 
