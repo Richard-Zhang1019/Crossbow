@@ -126,6 +126,9 @@ impl ControllerProxy {
         }
         crate::policy::validate_secret(&client_secret)?;
         crate::policy::validate_secret(&upstream_secret)?;
+        if client_secret == upstream_secret {
+            return Err("controller proxy client and upstream secrets must differ".into());
+        }
         let listener = TcpListener::bind(listen_addr)
             .map_err(|e| format!("controller port {listen_addr} unavailable: {e}"))?;
         listener

@@ -162,6 +162,7 @@ fn rejects_non_loopback_low_port_self_loop_and_invalid_secrets() {
             CLIENT_SECRET,
             "has space 1234567890",
         ),
+        (ok_listen, ok_upstream, CLIENT_SECRET, CLIENT_SECRET),
     ];
     for (listen, upstream, client_secret, upstream_secret) in cases {
         assert!(
