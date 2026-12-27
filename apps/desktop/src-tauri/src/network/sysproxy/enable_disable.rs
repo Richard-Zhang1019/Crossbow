@@ -1,12 +1,10 @@
 //! 系统代理启停、主服务重应用、归属核对与 TUN 期间系统代理切换。
 
-#[cfg(windows)]
-use super::windows;
 #[cfg(any(target_os = "macos", test))]
 use super::RecoveryProxyState;
 use super::{
     Journal, ProxyEndpoint, ServiceSnapshot, SuspendedSysProxy, SysProxyBackend, SysProxyManager,
-    WindowsProxyConfig,
+    WindowsProxyConfig, WININET_PROXY_TYPE_AUTO_DETECT, WININET_PROXY_TYPE_AUTO_PROXY_URL,
 };
 use std::collections::BTreeMap;
 
@@ -454,19 +452,12 @@ impl<B: SysProxyBackend> SysProxyManager<B> {
         let endpoints_owned = endpoint_owned(&current.web, port)
             && endpoint_owned(&current.secure, port)
             && endpoint_owned(&current.socks, port);
-        #[cfg(windows)]
-        {
-            endpoints_owned
-                && current.windows.as_ref().is_none_or(|config| {
-                    config.pac_url.is_empty()
-                        && config.flags & windows::PROXY_TYPE_AUTO_PROXY_URL == 0
-                        && config.flags & windows::PROXY_TYPE_AUTO_DETECT == 0
-                })
-        }
-        #[cfg(not(windows))]
-        {
-            endpoints_owned
-        }
+        endpoints_owned
+            && current.windows.as_ref().is_none_or(|config| {
+                config.pac_url.is_empty()
+                    && config.flags & WININET_PROXY_TYPE_AUTO_PROXY_URL == 0
+                    && config.flags & WININET_PROXY_TYPE_AUTO_DETECT == 0
+            })
     }
 
     pub(super) fn service_untouched_since_suspend(
