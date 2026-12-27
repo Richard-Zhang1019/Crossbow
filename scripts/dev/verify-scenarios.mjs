@@ -685,6 +685,99 @@ async function scenarioConnectionPause(page) {
   await page.screenshot({ path: path.join(dir, "profiles-read-after.png") });
 
   console.log(`  配置读取竞态截图：${dir}/profiles-read-after.png`);
+  // Partial failure must preserve the previous aligned snapshot and report all rejected reads.
+  const activeNewProfile = page.locator(".cb-profile-list-item", { hasText: "New profile" });
+  assert(
+    await activeNewProfile.locator(".cb-profile-active-pill").count() === 1,
+    "部分失败前当前配置应为 New profile",
+  );
+  const prevReadErrors = await page.evaluate(() =>
+    (window.__cb.payloadLog.notification_publish ?? []).filter((p) => p?.notice?.source === "profiles-read").length,
+  );
+  const prevReadResolves = await page.evaluate(() =>
+    (window.__cb.payloadLog.notification_resolve ?? []).filter((p) => p?.source === "profiles-read").length,
+  );
+  await page.evaluate(() => {
+    const now = Math.floor(Date.now() / 1000);
+    window.__cb.setCommands({
+      list_profiles: [
+        { id: "p-b", name: "Partial profile B", kind: "remote", url: "", update_interval_min: 0, override_ids: [] },
+      ],
+      active_profile_id: () => {
+        throw new Error("active read failed");
+      },
+      profile_statuses: [
+        { id: "p-b", last_success: now - 60, failure: "partial status leak", failure_at: now - 30 },
+      ],
+    });
+    window.__cb.emit("profile://updated", "p-b");
+  });
+  await eventually(page, "单路失败上报 profiles-read 错误", () =>
+    page.evaluate((prev) => {
+      const items = (window.__cb.payloadLog.notification_publish ?? []).filter(
+        (p) => p?.notice?.source === "profiles-read",
+      );
+      return items.length > prev && items[items.length - 1]?.notice?.details?.includes("active read failed");
+    }, prevReadErrors),
+  );
+  assert(await activeNewProfile.count() === 1, "单路失败必须保留旧列表");
+  assert(await activeNewProfile.locator(".cb-profile-active-pill").count() === 1, "单路失败必须保留旧激活标记");
+  assert(await page.locator(".cb-profile-list-item", { hasText: "Partial profile B" }).count() === 0, "单路失败不得写入新列表");
+  assert(await page.locator(".cb-profile-detail", { hasText: "partial status leak" }).count() === 0, "单路失败不得泄漏新状态");
+
+  const prevTwoErrors = await page.evaluate(() =>
+    (window.__cb.payloadLog.notification_publish ?? []).filter((p) => p?.notice?.source === "profiles-read").length,
+  );
+  await page.evaluate(() => {
+    window.__cb.setCommands({
+      list_profiles: () => {
+        throw new Error("list read failed");
+      },
+      active_profile_id: "p-b",
+      profile_statuses: () => {
+        throw new Error("status read failed");
+      },
+    });
+    window.__cb.emit("profile://updated", "p-b");
+  });
+  await eventually(page, "多路失败保留全部错误原因", () =>
+    page.evaluate((prev) => {
+      const items = (window.__cb.payloadLog.notification_publish ?? []).filter(
+        (p) => p?.notice?.source === "profiles-read",
+      );
+      const details = items[items.length - 1]?.notice?.details ?? "";
+      return items.length > prev && details.includes("list read failed") && details.includes("status read failed");
+    }, prevTwoErrors),
+  );
+  assert(await activeNewProfile.count() === 1, "多路失败必须继续保留旧列表");
+  assert(await activeNewProfile.locator(".cb-profile-active-pill").count() === 1, "多路失败必须继续保留旧激活标记");
+
+  await page.evaluate(() => {
+    const now = Math.floor(Date.now() / 1000);
+    window.__cb.setCommands({
+      list_profiles: [
+        { id: "p-b", name: "Recovered profile B", kind: "remote", url: "", update_interval_min: 0, override_ids: [] },
+      ],
+      active_profile_id: "p-b",
+      profile_statuses: [
+        { id: "p-b", last_success: now - 60, failure: "recovered status note", failure_at: now - 30 },
+      ],
+    });
+    window.__cb.emit("profile://updated", "p-b");
+  });
+  const recoveredItem = page.locator(".cb-profile-list-item", { hasText: "Recovered profile B" });
+  await recoveredItem.waitFor();
+  assert(await recoveredItem.locator(".cb-profile-active-pill").count() === 1, "恢复后列表与激活状态应同步对齐");
+  await page.locator(".cb-profile-detail", { hasText: "recovered status note" }).waitFor();
+  await eventually(page, "恢复成功解除 profiles-read 错误", () =>
+    page.evaluate((prev) => {
+      const items = (window.__cb.payloadLog.notification_resolve ?? []).filter(
+        (p) => p?.source === "profiles-read",
+      );
+      return items.length > prev;
+    }, prevReadResolves),
+  );
+
   await page.evaluate(() => window.__cb.setCommands({
     import_profile_content: () => new Promise(resolve => { window.__cb.completeImport = resolve; }),
   }));
