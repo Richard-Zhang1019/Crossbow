@@ -38,6 +38,16 @@ impl std::fmt::Display for HttpError {
 }
 
 #[cfg(any(windows, test))]
+pub(crate) fn require_pipe_expected_pid(expected_pid: Option<u32>) -> io::Result<u32> {
+    expected_pid.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "named pipe connection requires expected server pid",
+        )
+    })
+}
+
+#[cfg(any(windows, test))]
 pub(crate) fn verify_pipe_server_pid(actual_pid: Option<u32>, expected_pid: u32) -> io::Result<()> {
     match actual_pid {
         Some(pid) if pid == expected_pid => Ok(()),
@@ -216,6 +226,7 @@ impl WindowsPipeStream {
         };
         use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
 
+        let expected_pid = require_pipe_expected_pid(expected_server_pid)?;
         let wide: Vec<u16> = std::ffi::OsStr::new(name)
             .encode_wide()
             .chain(std::iter::once(0))
@@ -238,9 +249,7 @@ impl WindowsPipeStream {
                     read_timeout: std::sync::Mutex::new(None),
                     write_timeout: std::sync::Mutex::new(None),
                 };
-                if let Some(expected_pid) = expected_server_pid {
-                    verify_pipe_server_pid(stream.server_pid().ok(), expected_pid)?;
-                }
+                verify_pipe_server_pid(stream.server_pid().ok(), expected_pid)?;
                 return Ok(stream);
             }
             let err = io::Error::last_os_error();
@@ -980,6 +989,10 @@ mod tests {
 
     #[test]
     fn verify_pipe_server_pid_accepts_match_and_rejects_mismatch_or_missing() {
+        assert_eq!(require_pipe_expected_pid(Some(4242)).unwrap(), 4242);
+        let no_expected = require_pipe_expected_pid(None).unwrap_err();
+        assert_eq!(no_expected.kind(), io::ErrorKind::PermissionDenied);
+
         assert!(verify_pipe_server_pid(Some(4242), 4242).is_ok());
         let mismatch = verify_pipe_server_pid(Some(9999), 4242).unwrap_err();
         assert_eq!(mismatch.kind(), io::ErrorKind::PermissionDenied);
@@ -1121,6 +1134,29 @@ mod tests {
             0,
             "mismatched pipe server must never receive HTTP request bytes"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_named_pipe_rejects_missing_expected_pid_before_connecting() {
+        let ep = ControllerEndpoint::NamedPipe {
+            name: format!(
+                r"\\.\pipe\crossbow-no-expected-pid-{}",
+                uuid::Uuid::new_v4().simple()
+            ),
+        };
+        let err = http_request_verified(
+            &ep,
+            "",
+            "GET",
+            "/version",
+            None,
+            Duration::from_secs(1),
+            1024,
+            None,
+        )
+        .unwrap_err();
+        assert!(matches!(err, HttpError::PermissionDenied(_)), "{err:?}");
     }
 
     #[cfg(windows)]

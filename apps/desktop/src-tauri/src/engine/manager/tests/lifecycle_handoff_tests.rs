@@ -749,10 +749,11 @@ fn windows_adopt_external_verifies_named_pipe_server_pid_and_rejects_impostor() 
     use std::os::windows::ffi::OsStrExt;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
-    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE,
+    };
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, FlushFileBuffers, ReadFile, WriteFile, GENERIC_READ, GENERIC_WRITE,
-        OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
+        CreateFileW, FlushFileBuffers, ReadFile, WriteFile, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
     };
     use windows_sys::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
@@ -849,18 +850,30 @@ fn windows_adopt_external_verifies_named_pipe_server_pid_and_rejects_impostor() 
     // Avoid killing the test runner itself on Drop.
     mgr_ok.shared.inner.lock().unwrap().detached = true;
 
-    // 2. Impostor pipe (served by current_pid, descriptor points to child_pid) -> rejected.
-    let dir_impostor = tempfile::tempdir().unwrap();
-    let mut sleeper = crate::process::command("powershell")
-        .args(["-NoProfile", "-Command", "Start-Sleep -Seconds 30"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    let child_pid = sleeper.id();
+    struct ChildGuard(Child);
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
     let ps_exe =
         PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
             .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+
+    // 2. Impostor pipe (served by current_pid, descriptor points to child_pid) -> rejected.
+    let dir_impostor = tempfile::tempdir().unwrap();
+    let sleeper = ChildGuard(
+        crate::process::command(&ps_exe)
+            .args(["-NoProfile", "-Command", "Start-Sleep -Seconds 30"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let child_pid = sleeper.0.id();
+    assert_eq!(process_matches_binary(child_pid, &ps_exe), Some(true));
     let mgr_impostor = CoreManager::new(ps_exe.clone(), dir_impostor.path().to_path_buf());
     mgr_impostor
         .shared
@@ -868,18 +881,20 @@ fn windows_adopt_external_verifies_named_pipe_server_pid_and_rejects_impostor() 
         .unwrap();
     assert!(!mgr_impostor.adopt_external(noop_death()));
     assert!(mgr_impostor.controller().is_none());
-    let _ = sleeper.kill();
-    let _ = sleeper.wait();
+    assert!(!Shared::descriptor_path(dir_impostor.path()).exists());
+    drop(sleeper);
 
     // 3. Missing pipe -> rejected and descriptor removed.
     let dir_missing = tempfile::tempdir().unwrap();
-    let mut sleeper2 = crate::process::command("powershell")
-        .args(["-NoProfile", "-Command", "Start-Sleep -Seconds 30"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    let child_pid2 = sleeper2.id();
+    let sleeper2 = ChildGuard(
+        crate::process::command(&ps_exe)
+            .args(["-NoProfile", "-Command", "Start-Sleep -Seconds 30"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let child_pid2 = sleeper2.0.id();
     let missing_ep = ControllerEndpoint::NamedPipe {
         name: format!(
             r"\\.\pipe\crossbow-missing-{}",
@@ -894,8 +909,7 @@ fn windows_adopt_external_verifies_named_pipe_server_pid_and_rejects_impostor() 
     assert!(!mgr_missing.adopt_external(noop_death()));
     assert!(mgr_missing.controller().is_none());
     assert!(!Shared::descriptor_path(dir_missing.path()).exists());
-    let _ = sleeper2.kill();
-    let _ = sleeper2.wait();
+    drop(sleeper2);
 
     // Unblock and join pipe server cleanly.
     stop.store(true, Ordering::Release);

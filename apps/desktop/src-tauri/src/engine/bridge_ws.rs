@@ -70,6 +70,12 @@ pub(super) fn sleep_while_running(flag: &AtomicBool, total: Duration) -> bool {
     sleep_while_active(flag, 0, &gen, total)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ConnectError {
+    Retryable,
+    PermissionDenied,
+}
+
 /// 有界建连 + 握手：`tungstenite::connect` 没有超时，内核假死时读写线程
 /// 会永久卡在 connect/握手。这里先按超时建本地流，再把读写超时压到握手预算内。
 /// 注意：握手成功后读循环会重新设置自己的读超时。
@@ -79,25 +85,31 @@ pub(super) fn connect_bounded_with(
     url: &str,
     connect_timeout: Duration,
     handshake_timeout: Duration,
-) -> Result<tungstenite::WebSocket<LocalStream>, ()> {
+) -> Result<tungstenite::WebSocket<LocalStream>, ConnectError> {
     let stream =
-        LocalStream::connect_verified(endpoint, expected_pid, connect_timeout).map_err(|_| ())?;
+        LocalStream::connect_verified(endpoint, expected_pid, connect_timeout).map_err(|err| {
+            if err.kind() == std::io::ErrorKind::PermissionDenied {
+                ConnectError::PermissionDenied
+            } else {
+                ConnectError::Retryable
+            }
+        })?;
     stream
         .set_read_timeout(Some(handshake_timeout))
-        .map_err(|_| ())?;
+        .map_err(|_| ConnectError::Retryable)?;
     stream
         .set_write_timeout(Some(handshake_timeout))
-        .map_err(|_| ())?;
+        .map_err(|_| ConnectError::Retryable)?;
     tungstenite::client(url, stream)
         .map(|(ws, _)| ws)
-        .map_err(|_| ())
+        .map_err(|_| ConnectError::Retryable)
 }
 
 fn connect_bounded(
     endpoint: &ControllerEndpoint,
     expected_pid: Option<u32>,
     url: &str,
-) -> Result<tungstenite::WebSocket<LocalStream>, ()> {
+) -> Result<tungstenite::WebSocket<LocalStream>, ConnectError> {
     connect_bounded_with(
         endpoint,
         expected_pid,
@@ -125,7 +137,15 @@ pub(super) fn read_loop(
     'outer: while is_active(&flag, expected_gen, &current_gen) {
         let mut ws = match connect_bounded(endpoint, expected_pid, url) {
             Ok(ws) => ws,
-            Err(()) => {
+            Err(ConnectError::PermissionDenied) => {
+                if is_active(&flag, expected_gen, &current_gen) {
+                    if let Some(status) = on_status.as_mut() {
+                        status(false);
+                    }
+                }
+                break 'outer;
+            }
+            Err(ConnectError::Retryable) => {
                 if is_active(&flag, expected_gen, &current_gen) {
                     if let Some(status) = on_status.as_mut() {
                         status(false);

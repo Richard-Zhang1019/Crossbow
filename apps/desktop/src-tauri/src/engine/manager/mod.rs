@@ -351,6 +351,7 @@ impl Shared {
         if previous.is_some() {
             // 崩溃自愈重拉视为新会话：推进 generation 并清理旧 socket 文件以便重新绑定。
             handle.generation = self.next_generation();
+            handle.expected_pid = None;
             cleanup_unix_socket(&handle.endpoint);
             inner.controller = Some(handle.clone());
         }
