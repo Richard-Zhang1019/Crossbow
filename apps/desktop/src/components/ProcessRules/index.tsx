@@ -21,21 +21,29 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
   const [busy, setBusy] = useState<string | null>(null);
   const alive = useRef(false),
     sequence = useRef(0),
-    pending = useRef(false);
-  const load = useCallback(async () => {
+    pending = useRef(false),
+    readFailed = useRef(false),
+    latestStatus = useRef<ProcessRuleStatus | null>(null);
+  const load = useCallback(async (): Promise<ProcessRuleStatus | null> => {
     const request = ++sequence.current;
     try {
       const next = await ipc.processRules();
       if (alive.current && sequence.current === request) {
+        latestStatus.current = next;
+        readFailed.current = false;
         setStatus(next);
         setReadError(false);
         void notify.resolve("process-rules-read");
       }
+      return readFailed.current ? null : latestStatus.current;
     } catch (error) {
       if (alive.current && sequence.current === request) {
+        readFailed.current = true;
         setReadError(true);
         notify.error(error, "process-rules-read");
+        return null;
       }
+      return readFailed.current ? null : latestStatus.current;
     }
   }, []);
   useEffect(() => {
@@ -60,7 +68,7 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
   const policy = (value: string) =>
     value === "DIRECT" ? t("pr.direct") : value === "REJECT" ? t("pr.reject") : value;
   const save = async () => {
-    if (!editing || pending.current) return;
+    if (!editing || pending.current || readError) return;
     const draft = editing,
       process = draft.process.trim();
     if (!process) {
@@ -79,9 +87,19 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
         // 保存结果直接体现在列表里：成功不弹浮层，失败才报告。
         { feedback: "error-only", titleKey: "studio.processRules" },
       );
-      if (alive.current && result.ok) {
-        setEditing(null);
-        await load();
+      if (alive.current) {
+        if (result.ok) setEditing(null);
+        const reloaded = await load();
+        if (
+          alive.current &&
+          (!reloaded ||
+            (!result.ok &&
+              draft.id !== null &&
+              !reloaded.rules.some((rule) => rule.id === draft.id)))
+        ) {
+          setProcessInvalid(false);
+          setEditing(null);
+        }
       }
     } finally {
       pending.current = false;
@@ -89,18 +107,18 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
     }
   };
   const remove = async (id: string) => {
-    if (pending.current) return;
+    if (pending.current || readError) return;
     pending.current = true;
     setBusy(id);
     try {
-      const result = await notify.run(
+      await notify.run(
         `process-rule-remove-${id}`,
         "",
         () => ipc.removeProcessRule(id),
         undefined,
         { feedback: "error-only", titleKey: "studio.processRules" },
       );
-      if (alive.current && result.ok) await load();
+      if (alive.current) await load();
     } finally {
       pending.current = false;
       if (alive.current) setBusy(null);
@@ -111,7 +129,7 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
       <div className="cb-process-toolbar">
         <span className="cb-process-count">
           {t("pr.list")}
-          <span>{status?.rules.length ?? "—"}</span>
+          <span>{readError ? "—" : (status?.rules.length ?? "—")}</span>
         </span>
         <Button
           variant="primary"
@@ -225,6 +243,7 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
                 variant="primary"
                 loading={busy === "save"}
                 disabled={
+                  readError ||
                   busy !== null ||
                   !editing.process.trim() ||
                   !(status?.targets ?? []).includes(editing.target)

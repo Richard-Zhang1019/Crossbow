@@ -26,27 +26,36 @@ export default function CustomGroups({
     alive = useRef(false),
     seq = useRef(0),
     pending = useRef(false),
-    baseline = useRef<CustomGroup[]>([]);
+    baseline = useRef<CustomGroup[]>([]),
+    readFailed = useRef(false),
+    latestStatus = useRef<CustomGroupStatus | null>(null);
   const [status, setStatus] = useState<CustomGroupStatus | null>(null),
     [draft, setDraft] = useState<CustomGroup | null>(null),
     [preview, setPreview] = useState<GroupResolution | null>(null),
     [checking, setChecking] = useState(false),
     [busy, setBusy] = useState(false),
     [failed, setFailed] = useState(false);
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<CustomGroupStatus | null> => {
     const id = ++seq.current;
     try {
       const result = await ipc.customGroups();
       if (alive.current && id === seq.current) {
+        baseline.current = result.groups;
+        latestStatus.current = result;
+        readFailed.current = false;
         setStatus(result);
         setFailed(false);
         void notify.resolve("custom-groups-read");
       }
+      return readFailed.current ? null : latestStatus.current;
     } catch (e) {
       if (alive.current && id === seq.current) {
+        readFailed.current = true;
         setFailed(true);
         notify.error(e, "custom-groups-read");
+        return null;
       }
+      return readFailed.current ? null : latestStatus.current;
     }
   }, []);
   useEffect(() => {
@@ -130,7 +139,7 @@ export default function CustomGroups({
       (missing.length > shown.length ? ` +${missing.length - shown.length}` : "")
     );
   };
-  const save = async (groups: CustomGroup[], expected = baseline.current) => {
+  const save = async (groups: CustomGroup[], expected = baseline.current, removedId?: string) => {
     if (!status || pending.current || failed) return;
     pending.current = true;
     setBusy(true); // 编辑结果直接体现在列表里：成功不弹浮层，失败才报告。
@@ -142,10 +151,21 @@ export default function CustomGroups({
         undefined,
         { feedback: "error-only", titleKey: "cg.title" },
       );
-      if (alive.current && result.ok) {
-        setDraft(null);
-        await load();
-        onChanged();
+      if (alive.current) {
+        if (result.ok) {
+          setDraft(null);
+          await load();
+          if (alive.current) onChanged();
+        } else {
+          const reloaded = await load();
+          if (
+            alive.current &&
+            (!reloaded ||
+              (removedId !== undefined && !reloaded.groups.some((g) => g.id === removedId)))
+          ) {
+            setDraft(null);
+          }
+        }
       }
     } finally {
       pending.current = false;
@@ -160,8 +180,14 @@ export default function CustomGroups({
             {status?.groups.some((g) => g.id === draft.id) && (
               <Button
                 tone="danger"
-                disabled={busy}
-                onClick={() => void save(baseline.current.filter((g) => g.id !== draft.id))}
+                disabled={busy || failed}
+                onClick={() =>
+                  void save(
+                    baseline.current.filter((g) => g.id !== draft.id),
+                    baseline.current,
+                    draft.id,
+                  )
+                }
               >
                 {t("pr.remove")}
               </Button>
@@ -422,62 +448,67 @@ export default function CustomGroups({
           </details>
           {failed ? (
             <Button onClick={() => void load()}>{t("home.retryState")}</Button>
-          ) : status?.error ? (
-            <p className="cb-control-note">{status.error}</p>
-          ) : !status ? (
-            <p role="status">{t("workflow.loading")}</p>
-          ) : null}
-          <div className="cb-custom-list">
-            {status?.groups.length === 0 && <p className="cb-control-note">{t("cg.empty")}</p>}
-            {status?.groups.map((g) => {
-              const resolved = status.resolutions.find(([id]) => id === g.id)?.[1];
-              const hasPartial =
-                !!resolved && resolved.missing.length > 0 && resolved.members.length > 0;
-              return (
-                <div className="cb-custom-list-row" key={g.id}>
-                  <div>
-                    <strong>{g.name}</strong>
-                    <small>
-                      {t(g.kind === "select" ? "cg.manual" : "cg.auto")} ·{" "}
-                      {status.sources?.find(([id]) => id === g.profile_id)?.[1] ?? t("cg.inactive")}
-                    </small>
-                    {hasPartial ? (
-                      <>
-                        <p title={resolved.members.join(", ")}>
-                          {memberText({ ...resolved, error: null })}
-                        </p>
-                        <p className="cb-custom-warn" title={resolved.missing.join(", ")}>
-                          {t("cg.missingSkipped", {
-                            n: resolved.missing.length,
-                            nodes: formatMissing(resolved.missing),
-                          })}
-                        </p>
-                      </>
-                    ) : resolved?.error ? (
-                      <p
-                        className={
-                          g.profile_id === status?.profile_id ? "cb-custom-warn" : undefined
-                        }
-                        title={resolved.missing.join(", ") || resolved.error}
-                      >
-                        {resolved.error}
-                        {resolved.missing.length > 0 && ` · ${formatMissing(resolved.missing)}`}
-                      </p>
-                    ) : (
-                      <p title={resolved?.members.join(", ")}>{memberText(resolved)}</p>
-                    )}
-                  </div>
-                  <IconAction
-                    icon="edit"
-                    label={t("pr.edit")}
-                    size="small"
-                    disabled={busy}
-                    onClick={() => open(g)}
-                  />
-                </div>
-              );
-            })}
-          </div>
+          ) : (
+            <>
+              {status?.error ? (
+                <p className="cb-control-note">{status.error}</p>
+              ) : !status ? (
+                <p role="status">{t("workflow.loading")}</p>
+              ) : null}
+              <div className="cb-custom-list">
+                {status?.groups.length === 0 && <p className="cb-control-note">{t("cg.empty")}</p>}
+                {status?.groups.map((g) => {
+                  const resolved = status.resolutions.find(([id]) => id === g.id)?.[1];
+                  const hasPartial =
+                    !!resolved && resolved.missing.length > 0 && resolved.members.length > 0;
+                  return (
+                    <div className="cb-custom-list-row" key={g.id}>
+                      <div>
+                        <strong>{g.name}</strong>
+                        <small>
+                          {t(g.kind === "select" ? "cg.manual" : "cg.auto")} ·{" "}
+                          {status.sources?.find(([id]) => id === g.profile_id)?.[1] ??
+                            t("cg.inactive")}
+                        </small>
+                        {hasPartial ? (
+                          <>
+                            <p title={resolved.members.join(", ")}>
+                              {memberText({ ...resolved, error: null })}
+                            </p>
+                            <p className="cb-custom-warn" title={resolved.missing.join(", ")}>
+                              {t("cg.missingSkipped", {
+                                n: resolved.missing.length,
+                                nodes: formatMissing(resolved.missing),
+                              })}
+                            </p>
+                          </>
+                        ) : resolved?.error ? (
+                          <p
+                            className={
+                              g.profile_id === status?.profile_id ? "cb-custom-warn" : undefined
+                            }
+                            title={resolved.missing.join(", ") || resolved.error}
+                          >
+                            {resolved.error}
+                            {resolved.missing.length > 0 && ` · ${formatMissing(resolved.missing)}`}
+                          </p>
+                        ) : (
+                          <p title={resolved?.members.join(", ")}>{memberText(resolved)}</p>
+                        )}
+                      </div>
+                      <IconAction
+                        icon="edit"
+                        label={t("pr.edit")}
+                        size="small"
+                        disabled={busy}
+                        onClick={() => open(g)}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
         </section>
       )}
     </Modal>
