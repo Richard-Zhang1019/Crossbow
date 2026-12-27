@@ -188,7 +188,12 @@ fn resolve_authorized_caller(owner: u32) -> Result<AuthorizedCaller, String> {
     )?;
     let (_, starttime) = read_proc_stat(caller_pid)?;
     let (exe_dev, exe_ino) = read_proc_exe_identity(caller_pid)?;
-    if read_proc_uids(caller_pid)? != (owner, owner) || read_proc_stat(caller_pid)?.1 != starttime {
+    if unsafe { libc::getppid() } != immediate_ppid
+        || (caller_pid != immediate_ppid as u32
+            && read_proc_stat(immediate_ppid as u32)?.0 != caller_pid)
+        || read_proc_uids(caller_pid)? != (owner, owner)
+        || read_proc_stat(caller_pid)?.1 != starttime
+    {
         return Err("授权调用进程在认证期间发生变化".into());
     }
     Ok(AuthorizedCaller {

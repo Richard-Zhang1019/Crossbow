@@ -80,7 +80,7 @@ GitHub Actions 的 ubuntu-24.04 runner 是一次性真实 VM：完整 systemd、
 | --- | --- | --- |
 | 服务安装（root 保护路径 + polkit action） | `install-service.sh` + 属主/权限断言 | 已验（CI VM） |
 | pkexec 系统授权与临时单元身份 | 真 `pkexec --authorize` + `systemctl show` 属性比对（MainPID/User/Transient/ExecStart） | 已验（CI VM） |
-| 同 UID 非授权进程控制套接字拦截 | 独立子进程发送 `status`/`start`/`stop` 均被拒绝且不中断服务 | 待 CI VM 复验（#947） |
+| 同 UID 非授权进程控制套接字拦截 | 独立子进程发送 `status`/`start`/`stop` 均被拒绝且不中断服务 | 已验（CI VM） |
 | TUN 资源注入（设备/表 20220/优先级 12020/protocol 242，双栈） | `ip -j` JSON 断言 | 已验（CI VM） |
 | 核心权限收敛（仅 CAP_NET_ADMIN） | `/proc/<pid>/status` CapEff | 已验（CI VM） |
 | 公网数据面 DIRECT 分流 | 真实 HTTP/HTTPS 请求 + 逐条匹配内核日志的连接地址、端口和 DIRECT 出口 | 已验（CI VM） |

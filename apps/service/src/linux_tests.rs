@@ -759,8 +759,15 @@ fn control_connection_rejects_same_uid_non_authorized_process_and_accepts_author
     );
 
     // Spawn a real same-UID child process to simulate a different authorized caller.
-    let mut other_proc = Command::new("/bin/sleep").arg("10").spawn().unwrap();
-    let other_pid = other_proc.id();
+    struct ChildGuard(Child);
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let other_proc = ChildGuard(Command::new("/bin/sleep").arg("10").spawn().unwrap());
+    let other_pid = other_proc.0.id();
     let (_, other_starttime) = read_proc_stat(other_pid).unwrap();
     let (other_dev, other_ino) = read_proc_exe_identity(other_pid).unwrap();
     let other_caller = AuthorizedCaller {
@@ -783,12 +790,15 @@ fn control_connection_rejects_same_uid_non_authorized_process_and_accepts_author
         connection(server, &other_caller).unwrap(),
         ConnectionOutcome::Rejected
     );
-    let mut reply_bytes = Vec::new();
-    unauthorized_client.read_to_end(&mut reply_bytes).unwrap();
-    let reply_json: Value = serde_json::from_slice(&reply_bytes).unwrap();
+    // Closing a Unix stream with unread receive bytes yields ECONNRESET on Linux when
+    // reading past the reply frame to EOF, so read the single JSON line per protocol.
+    use std::io::BufRead;
+    let mut reply_line = String::new();
+    let bytes_read = std::io::BufReader::new(&mut unauthorized_client)
+        .read_line(&mut reply_line)
+        .unwrap();
+    assert!(bytes_read > 0 && reply_line.ends_with('\n'));
+    let reply_json: Value = serde_json::from_str(&reply_line).unwrap();
     assert_eq!(reply_json["ok"], false);
     assert_eq!(reply_json["error"], ERR_UNAUTHORIZED_CALLER);
-
-    let _ = other_proc.kill();
-    let _ = other_proc.wait();
 }

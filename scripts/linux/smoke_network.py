@@ -16,6 +16,7 @@ import socket
 import socketserver
 import struct
 import subprocess
+import sys
 import threading
 import time
 
@@ -115,7 +116,7 @@ for payload in (
         assert reply.get("ok") is False, (payload, reply)
         assert "authorized Crossbow desktop" in reply.get("error", ""), (payload, reply)
 '''
-    result = subprocess.run([os.sys.executable if hasattr(os, 'sys') else 'python3', '-c', probe],
+    result = subprocess.run([sys.executable, '-c', probe],
                             capture_output=True, text=True, check=False, timeout=15)
     assert result.returncode == 0, f'same-UID unauthorized probe failed: {result.stderr or result.stdout}'
 
