@@ -118,6 +118,17 @@ impl ControllerProxy {
         if !listen_addr.ip().is_loopback() || !upstream_addr.ip().is_loopback() {
             return Err("controller proxy only permits loopback addresses".into());
         }
+        if listen_addr.port() < 1024 || upstream_addr.port() < 1024 {
+            return Err("controller proxy requires non-privileged ports >= 1024".into());
+        }
+        if listen_addr == upstream_addr {
+            return Err("controller proxy listen and upstream addresses must differ".into());
+        }
+        crate::policy::validate_secret(&client_secret)?;
+        crate::policy::validate_secret(&upstream_secret)?;
+        if client_secret == upstream_secret {
+            return Err("controller proxy client and upstream secrets must differ".into());
+        }
         let listener = TcpListener::bind(listen_addr)
             .map_err(|e| format!("controller port {listen_addr} unavailable: {e}"))?;
         listener

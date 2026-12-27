@@ -1,4 +1,5 @@
 import ImportCompatibility from "./ImportCompatibility";
+import { readProfileSnapshot } from "./profileSnapshot";
 import { EmptyState } from "@/components/EmptyState";
 import { Textarea } from "@/components/Controls";
 import type { NavigationTarget } from "@/lib/workflow";
@@ -82,25 +83,20 @@ export default function ProfilesPage({
   const refresh = useCallback(async () => {
     if (!mounted.current) return;
     const revision = ++readRevision.current;
-    const results = await Promise.allSettled([
-      ipc.listProfiles(),
-      ipc.activeProfileId(),
-      ipc.profileStatuses(),
-    ]);
+    const result = await readProfileSnapshot({
+      listProfiles: ipc.listProfiles,
+      activeProfileId: ipc.activeProfileId,
+      profileStatuses: ipc.profileStatuses,
+    });
     if (!mounted.current || revision !== readRevision.current) return;
-    const [profiles, active, statuses] = results;
-    if (profiles.status === "fulfilled") setProfiles(profiles.value);
-    if (active.status === "fulfilled") setActiveId(active.value);
-    if (statuses.status === "fulfilled") setStatuses(statuses.value);
-    if (results.some((r) => r.status === "rejected"))
-      notify.error(
-        results
-          .filter((r) => r.status === "rejected")
-          .map((r) => (r as PromiseRejectedResult).reason)
-          .join("; "),
-        "profiles-read",
-      );
-    else void notify.resolve("profiles-read");
+    if (!result.ok) {
+      notify.error(result.errors.join("; "), "profiles-read");
+      return;
+    }
+    setProfiles(result.snapshot.profiles);
+    setActiveId(result.snapshot.activeId);
+    setStatuses(result.snapshot.statuses);
+    void notify.resolve("profiles-read");
   }, []);
 
   useEffect(() => {
@@ -218,9 +214,10 @@ export default function ProfilesPage({
   const exportPackage = () =>
     runPackageOperation("export", async () => {
       const saved = await ipc.exportConfigPackage();
-      if (mounted.current) setExportingPackage(false);
-      if (saved) notify.success("pkg.exported", "pkg-export");
-      else void notify.resolve("pkg-export");
+      if (saved) {
+        if (mounted.current) setExportingPackage(false);
+        void notify.resolve("pkg-export");
+      }
     });
   const importPackage = () =>
     runPackageOperation("preview", async () => {
@@ -238,7 +235,8 @@ export default function ProfilesPage({
       if (!pkgPreview) return;
       try {
         await ipc.importConfigPackage(pkgPreview.id);
-        notify.success("pkg.imported", "pkg-import");
+        void notify.resolve("pkg-import");
+        await refresh();
       } finally {
         // The backend consumes the preview even if commit fails. Retry starts
         // with a fresh preview and current conflict counts.

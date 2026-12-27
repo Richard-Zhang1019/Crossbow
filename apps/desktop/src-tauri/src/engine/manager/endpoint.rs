@@ -67,14 +67,13 @@ pub(super) fn allocate_controller_endpoint(
 }
 
 pub(super) fn allocate_tcp_endpoint(mixed_port: u16) -> Result<ControllerEndpoint, String> {
-    let mut port = free_port().ok_or("no free port for controller")?;
-    for _ in 0..16 {
-        if port != mixed_port {
+    for _ in 0..32 {
+        let port = free_port().ok_or("no free port for controller")?;
+        if port >= 1024 && port != mixed_port {
             return Ok(ControllerEndpoint::Tcp { port });
         }
-        port = free_port().ok_or("no free port for controller")?;
     }
-    Err("could not allocate free controller port distinct from mixed port".into())
+    Err("could not allocate free controller port >= 1024 distinct from mixed port".into())
 }
 
 #[cfg(unix)]
@@ -355,5 +354,13 @@ mod tests {
             p.display()
         );
         assert!(p.to_string_lossy().len() <= MAX_UNIX_SOCKET_BYTES);
+    }
+
+    #[test]
+    fn allocate_tcp_endpoint_returns_non_privileged_port_distinct_from_mixed_port() {
+        let ep = allocate_tcp_endpoint(7897).unwrap();
+        let port = ep.tcp_port().expect("expected TCP endpoint");
+        assert!(port >= 1024, "port must be >= 1024, got {port}");
+        assert_ne!(port, 7897);
     }
 }

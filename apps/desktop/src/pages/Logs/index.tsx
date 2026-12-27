@@ -378,7 +378,7 @@ export default function LogsPage() {
     withLogExport(async () => {
       if (exportPreview && (await ipc.exportLogLines(exportPreview.lines))) {
         setExportPreview(null);
-        notify.success("logs.exported", "logs-export");
+        void notify.resolve("logs-export");
       }
     });
   const resume = () => {

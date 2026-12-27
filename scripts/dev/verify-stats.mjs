@@ -46,11 +46,31 @@ if(after){
  await p.getByRole('button',{name:'刷新统计',exact:true}).click();await sleep(100);
  await pause.click();await sleep(220);
  if(!await pause.isVisible())throw Error('failed pause must not pretend to succeed');
+ await p.waitForFunction(()=>(window.__cb.payloadLog.notification_publish??[]).some(x=>x?.notice?.source==='stats-control'&&x?.notice?.kind==='error'));
  await p.evaluate(()=>{window.__cb.statsPrivacy.failWrite=false});
+ // English pass: pause/resume and clear stay quiet while resolving prior errors.
+ await p.evaluate(()=>window.__cb.emit('ui://lang','en'));
+ const pauseEn=p.getByRole('button',{name:'Pause recording',exact:true});
+ await pauseEn.click();await p.getByRole('button',{name:'Resume recording',exact:true}).waitFor();
+ await p.getByRole('button',{name:'Resume recording',exact:true}).click();await pauseEn.waitFor();
+ await p.getByRole('button',{name:'Clear local stats',exact:true}).click();
+ await p.locator('.cb-modal, [role="dialog"]').getByRole('button',{name:'Clear local stats',exact:true}).click();await sleep(150);
+ if(await p.getByText('youtube.com',{exact:true}).isVisible())throw Error('clear (en) did not refresh confirmed data');
+ // Reset fixture and run zh clear path as well.
+ await p.evaluate(()=>{window.__cb.statsPrivacy.clear=false;window.__cb.emit('ui://lang','zh');});
+ await p.getByRole('button',{name:'刷新统计',exact:true}).click();
+ await p.getByText('youtube.com',{exact:true}).waitFor();
  // #753：清除本地统计不可恢复，先出确认；确认后才真正清除。
  await p.getByRole('button',{name:'清除本地统计',exact:true}).click();
  await p.locator('.cb-modal, [role="dialog"]').getByRole('button',{name:'清除本地统计',exact:true}).click();await sleep(150);
  if(await p.getByText('youtube.com',{exact:true}).isVisible())throw Error('clear did not refresh confirmed data');
+ const statsNotices=await p.evaluate(()=>({
+  quietViolations:(window.__cb.payloadLog.notification_publish??[]).filter(x=>(x?.notice?.source==='stats-control'||x?.notice?.source==='stats-clear')&&(x?.notice?.kind==='success'||x?.notice?.kind==='info')).length,
+  resolvedControl:(window.__cb.payloadLog.notification_resolve??[]).filter(x=>x?.source==='stats-control').length,
+  resolvedClear:(window.__cb.payloadLog.notification_resolve??[]).filter(x=>x?.source==='stats-clear').length,
+ }));
+ if(statsNotices.quietViolations!==0)throw Error('stats pause/resume/clear must not emit success/info notifications');
+ if(statsNotices.resolvedControl<2||statsNotices.resolvedClear<2)throw Error('stats success paths must resolve stats-control and stats-clear');
 }
 if(errors.length)throw Error(errors.join('\n'));console.log('Stats production preview passed: '+dir);
 }finally{await browser.close();await vite.close();}

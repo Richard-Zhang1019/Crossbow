@@ -223,6 +223,81 @@ try {
     checks.push({ label, ...layout });
   }
 
+  // 5. Log export lifecycle (zh & en): cancel keeps modal open without resolve;
+  // failure emits error notice; success closes modal, resolves logs-export, and stays quiet.
+  for (const [lang, exportLabel] of [
+    ["zh", "导出脱敏日志"],
+    ["en", "Export redacted logs"],
+  ]) {
+    await page.setViewportSize({ width: 1120, height: 720 });
+    await page.evaluate((l) => {
+      window.__cb.emit("ui://lang", l);
+      window.__cb.exportMode = "cancel";
+      window.__cb.payloadLog.notification_publish = [];
+      window.__cb.payloadLog.notification_resolve = [];
+      window.__cb.setCommands({
+        export_log_lines: () => {
+          if (window.__cb.exportMode === "fail") throw new Error("Simulated log export failure");
+          return window.__cb.exportMode === "ok";
+        },
+      });
+    }, lang);
+    const exportBtn = page.getByRole("button", { name: exportLabel, exact: true });
+    await exportBtn.waitFor();
+    await exportBtn.click();
+    const modal = page.locator(".cb-modal, [role='dialog']");
+    await modal.waitFor({ state: "visible" });
+    const confirmBtn = modal.getByRole("button", { name: exportLabel, exact: true });
+
+    await confirmBtn.click();
+    await page.waitForFunction(() => (window.__cb.calls.export_log_lines ?? 0) >= 1);
+    await page.waitForTimeout(80);
+    assert.equal(await modal.count(), 1, `${lang}: cancel must keep export preview open`);
+    assert.equal(
+      await page.evaluate(() =>
+        (window.__cb.payloadLog.notification_resolve ?? []).filter((p) => p?.source === "logs-export").length,
+      ),
+      0,
+      `${lang}: cancel must not resolve logs-export`,
+    );
+    assert.equal(
+      await page.evaluate(() =>
+        (window.__cb.payloadLog.notification_publish ?? []).filter((p) => p?.notice?.source === "logs-export").length,
+      ),
+      0,
+      `${lang}: cancel must not publish logs-export notice`,
+    );
+
+    const failSeq = await page.evaluate(() => (window.__cb.calls.export_log_lines ?? 0) + 1);
+    await page.evaluate(() => { window.__cb.exportMode = "fail"; });
+    await confirmBtn.click();
+    await page.waitForFunction((n) => (window.__cb.calls.export_log_lines ?? 0) >= n, failSeq);
+    await page.waitForFunction(() =>
+      (window.__cb.payloadLog.notification_publish ?? []).some(
+        (p) => p?.notice?.source === "logs-export" && p?.notice?.kind === "error",
+      ),
+    );
+    assert.equal(await modal.count(), 1, `${lang}: failed export must keep preview open`);
+
+    const okSeq = await page.evaluate(() => (window.__cb.calls.export_log_lines ?? 0) + 1);
+    await page.evaluate(() => { window.__cb.exportMode = "ok"; });
+    await confirmBtn.click();
+    await page.waitForFunction((n) => (window.__cb.calls.export_log_lines ?? 0) >= n, okSeq);
+    await modal.waitFor({ state: "detached" });
+    await page.waitForFunction(() =>
+      (window.__cb.payloadLog.notification_resolve ?? []).some((p) => p?.source === "logs-export"),
+    );
+    assert.equal(
+      await page.evaluate(() =>
+        (window.__cb.payloadLog.notification_publish ?? []).filter(
+          (p) => p?.notice?.source === "logs-export" && (p?.notice?.kind === "success" || p?.notice?.kind === "info"),
+        ).length,
+      ),
+      0,
+      `${lang}: successful export must not emit success/info notification`,
+    );
+  }
+
   const unknown = await page.evaluate(() => window.__cb.unknown);
   assert.deepEqual(unknown, [], `unexpected unknown IPC commands: ${JSON.stringify(unknown)}`);
   assert.deepEqual(errors, [], `unexpected page errors: ${JSON.stringify(errors)}`);

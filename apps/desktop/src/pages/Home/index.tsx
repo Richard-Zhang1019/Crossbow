@@ -657,11 +657,9 @@ export default function HomePage({
                     className="cb-path-test"
                     title={t("setup.verifyHint")}
                     aria-describedby="cb-verify-scope"
-                    aria-disabled={verifyDisabled || undefined}
+                    disabled={verifyDisabled}
                     aria-busy={verifying || undefined}
-                    onClick={() => {
-                      if (!verifyDisabled) void runSetup("verify");
-                    }}
+                    onClick={() => void runSetup("verify")}
                   >
                     <Icon
                       name={verified ? "check" : verificationFailed ? "refresh" : "activity"}

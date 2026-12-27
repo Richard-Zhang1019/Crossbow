@@ -1,8 +1,9 @@
 //! 运行时配置注入：渲染后的订阅配置 + 壳层运行时参数 → 交给内核的最终文件。
 //!
 //! 运行时参数（端口/控制器/日志级别）始终覆盖订阅内容，避免机场配置里的
-//! 端口/控制器设置干扰本地控制。控制器目前走 127.0.0.1 TCP + 随机 secret；
-//! uds/pipe 收紧在 M1 与内核版本锁定一起做（DESIGN §3.4）。
+//! 端口/控制器设置干扰本地控制。普通 mihomo 使用私有 IPC（Unix socket /
+//! Named Pipe）；`sing-box`（`clash_api` 仅支持 TCP）与特权服务托管内核保留
+//! `127.0.0.1` TCP + 强制 secret。
 //!
 //! 两个引擎两种格式：mihomo 走 YAML 合并；sing-box 输入输出都是 JSON，
 //! 控制器经 experimental.clash_api（Clash 兼容 API）注入。
@@ -246,6 +247,16 @@ fn apply_runtime_mihomo(base_yaml: &str, rt: &RuntimeConfig) -> Result<String, S
     }
 }
 
+fn validate_tcp_controller(port: u16, secret: &str) -> Result<(), String> {
+    if port < 1024 {
+        return Err("TCP controller port must be >= 1024".into());
+    }
+    if secret.is_empty() || secret.bytes().any(|b| !b.is_ascii_graphic()) {
+        return Err("TCP controller requires a non-empty ASCII secret without whitespace".into());
+    }
+    Ok(())
+}
+
 /// 显式清除订阅自带的所有控制器键，再按运行策略写入唯一端点，
 /// 避免远程订阅的 `external-controller` 在 Unix/Pipe 模式下继续暴露 TCP 端口。
 fn apply_mihomo_controller(
@@ -280,6 +291,7 @@ fn apply_mihomo_controller(
             );
         }
         Some(ControllerEndpoint::Tcp { port }) => {
+            validate_tcp_controller(*port, secret)?;
             map.insert(
                 Value::from("external-controller"),
                 Value::from(format!("127.0.0.1:{port}")),
@@ -363,6 +375,7 @@ fn apply_runtime_singbox(base_json: &str, rt: &RuntimeConfig) -> Result<String, 
     }
     match rt.effective_controller() {
         Some(ControllerEndpoint::Tcp { port }) => {
+            validate_tcp_controller(port, &rt.controller_secret)?;
             if !v
                 .get("experimental")
                 .map(serde_json::Value::is_object)
@@ -378,7 +391,14 @@ fn apply_runtime_singbox(base_json: &str, rt: &RuntimeConfig) -> Result<String, 
         Some(ControllerEndpoint::Unix { .. } | ControllerEndpoint::NamedPipe { .. }) => {
             return Err("sing-box clash_api only supports TCP loopback controller".into());
         }
-        None => {}
+        None => {
+            if let Some(exp) = v
+                .get_mut("experimental")
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                exp.remove("clash_api");
+            }
+        }
     }
     if rt.tun_enable {
         // sing-box 原生 tun inbound：auto_route 接管全局路由（按 native_ipv6 门控与幂等替换）
@@ -1094,5 +1114,146 @@ mod tun_tests {
             .unwrap_err();
             assert!(err.contains("TCP"), "{err}");
         }
+    }
+
+    #[test]
+    fn tcp_controller_requires_non_empty_secret_for_mihomo_and_singbox() {
+        for bad_secret in ["", "   ", "bad secret", "a\nb"] {
+            let mihomo_err = apply_runtime(
+                "proxies: []\n",
+                &RuntimeConfig {
+                    engine: Engine::Mihomo,
+                    controller: Some(ControllerEndpoint::Tcp { port: 19092 }),
+                    controller_secret: bad_secret.into(),
+                    ..RuntimeConfig::default()
+                },
+            )
+            .unwrap_err();
+            assert!(mihomo_err.contains("secret"), "{mihomo_err}");
+
+            let sb_err = apply_runtime(
+                r#"{"inbounds":[],"outbounds":[]}"#,
+                &RuntimeConfig {
+                    engine: Engine::SingBox,
+                    controller: Some(ControllerEndpoint::Tcp { port: 19092 }),
+                    controller_secret: bad_secret.into(),
+                    ..RuntimeConfig::default()
+                },
+            )
+            .unwrap_err();
+            assert!(sb_err.contains("secret"), "{sb_err}");
+
+            let sb_port_err = apply_runtime(
+                r#"{"inbounds":[],"outbounds":[]}"#,
+                &RuntimeConfig {
+                    engine: Engine::SingBox,
+                    controller: None,
+                    controller_port: 19092,
+                    controller_secret: bad_secret.into(),
+                    ..RuntimeConfig::default()
+                },
+            )
+            .unwrap_err();
+            assert!(sb_port_err.contains("secret"), "{sb_port_err}");
+        }
+
+        // Even with allow_lan=true, sing-box clash_api remains loopback-only.
+        let sb_lan = apply_runtime(
+            r#"{"inbounds":[{"type":"mixed","listen":"127.0.0.1","listen_port":7897}],"outbounds":[]}"#,
+            &RuntimeConfig {
+                engine: Engine::SingBox,
+                allow_lan: true,
+                controller: Some(ControllerEndpoint::Tcp { port: 19092 }),
+                controller_secret: "sb-secret".into(),
+                ..RuntimeConfig::default()
+            },
+        )
+        .unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&sb_lan).unwrap();
+        assert_eq!(parsed["inbounds"][0]["listen"], "::");
+        assert_eq!(
+            parsed["experimental"]["clash_api"]["external_controller"],
+            "127.0.0.1:19092"
+        );
+    }
+
+    #[test]
+    fn singbox_without_controller_strips_existing_clash_api() {
+        let base = r#"{
+            "inbounds": [],
+            "outbounds": [],
+            "experimental": {
+                "cache_file": { "enabled": true },
+                "clash_api": { "external_controller": "0.0.0.0:9090", "secret": "" }
+            }
+        }"#;
+        let out = apply_runtime(
+            base,
+            &RuntimeConfig {
+                engine: Engine::SingBox,
+                controller: None,
+                controller_port: 0,
+                ..RuntimeConfig::default()
+            },
+        )
+        .unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert!(parsed["experimental"].get("clash_api").is_none());
+        assert_eq!(parsed["experimental"]["cache_file"]["enabled"], true);
+    }
+
+    #[test]
+    fn tcp_controller_rejects_privileged_or_zero_port_for_mihomo_and_singbox() {
+        for bad_port in [0, 80, 1023] {
+            let mihomo_err = apply_runtime(
+                "proxies: []\n",
+                &RuntimeConfig {
+                    engine: Engine::Mihomo,
+                    controller: Some(ControllerEndpoint::Tcp { port: bad_port }),
+                    controller_secret: "valid-secret".into(),
+                    ..RuntimeConfig::default()
+                },
+            )
+            .unwrap_err();
+            assert!(mihomo_err.contains("1024"), "{mihomo_err}");
+
+            let sb_err = apply_runtime(
+                r#"{"inbounds":[],"outbounds":[]}"#,
+                &RuntimeConfig {
+                    engine: Engine::SingBox,
+                    controller: Some(ControllerEndpoint::Tcp { port: bad_port }),
+                    controller_secret: "valid-secret".into(),
+                    ..RuntimeConfig::default()
+                },
+            )
+            .unwrap_err();
+            assert!(sb_err.contains("1024"), "{sb_err}");
+        }
+
+        let mihomo_port_err = apply_runtime(
+            "proxies: []\n",
+            &RuntimeConfig {
+                engine: Engine::Mihomo,
+                controller: None,
+                controller_port: 80,
+                controller_secret: "valid-secret".into(),
+                ..RuntimeConfig::default()
+            },
+        )
+        .unwrap_err();
+        assert!(mihomo_port_err.contains("1024"), "{mihomo_port_err}");
+
+        let sb_port_err = apply_runtime(
+            r#"{"inbounds":[],"outbounds":[]}"#,
+            &RuntimeConfig {
+                engine: Engine::SingBox,
+                controller: None,
+                controller_port: 80,
+                controller_secret: "valid-secret".into(),
+                ..RuntimeConfig::default()
+            },
+        )
+        .unwrap_err();
+        assert!(sb_port_err.contains("1024"), "{sb_port_err}");
     }
 }

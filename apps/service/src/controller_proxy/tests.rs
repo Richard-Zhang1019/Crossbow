@@ -117,6 +117,70 @@ fn generates_distinct_high_entropy_ascii_secrets() {
 }
 
 #[test]
+fn rejects_non_loopback_low_port_self_loop_and_invalid_secrets() {
+    let ok_listen: SocketAddr = "127.0.0.1:19090".parse().unwrap();
+    let ok_upstream: SocketAddr = "127.0.0.1:19091".parse().unwrap();
+    let cases = [
+        (
+            "0.0.0.0:19090".parse().unwrap(),
+            ok_upstream,
+            CLIENT_SECRET,
+            INTERNAL_SECRET,
+        ),
+        (
+            ok_listen,
+            "192.0.2.1:19091".parse().unwrap(),
+            CLIENT_SECRET,
+            INTERNAL_SECRET,
+        ),
+        (
+            "127.0.0.1:80".parse().unwrap(),
+            ok_upstream,
+            CLIENT_SECRET,
+            INTERNAL_SECRET,
+        ),
+        (
+            ok_listen,
+            "127.0.0.1:80".parse().unwrap(),
+            CLIENT_SECRET,
+            INTERNAL_SECRET,
+        ),
+        (ok_listen, ok_listen, CLIENT_SECRET, INTERNAL_SECRET),
+        (ok_listen, ok_upstream, "", INTERNAL_SECRET),
+        (ok_listen, ok_upstream, "short", INTERNAL_SECRET),
+        (
+            ok_listen,
+            ok_upstream,
+            "has space 1234567890",
+            INTERNAL_SECRET,
+        ),
+        (ok_listen, ok_upstream, CLIENT_SECRET, ""),
+        (ok_listen, ok_upstream, CLIENT_SECRET, "short"),
+        (
+            ok_listen,
+            ok_upstream,
+            CLIENT_SECRET,
+            "has space 1234567890",
+        ),
+        (ok_listen, ok_upstream, CLIENT_SECRET, CLIENT_SECRET),
+    ];
+    for (listen, upstream, client_secret, upstream_secret) in cases {
+        assert!(
+            ControllerProxy::start(
+                listen,
+                client_secret.into(),
+                upstream,
+                upstream_secret.into()
+            )
+            .is_err(),
+            "expected error for listen={listen} upstream={upstream} client_len={} upstream_len={}",
+            client_secret.len(),
+            upstream_secret.len()
+        );
+    }
+}
+
+#[test]
 fn enforces_auth_and_blocks_dangerous_config_and_traversal_routes() {
     let (upstream_addr, stop_up, up_handle) = spawn_mock_upstream(|_req, mut stream| {
         let _ = stream
@@ -140,6 +204,11 @@ fn enforces_auth_and_blocks_dangerous_config_and_traversal_routes() {
     let (st, _, _) = send_raw_http(
         listen_addr,
         b"GET /version HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer wrong\r\n\r\n",
+    );
+    assert_eq!(st, 401);
+    let (st, _, _) = send_raw_http(
+        listen_addr,
+        b"GET /version HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer \r\n\r\n",
     );
     assert_eq!(st, 401);
 

@@ -104,7 +104,6 @@ export function DnsSettingsCard({
         onSaved?.();
       }
       void notify.resolve("dns-settings");
-      notify.success("dns.saved", "dns-settings");
     } catch (error) {
       // The committed settings remain unchanged; keep this draft available to correct/retry.
       notify.error(error, "dns-settings");

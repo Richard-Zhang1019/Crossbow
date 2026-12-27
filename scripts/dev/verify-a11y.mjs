@@ -232,8 +232,155 @@ try {
 
   await assertCleanRuntime(kb.page, kb.errors, "keyboard-focus");
   await kb.context.close();
+
+  // 3. Verify Home first-connection verify button uses native disabled (Issue #943).
+  const homeCtx = await browser.newContext({ viewport: { width: 1120, height: 734 } });
+  const homeOrigin = new URL(vite.url).origin;
+  await homeCtx.route("**/*", (route) =>
+    new URL(route.request().url()).origin === homeOrigin ? route.continue() : route.abort(),
+  );
+  await homeCtx.addInitScript(stubSource());
+  await homeCtx.addInitScript(() => {
+    localStorage.setItem("crossbow:first-connection", "pending");
+    window.__cb.setCommands({
+      sysproxy_status: { enabled: true, port: 7897 },
+      sysproxy_toggle: () =>
+        new Promise((resolve) => {
+          window.__cb.resolveSysproxy = resolve;
+        }),
+      test_site: () =>
+        new Promise((resolve) => {
+          window.__cb.resolveTestSite = resolve;
+        }),
+    });
+  });
+  const hp = await homeCtx.newPage();
+  const homeErrors = [];
+  hp.on("pageerror", (error) => homeErrors.push(error.message));
+  await hp.goto(vite.url, { waitUntil: "domcontentloaded" });
+  await hp.locator(".cb-system-foot", { hasText: "Crossbow v" }).waitFor({ state: "visible", timeout: 15000 });
+  const verifyBtn = hp.locator(".cb-path-test");
+  await verifyBtn.waitFor({ state: "visible" });
+
+  // Enabled state: natively enabled and keyboard-activatable.
+  const enabledState = await verifyBtn.evaluate((el) => ({
+    disabled: el.disabled,
+    ariaDisabled: el.getAttribute("aria-disabled"),
+    ariaBusy: el.getAttribute("aria-busy"),
+  }));
+  assert.deepEqual(enabledState, { disabled: false, ariaDisabled: null, ariaBusy: null });
+  await hp.keyboard.press("Tab");
+  await verifyBtn.focus();
+  assert.equal(
+    await verifyBtn.evaluate((el) => el.matches(":focus-visible")),
+    true,
+    "enabled verify button must show :focus-visible",
+  );
+  await hp.keyboard.press("Enter");
+  await hp.waitForFunction(() => window.__cb.calls.test_site === 1);
+
+  // Verifying state: natively disabled with aria-busy="true", cursor: wait, dimmed color, no underline on hover.
+  await hp.locator('.cb-path-test[aria-busy="true"]').waitFor({ state: "visible" });
+  const dimProbe = await hp.evaluate(() => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--cb-text-dim)";
+    document.body.appendChild(probe);
+    const dimColor = getComputedStyle(probe).color;
+    probe.style.color = "var(--cb-accent)";
+    const accentColor = getComputedStyle(probe).color;
+    probe.remove();
+    return { dimColor, accentColor };
+  });
+  await hp.waitForFunction(
+    (expected) => {
+      const btn = document.querySelector(".cb-path-test");
+      return Boolean(btn && getComputedStyle(btn).color === expected);
+    },
+    dimProbe.dimColor,
+    { timeout: 2000 },
+  );
+  const verifyingState = await verifyBtn.evaluate((el) => ({
+    disabled: el.disabled,
+    ariaDisabled: el.getAttribute("aria-disabled"),
+    ariaBusy: el.getAttribute("aria-busy"),
+    text: el.textContent?.trim() ?? "",
+    cursor: getComputedStyle(el).cursor,
+    color: getComputedStyle(el).color,
+  }));
+  assert.equal(verifyingState.disabled, true, "verifying button must use native disabled");
+  assert.equal(verifyingState.ariaDisabled, null, "verifying button must not rely on aria-disabled");
+  assert.equal(verifyingState.ariaBusy, "true", "verifying button must keep aria-busy");
+  assert(verifyingState.text.includes("正在测试"), `unexpected verifying label: ${verifyingState.text}`);
+  assert.equal(verifyingState.cursor, "wait", "verifying button must keep cursor: wait");
+  assert.equal(verifyingState.color, dimProbe.dimColor, "verifying button must use --cb-text-dim");
+  assert.notEqual(verifyingState.color, dimProbe.accentColor, "verifying button must not stay accent");
+
+  await verifyBtn.hover({ force: true });
+  const hoverDecoration = await verifyBtn.locator("span").evaluate((el) => getComputedStyle(el).textDecorationLine);
+  assert.notEqual(hoverDecoration, "underline", "disabled verify button must not underline on hover");
+
+  // Keyboard and forced click must not focus or reactivate the natively disabled button.
+  const canFocusVerifying = await verifyBtn.evaluate((el) => {
+    el.focus();
+    return document.activeElement === el;
+  });
+  assert.equal(canFocusVerifying, false, "natively disabled verify button must not accept focus");
+  for (let i = 0; i < 20; i += 1) {
+    await hp.keyboard.press("Tab");
+    const hit = await hp.evaluate(() => document.activeElement?.classList.contains("cb-path-test") ?? false);
+    assert.equal(hit, false, "Tab navigation must skip the disabled verify button");
+  }
+  // Dispatch direct activation attempts on the disabled button itself (without
+  // pressing Enter/Space on whichever unrelated control Tab happened to land on).
+  await verifyBtn.evaluate((el) => {
+    el.focus();
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    el.click();
+  });
+  await verifyBtn.click({ force: true });
+  assert.equal(await hp.evaluate(() => window.__cb.calls.test_site), 1, "disabled verify button must not re-invoke test_site");
+
+  // Recovered state: resolving test_site re-enables the button cleanly.
+  await hp.evaluate(() => window.__cb.resolveTestSite({ id: "github", status: "ok", http_status: 200, latency_ms: 42, error: null }));
+  await hp.waitForFunction(() => {
+    const btn = document.querySelector(".cb-path-test");
+    return Boolean(btn && !btn.disabled && btn.getAttribute("aria-busy") === null);
+  });
+  await verifyBtn.click();
+  await hp.waitForFunction(() => window.__cb.calls.test_site === 2);
+  await hp.evaluate(() => window.__cb.resolveTestSite({ id: "github", status: "ok", http_status: 200, latency_ms: 40, error: null }));
+  await hp.waitForFunction(() => {
+    const btn = document.querySelector(".cb-path-test");
+    return Boolean(btn && !btn.disabled && btn.getAttribute("aria-busy") === null);
+  });
+
+  // Busy state (non-verifying): native disabled without aria-busy, cursor: not-allowed.
+  await hp.locator("#cb-setup-system-proxy").click();
+  await hp.waitForFunction(() => Boolean(window.__cb.resolveSysproxy));
+  const busyState = await verifyBtn.evaluate((el) => {
+    el.focus();
+    return {
+      disabled: el.disabled,
+      ariaDisabled: el.getAttribute("aria-disabled"),
+      ariaBusy: el.getAttribute("aria-busy"),
+      cursor: getComputedStyle(el).cursor,
+      focused: document.activeElement === el,
+    };
+  });
+  assert.deepEqual(busyState, {
+    disabled: true,
+    ariaDisabled: null,
+    ariaBusy: null,
+    cursor: "not-allowed",
+    focused: false,
+  });
+  await hp.evaluate(() => window.__cb.resolveSysproxy(null));
+  await assertCleanRuntime(hp, homeErrors, "home-verify-native-disabled");
+  await homeCtx.close();
+
   console.log(
-    `verify-a11y passed (reduced-motion clean on ${NAV_PAGES.length} pages, ${totalChecked} distinct Tab focus checks OK)`,
+    `verify-a11y passed (reduced-motion clean on ${NAV_PAGES.length} pages, ${totalChecked} distinct Tab focus checks + Home verify native disabled OK)`,
   );
 } finally {
   await browser.close();

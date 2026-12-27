@@ -76,3 +76,69 @@ pub(super) fn scripted_controller(
     });
     (Controller::tcp(port, "test-secret"), server)
 }
+
+#[test]
+fn tcp_controller_requires_matching_bearer_secret() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    const EXPECTED: &str = "expected-controller-secret-123456";
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let expected_header = format!("authorization: bearer {EXPECTED}");
+
+    // Serve 5 requests: wrong probe, empty probe, wrong version(), ok probe, ok version().
+    let server = std::thread::spawn(move || {
+        for _ in 0..5 {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0u8; 1024];
+            loop {
+                let n = stream.read(&mut buf).unwrap();
+                assert!(n > 0);
+                request.extend_from_slice(&buf[..n]);
+                if request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let lower = String::from_utf8_lossy(&request).to_ascii_lowercase();
+            let authorized = lower.lines().any(|line| line == expected_header);
+            let (status, reason, body) = if authorized {
+                (200, "OK", r#"{"version":"1.14.2"}"#)
+            } else {
+                (401, "Unauthorized", r#"{"message":"unauthorized"}"#)
+            };
+            write!(
+                stream,
+                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+
+    let endpoint = ControllerEndpoint::Tcp { port };
+    assert!(!probe_controller_version(
+        &endpoint,
+        "wrong-secret",
+        Duration::from_secs(2)
+    ));
+    assert!(!probe_controller_version(
+        &endpoint,
+        "",
+        Duration::from_secs(2)
+    ));
+    let err = Controller::tcp(port, "wrong-secret").version().unwrap_err();
+    assert!(err.contains("401"), "expected 401 error, got: {err}");
+    assert!(probe_controller_version(
+        &endpoint,
+        EXPECTED,
+        Duration::from_secs(2)
+    ));
+    assert_eq!(Controller::tcp(port, EXPECTED).version().unwrap(), "1.14.2");
+    server.join().unwrap();
+}

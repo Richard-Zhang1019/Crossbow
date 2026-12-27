@@ -58,7 +58,7 @@ export function ProxyBypass({
     }
   }, [entriesKey]);
 
-  const commit = async (nextEntries: string[], clearing = false) => {
+  const commit = async (nextEntries: string[]) => {
     if (busy.current) return;
     const issue = validateBypassEntries(nextEntries);
     if (issue) {
@@ -76,10 +76,6 @@ export function ProxyBypass({
         setDraft(formatLines(saved));
       }
       void notify.resolve("proxy-bypass");
-      notify.success(
-        clearing ? "settings.bypass.cleared" : "settings.bypass.saved",
-        "proxy-bypass",
-      );
       if (mounted.current) {
         await onSaved();
       }
@@ -133,7 +129,7 @@ export function ProxyBypass({
               </Button>
             )}
             {entries.length > 0 && (
-              <Button size="small" disabled={saving} onClick={() => void commit([], true)}>
+              <Button size="small" disabled={saving} onClick={() => void commit([])}>
                 {t("settings.bypass.clear")}
               </Button>
             )}
