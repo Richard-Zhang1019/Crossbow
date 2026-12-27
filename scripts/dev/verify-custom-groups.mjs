@@ -83,6 +83,19 @@ try{
  await page.evaluate(()=>{window.__cb.groupFixture.fail=false;window.__cb.groupFixture.readFail=false;});
  await dialog.getByRole('button',{name:'重新获取状态',exact:true}).click();
  await dialog.getByText('BackendSynced',{exact:true}).waitFor();
+ // Failed remove when backend already deleted the group closes the editor instead of letting Save re-create it.
+ const syncedRow=dialog.locator('.cb-custom-list-row').filter({hasText:'BackendSynced'});
+ await syncedRow.getByRole('button',{name:'编辑',exact:true}).click();
+ await dialog.getByRole('button',{name:'移除',exact:true}).waitFor();
+ await page.evaluate(()=>{const f=window.__cb.groupFixture;f.readsBeforeRemoveConflict=f.reads;f.noticesBeforeRemoveConflict=(window.__cb.payloadLog.notification_publish||[]).filter(p=>(p.notice??p.input??p).source==='custom-groups-save').length;window.__cb.setCommands({custom_groups_set:()=>{f.saves++;f.groups=f.groups.filter(g=>g.id!=='synced');throw Error('Synthetic conflict');}});});
+ await dialog.getByRole('button',{name:'移除',exact:true}).click();
+ await page.waitForFunction(()=>window.__cb.groupFixture.reads>window.__cb.groupFixture.readsBeforeRemoveConflict);
+ await dialog.getByRole('button',{name:'添加组',exact:true}).waitFor();
+ assert.equal(await dialog.getByRole('button',{name:'重新获取状态',exact:true}).count(),0,'reload succeeded so retry button must not show');
+ assert.equal(await dialog.getByText('BackendSynced',{exact:true}).count(),0,'deleted group removed from reloaded list');
+ await dialog.getByText('Retried',{exact:true}).waitFor();
+ const removeNoticeCount=await page.evaluate(()=>(window.__cb.payloadLog.notification_publish||[]).filter(p=>(p.notice??p.input??p).source==='custom-groups-save').length);
+ assert(removeNoticeCount>await page.evaluate(()=>window.__cb.groupFixture.noticesBeforeRemoveConflict),'failed remove must publish error notification');
  assert.deepEqual(errors,[]);console.log('Custom group production checks passed');
  }
 }finally{await browser.close();await vite.close();}

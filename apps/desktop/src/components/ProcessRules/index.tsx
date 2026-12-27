@@ -21,24 +21,29 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
   const [busy, setBusy] = useState<string | null>(null);
   const alive = useRef(false),
     sequence = useRef(0),
-    pending = useRef(false);
-  const load = useCallback(async (): Promise<boolean> => {
+    pending = useRef(false),
+    readFailed = useRef(false),
+    latestStatus = useRef<ProcessRuleStatus | null>(null);
+  const load = useCallback(async (): Promise<ProcessRuleStatus | null> => {
     const request = ++sequence.current;
     try {
       const next = await ipc.processRules();
       if (alive.current && sequence.current === request) {
+        latestStatus.current = next;
+        readFailed.current = false;
         setStatus(next);
         setReadError(false);
         void notify.resolve("process-rules-read");
       }
-      return true;
+      return readFailed.current ? null : latestStatus.current;
     } catch (error) {
       if (alive.current && sequence.current === request) {
+        readFailed.current = true;
         setReadError(true);
         notify.error(error, "process-rules-read");
-        return false;
+        return null;
       }
-      return true;
+      return readFailed.current ? null : latestStatus.current;
     }
   }, []);
   useEffect(() => {
@@ -85,7 +90,13 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
       if (alive.current) {
         if (result.ok) setEditing(null);
         const reloaded = await load();
-        if (alive.current && !reloaded) {
+        if (
+          alive.current &&
+          (!reloaded ||
+            (!result.ok &&
+              draft.id !== null &&
+              !reloaded.rules.some((rule) => rule.id === draft.id)))
+        ) {
           setProcessInvalid(false);
           setEditing(null);
         }
@@ -118,7 +129,7 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
       <div className="cb-process-toolbar">
         <span className="cb-process-count">
           {t("pr.list")}
-          <span>{status?.rules.length ?? "—"}</span>
+          <span>{readError ? "—" : (status?.rules.length ?? "—")}</span>
         </span>
         <Button
           variant="primary"

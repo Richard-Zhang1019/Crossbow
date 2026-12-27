@@ -26,31 +26,36 @@ export default function CustomGroups({
     alive = useRef(false),
     seq = useRef(0),
     pending = useRef(false),
-    baseline = useRef<CustomGroup[]>([]);
+    baseline = useRef<CustomGroup[]>([]),
+    readFailed = useRef(false),
+    latestStatus = useRef<CustomGroupStatus | null>(null);
   const [status, setStatus] = useState<CustomGroupStatus | null>(null),
     [draft, setDraft] = useState<CustomGroup | null>(null),
     [preview, setPreview] = useState<GroupResolution | null>(null),
     [checking, setChecking] = useState(false),
     [busy, setBusy] = useState(false),
     [failed, setFailed] = useState(false);
-  const load = useCallback(async (): Promise<boolean> => {
+  const load = useCallback(async (): Promise<CustomGroupStatus | null> => {
     const id = ++seq.current;
     try {
       const result = await ipc.customGroups();
       if (alive.current && id === seq.current) {
         baseline.current = result.groups;
+        latestStatus.current = result;
+        readFailed.current = false;
         setStatus(result);
         setFailed(false);
         void notify.resolve("custom-groups-read");
       }
-      return true;
+      return readFailed.current ? null : latestStatus.current;
     } catch (e) {
       if (alive.current && id === seq.current) {
+        readFailed.current = true;
         setFailed(true);
         notify.error(e, "custom-groups-read");
-        return false;
+        return null;
       }
-      return true;
+      return readFailed.current ? null : latestStatus.current;
     }
   }, []);
   useEffect(() => {
@@ -134,7 +139,7 @@ export default function CustomGroups({
       (missing.length > shown.length ? ` +${missing.length - shown.length}` : "")
     );
   };
-  const save = async (groups: CustomGroup[], expected = baseline.current) => {
+  const save = async (groups: CustomGroup[], expected = baseline.current, removedId?: string) => {
     if (!status || pending.current || failed) return;
     pending.current = true;
     setBusy(true); // 编辑结果直接体现在列表里：成功不弹浮层，失败才报告。
@@ -153,7 +158,13 @@ export default function CustomGroups({
           if (alive.current) onChanged();
         } else {
           const reloaded = await load();
-          if (alive.current && !reloaded) setDraft(null);
+          if (
+            alive.current &&
+            (!reloaded ||
+              (removedId !== undefined && !reloaded.groups.some((g) => g.id === removedId)))
+          ) {
+            setDraft(null);
+          }
         }
       }
     } finally {
@@ -170,7 +181,13 @@ export default function CustomGroups({
               <Button
                 tone="danger"
                 disabled={busy || failed}
-                onClick={() => void save(baseline.current.filter((g) => g.id !== draft.id))}
+                onClick={() =>
+                  void save(
+                    baseline.current.filter((g) => g.id !== draft.id),
+                    baseline.current,
+                    draft.id,
+                  )
+                }
               >
                 {t("pr.remove")}
               </Button>

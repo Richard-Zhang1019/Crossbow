@@ -168,11 +168,42 @@ try {
   await reloadDialog.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "重新获取状态", exact: true }).waitFor();
   assert.equal(await page.getByRole("table").count(), 0, "stale table hidden on read error");
+  assert.equal(
+    await page.locator(".cb-process-count span").textContent(),
+    "—",
+    "stale rule count hidden on read error",
+  );
   await page.evaluate(() => {
     window.__cb.failSave = false;
     window.__cb.failRead = false;
   });
   await page.getByRole("button", { name: "重新获取状态", exact: true }).click();
+  await page.getByText("SyncedApp", { exact: true }).waitFor();
+  assert.equal(
+    await page.locator(".cb-process-count span").textContent(),
+    "2",
+    "rule count recovers after retry",
+  );
+  // Failed save for a rule already deleted on backend closes the editor instead of trapping user in rule not found.
+  await page.getByRole("button", { name: "编辑", exact: true }).first().click();
+  const missingDialog = page.getByRole("dialog");
+  await missingDialog.getByRole("textbox").fill("KeepAppEdited");
+  await page.evaluate(() => {
+    window.__cb.readsBeforeMissingSave = window.__cb.readRequests;
+    window.__cb.setCommands({
+      process_rule_set: ({ id }) => {
+        window.__cb.saveRequests++;
+        window.__cb.rules = window.__cb.rules.filter((r) => r.id !== id);
+        throw Error("rule not found");
+      },
+    });
+  });
+  await missingDialog.getByRole("button", { name: "保存", exact: true }).click();
+  await page.waitForFunction(
+    () => window.__cb.readRequests > window.__cb.readsBeforeMissingSave,
+  );
+  await missingDialog.waitFor({ state: "hidden" });
+  assert.equal(await page.getByText("KeepApp", { exact: true }).count(), 0);
   await page.getByText("SyncedApp", { exact: true }).waitFor();
   await page.locator(".cb-primary-nav button", { hasText: "监测" }).click();
   await page.locator(".cb-connections-page").waitFor();
