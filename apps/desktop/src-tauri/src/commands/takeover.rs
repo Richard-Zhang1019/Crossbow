@@ -310,13 +310,73 @@ pub(crate) async fn tun_status(app: AppHandle) -> Result<TunStatus, String> {
         .map_err(|e| e.to_string())
 }
 
+pub(crate) fn effective_tun_enabled(state: &AppState) -> bool {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        state
+            .store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .data()
+            .engine
+            .tun_enable
+    }
+    #[cfg(target_os = "linux")]
+    {
+        crate::network::linux_service::status()
+            .map(|s| s.is_some_and(|s| s.active))
+            .unwrap_or_else(|_| {
+                state
+                    .store
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .data()
+                    .engine
+                    .tun_enable
+            })
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        let _ = state;
+        false
+    }
+}
+
+/// Non-blocking TUN state snapshot for tray menu rebuilds.
+pub(crate) fn cached_tun_enabled(state: &AppState) -> bool {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        state
+            .store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .data()
+            .engine
+            .tun_enable
+    }
+    #[cfg(target_os = "linux")]
+    {
+        crate::network::linux_service::cached_active().unwrap_or_else(|| {
+            state
+                .store
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .data()
+                .engine
+                .tun_enable
+        })
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        let _ = state;
+        false
+    }
+}
+
 fn tun_status_blocking(state: &AppState) -> TunStatus {
     #[cfg(target_os = "macos")]
     {
-        let enabled = {
-            let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-            store.data().engine.tun_enable
-        };
+        let enabled = effective_tun_enabled(state);
         let is_singbox = {
             let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
             store.data().engine.engine == crossbow_core::Engine::SingBox
@@ -332,12 +392,8 @@ fn tun_status_blocking(state: &AppState) -> TunStatus {
     }
     #[cfg(target_os = "windows")]
     {
-        let enabled = {
-            let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-            store.data().engine.tun_enable
-        };
         TunStatus {
-            enabled,
+            enabled: effective_tun_enabled(state),
             // 服务随安装器注册即视为就绪（GUI 无需再授权）
             ready: crate::service_client::installed(),
             core_running: state.core().status() == CoreStatus::Running,
@@ -346,17 +402,7 @@ fn tun_status_blocking(state: &AppState) -> TunStatus {
     #[cfg(target_os = "linux")]
     {
         TunStatus {
-            enabled: crate::network::linux_service::status()
-                .map(|s| s.is_some_and(|s| s.active))
-                .unwrap_or_else(|_| {
-                    state
-                        .store
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .data()
-                        .engine
-                        .tun_enable
-                }),
+            enabled: effective_tun_enabled(state),
             ready: crate::network::linux_service::installed(),
             core_running: state.core().status() == CoreStatus::Running,
         }
@@ -371,7 +417,7 @@ fn tun_status_blocking(state: &AppState) -> TunStatus {
     }
 }
 
-/// TUN 开关（macOS）；系统代理有独立开关，可共用同一个内核。
+/// TUN 开关（macOS / Windows / Linux）；系统代理有独立开关，可共用同一个内核。
 #[tauri::command]
 pub(crate) async fn set_tun(app: AppHandle, enable: bool) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -382,21 +428,24 @@ pub(crate) async fn set_tun(app: AppHandle, enable: bool) -> Result<(), String> 
 }
 
 fn set_tun_blocking(app: &AppHandle, state: &AppState, enable: bool) -> Result<(), String> {
+    set_tun_with_source(app, state, enable, "tun-switch")
+}
+
+pub(crate) fn set_tun_with_source(
+    app: &AppHandle,
+    state: &AppState,
+    enable: bool,
+    source: &str,
+) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         notifications::publish(
             app,
-            notifications::Notice::new(notifications::Kind::Progress, "tray.tun", "tun-switch"),
+            notifications::Notice::new(notifications::Kind::Progress, "tray.tun", source),
         );
         let result = crate::network::tun::toggle_tun(state, enable);
-        notifications::tun_result(app, state, "tun-switch", "tray.tun", result.clone());
-        let actual = state
-            .store
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .data()
-            .engine
-            .tun_enable;
+        notifications::tun_result(app, state, source, "tray.tun", result.clone());
+        let actual = effective_tun_enabled(state);
         let _ = app.emit("tun://status", actual);
         let _ = app.emit("sysproxy://status", state.sysproxy.status());
         refresh_tray(app);
@@ -406,17 +455,11 @@ fn set_tun_blocking(app: &AppHandle, state: &AppState, enable: bool) -> Result<(
     {
         notifications::publish(
             app,
-            notifications::Notice::new(notifications::Kind::Progress, "tray.tun", "tun-switch"),
+            notifications::Notice::new(notifications::Kind::Progress, "tray.tun", source),
         );
         let result = crate::network::tun_windows::toggle_tun(state, enable);
-        notifications::tun_result(app, state, "tun-switch", "tray.tun", result.clone());
-        let actual = state
-            .store
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .data()
-            .engine
-            .tun_enable;
+        notifications::tun_result(app, state, source, "tray.tun", result.clone());
+        let actual = effective_tun_enabled(state);
         let _ = app.emit("tun://status", actual);
         let _ = app.emit("sysproxy://status", state.sysproxy.status());
         refresh_tray(app);
@@ -424,32 +467,26 @@ fn set_tun_blocking(app: &AppHandle, state: &AppState, enable: bool) -> Result<(
     }
     #[cfg(target_os = "linux")]
     {
+        notifications::publish(
+            app,
+            notifications::Notice::new(notifications::Kind::Progress, "tray.tun", source),
+        );
         let result = crate::network::tun_linux::toggle_tun(state, enable);
-        notifications::result(app, "tun-switch", "tray.tun", result.clone());
-        let actual = crate::network::linux_service::status()
-            .map(|s| s.is_some_and(|s| s.active))
-            .unwrap_or_else(|_| {
-                state
-                    .store
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .data()
-                    .engine
-                    .tun_enable
-            });
+        notifications::result(app, source, "tray.tun", result.clone());
+        let actual = effective_tun_enabled(state);
         let _ = app.emit("tun://status", actual);
         refresh_tray(app);
         result
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
-        let _ = enable;
+        let _ = (state, enable);
         let result = Err(tr_msg(
             "当前平台暂不支持 TUN，请使用显式 HTTP/SOCKS 代理",
             "TUN is not yet supported on this platform; use explicit HTTP/SOCKS proxy",
         )
         .into());
-        notifications::result(app, "tun-switch", "tray.tun", result.clone());
+        notifications::result(app, source, "tray.tun", result.clone());
         result
     }
 }

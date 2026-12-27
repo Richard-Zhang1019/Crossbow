@@ -700,6 +700,13 @@ impl ServiceClient {
         Ok(Some(status))
     }
 
+    fn cached_active(&self) -> bool {
+        self.session
+            .as_ref()
+            .and_then(|session| session.core)
+            .is_some_and(|core| core.active)
+    }
+
     fn watch_status(&mut self, pid: u32) -> (Result<Option<ServiceStatus>, String>, bool) {
         if let Some(core) = self.session.as_ref().and_then(|session| session.core) {
             if core.pid != pid {
@@ -726,6 +733,12 @@ pub fn watch_status(pid: u32) -> (Result<Option<ServiceStatus>, String>, bool) {
 
 pub fn active() -> bool {
     status().is_ok_and(|status| status.is_some_and(|status| status.active))
+}
+
+/// Non-blocking snapshot of the active service session for UI/tray menu rebuilds.
+/// Avoids socket I/O or waiting on an in-flight start/stop holding `CLIENT`.
+pub fn cached_active() -> Option<bool> {
+    CLIENT.try_lock().ok().map(|client| client.cached_active())
 }
 
 pub fn managed_pid() -> Option<u32> {
@@ -1064,5 +1077,37 @@ mod tests {
             &json!({"ok":false,"stopped":true,"active":"unknown"})
         ));
         assert!(!confirmed_stop(&json!({"stopped":true})));
+    }
+
+    #[test]
+    fn cached_active_reads_session_state_without_socket_io() {
+        let mut client = ServiceClient {
+            session: None,
+            terminal_failure: None,
+        };
+        assert!(!client.cached_active());
+
+        let (stream, _broker) = UnixStream::pair().unwrap();
+        client.session = Some(Session {
+            stream,
+            service_pid: std::process::id(),
+            core: Some(ServiceStatus {
+                pid: 42,
+                ifindex: 7,
+                active: true,
+            }),
+            wireguard_coexist: false,
+            broken: false,
+        });
+        assert!(client.cached_active());
+
+        if let Some(session) = client.session.as_mut() {
+            session.core = Some(ServiceStatus {
+                pid: 42,
+                ifindex: 7,
+                active: false,
+            });
+        }
+        assert!(!client.cached_active());
     }
 }

@@ -126,8 +126,11 @@ pub(crate) fn core_status_callback(handle: AppHandle) -> crate::engine::manager:
         if *status == CoreStatus::Running {
             notifications::resolve_core_failure(&handle);
             notifications::resolve(&handle, "core-auto-start");
+            refresh_tray(&handle);
             #[cfg(target_os = "macos")]
             refresh_tray_nodes(&handle, false);
+        } else if *status == CoreStatus::Stopped {
+            refresh_tray(&handle);
         }
         // 状态一致性守护：内核崩溃时若系统代理还开着，立即还原，
         // 避免系统流量指向已死的代理端口导致用户断网。
@@ -160,8 +163,8 @@ pub(crate) fn core_status_callback(handle: AppHandle) -> crate::engine::manager:
                     }
                 }
                 let _ = handle.emit("sysproxy://status", state.sysproxy.status());
-                refresh_tray(&handle);
             }
+            refresh_tray(&handle);
             // 安全模式：覆写引发的配置解析错误 → 禁用全部覆写并重启一次。
             // 这个回调可能在持有 core_op 的线程上被同步调用，重启必须交给后台
             // 线程；抢占成功的那一次负责，之后的重复崩溃不再派发。
@@ -898,8 +901,9 @@ pub(crate) fn tray_menu_data(state: &AppState) -> crate::tray::state::TrayMenuDa
     tray.snapshot(&node_label, &current_label)
 }
 
-/// 托盘各平台真正提供的入口（#789）：更新行 macOS/Windows，TUN 行仅
-/// macOS。独立成纯函数，便于在任意宿主上验证跨平台组合。
+/// 托盘各平台真正提供的入口（#789 / #949）：更新行 macOS/Windows，TUN 行与
+/// `platform::capabilities().tun` 对齐（macOS/Windows/Linux）。独立成纯函数，
+/// 便于在任意宿主上验证跨平台组合。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct TrayPlatformFeatures {
     update_row: bool,
@@ -909,7 +913,17 @@ struct TrayPlatformFeatures {
 fn tray_platform_features(os: &str) -> TrayPlatformFeatures {
     TrayPlatformFeatures {
         update_row: matches!(os, "macos" | "windows"),
-        tun_row: os == "macos",
+        tun_row: matches!(os, "macos" | "windows" | "linux"),
+    }
+}
+
+fn tun_menu_state(enabled: bool, core_status: &CoreStatus) -> TunMenuState {
+    if !enabled {
+        TunMenuState::Off
+    } else if *core_status == CoreStatus::Running {
+        TunMenuState::On
+    } else {
+        TunMenuState::OnCoreStopped
     }
 }
 
@@ -1123,12 +1137,11 @@ fn tray_menu_spec(app: &AppHandle) -> TrayMenuSpec {
     let state = app.state::<AppState>();
     let system_proxy_supported = platform::capabilities().system_proxy;
     let system_proxy_on = state.sysproxy.status().enabled;
-    let (lang, tun_enable, profiles, active_profile) = {
+    let (lang, profiles, active_profile) = {
         let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
         let data = store.data();
         (
             data.ui.lang.clone(),
-            data.engine.tun_enable,
             data.profiles
                 .iter()
                 .map(|profile| TrayMenuProfile {
@@ -1141,13 +1154,8 @@ fn tray_menu_spec(app: &AppHandle) -> TrayMenuSpec {
     };
     let features = tray_platform_features(std::env::consts::OS);
     let tun = features.tun_row.then(|| {
-        if !tun_enable {
-            TunMenuState::Off
-        } else if state.core().status() == CoreStatus::Running {
-            TunMenuState::On
-        } else {
-            TunMenuState::OnCoreStopped
-        }
+        let tun_enable = crate::commands::takeover::cached_tun_enabled(&state);
+        tun_menu_state(tun_enable, &state.core().status())
     });
     let update_label = if features.update_row {
         update_row_label(app)

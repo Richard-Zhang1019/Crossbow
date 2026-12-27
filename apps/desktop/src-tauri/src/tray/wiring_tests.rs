@@ -337,35 +337,76 @@ fn rows_that_do_not_apply_are_left_out_instead_of_shown_disabled() {
 }
 
 #[test]
-fn update_row_is_available_on_macos_and_windows_while_tun_stays_macos_only() {
+fn platform_features_match_update_and_tun_support_across_desktop_platforms() {
     let macos = tray_platform_features("macos");
     assert!(macos.update_row);
     assert!(macos.tun_row);
     let windows = tray_platform_features("windows");
     assert!(windows.update_row, "Windows tray must expose tray-update");
-    assert!(!windows.tun_row, "Windows tray has no TUN row");
-    for os in ["linux", "freebsd"] {
-        let features = tray_platform_features(os);
-        assert!(!features.update_row, "{os}");
-        assert!(!features.tun_row, "{os}");
-    }
+    assert!(windows.tun_row, "Windows tray must expose toggle-tun");
+    let linux = tray_platform_features("linux");
+    assert!(!linux.update_row, "linux");
+    assert!(linux.tun_row, "Linux tray must expose toggle-tun");
+    let freebsd = tray_platform_features("freebsd");
+    assert!(!freebsd.update_row, "freebsd");
+    assert!(!freebsd.tun_row, "freebsd");
 
-    // Windows 形态：没有 TUN 行，但更新行仍在操作组首位。
-    let mut spec = menu_spec();
-    spec.tun = None;
-    spec.update_label = Some("发现新版本 v0.15.8".into());
-    let rows = outline(&build_menu_entries(&spec, None));
-    assert!(!rows
-        .iter()
-        .flatten()
-        .any(|row| row.2.starts_with("TUN 模式")));
+    let host = tray_platform_features(std::env::consts::OS);
+    let caps = platform::capabilities();
+    assert_eq!(host.tun_row, caps.tun);
+    assert_eq!(host.update_row, caps.app_update);
+
+    // Windows 形态：同时提供系统代理、TUN 开关与更新行。
+    let mut win_spec = menu_spec();
+    win_spec.tun = Some(TunMenuState::On);
+    win_spec.update_label = Some("发现新版本 v0.15.8".into());
+    let win_rows = outline(&build_menu_entries(&win_spec, None));
+    assert_eq!(win_rows[1], Some((true, Some(true), "TUN 模式".into())));
     assert_eq!(
-        rows.iter()
+        win_rows
+            .iter()
             .flatten()
             .filter(|row| row.2.starts_with("发现新版本"))
             .count(),
         1
     );
+
+    // Linux 形态：无系统代理与更新行，保留 TUN 开关并准确反映内核未运行。
+    let mut linux_spec = menu_spec();
+    linux_spec.system_proxy_supported = false;
+    linux_spec.tun = Some(TunMenuState::OnCoreStopped);
+    linux_spec.update_label = None;
+    let linux_entries = build_menu_entries(&linux_spec, None);
+    let linux_rows = outline(&linux_entries);
+    assert_eq!(
+        linux_rows[0],
+        Some((true, Some(true), "TUN 模式（内核未运行）".into()))
+    );
+    assert!(!linux_rows.iter().flatten().any(|row| row.2 == "系统代理"));
+    assert!(!linux_rows
+        .iter()
+        .flatten()
+        .any(|row| row.2.starts_with("发现新版本")));
+}
+
+#[test]
+fn tun_menu_state_reflects_enabled_flag_and_core_status() {
+    assert_eq!(
+        tun_menu_state(false, &CoreStatus::Running),
+        TunMenuState::Off
+    );
+    assert_eq!(
+        tun_menu_state(false, &CoreStatus::Stopped),
+        TunMenuState::Off
+    );
+    assert_eq!(tun_menu_state(true, &CoreStatus::Running), TunMenuState::On);
+    for status in [
+        CoreStatus::Stopped,
+        CoreStatus::Starting,
+        CoreStatus::Crashed("boom".into()),
+    ] {
+        assert_eq!(tun_menu_state(true, &status), TunMenuState::OnCoreStopped);
+    }
 }
 
 #[test]
