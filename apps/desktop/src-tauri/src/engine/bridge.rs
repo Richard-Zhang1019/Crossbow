@@ -222,6 +222,28 @@ impl WsHub {
         };
         subscribers.remove(subscriber);
         if !subscribers.is_empty() {
+            if name == "connections" {
+                let clear_view = if let Some(proc_subs) = wanted.get_mut("connection-processes") {
+                    proc_subs.remove(subscriber);
+                    if proc_subs.is_empty() {
+                        wanted.remove("connection-processes");
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                if clear_view {
+                    let mut state = self
+                        .connections_state
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    state.query = ConnQuery::default();
+                    state.frozen = None;
+                    state.paused = false;
+                }
+            }
             return;
         }
         wanted.remove(name);
@@ -246,18 +268,18 @@ impl WsHub {
             .connections_state
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if paused && !state.paused {
-            state.frozen = state.latest.clone();
+        if paused {
             state.paused = true;
-        } else if !paused && state.paused {
+            if state.frozen.is_none() {
+                state.frozen = state.latest.clone();
+            }
+        } else if state.paused {
             state.frozen = None;
             state.paused = false;
         }
-        if !paused {
-            state.query = query.clone();
-        }
+        state.query = query.clone();
         let source = if paused {
-            state.frozen.as_ref().or(state.latest.as_ref())
+            state.frozen.as_ref()
         } else {
             state.latest.as_ref()
         };
@@ -309,6 +331,14 @@ impl WsHub {
         {
             flag.store(false, Ordering::SeqCst);
         }
+        let mut state = self
+            .connections_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        state.query = ConnQuery::default();
+        state.latest = None;
+        state.frozen = None;
+        state.paused = false;
     }
 
     /// 托盘实时速率专用订阅：独立 channel（与前端 traffic 互不干扰），

@@ -25,7 +25,12 @@ import VirtualList from "@/components/VirtualList";
 import { fmtBytes, fmtDuration } from "@/lib/format";
 import { ipc, type ConnRow, type ConnSnapshot } from "@/services/ipc";
 import { useT } from "@/i18n/i18n";
-import { CONN_DEFAULT_LIMIT, CONN_LOAD_STEP, summarizeConnectionWindow } from "./connectionWindow";
+import {
+  CONN_DEFAULT_LIMIT,
+  CONN_LOAD_STEP,
+  CONN_MAX_LIMIT,
+  summarizeConnectionWindow,
+} from "./connectionWindow";
 import "./Connections.css";
 
 const ROW_H = 48;
@@ -83,11 +88,13 @@ export default function ConnectionsPage() {
   const [view, setView] = useState<"list" | "apps">("list");
   const latest = useRef<ConnSnapshot>(snapshot);
   const queryRev = useRef(0);
+  const mountedRef = useRef(true);
   // 暂停是纯本地 UI 态：订阅回调经 ref 读取，避免把它挂进订阅 effect——
   // 那会让每次暂停/恢复整套拆除重建后端 connections 通道（churn，#565）。
   const pausedRef = useRef(paused);
 
   useEffect(() => {
+    mountedRef.current = true;
     let active = true;
     let streamErrored = false;
     const subscriber = `connections:${crypto.randomUUID()}`;
@@ -119,6 +126,7 @@ export default function ConnectionsPage() {
       });
     return () => {
       active = false;
+      mountedRef.current = false;
       unsubscribe(un);
       void subscribed.then(() => ipc.unsubscribeConnections(subscriber)).catch(() => {});
     };
@@ -143,12 +151,38 @@ export default function ConnectionsPage() {
   const closeOne = async (id: string) => {
     try {
       await ipc.closeConnection(id);
-      // 乐观移除，等待下个快照校正。暂停期间快照不更新，同步过滤
-      // latest：恢复时 setSnapshot(latest) 不会把已断开的行闪回来；
-      // 若断开实际未生效，内核后续帧会重新带上该行（#565）。
-      const prune = (s: ConnSnapshot) => ({ ...s, rows: s.rows.filter((r) => r.id !== id) });
+      // 乐观移除，并立即向后端同步最新窗口/总数；暂停期间同步更新
+      // latest：恢复时不会把已断开的行闪回来（#565 / #950）。
+      const prune = (s: ConnSnapshot): ConnSnapshot => {
+        const nextRows = s.rows.filter((r) => r.id !== id);
+        const removed = s.rows.length - nextRows.length;
+        if (removed === 0) return s;
+        const total = s.total !== undefined ? Math.max(0, s.total - removed) : undefined;
+        const matched = s.matched !== undefined ? Math.max(0, s.matched - removed) : undefined;
+        const truncated =
+          matched !== undefined
+            ? matched > nextRows.length
+              ? (total ?? matched)
+              : undefined
+            : s.truncated !== undefined
+              ? Math.max(0, s.truncated - removed) || undefined
+              : undefined;
+        return { ...s, rows: nextRows, total, matched, truncated, apps: undefined };
+      };
       setSnapshot(prune);
       latest.current = prune(latest.current);
+      const rev = ++queryRev.current;
+      void ipc
+        .queryConnections(
+          { filter, unknownProcessOnly: unknownOnly, sort, limit },
+          pausedRef.current,
+        )
+        .then((result) => {
+          if (!mountedRef.current || rev !== queryRev.current || !result) return;
+          if (!pausedRef.current) latest.current = result;
+          setSnapshot(result);
+        })
+        .catch(() => {});
       void notify.resolve("connections-operation");
     } catch (e) {
       notify.error(e, "connections-operation");
@@ -258,7 +292,7 @@ export default function ConnectionsPage() {
             empty={
               <EmptyState
                 variant="compact"
-                description={snapshot.rows.length === 0 ? t("conn.empty") : t("conn.noMatch")}
+                description={totalCount === 0 ? t("conn.empty") : t("conn.noMatch")}
               />
             }
             render={(row: ConnRow) => (
@@ -293,7 +327,7 @@ export default function ConnectionsPage() {
             empty={
               <EmptyState
                 variant="compact"
-                description={snapshot.rows.length === 0 ? t("conn.empty") : t("conn.noMatch")}
+                description={totalCount === 0 ? t("conn.empty") : t("conn.noMatch")}
               />
             }
             render={(app: ProcessAgg) => (
@@ -323,11 +357,20 @@ export default function ConnectionsPage() {
                     shown: win.shown,
                   })
                 : t("conn.windowNotice", { total: win.total, shown: win.shown })
-              : t("conn.windowExpanded", { total: win.total, shown: win.shown })}
+              : isFiltered
+                ? t("conn.windowExpandedFiltered", {
+                    matched: win.matched,
+                    total: win.total,
+                    shown: win.shown,
+                  })
+                : t("conn.windowExpanded", { total: win.total, shown: win.shown })}
           </span>
           <div className="cb-connections-window-actions">
-            {win.hasMore && (
-              <Button size="small" onClick={() => setLimit((prev) => prev + CONN_LOAD_STEP)}>
+            {win.canLoadMore && (
+              <Button
+                size="small"
+                onClick={() => setLimit((prev) => Math.min(CONN_MAX_LIMIT, prev + CONN_LOAD_STEP))}
+              >
                 {t("conn.loadMore", { n: win.nextStep })}
               </Button>
             )}

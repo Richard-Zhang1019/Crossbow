@@ -273,6 +273,8 @@ export const zh = {
   "conn.windowNotice": "共 {total} 条连接，当前显示 1–{shown}（过滤与按进程视图已覆盖全部）",
   "conn.windowNoticeFiltered": "已命中 {matched} 条（共 {total} 条），当前显示 1–{shown}",
   "conn.windowExpanded": "共 {total} 条连接，当前已显示全部（1–{shown}）",
+  "conn.windowExpandedFiltered":
+    "已命中 {matched} 条（共 {total} 条），当前已显示全部（1–{shown}）",
   "conn.loadMore": "加载更多（+{n}）",
   "conn.collapseWindow": "收起至前 {n}",
 

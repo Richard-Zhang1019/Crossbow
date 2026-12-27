@@ -524,6 +524,74 @@ fn wshub_query_connections_supports_pause_freeze_and_prune() {
     assert_eq!(resumed["total"], 0);
 }
 
+#[test]
+fn wshub_connections_state_resets_when_last_process_view_releases_and_freezes_lazily() {
+    let hub = WsHub::default();
+    let full = connections::parse_connections(&synthetic_1500_connections_json(), None).unwrap();
+    let empty = connections::parse_connections(r#"{"connections":[]}"#, None).unwrap();
+
+    // Pausing before the first snapshot arrives must lazily freeze the first snapshot
+    // and still record state.query so live ticks match the current filter on resume.
+    let q = ConnQuery {
+        filter: "tail-1350".into(),
+        unknown_process_only: false,
+        sort: "down".into(),
+        limit: Some(3000),
+    };
+    assert!(hub.query_connections(q.clone(), true).is_none());
+    {
+        let state = hub.connections_state.lock().unwrap();
+        assert!(state.paused);
+        assert!(state.frozen.is_none());
+        assert_eq!(state.query, q);
+    }
+    hub.connections_state.lock().unwrap().latest = Some(full);
+    let captured = serde_json::to_value(hub.query_connections(q.clone(), true).unwrap()).unwrap();
+    assert_eq!(captured["total"], 1500);
+    assert_eq!(captured["rows"].as_array().unwrap().len(), 1);
+
+    // Later live updates must not replace the lazily captured frozen snapshot.
+    hub.connections_state.lock().unwrap().latest = Some(empty);
+    let still_frozen =
+        serde_json::to_value(hub.query_connections(q.clone(), true).unwrap()).unwrap();
+    assert_eq!(still_frozen["total"], 1500);
+    assert_eq!(still_frozen["rows"].as_array().unwrap().len(), 1);
+
+    // Releasing Home while ConnectionsPage remains must preserve query/frozen/paused.
+    hub.want_connections("conn-page", true);
+    hub.want_connections("home", false);
+    hub.release("connections", "home");
+    {
+        let state = hub.connections_state.lock().unwrap();
+        assert!(state.paused);
+        assert!(state.frozen.is_some());
+        assert_eq!(state.query, q);
+    }
+
+    // Releasing the last process-aware subscriber (ConnectionsPage) while Home stays
+    // must reset query/frozen/paused while keeping latest for Home.
+    hub.want_connections("home", false);
+    hub.release("connections", "conn-page");
+    {
+        let state = hub.connections_state.lock().unwrap();
+        assert!(!state.paused);
+        assert!(state.frozen.is_none());
+        assert_eq!(state.query, ConnQuery::default());
+        assert!(state.latest.is_some());
+    }
+
+    // unsubscribe_all clears all cached connection state.
+    hub.query_connections(q, true);
+    hub.unsubscribe_all();
+    {
+        let state = hub.connections_state.lock().unwrap();
+        assert!(!state.paused);
+        assert!(state.frozen.is_none());
+        assert!(state.latest.is_none());
+        assert_eq!(state.query, ConnQuery::default());
+    }
+}
+
 /// 页面通道心跳与冻结判定：订阅即有心跳；阈值内不算冻结、归零即冻结；
 /// logs 不参与判定（事件驱动，静默属正常）；退订（wanted 移除）后
 /// 不再参与判定。#111
