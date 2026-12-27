@@ -664,6 +664,58 @@ async function scenarioConnectionPause(page) {
   assert(await calls(page, "subscribe_connections") === subs, "暂停恢复不能重订阅");
   assert(await calls(page, "unsubscribe_connections") === unsubs, "暂停恢复不能退订");
 
+  // Over-1000 connections: default 1000-row window, full-snapshot filtering, and load-more.
+  await page.evaluate(() => {
+    const allRows = Array.from({ length: 1500 }, (_, idx) => {
+      const n = idx + 1;
+      const isTail = n > 1200;
+      return {
+        id: `bulk-${n}`,
+        host: isTail ? `tail-${n}.example.com:443` : `cdn-${n}.example.com:443`,
+        rule: "MATCH",
+        chains: isTail ? "HK-01" : "DIRECT",
+        process: isTail ? "TailApp" : "Chrome",
+        up: n,
+        down: n * 10,
+        network: "tcp",
+        kind: "HTTPS",
+        elapsed_ms: 1000 + n,
+      };
+    });
+    const project = (query = {}) => {
+      const q = (query.filter ?? "").trim().toLowerCase();
+      const filtered = q
+        ? allRows.filter((r) => [r.host, r.rule, r.chains, r.process].some((f) => f.toLowerCase().includes(q)))
+        : allRows;
+      const limit = query.limit && query.limit > 0 ? query.limit : 1000;
+      const sliced = filtered.slice(0, limit);
+      return {
+        rows: sliced,
+        upload_total: 1000,
+        download_total: 2000,
+        memory: 4096,
+        total: allRows.length,
+        matched: filtered.length,
+        truncated: filtered.length > sliced.length ? allRows.length : undefined,
+        apps: [
+          { process: "Chrome", count: 1200, up: 1, down: 2, maxElapsed: 2200 },
+          { process: "TailApp", count: 300, up: 1, down: 2, maxElapsed: 2500 },
+        ],
+      };
+    };
+    window.__cb.setCommands({ query_connections: ({ query }) => project(query) });
+    window.__cb.emit("connections://data", project({ limit: 1000 }));
+  });
+  await page.locator(".cb-connections-window-bar", { hasText: "1–1000" }).waitFor();
+  await page.getByRole("button", { name: "加载更多（+500）", exact: true }).waitFor();
+  await page.locator(".cb-connection-search input").fill("tail-1350");
+  await page.locator(".cb-connection-row", { hasText: "tail-1350.example.com:443" }).waitFor();
+  await page.locator(".cb-connection-search input").fill("");
+  await page.getByRole("button", { name: "加载更多（+500）", exact: true }).click();
+  await page.locator(".cb-connections-window-bar", { hasText: "1–1500" }).waitFor();
+  await page.getByRole("button", { name: "收起至前 1000", exact: true }).waitFor();
+  await page.evaluate(() => window.__cb.setCommands({ query_connections: null }));
+
   await page.evaluate(() => {
     window.__cb.releaseProfileReads = [];
     window.__cb.setCommands({ list_profiles: () => new Promise(resolve => window.__cb.releaseProfileReads.push(resolve)) });

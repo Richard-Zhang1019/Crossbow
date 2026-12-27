@@ -290,7 +290,14 @@ export const en = {
   "proxies.previousDelay": "Previous delay: {ms} ms",
   "proxies.reviewed": "reviewed",
   "conn.rowCount": "{n} connections",
-  "conn.rowCountTruncated": "{n} connections (showing {shown})",
+  "conn.rowCountTruncated": "{n} connections · showing 1–{shown}",
+  "conn.rowCountFiltered": "{shown} of {total} connections",
+  "conn.rowCountFilteredWindow": "{matched} of {total} · showing 1–{shown}",
+  "conn.windowNotice": "Showing 1–{shown} of {total} connections (filter and by-app cover all)",
+  "conn.windowNoticeFiltered": "Showing 1–{shown} of {matched} matches ({total} total)",
+  "conn.windowExpanded": "Showing all {shown} of {total} connections",
+  "conn.loadMore": "Load more (+{n})",
+  "conn.collapseWindow": "Show first {n}",
 
   "linux.tunHint": "Checks for other proxies and VPNs before takeover; requires authorization",
   "linux.serviceReady":

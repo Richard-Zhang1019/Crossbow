@@ -384,6 +384,7 @@ pub fn run() {
             set_dns_settings,
             subscribe_connections,
             unsubscribe_connections,
+            query_connections,
             subscribe_logs,
             clear_logs,
             unsubscribe_logs,

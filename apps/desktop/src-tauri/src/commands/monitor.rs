@@ -219,7 +219,9 @@ pub(crate) async fn close_connection(app: AppHandle, id: String) -> Result<(), S
 }
 
 fn close_connection_blocking(state: &AppState, id: String) -> Result<(), String> {
-    controller_client(state)?.close_connection(&id)
+    controller_client(state)?.close_connection(&id)?;
+    state.ws.prune_connection(&id);
+    Ok(())
 }
 
 #[tauri::command]
@@ -359,6 +361,14 @@ pub(crate) fn unsubscribe_connections(
 ) -> Result<(), String> {
     state.ws.release("connections", &subscriber);
     Ok(())
+}
+#[tauri::command]
+pub(crate) fn query_connections(
+    state: State<AppState>,
+    query: crate::engine::bridge::ConnQuery,
+    paused: Option<bool>,
+) -> Option<crate::engine::bridge::ConnPayload> {
+    state.ws.query_connections(query, paused.unwrap_or(false))
 }
 #[tauri::command]
 pub(crate) fn subscribe_connections(

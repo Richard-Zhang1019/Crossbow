@@ -20,7 +20,7 @@ Windows 和 Linux 的 TUN 内核可由平台服务拉起。
 
 前端 UI 不直连内核：UI → Tauri 命令 → Rust 壳 → 控制 API。WS 数据由 Rust 侧
 （`engine/bridge.rs`）节流聚合后经 Tauri 事件（`traffic://data`、`connections://data`、
-`logs://data`）转发给页面——连接页 ≥1s 一帧、最多 1000 行，日志 300ms / 20 条批量，
+`logs://data`）转发给页面——连接页 ≥1s 一帧（默认推送 1000 行窗口，后端保留完整快照支持全量过滤、按进程聚合与展开更多），日志 300ms / 20 条批量，
 避免大快照刷爆 webview。
 
 ## 2. 控制通道、鉴权与会话代次
@@ -222,8 +222,7 @@ DELETE 同时清理内核选择缓存。`fixed` 为空字符串时，壳层直�
 | `uploadTotal` / `downloadTotal` | 内核累计上传 / 下载（字节） | `upload_total` / `download_total`，缺失时为 `null` |
 | `memory` | 内核报告的内存用量（字节） | `memory`，缺失时为 `null` |
 
-壳层将快照裁剪为上述紧凑结构，单次最多 **1000 行**（超出截断并以 `truncated`
-标记原始行数）；连接页按 ≥1s 节流，避免数千行快照拖垮界面。
+壳层将快照裁剪为上述紧凑结构并缓存完整最新快照，默认按 **1000 行窗口** 推送（超出时通过 `truncated` / `total` / `matched` 报告原始总数与命中数）；前端经同步命令 `query_connections` 在完整快照上执行过滤、未知进程筛选、排序、按进程聚合与按需展开更多（`limit` 步长 1000，上限 20000），暂停时冻结完整快照并同步剔除已断开连接；连接页按 ≥1s 节流，避免巨型快照拖垮界面。
 
 启用连接进程解析且内核未提供进程名称和路径时，壳层可以按本机 socket 归属补齐。
 这只适用于来源与入站地址均为 loopback 的代理连接。macOS 和 Windows 支持 HTTP、HTTPS、

@@ -309,7 +309,7 @@ export default function HomePage({
     });
     const un5 = ipc.onConnections((s) => {
       if (active && mounted.current) {
-        setConnCount(s.truncated ?? s.rows.length);
+        setConnCount(s.total ?? s.truncated ?? s.rows.length);
         setTotals(cumulativeTotals(s));
       }
     });

@@ -203,6 +203,7 @@ export function stubSource() {
     "unsubscribe_traffic": null,
     "subscribe_connections": null,
     "unsubscribe_connections": null,
+    "query_connections": null,
     "sysproxy_fault_evidence": null,
     "traffic_stats_control": { paused: false },
     "test_site": (args) => ({ id: args?.id ?? "", status: "ok", http_status: 200, latency_ms: 45, error: null }),

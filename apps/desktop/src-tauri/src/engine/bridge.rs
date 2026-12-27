@@ -22,7 +22,8 @@ mod tests;
 #[path = "bridge_ws.rs"]
 mod ws;
 
-use connections::compact_connections;
+use connections::{parse_connections, FullConnectionsSnapshot};
+pub use connections::{ConnPayload, ConnQuery};
 use ws::{read_loop, ws_target, WS_STALE_RECONNECT};
 
 pub const EV_TRAFFIC: &str = "traffic://data";
@@ -40,6 +41,14 @@ const LOG_FLUSH_INTERVAL: Duration = Duration::from_millis(300);
 const LOG_FLUSH_COUNT: usize = 20;
 
 #[derive(Default)]
+struct ConnectionsState {
+    query: ConnQuery,
+    latest: Option<FullConnectionsSnapshot>,
+    frozen: Option<FullConnectionsSnapshot>,
+    paused: bool,
+}
+
+#[derive(Default)]
 pub struct WsHub {
     /// channel 名 → (活跃标志, 最近一条消息时刻)。false = 已请求退订，读线程自行退出。
     /// 重订同Channel时旧标志被置 false（读线程最迟约 2 秒退出），新读线程顶替——
@@ -54,6 +63,8 @@ pub struct WsHub {
     wanted: Arc<Mutex<HashMap<&'static str, HashSet<String>>>>,
     /// Keep the lookup rate and in-flight scan across connection view subscriptions.
     connection_process_lookup: Arc<Mutex<ProcessLookup>>,
+    /// Latest full parsed connections snapshot plus active query/pause freeze state.
+    connections_state: Arc<Mutex<ConnectionsState>>,
     logs: Arc<Mutex<crate::diagnostics::log_cache::LogCache>>,
     log_source: Mutex<Option<ControllerHandle>>,
     log_view: Mutex<Option<String>>,
@@ -216,10 +227,54 @@ impl WsHub {
         wanted.remove(name);
         if name == "connections" {
             wanted.remove("connection-processes");
+            let mut state = self
+                .connections_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            state.query = ConnQuery::default();
+            state.latest = None;
+            state.frozen = None;
+            state.paused = false;
         }
         // Keep wanted locked until the old reader is stopped. Otherwise a new
         // subscriber can install its reader here and have this release kill it.
         self.stop_reader(name);
+    }
+
+    pub fn query_connections(&self, query: ConnQuery, paused: bool) -> Option<ConnPayload> {
+        let mut state = self
+            .connections_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if paused && !state.paused {
+            state.frozen = state.latest.clone();
+            state.paused = true;
+        } else if !paused && state.paused {
+            state.frozen = None;
+            state.paused = false;
+        }
+        if !paused {
+            state.query = query.clone();
+        }
+        let source = if paused {
+            state.frozen.as_ref().or(state.latest.as_ref())
+        } else {
+            state.latest.as_ref()
+        };
+        source.map(|snapshot| snapshot.project(&query))
+    }
+
+    pub fn prune_connection(&self, id: &str) {
+        let mut state = self
+            .connections_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(latest) = state.latest.as_mut() {
+            latest.prune(id);
+        }
+        if let Some(frozen) = state.frozen.as_mut() {
+            frozen.prune(id);
+        }
     }
 
     /// 停掉指定通道的读线程（若有）。
@@ -396,6 +451,7 @@ impl WsHub {
         let process_lookup = wanted
             .contains_key("connection-processes")
             .then(|| self.connection_process_lookup.clone());
+        let conn_state = self.connections_state.clone();
         let result = self.subscribe("connections", move |flag, last_seen| {
             std::thread::spawn(move || {
                 let mut last_emit = Instant::now() - CONN_MIN_INTERVAL;
@@ -413,18 +469,31 @@ impl WsHub {
                             if last_emit.elapsed() < CONN_MIN_INTERVAL {
                                 return;
                             }
-                            let payload = {
+                            let snapshot = {
                                 let mut lookup = process_lookup.as_ref().map(|lookup| {
                                     lookup.lock().unwrap_or_else(|error| error.into_inner())
                                 });
                                 if !flag.load(Ordering::SeqCst) {
                                     return;
                                 }
-                                compact_connections(&txt, lookup.as_deref_mut())
+                                parse_connections(&txt, lookup.as_deref_mut())
                             };
-                            if let Some(payload) = payload {
-                                last_emit = Instant::now();
-                                emit(EV_CONNECTIONS, payload);
+                            if let Some(snapshot) = snapshot {
+                                let payload = {
+                                    let mut state =
+                                        conn_state.lock().unwrap_or_else(|e| e.into_inner());
+                                    if !flag.load(Ordering::SeqCst) {
+                                        return;
+                                    }
+                                    state.latest = Some(snapshot);
+                                    state.latest.as_ref().and_then(|latest| {
+                                        serde_json::to_value(latest.project(&state.query)).ok()
+                                    })
+                                };
+                                if let Some(payload) = payload {
+                                    last_emit = Instant::now();
+                                    emit(EV_CONNECTIONS, payload);
+                                }
                             }
                         }
                     },
