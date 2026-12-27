@@ -223,7 +223,7 @@ func TestMigratedSubscriptionPassesSingBox114Check(t *testing.T) {
 		}
 	}`
 	if err := Check(migrated); err != nil {
-		t.Fatalf("migrated subscription rejected by sing-box 1.14.9: %v", err)
+		t.Fatalf("migrated subscription rejected by sing-box 1.14.11: %v", err)
 	}
 }
 
@@ -381,6 +381,6 @@ func TestConvertedClashAndShareLinkConfigsPassSingBox114Check(t *testing.T) {
 		}
 	}`
 	if err := Check(converted); err != nil {
-		t.Fatalf("converted Clash config rejected by sing-box 1.14.9: %v", err)
+		t.Fatalf("converted Clash config rejected by sing-box 1.14.11: %v", err)
 	}
 }
