@@ -126,10 +126,9 @@ pub(crate) fn core_status_callback(handle: AppHandle) -> crate::engine::manager:
         if *status == CoreStatus::Running {
             notifications::resolve_core_failure(&handle);
             notifications::resolve(&handle, "core-auto-start");
+            refresh_tray(&handle);
             #[cfg(target_os = "macos")]
             refresh_tray_nodes(&handle, false);
-            #[cfg(not(target_os = "macos"))]
-            refresh_tray(&handle);
         } else if *status == CoreStatus::Stopped {
             refresh_tray(&handle);
         }
@@ -1155,7 +1154,7 @@ fn tray_menu_spec(app: &AppHandle) -> TrayMenuSpec {
     };
     let features = tray_platform_features(std::env::consts::OS);
     let tun = features.tun_row.then(|| {
-        let tun_enable = crate::commands::takeover::effective_tun_enabled(&state);
+        let tun_enable = crate::commands::takeover::cached_tun_enabled(&state);
         tun_menu_state(tun_enable, &state.core().status())
     });
     let update_label = if features.update_row {

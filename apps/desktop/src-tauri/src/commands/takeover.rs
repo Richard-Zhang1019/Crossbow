@@ -342,6 +342,37 @@ pub(crate) fn effective_tun_enabled(state: &AppState) -> bool {
     }
 }
 
+/// Non-blocking TUN state snapshot for tray menu rebuilds.
+pub(crate) fn cached_tun_enabled(state: &AppState) -> bool {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        state
+            .store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .data()
+            .engine
+            .tun_enable
+    }
+    #[cfg(target_os = "linux")]
+    {
+        crate::network::linux_service::cached_active().unwrap_or_else(|| {
+            state
+                .store
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .data()
+                .engine
+                .tun_enable
+        })
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        let _ = state;
+        false
+    }
+}
+
 fn tun_status_blocking(state: &AppState) -> TunStatus {
     #[cfg(target_os = "macos")]
     {
