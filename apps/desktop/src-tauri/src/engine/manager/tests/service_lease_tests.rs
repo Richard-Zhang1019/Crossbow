@@ -745,3 +745,142 @@ fn unavailable_service_stop_falls_back_to_the_regular_path() {
     assert_eq!(manager.pid(), None);
     assert!(!Shared::descriptor_path(dir.path()).exists());
 }
+
+fn read_controller_port(config_path: &Path) -> u16 {
+    let raw = std::fs::read_to_string(config_path).unwrap();
+    let doc: serde_yaml::Value = serde_yaml::from_str(&raw).unwrap();
+    doc["external-controller"]
+        .as_str()
+        .expect("external-controller missing from config")
+        .parse::<std::net::SocketAddr>()
+        .expect("external-controller should be socket addr")
+        .port()
+}
+
+#[test]
+fn service_start_retries_with_fresh_port_on_controller_port_conflict() {
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = CoreManager::new(std::env::current_exe().unwrap(), dir.path().to_path_buf());
+    mgr.set_options(CoreOptions {
+        readiness_timeout_secs: 1,
+        ensure_geo_files: false,
+        ..CoreOptions::default()
+    });
+    let mut sleeper = spawn_sleeper();
+    let pid = sleeper.id();
+    let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let ports = Arc::new(Mutex::new(Vec::<u16>::new()));
+    let blocker = Arc::new(Mutex::new(None::<std::net::TcpListener>));
+
+    let attempts_cb = attempts.clone();
+    let ports_cb = ports.clone();
+    let blocker_cb = blocker.clone();
+    let spawner: CoreSpawner = Box::new(move |config_path, _| {
+        let attempt = attempts_cb.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let port = read_controller_port(config_path);
+        ports_cb.lock().unwrap().push(port);
+        let listener = std::net::TcpListener::bind(("127.0.0.1", port))
+            .expect("reservation must be released before calling service spawner");
+        if attempt == 1 {
+            *blocker_cb.lock().unwrap() = Some(listener);
+            return Err(format!(
+                "controller port 127.0.0.1:{port} unavailable: address in use"
+            ));
+        }
+        drop(listener);
+        Ok(pid)
+    });
+
+    mgr.start_with_spawner(
+        "proxies: []\nrules:\n  - MATCH,DIRECT\n",
+        &RuntimeConfig {
+            mixed_port: free_port().unwrap(),
+            ..RuntimeConfig::default()
+        },
+        spawner,
+    )
+    .unwrap();
+
+    let seen = ports.lock().unwrap().clone();
+    assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert_eq!(seen.len(), 2);
+    assert_ne!(seen[0], seen[1]);
+    assert_eq!(
+        mgr.controller().unwrap().endpoint,
+        ControllerEndpoint::Tcp { port: seen[1] }
+    );
+    assert_eq!(Shared::read_descriptor(dir.path()).unwrap().port, seen[1]);
+
+    drop(blocker);
+    drop(mgr);
+    let _ = sleeper.kill();
+    let _ = sleeper.wait();
+}
+
+#[test]
+fn service_start_reports_crashed_after_exhausting_controller_port_retries() {
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = CoreManager::new(std::env::current_exe().unwrap(), dir.path().to_path_buf());
+    mgr.set_options(CoreOptions {
+        readiness_timeout_secs: 1,
+        ensure_geo_files: false,
+        ..CoreOptions::default()
+    });
+    let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let attempts_cb = attempts.clone();
+    let spawner: CoreSpawner = Box::new(move |_, _| {
+        attempts_cb.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Err("controller port 127.0.0.1:19999 unavailable: address in use".into())
+    });
+
+    let err = mgr.start_with_spawner(
+        "proxies: []\nrules:\n  - MATCH,DIRECT\n",
+        &RuntimeConfig {
+            mixed_port: free_port().unwrap(),
+            ..RuntimeConfig::default()
+        },
+        spawner,
+    );
+    assert!(err.is_err());
+    assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 3);
+    assert!(matches!(mgr.status(), CoreStatus::Crashed(_)));
+}
+
+#[test]
+fn service_start_does_not_retry_non_port_conflict_errors() {
+    for error in [
+        "service rejected config",
+        "controller port 127.0.0.1:19999 unavailable；清理尚未完成：failed",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = CoreManager::new(std::env::current_exe().unwrap(), dir.path().to_path_buf());
+        mgr.set_options(CoreOptions {
+            readiness_timeout_secs: 1,
+            ensure_geo_files: false,
+            ..CoreOptions::default()
+        });
+        let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let attempts_cb = attempts.clone();
+        let err_msg = error.to_string();
+        let spawner: CoreSpawner = Box::new(move |_, _| {
+            attempts_cb.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(err_msg.clone())
+        });
+
+        let result = mgr.start_with_spawner(
+            "proxies: []\nrules:\n  - MATCH,DIRECT\n",
+            &RuntimeConfig {
+                mixed_port: free_port().unwrap(),
+                ..RuntimeConfig::default()
+            },
+            spawner,
+        );
+        assert!(result.is_err(), "expected error for {error}");
+        assert_eq!(
+            attempts.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "should not retry for {error}"
+        );
+        assert!(matches!(mgr.status(), CoreStatus::Crashed(_)));
+    }
+}

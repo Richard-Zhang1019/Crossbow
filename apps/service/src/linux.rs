@@ -451,7 +451,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 struct PreparedSession {
-    controller: SocketAddr,
+    internal_port: crate::controller_proxy::ReservedPort,
     secret: String,
     config_memfd: OwnedFd,
     proxy: crate::controller_proxy::ControllerProxy,
@@ -471,10 +471,11 @@ fn prepare(request: &Value, wireguard_coexist: bool) -> Result<PreparedSession, 
         .ok_or("log must be an absolute path")?;
     let bytes = read_limited(config, crate::policy::MAX_CONFIG)?;
     let sanitized = controlled_config(&bytes, wireguard_coexist)?;
-    let internal_addr = crate::controller_proxy::allocate_internal_addr(&[
+    let internal_port = crate::controller_proxy::reserve_internal_port(&[
         sanitized.mixed_port,
         sanitized.client_controller.port(),
     ])?;
+    let internal_addr = internal_port.addr();
     let internal_secret = crate::controller_proxy::generate_secret()?;
     ensure_ports_available(&[SocketAddr::from((
         Ipv4Addr::LOCALHOST,
@@ -512,7 +513,7 @@ fn prepare(request: &Value, wireguard_coexist: bool) -> Result<PreparedSession, 
     }
     log.set_len(0).map_err(|e| e.to_string())?;
     Ok(PreparedSession {
-        controller: internal_addr,
+        internal_port,
         secret: internal_secret,
         config_memfd,
         proxy,
@@ -672,12 +673,13 @@ impl Session {
             return Err("WireGuard 共存所需的路由资源过多".into());
         }
         let PreparedSession {
-            controller,
+            internal_port,
             secret,
             config_memfd,
             proxy,
             log,
         } = prepare(request, enabled)?;
+        let controller = internal_port.addr();
         self.proxy = Some(proxy);
         let stderr = log.try_clone().map_err(|e| e.to_string())?;
         let config_fd = config_memfd.as_raw_fd();
@@ -710,6 +712,7 @@ impl Session {
                 Ok(())
             });
         }
+        drop(internal_port);
         let child = command
             .spawn()
             .map_err(|e| format!("启动 mihomo 失败：{e}"))?;
