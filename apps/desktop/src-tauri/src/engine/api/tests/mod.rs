@@ -125,11 +125,13 @@ fn tcp_controller_requires_matching_bearer_secret() {
     assert!(!probe_controller_version(
         &endpoint,
         "wrong-secret",
+        None,
         Duration::from_secs(2)
     ));
     assert!(!probe_controller_version(
         &endpoint,
         "",
+        None,
         Duration::from_secs(2)
     ));
     let err = Controller::tcp(port, "wrong-secret").version().unwrap_err();
@@ -137,6 +139,7 @@ fn tcp_controller_requires_matching_bearer_secret() {
     assert!(probe_controller_version(
         &endpoint,
         EXPECTED,
+        None,
         Duration::from_secs(2)
     ));
     assert_eq!(Controller::tcp(port, EXPECTED).version().unwrap(), "1.14.2");

@@ -713,3 +713,221 @@ fn english_errors_contain_no_cjk_characters() {
         );
     });
 }
+
+#[test]
+fn wait_ready_aborts_immediately_on_rejected_probe() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let calls = AtomicUsize::new(0);
+    let started = Instant::now();
+    let ready = wait_ready_with(
+        Duration::from_secs(5),
+        || false,
+        || false,
+        || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            crate::engine::api::VersionProbeStatus::Rejected
+        },
+    );
+    assert!(!ready);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(started.elapsed() < Duration::from_millis(500));
+}
+
+#[test]
+fn named_pipe_binary_verified_requires_confirmed_image_match() {
+    use crate::engine::manager::lifecycle::named_pipe_binary_verified;
+    let bin = Path::new("/tmp/mihomo");
+    assert!(named_pipe_binary_verified(Some(bin), |_| Some(true)));
+    assert!(!named_pipe_binary_verified(Some(bin), |_| Some(false)));
+    assert!(!named_pipe_binary_verified(Some(bin), |_| None));
+    assert!(!named_pipe_binary_verified(None, |_| Some(true)));
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_adopt_external_verifies_named_pipe_server_pid_and_rejects_impostor() {
+    use std::os::windows::ffi::OsStrExt;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FlushFileBuffers, ReadFile, WriteFile, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
+    };
+    use windows_sys::Win32::System::Pipes::{
+        ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
+        PIPE_TYPE_BYTE, PIPE_WAIT,
+    };
+
+    let pipe_name = format!(r"\\.\pipe\crossbow-adopt-{}", uuid::Uuid::new_v4().simple());
+    let wide: Vec<u16> = std::ffi::OsStr::new(&pipe_name)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let pipe = unsafe {
+        CreateNamedPipeW(
+            wide.as_ptr(),
+            PIPE_ACCESS_DUPLEX,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+            1,
+            4096,
+            4096,
+            0,
+            std::ptr::null(),
+        )
+    };
+    assert!(pipe != INVALID_HANDLE_VALUE && !pipe.is_null());
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_loop = stop.clone();
+    let pipe_addr = pipe as usize;
+    let server = std::thread::spawn(move || {
+        let pipe = pipe_addr as windows_sys::Win32::Foundation::HANDLE;
+        while !stop_loop.load(Ordering::Acquire) {
+            let connected = unsafe { ConnectNamedPipe(pipe, std::ptr::null_mut()) };
+            if connected != 0
+                || std::io::Error::last_os_error().raw_os_error()
+                    == Some(ERROR_PIPE_CONNECTED as i32)
+            {
+                if stop_loop.load(Ordering::Acquire) {
+                    unsafe {
+                        let _ = DisconnectNamedPipe(pipe);
+                    }
+                    break;
+                }
+                let mut buf = [0u8; 512];
+                let mut n: u32 = 0;
+                let ok = unsafe {
+                    ReadFile(
+                        pipe,
+                        buf.as_mut_ptr(),
+                        buf.len() as u32,
+                        &mut n,
+                        std::ptr::null_mut(),
+                    )
+                };
+                if ok != 0 && n > 0 {
+                    let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 22\r\nConnection: close\r\n\r\n{\"version\":\"v1.19.32\"}";
+                    let mut written: u32 = 0;
+                    unsafe {
+                        let _ = WriteFile(
+                            pipe,
+                            reply.as_ptr(),
+                            reply.len() as u32,
+                            &mut written,
+                            std::ptr::null_mut(),
+                        );
+                        let _ = FlushFileBuffers(pipe);
+                    }
+                }
+                unsafe {
+                    let _ = DisconnectNamedPipe(pipe);
+                }
+            } else {
+                break;
+            }
+        }
+        unsafe {
+            let _ = CloseHandle(pipe);
+        }
+    });
+
+    let endpoint = ControllerEndpoint::NamedPipe {
+        name: pipe_name.clone(),
+    };
+
+    // 1. Matching PID + matching binary image -> adopted with expected_pid recorded.
+    let dir_ok = tempfile::tempdir().unwrap();
+    let current_exe = std::env::current_exe().unwrap();
+    let current_pid = std::process::id();
+    let mgr_ok = CoreManager::new(current_exe.clone(), dir_ok.path().to_path_buf());
+    mgr_ok
+        .shared
+        .write_descriptor(current_pid, &endpoint, "secret", &current_exe)
+        .unwrap();
+    assert!(mgr_ok.adopt_external(noop_death()));
+    assert_eq!(mgr_ok.controller().unwrap().expected_pid, Some(current_pid));
+    // Avoid killing the test runner itself on Drop.
+    mgr_ok.shared.inner.lock().unwrap().detached = true;
+
+    struct ChildGuard(Child);
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let ps_exe =
+        PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
+            .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+
+    // 2. Impostor pipe (served by current_pid, descriptor points to child_pid) -> rejected.
+    let dir_impostor = tempfile::tempdir().unwrap();
+    let sleeper = ChildGuard(
+        crate::process::command(&ps_exe)
+            .args(["-NoProfile", "-Command", "Start-Sleep -Seconds 30"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let child_pid = sleeper.0.id();
+    assert_eq!(process_matches_binary(child_pid, &ps_exe), Some(true));
+    let mgr_impostor = CoreManager::new(ps_exe.clone(), dir_impostor.path().to_path_buf());
+    mgr_impostor
+        .shared
+        .write_descriptor(child_pid, &endpoint, "secret", &ps_exe)
+        .unwrap();
+    assert!(!mgr_impostor.adopt_external(noop_death()));
+    assert!(mgr_impostor.controller().is_none());
+    assert!(!Shared::descriptor_path(dir_impostor.path()).exists());
+    drop(sleeper);
+
+    // 3. Missing pipe -> rejected and descriptor removed.
+    let dir_missing = tempfile::tempdir().unwrap();
+    let sleeper2 = ChildGuard(
+        crate::process::command(&ps_exe)
+            .args(["-NoProfile", "-Command", "Start-Sleep -Seconds 30"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let child_pid2 = sleeper2.0.id();
+    let missing_ep = ControllerEndpoint::NamedPipe {
+        name: format!(
+            r"\\.\pipe\crossbow-missing-{}",
+            uuid::Uuid::new_v4().simple()
+        ),
+    };
+    let mgr_missing = CoreManager::new(ps_exe.clone(), dir_missing.path().to_path_buf());
+    mgr_missing
+        .shared
+        .write_descriptor(child_pid2, &missing_ep, "secret", &ps_exe)
+        .unwrap();
+    assert!(!mgr_missing.adopt_external(noop_death()));
+    assert!(mgr_missing.controller().is_none());
+    assert!(!Shared::descriptor_path(dir_missing.path()).exists());
+    drop(sleeper2);
+
+    // Unblock and join pipe server cleanly.
+    stop.store(true, Ordering::Release);
+    let wake = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            GENERIC_READ | GENERIC_WRITE,
+            0,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            0,
+            std::ptr::null_mut(),
+        )
+    };
+    if wake != INVALID_HANDLE_VALUE && !wake.is_null() {
+        unsafe {
+            let _ = CloseHandle(wake);
+        }
+    }
+    server.join().unwrap();
+}

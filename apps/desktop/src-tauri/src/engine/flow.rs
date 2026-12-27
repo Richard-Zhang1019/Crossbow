@@ -1015,6 +1015,7 @@ pub(crate) fn controller_answers(state: &AppState) -> bool {
     crate::engine::api::probe_controller_version(
         &handle.endpoint,
         &handle.secret,
+        handle.expected_pid,
         std::time::Duration::from_millis(800),
     )
 }
@@ -1449,6 +1450,7 @@ mod restart_window_tests {
             },
             secret: "old".into(),
             generation: 7,
+            expected_pid: None,
         };
         assert!(
             controller_for_plan(

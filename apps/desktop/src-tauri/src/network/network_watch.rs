@@ -258,6 +258,7 @@ mod runtime {
             crate::engine::api::probe_controller_version(
                 &handle.endpoint,
                 &handle.secret,
+                handle.expected_pid,
                 Duration::from_secs(2),
             )
         });

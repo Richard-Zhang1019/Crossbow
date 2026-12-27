@@ -55,6 +55,7 @@ fn handshake_timeout_bounds_a_silent_ws_server() {
     let start = Instant::now();
     assert!(connect_bounded_with(
         &ep,
+        None,
         &url,
         Duration::from_millis(200),
         Duration::from_millis(120)

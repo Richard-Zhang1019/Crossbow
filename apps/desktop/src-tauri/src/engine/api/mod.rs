@@ -26,6 +26,8 @@ pub struct ControllerHandle {
     pub endpoint: ControllerEndpoint,
     pub secret: String,
     pub generation: u64,
+    /// Windows Named Pipe 期望的服务端 PID；建连时校验管道归属防顶替。
+    pub expected_pid: Option<u32>,
 }
 
 impl ControllerHandle {
@@ -35,6 +37,59 @@ impl ControllerHandle {
             endpoint: ControllerEndpoint::Tcp { port },
             secret: secret.into(),
             generation,
+            expected_pid: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VersionProbeStatus {
+    Ready,
+    Retry,
+    Rejected,
+}
+
+/// 轻量探测 Clash API `/version` 是否返回 200，并区分管道归属被拒绝（立即中止重试）。
+pub(crate) fn probe_controller_version_status(
+    endpoint: &ControllerEndpoint,
+    secret: &str,
+    expected_pid: Option<u32>,
+    timeout: Duration,
+) -> VersionProbeStatus {
+    match endpoint {
+        ControllerEndpoint::Tcp { port } => {
+            let agent: ureq::Agent = ureq::Agent::config_builder()
+                .proxy(None)
+                .max_redirects(0)
+                .timeout_global(Some(timeout))
+                .build()
+                .into();
+            if agent
+                .get(&format!("http://127.0.0.1:{port}/version"))
+                .header("Authorization", &format!("Bearer {secret}"))
+                .call()
+                .is_ok_and(|response| response.status() == 200)
+            {
+                VersionProbeStatus::Ready
+            } else {
+                VersionProbeStatus::Retry
+            }
+        }
+        ControllerEndpoint::Unix { .. } | ControllerEndpoint::NamedPipe { .. } => {
+            match transport::http_request_verified(
+                endpoint,
+                "",
+                "GET",
+                "/version",
+                None,
+                timeout,
+                64 * 1024,
+                expected_pid,
+            ) {
+                Ok(response) if response.status == 200 => VersionProbeStatus::Ready,
+                Err(transport::HttpError::PermissionDenied(_)) => VersionProbeStatus::Rejected,
+                _ => VersionProbeStatus::Retry,
+            }
         }
     }
 }
@@ -44,27 +99,11 @@ impl ControllerHandle {
 pub(crate) fn probe_controller_version(
     endpoint: &ControllerEndpoint,
     secret: &str,
+    expected_pid: Option<u32>,
     timeout: Duration,
 ) -> bool {
-    match endpoint {
-        ControllerEndpoint::Tcp { port } => {
-            let agent: ureq::Agent = ureq::Agent::config_builder()
-                .proxy(None)
-                .max_redirects(0)
-                .timeout_global(Some(timeout))
-                .build()
-                .into();
-            agent
-                .get(&format!("http://127.0.0.1:{port}/version"))
-                .header("Authorization", &format!("Bearer {secret}"))
-                .call()
-                .is_ok_and(|response| response.status() == 200)
-        }
-        ControllerEndpoint::Unix { .. } | ControllerEndpoint::NamedPipe { .. } => {
-            transport::http_request(endpoint, "", "GET", "/version", None, timeout, 64 * 1024)
-                .is_ok_and(|response| response.status == 200)
-        }
-    }
+    probe_controller_version_status(endpoint, secret, expected_pid, timeout)
+        == VersionProbeStatus::Ready
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -90,6 +129,7 @@ pub struct GroupView {
 pub struct Controller {
     pub endpoint: ControllerEndpoint,
     pub secret: String,
+    pub expected_pid: Option<u32>,
 }
 
 impl Controller {
@@ -97,6 +137,7 @@ impl Controller {
         Self {
             endpoint: handle.endpoint.clone(),
             secret: handle.secret.clone(),
+            expected_pid: handle.expected_pid,
         }
     }
 
@@ -105,6 +146,7 @@ impl Controller {
         Self {
             endpoint: ControllerEndpoint::Tcp { port },
             secret: secret.into(),
+            expected_pid: None,
         }
     }
 }
@@ -386,7 +428,7 @@ impl Controller {
             }
             ControllerEndpoint::Unix { .. } | ControllerEndpoint::NamedPipe { .. } => {
                 let budget = timeout.unwrap_or(Duration::from_secs(5));
-                let resp = transport::http_request(
+                let resp = transport::http_request_verified(
                     &self.endpoint,
                     "",
                     method,
@@ -394,10 +436,12 @@ impl Controller {
                     body,
                     budget,
                     max_bytes,
+                    self.expected_pid,
                 )
                 .map_err(|err| match err {
                     transport::HttpError::Timeout(m) => HttpCallError::Timeout(m),
-                    transport::HttpError::Transport(m) => HttpCallError::Transport(m),
+                    transport::HttpError::Transport(m)
+                    | transport::HttpError::PermissionDenied(m) => HttpCallError::Transport(m),
                     transport::HttpError::ResponseTooLarge => HttpCallError::TooLarge,
                 })?;
                 if resp.status >= 400 {

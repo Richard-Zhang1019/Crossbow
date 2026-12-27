@@ -194,6 +194,7 @@ pub(super) fn probe_external_core(shared: Arc<Shared>, pid: u32, handle: Control
     let probe = ControllerProbe {
         endpoint: handle.endpoint,
         secret: handle.secret,
+        expected_pid: Some(pid),
     };
     let generation = handle.generation;
     let ready = probe.wait_ready(
@@ -238,6 +239,7 @@ pub(super) fn watch(shared: Arc<Shared>, pid: u32, handle: ControllerHandle) {
     let probe = ControllerProbe {
         endpoint: handle.endpoint,
         secret: handle.secret,
+        expected_pid: handle.expected_pid.or(Some(pid)),
     };
     // 子进程在探测窗口内退出（如端口被占 FATAL）→ 立刻失败，不傻等满超时
     let child_gone = || {
@@ -440,6 +442,7 @@ pub(super) fn fail_batch(
 pub(super) struct ControllerProbe {
     pub(super) endpoint: ControllerEndpoint,
     pub(super) secret: String,
+    pub(super) expected_pid: Option<u32>,
 }
 
 /// The detached guard probes only the recorded local controller, never the
@@ -453,12 +456,40 @@ pub(crate) fn retained_controller_ready(
     ControllerProbe {
         endpoint: endpoint.clone(),
         secret: secret.to_owned(),
+        expected_pid: Some(pid),
     }
     .wait_ready(Duration::from_secs(1), || false, || !pid_is_alive(pid))
 }
 
+pub(super) fn wait_ready_with(
+    timeout: Duration,
+    cancelled: impl Fn() -> bool,
+    child_gone: impl Fn() -> bool,
+    mut probe: impl FnMut() -> crate::engine::api::VersionProbeStatus,
+) -> bool {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if cancelled() || child_gone() {
+            return false;
+        }
+        match probe() {
+            crate::engine::api::VersionProbeStatus::Ready => return true,
+            crate::engine::api::VersionProbeStatus::Rejected => return false,
+            crate::engine::api::VersionProbeStatus::Retry => {}
+        }
+        // 短睡眠分片，保证 stop() 能及时打断长探测
+        for _ in 0..6 {
+            if cancelled() || child_gone() {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    false
+}
+
 impl ControllerProbe {
-    /// 轮询 `/version` 直到就绪或超时；`cancelled` 返回 true 时立即放弃
+    /// 轮询 `/version` 直到就绪、归属被拒绝或超时；`cancelled` 返回 true 时立即放弃
     /// （stop()/换代 已接管收尾，本探测不再上报）。
     pub(super) fn wait_ready(
         &self,
@@ -466,26 +497,13 @@ impl ControllerProbe {
         cancelled: impl Fn() -> bool,
         child_gone: impl Fn() -> bool,
     ) -> bool {
-        let deadline = Instant::now() + timeout;
-        while Instant::now() < deadline {
-            if cancelled() || child_gone() {
-                return false;
-            }
-            if crate::engine::api::probe_controller_version(
+        wait_ready_with(timeout, cancelled, child_gone, || {
+            crate::engine::api::probe_controller_version_status(
                 &self.endpoint,
                 &self.secret,
+                self.expected_pid,
                 Duration::from_millis(800),
-            ) {
-                return true;
-            }
-            // 短睡眠分片，保证 stop() 能及时打断长探测
-            for _ in 0..6 {
-                if cancelled() || child_gone() {
-                    return false;
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
-        }
-        false
+            )
+        })
     }
 }

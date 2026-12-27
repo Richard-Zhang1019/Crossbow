@@ -351,6 +351,7 @@ impl Shared {
         if previous.is_some() {
             // 崩溃自愈重拉视为新会话：推进 generation 并清理旧 socket 文件以便重新绑定。
             handle.generation = self.next_generation();
+            handle.expected_pid = None;
             cleanup_unix_socket(&handle.endpoint);
             inner.controller = Some(handle.clone());
         }
@@ -394,9 +395,11 @@ impl Shared {
         cmd.stdout(log_file).stderr(log_err);
         let child = cmd.spawn().map_err(|e| format!("spawn core: {e}"))?;
         let pid = child.id();
+        handle.expected_pid = Some(pid);
         inner.external_pid = None;
         inner.detached = false;
         inner.child = Some(child);
+        inner.controller = Some(handle.clone());
         if let Err(error) =
             self.write_descriptor(pid, &handle.endpoint, &handle.secret, &self.binary_path)
         {

@@ -41,6 +41,7 @@ fn stale_service_probe_cannot_stop_or_publish_over_a_new_start() {
             let old_probe = ControllerProbe {
                 endpoint: ControllerEndpoint::Tcp { port: old_port },
                 secret: old_secret.into(),
+                expected_pid: None,
             };
             assert!(!manager
                 .shared
@@ -63,6 +64,7 @@ fn stale_service_probe_cannot_stop_or_publish_over_a_new_start() {
     let current = ControllerProbe {
         endpoint: ControllerEndpoint::Tcp { port: 18080 },
         secret: "new-start".into(),
+        expected_pid: None,
     };
     finish_external_probe(&manager.shared, pid, &current, current_gen, true);
     assert_eq!(manager.status(), CoreStatus::Running);
@@ -105,6 +107,7 @@ fn service_probe_timeout_preserves_lease_when_service_stop_fails() {
         &ControllerProbe {
             endpoint: ControllerEndpoint::Tcp { port: 18080 },
             secret: "current-start".into(),
+            expected_pid: None,
         },
         current_gen,
         false,
@@ -160,6 +163,7 @@ fn service_probe_cleanup_finishes_before_stop_and_replacement_start() {
             &ControllerProbe {
                 endpoint: ControllerEndpoint::Tcp { port: 18080 },
                 secret: "old-start".into(),
+                expected_pid: None,
             },
             current_gen,
             false,

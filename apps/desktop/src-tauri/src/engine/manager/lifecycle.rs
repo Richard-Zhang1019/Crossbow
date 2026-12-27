@@ -2,6 +2,14 @@
 
 use super::*;
 
+#[cfg(any(windows, test))]
+pub(super) fn named_pipe_binary_verified(
+    binary_path: Option<&Path>,
+    matches_binary: impl FnOnce(&Path) -> Option<bool>,
+) -> bool {
+    binary_path.is_some_and(|path| matches_binary(path) == Some(true))
+}
+
 impl CoreManager {
     /// 测试保留旧的字符串错误接口；生产启动链使用结构化错误。
     #[cfg(test)]
@@ -297,6 +305,7 @@ impl CoreManager {
             endpoint: endpoint.clone(),
             secret: secret.clone(),
             generation,
+            expected_pid: None,
         };
         append_decision(
             &self.shared.work_dir,
@@ -351,11 +360,14 @@ impl CoreManager {
                 let actual_binary = crate::network::linux_service::binary_path();
                 #[cfg(not(any(windows, target_os = "linux")))]
                 let actual_binary = self.shared.binary_path.clone();
+                let mut handle = handle;
+                handle.expected_pid = Some(pid);
                 {
                     let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
                     inner.external_pid = Some(pid);
                     inner.detached = true;
                     inner.external_binary = Some(actual_binary.clone());
+                    inner.controller = Some(handle.clone());
                 }
                 if let Err(error) =
                     self.shared
@@ -417,9 +429,19 @@ impl CoreManager {
                 return false;
             }
         }
+        #[cfg(windows)]
+        if matches!(endpoint, ControllerEndpoint::NamedPipe { .. })
+            && !named_pipe_binary_verified(d.binary_path.as_deref(), |path| {
+                process_matches_binary(d.pid, path)
+            })
+        {
+            let _ = std::fs::remove_file(Shared::descriptor_path(&self.shared.work_dir));
+            return false;
+        }
         let probe = ControllerProbe {
             endpoint: endpoint.clone(),
             secret: d.secret.clone(),
+            expected_pid: Some(d.pid),
         };
         let timeout = if cfg!(windows) {
             Duration::from_secs(2)
@@ -452,6 +474,7 @@ impl CoreManager {
             endpoint,
             secret: d.secret,
             generation,
+            expected_pid: Some(d.pid),
         });
         inner.status = CoreStatus::Running;
         drop(inner);
@@ -569,6 +592,7 @@ impl CoreManager {
         let probe = ControllerProbe {
             endpoint: handle.endpoint.clone(),
             secret: handle.secret.clone(),
+            expected_pid: Some(pid),
         };
         if !probe.wait_ready(Duration::from_secs(2), || false, gone) {
             return;
@@ -583,6 +607,7 @@ impl CoreManager {
                 endpoint: handle.endpoint,
                 secret: handle.secret,
                 generation,
+                expected_pid: Some(pid),
             });
             inner.stopping = false;
             inner.detached = false;
