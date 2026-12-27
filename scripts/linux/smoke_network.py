@@ -16,6 +16,7 @@ import socket
 import socketserver
 import struct
 import subprocess
+import sys
 import threading
 import time
 
@@ -77,6 +78,47 @@ def connect():
     stream.settimeout(35)
     stream.connect(SOCKET)
     return stream
+
+
+def caller_env(pid=None):
+    target = os.getpid() if pid is None else pid
+    stat = Path(f'/proc/{target}/stat').read_text()
+    tail = stat[stat.rfind(')') + 1:].split()
+    starttime = int(tail[19])
+    exe = os.stat(f'/proc/{target}/exe')
+    return {
+        'CROSSBOW_CALLER_PID': str(target),
+        'CROSSBOW_CALLER_STARTTIME': str(starttime),
+        'CROSSBOW_CALLER_EXE_DEV': str(exe.st_dev),
+        'CROSSBOW_CALLER_EXE_INO': str(exe.st_ino),
+    }
+
+
+def assert_same_uid_other_process_rejected(config_path, log_path):
+    probe = f'''
+import json, socket
+for payload in (
+    {{"cmd": "status"}},
+    {{"cmd": "start", "config": {json.dumps(str(config_path))}, "log": {json.dumps(str(log_path))}}},
+    {{"cmd": "stop"}},
+):
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(3)
+        sock.connect({json.dumps(SOCKET)})
+        sock.sendall((json.dumps(payload) + "\\n").encode())
+        data = bytearray()
+        while not data.endswith(b"\\n"):
+            chunk = sock.recv(1)
+            if not chunk:
+                break
+            data.extend(chunk)
+        reply = json.loads(data.decode())
+        assert reply.get("ok") is False, (payload, reply)
+        assert "authorized Crossbow desktop" in reply.get("error", ""), (payload, reply)
+'''
+    result = subprocess.run([sys.executable, '-c', probe],
+                            capture_output=True, text=True, check=False, timeout=15)
+    assert result.returncode == 0, f'same-UID unauthorized probe failed: {result.stderr or result.stdout}'
 
 
 def free_port():
@@ -311,7 +353,7 @@ dns:
                    '--ambient-caps=-all,+net_admin', '--no-new-privs', SERVICE, '--serve']
         socket_path = Path(SOCKET)
         previous = socket_path.stat().st_ino if socket_path.exists() else None
-        process = subprocess.Popen(command, stdout=log, stderr=log)
+        process = subprocess.Popen(command, stdout=log, stderr=log, env={**os.environ, **caller_env()})
         log.close()
         processes.append(process)
 
@@ -355,6 +397,9 @@ dns:
 
     try:
         process = launch()
+        assert_same_uid_other_process_rejected(config, core_log)
+        assert process.poll() is None, 'unauthorized peer killed the service'
+        checks.append('same-UID non-authorized process is rejected on control.sock without killing the service')
         with connect() as rejected:
             result = request(rejected, {'cmd': 'start', 'config': str(config), 'log': str(core_log)})
             assert not result['ok'] and result['stopped'] and 'rp_filter=1' in result['error'], result

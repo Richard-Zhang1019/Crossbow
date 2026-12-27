@@ -316,6 +316,36 @@ def private_route():
     return tuple(route.get(field) for field in ('dev', 'gateway', 'table', 'prefsrc'))
 
 
+def assert_same_uid_other_process_rejected(config_path, log_path):
+    """Spawn a separate same-UID process; control.sock must reject every command without DoS."""
+    probe = f'''
+import json, socket
+for payload in (
+    {{"cmd": "status"}},
+    {{"cmd": "start", "config": {json.dumps(str(config_path))}, "log": {json.dumps(str(log_path))}}},
+    {{"cmd": "stop"}},
+):
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(3)
+        sock.connect({json.dumps(str(SOCKET))})
+        sock.sendall((json.dumps(payload) + "\\n").encode())
+        data = bytearray()
+        while not data.endswith(b"\\n"):
+            chunk = sock.recv(1)
+            if not chunk:
+                break
+            data.extend(chunk)
+        reply = json.loads(data.decode())
+        assert reply.get("ok") is False, (payload, reply)
+        assert "authorized Crossbow desktop" in reply.get("error", ""), (payload, reply)
+'''
+    result = subprocess.run([sys.executable, '-c', probe], capture_output=True, text=True, check=False, timeout=15)
+    assert result.returncode == 0, f'same-UID unauthorized probe failed: {result.stderr or result.stdout}'
+    assert owned_resources_absent(), 'unauthorized peer created TUN resources'
+    assert systemctl(['ActiveState'])['ActiveState'] == 'active', 'unauthorized peer killed the service'
+    check('same-UID non-authorized process is rejected on control.sock without disrupting the service')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--disposable-vm', action='store_true', required=True,
@@ -379,6 +409,7 @@ dns:
         cleanup.callback(uninstall)
         install(service, core)
         authorize_and_verify(uid)
+        assert_same_uid_other_process_rejected(config, core_log)
 
         stream, started = start_tun()
         try:
