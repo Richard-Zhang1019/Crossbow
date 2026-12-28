@@ -1,13 +1,15 @@
 # 官网内容覆盖与维护
 
-## 当前文档标准（2026-11-23，#651）
+## 当前文档标准（2026-12-29，#972）
 
-基线为 main `0267e60004846bbf54fa3f97c304449f7d8fa0ce`，核对 v0.15.0 至已发布 v0.15.3 的代码。本节替代旧版单页指南的组织方式；下方历史记录保留追溯。
+基线为 main `202fbaf7a0ed7db2a24e62b95a91aee4b389c1a2`，已发布版本为 v0.16.3。官网从 main 部署，因此文案对照当前 main 实现；v0.16.3 安装包尚未包含的 main 能力（Windows / Linux 托盘 TUN、连接列表窗口与加载更多）按当前桌面实现书写，站点源码不写死应用版本号。本节替代旧版单页指南的组织方式；下方历史记录保留追溯。
+
+本轮按 SITE-CONTENT 核对范围对照了当前代码、README、平台支持文档、安装文档、发布说明和功能实现，覆盖首页 FAQ、功能页、中英指南、配置包与快照范围、规则入口、TUN / 轻量模式入口、连接观测和数据目录。只改有代码或仓库文档证据的过时、缺失或路径错误；未把代码中不存在的能力写成已支持。
 
 ### 信息架构与视觉规范
 
-- `/guide`、`/zh/guide` 是文档概览；31 个功能各有中英独立静态路由文件，16 个原章节保留，新增15篇功能说明。全站构建72页，其中功能文档62页，加双语概览共64个文档页面。
-- 导航源在 `apps/site/src/docs/navigation.ts`，页面源为 `src/pages/guide/` / `src/pages/zh/guide/`；旧内容按功能拆到 `components/docs-content/`，不是继续渲染一个大文件并隐藏无关章节。
+- `/guide`、`/zh/guide` 是文档概览；`apps/site/src/docs/documents.json` 登记 29 个功能文档，各有中英独立静态路由。功能页另有 16 个独立章节路由。本轮构建 100 页，其中双语功能文档 58 页，加双语概览共 60 个文档页面。
+- 导航源在 `apps/site/src/docs/navigation.ts`（读取 `documents.json`），页面源为 `src/pages/guide/` / `src/pages/zh/guide/`；旧内容按功能拆到 `components/docs-content/`，不是继续渲染一个大文件并隐藏无关章节。
 - 桌面是常驻目录 + 独立正文滚动 + 宽屏本文目录，保留品牌、Manrope/中文系统字体和明暗色阶；文档标题32px、分组22px、小节17px、正文15px、目录13px、辅助12px，消费文档语义/刻度变量，保持文章行宽约740px。
 - 800px及以下目录为原生 details 披露控件，可筛选目录、Escape关闭，选中路由后收起；输入16px避免手机聚焦放大。代码/表格溢出只在自身区域处理。
 - 真实路由支持直接访问、刷新、前进/后退、语言对应和独立 title/description/canonical/hreflang/sitemap。旧 `/guide#章节` 自动转对应路由，无JS提供手动旧章节索引；未知锚点不任意跳转。
@@ -25,12 +27,13 @@
 | rule-sets | `components/RuleSets`；core `rule_sets.rs` | 文本子集、缓存与刷新；2MiB/50000条，不支持MRS/SRS |
 | dns | `pages/Settings/DnsSettings.tsx` | 沿用/自定义；mihomo多上游与sing-box单上游/引导限制 |
 | lan-sharing | `pages/Settings/LanSharing.tsx` | 地址/混合端口、网络隔离/防火墙；不对外网作连通保证 |
-| connections | `pages/Connections/index.tsx` | 真实命中/最后快照/未知进程；规则入口 |
+| connections | `pages/Connections/index.tsx`；`connectionWindow.ts`；core 连接投影 | 真实命中/最后快照/未知进程；规则入口；默认 1000 条窗口，可加载更多，上限 20000；搜索与按进程视图覆盖全部 |
 | statistics | `pages/Stats` | 本机快照估算、30天/容量裁剪、暂停/清除，不作为账单 |
 | dns-diagnostics | `pages/Diagnostics/DnsCheck.tsx` | A/AAAA和上下文、未观测不等于失败、不臆测上游/缓存 |
-| migration | core `config_package.rs`；`docs/config-package/README.md` | v2未加密且8MiB；不含域名/IP用户规则、自定义组、机器接管状态 |
+| migration | core `config_package.rs` | v2未加密且8MiB；含自定义组；自定义 DNS 仅在自定义模式导出；不含域名/IP用户规则、机器接管状态 |
+| data-locations | `setup.rs` 的 `app_data_dir`；`tauri.conf.json` identifier；Tauri `appDataDir` | macOS / Windows / Linux 数据目录；macOS 旧标识自动迁移 |
 
-原章节补正：恢复入口改为「配置来源 → 备份与迁移 → 恢复快照」；原脚本示例改为保留规则、同步清理已移除节点的组引用，并增加可执行例子回归。快照恢复与配置包范围不同，不承诺完整应用备份。
+原章节补正：TUN 开关在概览页，托盘菜单也可开关（macOS / Windows / Linux）；轻量模式在「设置 → 常规」。规则入口为「配置 → 分流规则」下的用户规则、进程规则、规则集。恢复入口为「配置来源 → 备份与迁移 → 恢复快照」。快照恢复包含进程规则、用户规则、自定义组和独立规则集，保留 DNS 与本机设置；配置包范围不同，不承诺完整应用备份。
 
 ### 后续添加或修改文档
 
@@ -110,11 +113,12 @@ Linux 社区贡献者、x86_64 归档、systemd/polkit TUN 和当前验收边界
 
 发版时除版本号外，按“新增能力→实际入口→平台限制→中英文→功能/指南/FAQ”核对。不要把每次修复都增加为首页卡片；首页保留概览，细节进入功能和指南。避免在会随版本号自动更新的下载模块中放需要人工维护的版本宣传文案。
 
-## 本轮验证
+## 本轮验证（2026-12-29）
 
-- 官网 TypeScript/Vite 构建通过。
-- 原有五项偏好测试通过：系统/保存的外观、语言回退、存储受限时启动。
-- 使用真实 React 页面、PreferencesProvider 和 MemoryRouter，在 Node 中完成首页/功能/指南/下载四页的中文和英文静态内容渲染：单主标题、新功能文案、指南锚点、英文功能页无中文串及过时版本摘要移除均通过。
-- 静态内容渲染不执行浏览器布局、useEffect、滚动或真实发布 API，不能当作视觉或交互验收。
-- 浏览器控制连接超时；实际尺寸、主题对比、锚点位置与下载网络失败交互待验。本 PR 没有修改上述交互。
-- 未运行桌面/内核测试，因为未修改桌面行为。CI 按用户约定不持续轮询。
+- `python3 scripts/ci/check_i18n.py`：桌面与官网中英键一致。
+- `pnpm exec biome ci apps/site/src` 通过。
+- `pnpm --filter @crossbow/site exec astro check` 完成；既有未使用导入警告未作为本轮失败。
+- `pnpm --filter @crossbow/site build`：100 页构建成功，22 项站点单测通过，含“源码不含写死应用版本号”。
+- `node scripts/dev/verify-site-docs.mjs`、`verify-site-download.mjs`、`verify-site-features.mjs` 通过。
+- 抽查构建产物：迁移、规则入口、连接窗口、数据目录、TUN / 轻量模式、恢复范围的中英文页面含更新后文案。
+- 未运行桌面/内核测试，因为未修改桌面行为。未改 `docs/PLATFORM-SUPPORT.md`、`docs/config-package/README.md` 与桌面 `pkg.exportHint`：它们仍有与当前代码不一致的表述，但不属于本轮官网范围。

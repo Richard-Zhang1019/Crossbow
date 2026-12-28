@@ -9,7 +9,7 @@ export default {
     "Choose mihomo or sing-box; protocol support depends on the selected core. mihomo supports Shadowsocks, VMess, VLESS, Trojan, Hysteria2, TUIC, WireGuard, and its other supported protocols, with Clash subscription and configuration compatibility.",
   "home.18": "Is TUN mode supported?",
   "home.19":
-    "Enable TUN in Settings on macOS or Windows after administrator authorization or service installation. It can run alongside Crossbow’s system proxy, with independent controls. Disable TUN in other VPNs or proxy apps first to avoid routing conflicts. Before testing, read the ",
+    "On macOS, Windows, and the Linux preview, enable TUN on the Overview page, or toggle it from the tray menu. macOS asks for administrator authorization the first time, Windows needs the background service installed, and Linux needs the systemd / polkit service. On macOS and Windows, TUN can run alongside Crossbow’s system proxy with independent controls. Disable TUN in other VPNs or proxy apps first to avoid routing conflicts. Before testing, read the ",
   "home.20": "Offline recovery guide",
   "home.21": ".",
   "home.22": "What about Linux and iOS?",
@@ -105,20 +105,20 @@ export default {
   "guide.83": ". Detailed validation records are in the ",
   "guide.84": "Linux testing document",
   "guide.85":
-    "On macOS / Windows, start with the system proxy in Overview for everyday browsing. Enable TUN in Settings for apps that ignore system proxy settings. Both can run together with independent controls. After disabling TUN, check the system proxy state and connectivity.",
+    "On macOS / Windows, start with the system proxy on Overview for everyday browsing. Enable TUN on the Overview page for apps that ignore system proxy settings. Both can run together with independent controls. After disabling TUN, check the system proxy state and connectivity.",
   "guide.86": "Before enabling",
   "guide.87":
     "Disable TUN in Clash Verge or any other VPN first, and check that your configuration and node work. Before testing recovery, prepare a backup proxy using the offline recovery guide.",
   "guide.88": "Enable & verify",
   "guide.89":
-    "Settings → TUN mode → On. macOS requires administrator authorization on first use; Windows needs the background service installed. Open a website and inspect logs and menu bar rates to verify that traffic passes through the core.",
+    "Open Overview and turn on TUN mode. You can also toggle TUN from the tray menu. macOS requires administrator authorization on first use; Windows needs the background service installed. Open a website and inspect logs; on macOS, also check menu bar rates to verify that traffic passes through the core.",
   "guide.90": "Disable or recover",
   "guide.91":
     "After disabling TUN, check that the original system proxy settings and connection are restored. If connectivity is lost during testing, run the repository’s ",
   "guide.92": "offline recovery commands",
   "guide.93": ". These commands depend on a backup proxy that is still running.",
   "guide.94":
-    "Enable Lightweight mode in Settings. Closing the window keeps the proxy and tray running while releasing interface memory. Click the tray icon to reopen. Use Quit in the tray menu to exit completely. A running core is handed off and adopted again on the next launch.",
+    "Enable Lightweight mode in Settings → General. Closing the window keeps the proxy and tray running while releasing interface memory. Click the tray icon to reopen. Use Quit in the tray menu to exit completely. A running core is handed off and adopted again on the next launch.",
   "guide.96":
     "Click the bell to see recent notifications. Unread and unresolved are different states: marking everything as read does not fix a failure. Once it is fixed through Diagnostics or Settings, the original record shows recovery.",
   "guide.97":
@@ -135,7 +135,7 @@ export default {
     "The five most recent snapshots are kept before saving. Open Configuration → Sources → Backup & migrate → Restore snapshot and choose a point by time and contents.",
   "guide.104": "Confirm the scope",
   "guide.105":
-    "Recovery replaces profiles, overrides, active selection, process rules and independent rule sets from the snapshot; appearance, ports, engine and takeover settings remain local. Snapshot recovery and portable packages have different scopes: inspect the preview first.",
+    "Recovery replaces profiles, overrides, active selection, process rules, user rules, custom groups, and independent rule sets from the snapshot. Appearance, ports, engine, DNS, and takeover settings remain local. Snapshot recovery and portable packages have different scopes: inspect the preview first.",
   "guide.106": "Check the connection afterward",
   "guide.107":
     "The current version is snapshotted first; a running core may reload or briefly restart. After recovery, check the active profile, node, and diagnostic results. Keep a separate data-directory backup before upgrading.",
@@ -173,6 +173,11 @@ export default {
     ": store.json (subscriptions, settings, and overrides, with five snapshots kept before saving), runtime/ (runtime state and logs), and binaries/ (core binaries). Data from",
   "guide.124":
     " data migrates automatically; backing up the new directory before an upgrade is a good idea.",
+  "guide.125": "On Windows, data is stored in ",
+  "guide.126": ". The directory contains the same files as on macOS. Back it up before upgrading.",
+  "guide.127": "On Linux, data is stored in ",
+  "guide.128":
+    " (or $XDG_DATA_HOME/com.richard.crossbow/ when XDG_DATA_HOME is set). Back it up before upgrading.",
   "features.1": "Support matrix",
   "features.2": "Platform support matrix",
   "features.3":
@@ -231,7 +236,7 @@ export default {
   "features.30":
     "Capture more app traffic through a virtual interface. On macOS / Windows, TUN can run with Crossbow’s system proxy. The Linux preview needs a separate service.",
   "features.31":
-    "macOS needs administrator authorization on first use. Windows needs the background service. After setup, control TUN from the interface.",
+    "macOS needs administrator authorization on first use. Windows needs the background service. Linux needs the systemd / polkit service. After setup, control TUN from Overview or the tray menu.",
   "features.32":
     "TUN and Crossbow’s system proxy can run together. Disable TUN in other proxy apps or VPNs first to avoid route conflicts.",
   "features.33":
@@ -285,7 +290,7 @@ export default {
   "features.59":
     "The Connections page groups traffic by process and lets you close individual connections.",
   "features.60":
-    "Open a connection row for its full target, matched rule, routing chain, and process path. Copy fields or all details, sort by traffic, search, and pause refresh.",
+    "Open a connection row for its full target, matched rule, routing chain, and process path. Copy fields or all details, sort by traffic, search, and pause refresh. The list shows the first 1000 connections by default, can load more, and caps at 20000 rows. Search and the by-process view cover every connection.",
   "features.61":
     "Select multiple log levels, filter by keyword, pause following, jump to the bottom, and copy individual entries. Export the filtered results as redacted logs.",
   "features.62":
@@ -300,7 +305,8 @@ export default {
     "Switching restarts the core and converts the configuration automatically. sing-box uses JSON with a Clash-compatible API.",
   "features.68":
     "Crossbow-managed sing-box rule sets (geoip/geosite .srs) use multi-mirror fallback (mirrors → GitHub direct), local caching, integrity checks, and daily updates.",
-  "features.69": "Tray rates and connection monitoring continue after a core switch.",
+  "features.69":
+    "Connection monitoring continues after a core switch. On macOS, menu bar rates keep updating.",
   "features.singboxPartial":
     "sing-box conversion supports single-node isolation and tiered diagnostics: unsupported nodes are skipped with empty groups pruned, imports can proceed with redacted warnings, security fields are never stripped, and top-level dns, non-empty hosts, or active sniffer/tun remain explicitly rejected.",
   "features.70": "Notifications",
@@ -322,7 +328,7 @@ export default {
   "features.80":
     "Open Configuration → Sources → Backup & migrate → Restore snapshot to review snapshots and confirm the impact before restoring.",
   "features.81":
-    "Restore subscriptions, local profiles, overrides, and the active profile while preserving appearance, ports, engine, and takeover settings.",
+    "Restore subscriptions, local profiles, overrides, the active profile, process rules, user rules, custom groups, and independent rule sets, while preserving appearance, ports, engine, DNS, and takeover settings.",
   "features.82":
     "The current version is snapshotted first. A running core may reload or briefly restart. Automatic snapshots do not replace a data-directory backup before upgrading.",
   "features.83": "Updates",
@@ -358,9 +364,9 @@ export default {
     "Failed imports roll back automatically and keep a pre-write snapshot, restorable via Restore snapshot.",
   "features.135": "Config package and device migration",
   "features.136":
-    "Bundle subscriptions, override chains and the active profile into a versioned JSON file; import it on another device to restore the whole setup.",
+    "Bundle subscriptions, override chains, the active profile, process rules, independent rule sets, custom groups, and custom DNS when it is enabled into a versioned JSON file; import it on another device to restore those items.",
   "features.137":
-    "Export clearly warns that the package contains subscription and node credentials; import previews additions and replacements, merging conflicts while keeping local appearance, ports, engine and takeover settings.",
+    "Export clearly warns that the package contains subscription and node credentials; import previews additions and replacements, merging conflicts. Domain/IP user rules do not travel with the package. Appearance, ports, engine, and takeover settings stay local. Inherited DNS is not exported as a separate setting.",
   "features.100": "Manage configs",
   "features.101": "Connection takeover",
   "features.102": "Observability & troubleshooting",
