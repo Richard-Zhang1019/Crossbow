@@ -111,5 +111,5 @@
 
 - ✅ 后端错误信息双语化（跟随应用语言动态输出中/英）
 - 连接页 5000+ 连接的极端性能验证（默认 1000 行窗口 + 后端完整快照全量过滤/聚合/展开已落地，#950；仍待真实内核 5000+ 压测）
-- `free_port()` 端口竞态（S2 注释中已记）
+- ✅ `free_port()` 端口竞态（已替换为 `ReservedPort` RAII 预留、`ControllerProxy::start_with_listener` 直接移交监听句柄，并在服务托管路径补齐控制器端口冲突最多 3 次自动重试，#944）
 - ✅ 系统代理 bypass 列表可配置化（`EngineConfig.proxy_bypass`，macOS/Windows 内置默认+用户自定义合并）

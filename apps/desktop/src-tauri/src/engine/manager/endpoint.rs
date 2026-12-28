@@ -1,17 +1,29 @@
 //! 控制器端点分配、Unix 私有目录校验与 Windows Named Pipe SDDL 构造。
 
+use std::net::{Ipv4Addr, TcpListener};
 use std::path::Path;
 
 use crossbow_core::{ControllerEndpoint, Engine};
 use uuid::Uuid;
-
-use super::free_port;
 
 /// macOS `sun_path` 上限 104 字节，Linux 108 字节；留出 NUL 终止余量。
 #[cfg(unix)]
 const MAX_UNIX_SOCKET_BYTES: usize = 100;
 #[cfg(unix)]
 const SAMPLE_SOCKET_NAME: &str = "c-0123456789ab.sock";
+
+/// RAII 端口预留：在配置渲染、规则集/GeoIP 下载与落盘期间保持 `127.0.0.1` 端口绑定，
+/// 直到紧贴子进程启动或服务 IPC 调用前才释放，消除提前释放造成的竞态窗口。
+pub(super) struct ReservedPort {
+    _listener: TcpListener,
+    port: u16,
+}
+
+impl ReservedPort {
+    pub(super) fn port(&self) -> u16 {
+        self.port
+    }
+}
 
 /// 为本次内核启动分配控制器端点：
 /// - `sing-box` 与 Windows/Linux 特权服务托管内核固定走 TCP loopback（保留白名单代理）；
@@ -22,10 +34,18 @@ pub(super) fn allocate_controller_endpoint(
     engine: Engine,
     service_managed: bool,
     work_dir: &Path,
-    mixed_port: u16,
-) -> Result<(ControllerEndpoint, Option<&'static str>), String> {
+    avoid_ports: &[u16],
+) -> Result<
+    (
+        ControllerEndpoint,
+        Option<ReservedPort>,
+        Option<&'static str>,
+    ),
+    String,
+> {
     if engine == Engine::SingBox || service_managed {
-        return allocate_tcp_endpoint(mixed_port).map(|ep| (ep, None));
+        return allocate_tcp_endpoint(avoid_ports)
+            .map(|(ep, reservation)| (ep, Some(reservation), None));
     }
     #[cfg(unix)]
     {
@@ -36,14 +56,15 @@ pub(super) fn allocate_controller_endpoint(
                         cleanup_stale_sockets(parent, Some(path));
                     }
                 }
-                Ok((endpoint, None))
+                Ok((endpoint, None, None))
             }
             Err(reason) => {
                 super::append_decision(
                     work_dir,
                     &format!("controller: unix socket unavailable ({reason}), falling back to TCP"),
                 );
-                allocate_tcp_endpoint(mixed_port).map(|ep| (ep, Some("unix-fallback")))
+                allocate_tcp_endpoint(avoid_ports)
+                    .map(|(ep, reservation)| (ep, Some(reservation), Some("unix-fallback")))
             }
         }
     }
@@ -51,29 +72,50 @@ pub(super) fn allocate_controller_endpoint(
     {
         if current_user_pipe_sddl().is_some() {
             let name = format!(r"\\.\pipe\crossbow-ctrl-{}", Uuid::new_v4().simple());
-            return Ok((ControllerEndpoint::NamedPipe { name }, None));
+            return Ok((ControllerEndpoint::NamedPipe { name }, None, None));
         }
         super::append_decision(
             work_dir,
             "controller: current user SID unavailable for pipe SDDL, falling back to TCP",
         );
-        allocate_tcp_endpoint(mixed_port).map(|ep| (ep, Some("pipe-fallback")))
+        allocate_tcp_endpoint(avoid_ports)
+            .map(|(ep, reservation)| (ep, Some(reservation), Some("pipe-fallback")))
     }
     #[cfg(not(any(unix, windows)))]
     {
         let _ = work_dir;
-        allocate_tcp_endpoint(mixed_port).map(|ep| (ep, None))
+        allocate_tcp_endpoint(avoid_ports).map(|(ep, reservation)| (ep, Some(reservation), None))
     }
 }
 
-pub(super) fn allocate_tcp_endpoint(mixed_port: u16) -> Result<ControllerEndpoint, String> {
+pub(super) fn reserve_tcp_port(avoid_ports: &[u16]) -> Result<ReservedPort, String> {
+    // Keep rejected listeners bound until the loop finishes so the OS does not
+    // immediately reassign an excluded port on the next iteration.
+    let mut rejected = Vec::new();
     for _ in 0..32 {
-        let port = free_port().ok_or("no free port for controller")?;
-        if port >= 1024 && port != mixed_port {
-            return Ok(ControllerEndpoint::Tcp { port });
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .map_err(|e| format!("no free port for controller: {e}"))?;
+        let port = listener
+            .local_addr()
+            .map_err(|e| format!("inspect controller port: {e}"))?
+            .port();
+        if port >= 1024 && !avoid_ports.contains(&port) {
+            return Ok(ReservedPort {
+                _listener: listener,
+                port,
+            });
         }
+        rejected.push(listener);
     }
-    Err("could not allocate free controller port >= 1024 distinct from mixed port".into())
+    Err("could not allocate free controller port >= 1024 distinct from excluded ports".into())
+}
+
+pub(super) fn allocate_tcp_endpoint(
+    avoid_ports: &[u16],
+) -> Result<(ControllerEndpoint, ReservedPort), String> {
+    let reservation = reserve_tcp_port(avoid_ports)?;
+    let port = reservation.port();
+    Ok((ControllerEndpoint::Tcp { port }, reservation))
 }
 
 #[cfg(unix)]
@@ -286,24 +328,27 @@ mod tests {
             .unwrap();
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
 
-        let (mihomo_ep, _) =
-            allocate_controller_endpoint(Engine::Mihomo, false, dir.path(), 7897).unwrap();
+        let (mihomo_ep, mihomo_res, _) =
+            allocate_controller_endpoint(Engine::Mihomo, false, dir.path(), &[7897]).unwrap();
         assert!(
             matches!(mihomo_ep, ControllerEndpoint::Unix { .. }),
             "{mihomo_ep:?}"
         );
+        assert!(mihomo_res.is_none());
         assert!(mihomo_ep.unix_path().unwrap().to_string_lossy().len() <= MAX_UNIX_SOCKET_BYTES);
 
-        let (sb_ep, _) =
-            allocate_controller_endpoint(Engine::SingBox, false, dir.path(), 7897).unwrap();
+        let (sb_ep, sb_res, _) =
+            allocate_controller_endpoint(Engine::SingBox, false, dir.path(), &[7897]).unwrap();
         assert!(matches!(sb_ep, ControllerEndpoint::Tcp { .. }), "{sb_ep:?}");
+        assert!(sb_res.is_some());
 
-        let (svc_ep, _) =
-            allocate_controller_endpoint(Engine::Mihomo, true, dir.path(), 7897).unwrap();
+        let (svc_ep, svc_res, _) =
+            allocate_controller_endpoint(Engine::Mihomo, true, dir.path(), &[7897]).unwrap();
         assert!(
             matches!(svc_ep, ControllerEndpoint::Tcp { .. }),
             "{svc_ep:?}"
         );
+        assert!(svc_res.is_some());
     }
 
     #[test]
@@ -358,9 +403,27 @@ mod tests {
 
     #[test]
     fn allocate_tcp_endpoint_returns_non_privileged_port_distinct_from_mixed_port() {
-        let ep = allocate_tcp_endpoint(7897).unwrap();
+        let (ep, reservation) = allocate_tcp_endpoint(&[7897]).unwrap();
         let port = ep.tcp_port().expect("expected TCP endpoint");
+        assert_eq!(port, reservation.port());
         assert!(port >= 1024, "port must be >= 1024, got {port}");
         assert_ne!(port, 7897);
+    }
+
+    #[test]
+    fn reserve_tcp_port_keeps_port_occupied_until_guard_dropped() {
+        let reservation = reserve_tcp_port(&[7897]).unwrap();
+        let port = reservation.port();
+        assert!(port >= 1024);
+        assert_ne!(port, 7897);
+        assert!(
+            TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err(),
+            "reserved port must remain occupied while guard is alive"
+        );
+        drop(reservation);
+        assert!(
+            TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok(),
+            "reserved port must be released once guard is dropped"
+        );
     }
 }

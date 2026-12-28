@@ -3,7 +3,11 @@
 use super::*;
 
 /// 拉起子进程 + 就绪探测 + 监视线程（重启时复用，不重写配置文件）。
-pub(super) fn spawn_and_watch(shared: Arc<Shared>, previous: Option<u32>) {
+pub(super) fn spawn_and_watch(
+    shared: Arc<Shared>,
+    previous: Option<u32>,
+    port_reservation: Option<ReservedPort>,
+) {
     // 首次启动/崩溃自启：GeoIP 数据库缺失/过小时先从镜像下载。必须在
     // spawn 之前完成——内核启动后会持有 geoip.metadb，Windows 上再 rename
     // 覆盖就会 ACCess_DENIED（os5），清理残留时还会误伤本批次内核。
@@ -36,7 +40,7 @@ pub(super) fn spawn_and_watch(shared: Arc<Shared>, previous: Option<u32>) {
             return;
         }
     }
-    match shared.spawn_child(previous) {
+    match shared.spawn_child(previous, port_reservation) {
         Ok(Some((pid, handle))) => {
             if previous.is_some() {
                 shared.notify(CoreStatus::Starting);
@@ -384,7 +388,7 @@ pub(super) fn watch(shared: Arc<Shared>, pid: u32, handle: ControllerHandle) {
         if restart && shared.is_current_generation(expected_gen) {
             std::thread::sleep(CORE_CRASH_RESTART_DELAY);
             if shared.is_current_generation(expected_gen) {
-                spawn_and_watch(shared, Some(pid));
+                spawn_and_watch(shared, Some(pid), None);
             }
         }
         return;

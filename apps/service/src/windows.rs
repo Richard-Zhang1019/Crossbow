@@ -655,10 +655,11 @@ impl Broker {
                 let stderr = log.try_clone().map_err(|e| e.to_string())?;
                 drop(impersonation);
 
-                let internal_addr = crate::controller_proxy::allocate_internal_addr(&[
+                let internal_port = crate::controller_proxy::reserve_internal_port(&[
                     sanitized.mixed_port,
                     sanitized.client_controller.port(),
                 ])?;
+                let internal_addr = internal_port.addr();
                 let internal_secret = crate::controller_proxy::generate_secret()?;
                 let client_controller = sanitized.client_controller;
                 let client_secret = sanitized.client_secret.clone();
@@ -679,11 +680,10 @@ impl Broker {
                     write_service_file(&runtime, &path, &bytes)?;
                 }
                 let config = write_service_file(&runtime, "runtime.yaml", yaml.as_bytes())?;
-                let child = match crate::core_process::command(&allowed, &runtime, &config)?
-                    .stdout(log)
-                    .stderr(stderr)
-                    .spawn()
-                {
+                let mut command = crate::core_process::command(&allowed, &runtime, &config)?;
+                command.stdout(log).stderr(stderr);
+                drop(internal_port);
+                let child = match command.spawn() {
                     Ok(child) => child,
                     Err(e) => {
                         let _ = std::fs::remove_file(&config);

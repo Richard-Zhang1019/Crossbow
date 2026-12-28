@@ -4,7 +4,9 @@
 //! 平台注意：Windows 下 spawn 需带 CREATE_NO_WINDOW，避免 GUI 进程闪控制台。
 
 use std::collections::VecDeque;
-use std::net::{SocketAddr, TcpListener, TcpStream};
+#[cfg(any(test, not(target_os = "macos")))]
+use std::net::TcpListener;
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Child;
 #[cfg(test)]
@@ -155,8 +157,8 @@ struct Shared {
     service_stop_hook: Mutex<Option<ServiceStopHook>>,
 }
 
-/// 服务托管启动的进程拉起器（Windows/Linux TUN 路径注入）。
-pub(crate) type CoreSpawner = Box<dyn FnOnce(&Path, &Path) -> Result<u32, String> + Send>;
+/// 服务托管启动的进程拉起器（Windows/Linux TUN 路径注入；遇到控制器端口占用时可重试）。
+pub(crate) type CoreSpawner = Box<dyn FnMut(&Path, &Path) -> Result<u32, String> + Send>;
 /// 测试注入的服务停止钩子。
 #[cfg(test)]
 type ServiceStopHook = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
@@ -342,6 +344,7 @@ impl Shared {
     fn spawn_child(
         &self,
         previous: Option<u32>,
+        port_reservation: Option<ReservedPort>,
     ) -> Result<Option<(u32, ControllerHandle)>, String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if !inner.restartable(previous) {
@@ -393,6 +396,7 @@ impl Shared {
             .try_clone()
             .map_err(|e| format!("clone core log: {e}"))?;
         cmd.stdout(log_file).stderr(log_err);
+        drop(port_reservation);
         let child = cmd.spawn().map_err(|e| format!("spawn core: {e}"))?;
         let pid = child.id();
         handle.expected_pid = Some(pid);
@@ -783,7 +787,8 @@ fn append_core_log(work_dir: &std::path::Path, line: &str) {
     }
 }
 
-/// 分配一个空闲 TCP 端口（先绑定 0 拿端口再释放，存在极小竞态，S2 可接受）。
+/// 测试辅助：分配一个空闲 TCP 端口（生产代码请使用 `endpoint::reserve_tcp_port`）。
+#[cfg(test)]
 pub fn free_port() -> Option<u16> {
     let l = TcpListener::bind(("127.0.0.1", 0)).ok()?;
     l.local_addr().ok().map(|a| a.port())

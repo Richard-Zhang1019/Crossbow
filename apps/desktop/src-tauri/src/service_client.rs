@@ -210,7 +210,7 @@ pub mod imp {
     /// （v0.10.3 的逐字节门会误伤所有非安装目录内核，#149）。
     pub fn make_core_spawner(
         binary: &Path,
-    ) -> Result<impl FnOnce(&Path, &Path) -> Result<u32, String> + Send, String> {
+    ) -> Result<impl FnMut(&Path, &Path) -> Result<u32, String> + Send, String> {
         let selected = binary.canonicalize().map_err(|e| e.to_string())?;
         if !crate::engine::download::is_core_bin(&selected, "mihomo") {
             return Err(crate::tr_msg(

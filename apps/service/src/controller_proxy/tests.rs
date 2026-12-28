@@ -186,9 +186,10 @@ fn enforces_auth_and_blocks_dangerous_config_and_traversal_routes() {
         let _ = stream
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
     });
-    let listen_addr = allocate_internal_addr(&[upstream_addr.port()]).unwrap();
-    let mut proxy = ControllerProxy::start(
-        listen_addr,
+    let reserved = reserve_internal_port(&[upstream_addr.port()]).unwrap();
+    let listen_addr = reserved.addr();
+    let mut proxy = ControllerProxy::start_with_listener(
+        reserved.into_listener(),
         CLIENT_SECRET.into(),
         upstream_addr,
         INTERNAL_SECRET.into(),
@@ -298,9 +299,10 @@ fn rewrites_auth_scrubs_configs_and_allows_allowlisted_http_routes() {
                 .unwrap();
         }
     });
-    let listen_addr = allocate_internal_addr(&[upstream_addr.port()]).unwrap();
-    let mut proxy = ControllerProxy::start(
-        listen_addr,
+    let reserved = reserve_internal_port(&[upstream_addr.port()]).unwrap();
+    let listen_addr = reserved.addr();
+    let mut proxy = ControllerProxy::start_with_listener(
+        reserved.into_listener(),
         CLIENT_SECRET.into(),
         upstream_addr,
         INTERNAL_SECRET.into(),
@@ -382,9 +384,10 @@ fn relays_websocket_streams_strips_client_token_and_stops_cleanly() {
         }
     });
 
-    let listen_addr = allocate_internal_addr(&[upstream_addr.port()]).unwrap();
-    let mut proxy = ControllerProxy::start(
-        listen_addr,
+    let reserved = reserve_internal_port(&[upstream_addr.port()]).unwrap();
+    let listen_addr = reserved.addr();
+    let mut proxy = ControllerProxy::start_with_listener(
+        reserved.into_listener(),
         CLIENT_SECRET.into(),
         upstream_addr,
         INTERNAL_SECRET.into(),
@@ -487,10 +490,11 @@ fn rejects_forged_missing_duplicate_host_and_origin_headers() {
         let _ = stream
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
     });
-    let listen_addr = allocate_internal_addr(&[upstream_addr.port()]).unwrap();
+    let reserved = reserve_internal_port(&[upstream_addr.port()]).unwrap();
+    let listen_addr = reserved.addr();
     let port = listen_addr.port();
-    let mut proxy = ControllerProxy::start(
-        listen_addr,
+    let mut proxy = ControllerProxy::start_with_listener(
+        reserved.into_listener(),
         CLIENT_SECRET.into(),
         upstream_addr,
         INTERNAL_SECRET.into(),
@@ -589,9 +593,10 @@ fn enforces_ws_only_query_token_and_rejects_duplicate_or_mismatched_tokens() {
             );
         let _ = stream.flush();
     });
-    let listen_addr = allocate_internal_addr(&[upstream_addr.port()]).unwrap();
-    let mut proxy = ControllerProxy::start(
-        listen_addr,
+    let reserved = reserve_internal_port(&[upstream_addr.port()]).unwrap();
+    let listen_addr = reserved.addr();
+    let mut proxy = ControllerProxy::start_with_listener(
+        reserved.into_listener(),
         CLIENT_SECRET.into(),
         upstream_addr,
         INTERNAL_SECRET.into(),
@@ -675,4 +680,68 @@ fn enforces_ws_only_query_token_and_rejects_duplicate_or_mismatched_tokens() {
     for req in &recorded {
         assert_eq!(req.target, "/traffic");
     }
+}
+
+#[test]
+fn reserve_internal_port_holds_port_until_dropped_and_avoids_excluded_ports() {
+    let excluded = [7897u16, 9090u16];
+    let reserved = reserve_internal_port(&excluded).unwrap();
+    let addr = reserved.addr();
+    assert!(addr.port() >= 1024, "port must be >= 1024, got {addr}");
+    assert!(!excluded.contains(&addr.port()));
+    assert!(
+        TcpListener::bind(addr).is_err(),
+        "reserved port must stay occupied until dropped"
+    );
+    drop(reserved);
+    assert!(
+        TcpListener::bind(addr).is_ok(),
+        "reserved port must be released on drop"
+    );
+}
+
+#[test]
+fn start_fails_when_listen_port_is_occupied_and_start_with_listener_transfers_without_release() {
+    let (upstream_addr, stop_up, up_handle) = spawn_mock_upstream(|_req, mut stream| {
+        let _ = stream.write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 19\r\nConnection: close\r\n\r\n{\"version\":\"1.19\"}",
+        );
+    });
+    let blocker = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let blocked_addr = blocker.local_addr().unwrap();
+    let err = match ControllerProxy::start(
+        blocked_addr,
+        CLIENT_SECRET.into(),
+        upstream_addr,
+        INTERNAL_SECRET.into(),
+    ) {
+        Ok(_) => panic!("expected occupied listen port to fail"),
+        Err(err) => err,
+    };
+    assert!(
+        err.contains("controller port") && err.contains("unavailable"),
+        "unexpected error: {err}"
+    );
+    drop(blocker);
+
+    let reserved = reserve_internal_port(&[upstream_addr.port()]).unwrap();
+    let listen_addr = reserved.addr();
+    let mut proxy = ControllerProxy::start_with_listener(
+        reserved.into_listener(),
+        CLIENT_SECRET.into(),
+        upstream_addr,
+        INTERNAL_SECRET.into(),
+    )
+    .unwrap();
+    let (st, _, _) = send_raw_http(
+        listen_addr,
+        format!(
+            "GET /version HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    assert_eq!(st, 200);
+    proxy.stop();
+    stop_up.store(true, Ordering::Release);
+    let _ = up_handle.join();
 }

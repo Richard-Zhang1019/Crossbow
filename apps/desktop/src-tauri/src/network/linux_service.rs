@@ -559,7 +559,7 @@ fn require_wireguard_support(requested: bool, supported: bool) -> Result<(), Str
 
 pub fn make_core_spawner(
     wireguard_coexist: bool,
-) -> Result<impl FnOnce(&Path, &Path) -> Result<u32, String> + Send, String> {
+) -> Result<impl FnMut(&Path, &Path) -> Result<u32, String> + Send, String> {
     validate_installation()?;
     Ok(move |config: &Path, log: &Path| {
         let path_text = |path: &Path| -> Result<String, String> {

@@ -89,7 +89,28 @@ fn fill_os_random(buf: &mut [u8]) -> Result<(), String> {
     }
 }
 
-pub fn allocate_internal_addr(avoid_ports: &[u16]) -> Result<SocketAddr, String> {
+/// RAII guard that holds an allocated loopback TCP port bound until the caller
+/// hands it directly to a listener or drops it immediately before spawning the core.
+pub struct ReservedPort {
+    _listener: TcpListener,
+    addr: SocketAddr,
+}
+
+impl ReservedPort {
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    #[cfg(test)]
+    pub fn into_listener(self) -> TcpListener {
+        self._listener
+    }
+}
+
+pub fn reserve_internal_port(avoid_ports: &[u16]) -> Result<ReservedPort, String> {
+    // Keep rejected listeners alive for the loop so the OS does not hand back
+    // the same excluded port on the next iteration.
+    let mut rejected = Vec::new();
     for _ in 0..32 {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .map_err(|e| format!("allocate internal controller port: {e}"))?;
@@ -97,10 +118,37 @@ pub fn allocate_internal_addr(avoid_ports: &[u16]) -> Result<SocketAddr, String>
             .local_addr()
             .map_err(|e| format!("inspect internal controller port: {e}"))?;
         if addr.port() >= 1024 && !avoid_ports.contains(&addr.port()) {
-            return Ok(addr);
+            return Ok(ReservedPort {
+                _listener: listener,
+                addr,
+            });
         }
+        rejected.push(listener);
     }
     Err("could not allocate available internal controller port >= 1024".into())
+}
+
+fn validate_proxy_config(
+    listen_addr: SocketAddr,
+    client_secret: &str,
+    upstream_addr: SocketAddr,
+    upstream_secret: &str,
+) -> Result<(), String> {
+    if !listen_addr.ip().is_loopback() || !upstream_addr.ip().is_loopback() {
+        return Err("controller proxy only permits loopback addresses".into());
+    }
+    if listen_addr.port() < 1024 || upstream_addr.port() < 1024 {
+        return Err("controller proxy requires non-privileged ports >= 1024".into());
+    }
+    if listen_addr == upstream_addr {
+        return Err("controller proxy listen and upstream addresses must differ".into());
+    }
+    crate::policy::validate_secret(client_secret)?;
+    crate::policy::validate_secret(upstream_secret)?;
+    if client_secret == upstream_secret {
+        return Err("controller proxy client and upstream secrets must differ".into());
+    }
+    Ok(())
 }
 
 pub struct ControllerProxy {
@@ -115,22 +163,22 @@ impl ControllerProxy {
         upstream_addr: SocketAddr,
         upstream_secret: String,
     ) -> Result<Self, String> {
-        if !listen_addr.ip().is_loopback() || !upstream_addr.ip().is_loopback() {
-            return Err("controller proxy only permits loopback addresses".into());
-        }
-        if listen_addr.port() < 1024 || upstream_addr.port() < 1024 {
-            return Err("controller proxy requires non-privileged ports >= 1024".into());
-        }
-        if listen_addr == upstream_addr {
-            return Err("controller proxy listen and upstream addresses must differ".into());
-        }
-        crate::policy::validate_secret(&client_secret)?;
-        crate::policy::validate_secret(&upstream_secret)?;
-        if client_secret == upstream_secret {
-            return Err("controller proxy client and upstream secrets must differ".into());
-        }
+        validate_proxy_config(listen_addr, &client_secret, upstream_addr, &upstream_secret)?;
         let listener = TcpListener::bind(listen_addr)
             .map_err(|e| format!("controller port {listen_addr} unavailable: {e}"))?;
+        Self::start_with_listener(listener, client_secret, upstream_addr, upstream_secret)
+    }
+
+    pub fn start_with_listener(
+        listener: TcpListener,
+        client_secret: String,
+        upstream_addr: SocketAddr,
+        upstream_secret: String,
+    ) -> Result<Self, String> {
+        let listen_addr = listener
+            .local_addr()
+            .map_err(|e| format!("inspect controller proxy listener: {e}"))?;
+        validate_proxy_config(listen_addr, &client_secret, upstream_addr, &upstream_secret)?;
         listener
             .set_nonblocking(true)
             .map_err(|e| format!("configure controller proxy listener: {e}"))?;

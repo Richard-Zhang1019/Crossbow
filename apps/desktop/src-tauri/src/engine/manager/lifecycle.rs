@@ -2,6 +2,15 @@
 
 use super::*;
 
+const CONTROLLER_PORT_RETRY_LIMIT: usize = 3;
+
+fn is_controller_port_conflict(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    lower.contains("controller port")
+        && lower.contains("unavailable")
+        && !error.contains("清理尚未完成")
+}
+
 #[cfg(any(windows, test))]
 pub(super) fn named_pipe_binary_verified(
     binary_path: Option<&Path>,
@@ -258,134 +267,211 @@ impl CoreManager {
                 ));
             }
         }
-        let (endpoint, fallback) = allocate_controller_endpoint(
-            engine_rt.engine,
-            spawner.is_some(),
-            &self.shared.work_dir,
-            engine_rt.mixed_port,
-        )?;
-        let secret = Uuid::new_v4().simple().to_string();
-        let rt = RuntimeConfig {
-            controller: Some(endpoint.clone()),
-            controller_port: endpoint.tcp_port().unwrap_or(0),
-            controller_secret: secret.clone(),
-            ..engine_rt.clone()
+        let mut spawner = spawner;
+        let mut avoid_ports = vec![engine_rt.mixed_port];
+        let max_attempts = if spawner.is_some() {
+            CONTROLLER_PORT_RETRY_LIMIT
+        } else {
+            1
         };
-        let mut final_config = apply_runtime(base_config, &rt)?;
-        let ensure_geo = self
-            .shared
-            .opts
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .ensure_geo_files;
-        if ensure_geo && rt.engine == crossbow_core::Engine::SingBox {
-            final_config = match crate::engine::srs::prepare_singbox_rule_sets(
+        for attempt in 1..=max_attempts {
+            let (endpoint, port_reservation, fallback) = match allocate_controller_endpoint(
+                engine_rt.engine,
+                spawner.is_some(),
                 &self.shared.work_dir,
-                &final_config,
+                &avoid_ports,
             ) {
-                Ok(localized) => localized,
+                Ok(allocated) => allocated,
                 Err(error) => {
-                    let msg = crate::trf!(
-                        "sing-box 规则集准备失败：{error}",
-                        "Failed to prepare sing-box rule-sets: {error}"
-                    );
-                    self.shared.notify(CoreStatus::Crashed(msg.clone()));
-                    return Err(msg.into());
+                    let prev = {
+                        let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        inner.controller.take().map(|h| h.endpoint)
+                    };
+                    if let Some(prev) = prev {
+                        cleanup_unix_socket(&prev);
+                    }
+                    self.shared.notify(CoreStatus::Crashed(error.clone()));
+                    return Err(error.into());
                 }
             };
-        }
-        // 配置随启动链缓存：崩溃自动重启也重写文件，杜绝旧内核配新配置
-        *self
-            .shared
-            .config_cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(final_config.clone());
-        let generation = self.shared.next_generation();
-        let handle = ControllerHandle {
-            endpoint: endpoint.clone(),
-            secret: secret.clone(),
-            generation,
-            expected_pid: None,
-        };
-        append_decision(
-            &self.shared.work_dir,
-            &format!(
-                "start: bin={} engine={:?} gen={generation} mixed={} ctrl={}{} cfg_head={:?}",
-                self.shared.binary_path.display(),
-                rt.engine,
-                rt.mixed_port,
-                endpoint.display_label(),
-                fallback.map(|f| format!(" ({f})")).unwrap_or_default(),
-                final_config.chars().take(48).collect::<String>(),
-            ),
-        );
-
-        let previous_endpoint = {
-            let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-            inner.stopping = false;
-            let prev = inner.controller.replace(handle.clone()).map(|h| h.endpoint);
-            inner.restarts.clear();
-            // 显式启动换了一份配置：上一次崩溃留下的自动重启暂停到此为止。
-            inner.restart_suspended = false;
-            prev
-        };
-        if let Some(prev) = previous_endpoint {
-            cleanup_unix_socket(&prev);
-        }
-        match spawner {
-            None => spawn_and_watch(self.shared.clone(), None),
-            Some(spawner) => {
-                // 与 spawn_child 相同约定：配置写盘 + 日志路径，交给服务拉起
-                let config_path = self.shared.work_dir.join("config.yaml");
-                fs_perms::write_private(&config_path, final_config.as_bytes())
-                    .map_err(|e| format!("write config: {e}"))?;
-                let log_path = self.shared.work_dir.join("core-stdio.log");
-                self.shared.notify(CoreStatus::Starting);
-                let pid = match spawner(&config_path, &log_path) {
-                    Ok(pid) => pid,
+            let secret = Uuid::new_v4().simple().to_string();
+            let rt = RuntimeConfig {
+                controller: Some(endpoint.clone()),
+                controller_port: endpoint.tcp_port().unwrap_or(0),
+                controller_secret: secret.clone(),
+                ..engine_rt.clone()
+            };
+            let mut final_config = match apply_runtime(base_config, &rt) {
+                Ok(config) => config,
+                Err(error) => {
+                    let prev = {
+                        let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        inner.controller.take().map(|h| h.endpoint)
+                    };
+                    if let Some(prev) = prev {
+                        cleanup_unix_socket(&prev);
+                    }
+                    let msg = error.to_string();
+                    self.shared.notify(CoreStatus::Crashed(msg));
+                    return Err(error.into());
+                }
+            };
+            let ensure_geo = self
+                .shared
+                .opts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .ensure_geo_files;
+            if ensure_geo && rt.engine == crossbow_core::Engine::SingBox {
+                final_config = match crate::engine::srs::prepare_singbox_rule_sets(
+                    &self.shared.work_dir,
+                    &final_config,
+                ) {
+                    Ok(localized) => localized,
                     Err(error) => {
-                        self.shared.notify(CoreStatus::Crashed(crate::trf!(
-                            "服务拉起内核失败：{error}",
-                            "Failed to launch core via service: {error}"
-                        )));
-                        return Err(error.into());
+                        let prev = {
+                            let mut inner =
+                                self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+                            inner.controller.take().map(|h| h.endpoint)
+                        };
+                        if let Some(prev) = prev {
+                            cleanup_unix_socket(&prev);
+                        }
+                        let msg = crate::trf!(
+                            "sing-box 规则集准备失败：{error}",
+                            "Failed to prepare sing-box rule-sets: {error}"
+                        );
+                        self.shared.notify(CoreStatus::Crashed(msg.clone()));
+                        return Err(msg.into());
                     }
                 };
-                // 描述文件必须记服务实际拉起的二进制。记成界面选中的另一份内核时，
-                // 下次收养会把仍在运行的 SYSTEM 进程当成已经退出。
-                #[cfg(windows)]
-                let actual_binary = crate::service_client::pinned_core_path()
-                    .unwrap_or_else(|_| self.shared.binary_path.clone());
-                #[cfg(target_os = "linux")]
-                let actual_binary = crate::network::linux_service::binary_path();
-                #[cfg(not(any(windows, target_os = "linux")))]
-                let actual_binary = self.shared.binary_path.clone();
-                let mut handle = handle;
-                handle.expected_pid = Some(pid);
-                {
-                    let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-                    inner.external_pid = Some(pid);
-                    inner.detached = true;
-                    inner.external_binary = Some(actual_binary.clone());
-                    inner.controller = Some(handle.clone());
+            }
+            // 配置随启动链缓存：崩溃自动重启也重写文件，杜绝旧内核配新配置
+            *self
+                .shared
+                .config_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(final_config.clone());
+            let generation = self.shared.next_generation();
+            let handle = ControllerHandle {
+                endpoint: endpoint.clone(),
+                secret: secret.clone(),
+                generation,
+                expected_pid: None,
+            };
+            append_decision(
+                &self.shared.work_dir,
+                &format!(
+                    "start: bin={} engine={:?} gen={generation} mixed={} ctrl={}{} cfg_head={:?}",
+                    self.shared.binary_path.display(),
+                    rt.engine,
+                    rt.mixed_port,
+                    endpoint.display_label(),
+                    fallback.map(|f| format!(" ({f})")).unwrap_or_default(),
+                    final_config.chars().take(48).collect::<String>(),
+                ),
+            );
+
+            match &mut spawner {
+                None => {
+                    let previous_endpoint = {
+                        let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        inner.stopping = false;
+                        let prev = inner.controller.replace(handle.clone()).map(|h| h.endpoint);
+                        inner.restarts.clear();
+                        // 显式启动换了一份配置：上一次崩溃留下的自动重启暂停到此为止。
+                        inner.restart_suspended = false;
+                        prev
+                    };
+                    if let Some(prev) = previous_endpoint {
+                        cleanup_unix_socket(&prev);
+                    }
+                    spawn_and_watch(self.shared.clone(), None, port_reservation);
+                    return Ok(());
                 }
-                if let Err(error) =
-                    self.shared
-                        .write_descriptor(pid, &endpoint, &secret, &actual_binary)
-                {
-                    eprintln!("could not persist core descriptor: {error}");
+                Some(spawn_fn) => {
+                    let previous_endpoint = {
+                        let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        inner.stopping = false;
+                        // Defer publishing inner.controller until the service confirms launch,
+                        // so a failed start never leaves an unlaunched/occupied foreign port.
+                        let prev = inner.controller.take().map(|h| h.endpoint);
+                        inner.restarts.clear();
+                        inner.restart_suspended = false;
+                        prev
+                    };
+                    if let Some(prev) = previous_endpoint {
+                        cleanup_unix_socket(&prev);
+                    }
+                    // 与 spawn_child 相同约定：配置写盘 + 日志路径，交给服务拉起
+                    let config_path = self.shared.work_dir.join("config.yaml");
+                    if let Err(e) = fs_perms::write_private(&config_path, final_config.as_bytes()) {
+                        let msg = format!("write config: {e}");
+                        self.shared.notify(CoreStatus::Crashed(msg.clone()));
+                        return Err(msg.into());
+                    }
+                    let log_path = self.shared.work_dir.join("core-stdio.log");
+                    drop(port_reservation);
+                    let pid = match spawn_fn(&config_path, &log_path) {
+                        Ok(pid) => pid,
+                        Err(error) => {
+                            if attempt < max_attempts && is_controller_port_conflict(&error) {
+                                if let Some(port) = endpoint.tcp_port() {
+                                    avoid_ports.push(port);
+                                }
+                                append_decision(
+                                    &self.shared.work_dir,
+                                    &format!(
+                                        "start: controller port conflict on attempt {attempt}/{max_attempts} ({}); retrying",
+                                        endpoint.display_label()
+                                    ),
+                                );
+                                continue;
+                            }
+                            self.shared.notify(CoreStatus::Crashed(crate::trf!(
+                                "服务拉起内核失败：{error}",
+                                "Failed to launch core via service: {error}"
+                            )));
+                            return Err(error.into());
+                        }
+                    };
+                    // 描述文件必须记服务实际拉起的二进制。记成界面选中的另一份内核时，
+                    // 下次收养会把仍在运行的 SYSTEM 进程当成已经退出。
+                    #[cfg(windows)]
+                    let actual_binary = crate::service_client::pinned_core_path()
+                        .unwrap_or_else(|_| self.shared.binary_path.clone());
+                    #[cfg(target_os = "linux")]
+                    let actual_binary = crate::network::linux_service::binary_path();
+                    #[cfg(not(any(windows, target_os = "linux")))]
+                    let actual_binary = self.shared.binary_path.clone();
+                    let mut handle = handle;
+                    handle.expected_pid = Some(pid);
+                    {
+                        let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        inner.external_pid = Some(pid);
+                        inner.detached = true;
+                        inner.external_binary = Some(actual_binary.clone());
+                        inner.controller = Some(handle.clone());
+                    }
+                    if let Err(error) =
+                        self.shared
+                            .write_descriptor(pid, &endpoint, &secret, &actual_binary)
+                    {
+                        eprintln!("could not persist core descriptor: {error}");
+                    }
+                    // SYSTEM 内核归服务管理，这里只探测置 Running（无子进程句柄
+                    // 可监视；死亡可感知性由 #20 健康监测的控制器探测兜底）
+                    let shared = self.shared.clone();
+                    crate::lifecycle::authorization::spawn_background(move || {
+                        probe_external_core(shared, pid, handle);
+                    });
+                    #[cfg(target_os = "linux")]
+                    watch_linux_service(self.shared.clone(), pid);
+                    return Ok(());
                 }
-                // SYSTEM 内核归服务管理，这里只探测置 Running（无子进程句柄
-                // 可监视；死亡可感知性由 #20 健康监测的控制器探测兜底）
-                let shared = self.shared.clone();
-                crate::lifecycle::authorization::spawn_background(move || {
-                    probe_external_core(shared, pid, handle);
-                });
-                #[cfg(target_os = "linux")]
-                watch_linux_service(self.shared.clone(), pid);
             }
         }
-        Ok(())
+        Err("controller port retry exhausted".into())
     }
 
     /// 启动时收养上一实例轻量交接的内核：探测通过则标记为运行中的外部实例。
