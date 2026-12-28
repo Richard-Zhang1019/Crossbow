@@ -27,6 +27,10 @@ updates:
       npm:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+    ignore:
+      # #970: 暂缓 TypeScript 7 跨大版本迁移（含 tsconfig baseUrl 与 Astro 5 工具链适配，见 #968）。
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: build(deps)
   - package-ecosystem: gomod
