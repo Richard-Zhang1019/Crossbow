@@ -275,12 +275,25 @@ impl CoreManager {
             1
         };
         for attempt in 1..=max_attempts {
-            let (endpoint, port_reservation, fallback) = allocate_controller_endpoint(
+            let (endpoint, port_reservation, fallback) = match allocate_controller_endpoint(
                 engine_rt.engine,
                 spawner.is_some(),
                 &self.shared.work_dir,
                 &avoid_ports,
-            )?;
+            ) {
+                Ok(allocated) => allocated,
+                Err(error) => {
+                    let prev = {
+                        let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        inner.controller.take().map(|h| h.endpoint)
+                    };
+                    if let Some(prev) = prev {
+                        cleanup_unix_socket(&prev);
+                    }
+                    self.shared.notify(CoreStatus::Crashed(error.clone()));
+                    return Err(error.into());
+                }
+            };
             let secret = Uuid::new_v4().simple().to_string();
             let rt = RuntimeConfig {
                 controller: Some(endpoint.clone()),
@@ -288,7 +301,21 @@ impl CoreManager {
                 controller_secret: secret.clone(),
                 ..engine_rt.clone()
             };
-            let mut final_config = apply_runtime(base_config, &rt)?;
+            let mut final_config = match apply_runtime(base_config, &rt) {
+                Ok(config) => config,
+                Err(error) => {
+                    let prev = {
+                        let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        inner.controller.take().map(|h| h.endpoint)
+                    };
+                    if let Some(prev) = prev {
+                        cleanup_unix_socket(&prev);
+                    }
+                    let msg = error.to_string();
+                    self.shared.notify(CoreStatus::Crashed(msg));
+                    return Err(error.into());
+                }
+            };
             let ensure_geo = self
                 .shared
                 .opts
@@ -302,6 +329,14 @@ impl CoreManager {
                 ) {
                     Ok(localized) => localized,
                     Err(error) => {
+                        let prev = {
+                            let mut inner =
+                                self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+                            inner.controller.take().map(|h| h.endpoint)
+                        };
+                        if let Some(prev) = prev {
+                            cleanup_unix_socket(&prev);
+                        }
                         let msg = crate::trf!(
                             "sing-box 规则集准备失败：{error}",
                             "Failed to prepare sing-box rule-sets: {error}"
@@ -337,30 +372,45 @@ impl CoreManager {
                 ),
             );
 
-            let previous_endpoint = {
-                let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-                inner.stopping = false;
-                let prev = inner.controller.replace(handle.clone()).map(|h| h.endpoint);
-                inner.restarts.clear();
-                // 显式启动换了一份配置：上一次崩溃留下的自动重启暂停到此为止。
-                inner.restart_suspended = false;
-                prev
-            };
-            if let Some(prev) = previous_endpoint {
-                cleanup_unix_socket(&prev);
-            }
             match &mut spawner {
                 None => {
+                    let previous_endpoint = {
+                        let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        inner.stopping = false;
+                        let prev = inner.controller.replace(handle.clone()).map(|h| h.endpoint);
+                        inner.restarts.clear();
+                        // 显式启动换了一份配置：上一次崩溃留下的自动重启暂停到此为止。
+                        inner.restart_suspended = false;
+                        prev
+                    };
+                    if let Some(prev) = previous_endpoint {
+                        cleanup_unix_socket(&prev);
+                    }
                     spawn_and_watch(self.shared.clone(), None, port_reservation);
                     return Ok(());
                 }
                 Some(spawn_fn) => {
+                    let previous_endpoint = {
+                        let mut inner = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        inner.stopping = false;
+                        // Defer publishing inner.controller until the service confirms launch,
+                        // so a failed start never leaves an unlaunched/occupied foreign port.
+                        let prev = inner.controller.take().map(|h| h.endpoint);
+                        inner.restarts.clear();
+                        inner.restart_suspended = false;
+                        prev
+                    };
+                    if let Some(prev) = previous_endpoint {
+                        cleanup_unix_socket(&prev);
+                    }
                     // 与 spawn_child 相同约定：配置写盘 + 日志路径，交给服务拉起
                     let config_path = self.shared.work_dir.join("config.yaml");
-                    fs_perms::write_private(&config_path, final_config.as_bytes())
-                        .map_err(|e| format!("write config: {e}"))?;
+                    if let Err(e) = fs_perms::write_private(&config_path, final_config.as_bytes()) {
+                        let msg = format!("write config: {e}");
+                        self.shared.notify(CoreStatus::Crashed(msg.clone()));
+                        return Err(msg.into());
+                    }
                     let log_path = self.shared.work_dir.join("core-stdio.log");
-                    self.shared.notify(CoreStatus::Starting);
                     drop(port_reservation);
                     let pid = match spawn_fn(&config_path, &log_path) {
                         Ok(pid) => pid,

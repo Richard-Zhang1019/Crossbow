@@ -805,10 +805,9 @@ fn service_start_retries_with_fresh_port_on_controller_port_conflict() {
     assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
     assert_eq!(seen.len(), 2);
     assert_ne!(seen[0], seen[1]);
-    assert_eq!(
-        mgr.controller().unwrap().endpoint,
-        ControllerEndpoint::Tcp { port: seen[1] }
-    );
+    let ctrl = mgr.controller().unwrap();
+    assert_eq!(ctrl.endpoint, ControllerEndpoint::Tcp { port: seen[1] });
+    assert_eq!(ctrl.expected_pid, Some(pid));
     assert_eq!(Shared::read_descriptor(dir.path()).unwrap().port, seen[1]);
 
     drop(blocker);
@@ -844,6 +843,10 @@ fn service_start_reports_crashed_after_exhausting_controller_port_retries() {
     assert!(err.is_err());
     assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 3);
     assert!(matches!(mgr.status(), CoreStatus::Crashed(_)));
+    assert!(
+        mgr.controller().is_none(),
+        "failed service start must not retain an unlaunched controller handle"
+    );
 }
 
 #[test]
@@ -882,5 +885,9 @@ fn service_start_does_not_retry_non_port_conflict_errors() {
             "should not retry for {error}"
         );
         assert!(matches!(mgr.status(), CoreStatus::Crashed(_)));
+        assert!(
+            mgr.controller().is_none(),
+            "failed service start must not retain an unlaunched controller handle for {error}"
+        );
     }
 }
