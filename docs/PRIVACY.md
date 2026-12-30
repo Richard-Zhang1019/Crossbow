@@ -1,62 +1,243 @@
 # Privacy & Telemetry Disclosure / 隐私与数据披露说明
 
-Crossbow is a local-first proxy desktop client. Your subscription URLs, proxy nodes, routing rules, DNS settings, and browsing traffic stay on your device. This document records every network telemetry behavior, feedback entry behavior, and website privacy boundary verified directly against the codebase.
+This disclosure describes Crossbow desktop builds from v0.16.3 and the current `main` sources that the website is generated from. Between v0.16.3 and current `main`, the privacy-relevant network fields, endpoints, credential storage, and retention rules below are the same; later `main` only changed HTTP client call syntax for the same reporting request.
 
-Crossbow 是一款本地优先的代理桌面客户端。你的订阅链接、节点配置、分流规则、DNS 设置与访问流量均保留在本地设备。本文档对照源码如实记录客户端的匿名统计行为、反馈入口行为及官网隐私边界。
+Crossbow is a local-first proxy desktop client. Subscription URLs, proxy nodes, routing rules, DNS settings, logs, and browsing traffic are stored on the device. Crossbow does not operate a user-account backend and does not upload those files to a Crossbow server.
+
+本文对照 v0.16.3 与当前 `main` 源码，记录 Crossbow 的外部网络处理、传输数据、处理方、凭据保存、保留/删除和用户控制。v0.16.3 与当前 `main` 在这些隐私相关行为上一致；`main` 之后仅把同一上报请求的 HTTP 客户端写法换成新 API。
+
+Crossbow 是本地优先的代理桌面客户端。订阅链接、节点、分流规则、DNS 设置、日志和访问流量保存在本机。Crossbow 没有用户账号后端，也不会把这些文件上传到 Crossbow 服务器。
+
+Public pages / 公开页面:
+
+- English: https://crossbow-client.netlify.app/guide/privacy/
+- 中文: https://crossbow-client.netlify.app/zh/guide/privacy/
 
 ---
 
-## 1. Desktop Anonymous Usage Statistics / 桌面端匿名使用统计
+## 1. External processing / 外部处理
 
-Source: `apps/desktop/src-tauri/src/activity_reporting.rs`
+Crossbow itself performs these outbound requests. Destination servers, and any network path in between, can see the connecting IP address as with any HTTPS request.
 
-| Item / 项目 | Behavior in Code / 代码实际行为 |
+Crossbow 自身会发出下列出站请求。与普通 HTTPS 请求一样，目标服务器及中间网络路径可以看到连接 IP。
+
+| Processing / 处理 | When it happens / 何时发生 | Destination / 目的地 |
+| --- | --- | --- |
+| Anonymous usage statistics / 匿名使用统计 | Desktop, at most once per UTC+8 day, if the setting is on / 桌面端在开关开启时，每个北京时间自然日最多成功一次 | `POST https://crossbow-metrics.aaaayu1019.workers.dev/api/v1/active` |
+| App update check and download / 应用更新检查与下载 | macOS and Windows: 30s after launch and every 6 hours when auto-check is on; also on manual check. Linux builds do not offer in-app updates / macOS 与 Windows：自动检查开启时，启动 30 秒后及之后每 6 小时；也可手动检查。Linux 构建不提供应用内更新 | `https://github.com/Richard-Zhang1019/Crossbow/releases/latest/download/latest.json`, then the release asset URL in that file / 随后下载该文件给出的 Release 资产地址 |
+| Subscription fetch / 订阅拉取 | When you import or update a remote profile / 导入或更新远程配置时 | The subscription URL you entered / 你填写的订阅地址 |
+| Rule-set fetch / 规则集拉取 | When you save or refresh a remote rule set / 保存或刷新远程规则集时 | The rule-set URL you entered / 你填写的规则集地址 |
+| GeoIP / GeoSite download / 地理数据下载 | When the core runtime is missing those files / 内核运行目录缺少这些文件时 | `gh-proxy.com`, `cdn.jsdelivr.net`, and `github.com/MetaCubeX/meta-rules-dat` |
+| Feedback entry / 反馈入口 | Only when you click the in-app button / 仅在你点击应用内按钮时 | Opens `https://github.com/Richard-Zhang1019/Crossbow/issues/new/choose` in the system browser / 用系统浏览器打开该页 |
+| Website download metadata / 官网下载信息 | When a visitor opens the home or download page / 访客打开首页或下载页时 | The visitor's browser requests `https://api.github.com/repos/Richard-Zhang1019/Crossbow/releases/latest` |
+
+When the core is running, update checks and downloads can go through the local mixed port, so GitHub then sees the proxy path rather than a direct connection. Subscription, rule-set, geo, and direct statistics requests disable environment-proxy auto-detection.
+
+内核运行时，更新检查和下载可以走本机混合端口，此时 GitHub 看到的是代理路径上的连接。订阅、规则集、地理数据和统计直连请求会关闭环境代理自动探测。
+
+The metrics Worker also reads public GitHub repository and Release download counts on a daily schedule. That job does not receive desktop user profiles.
+
+统计 Worker 还会按日读取公开的 GitHub 仓库与 Release 下载计数。该任务不接收桌面用户配置。
+
+---
+
+## 2. Data transmitted / 传输的数据
+
+### 2.1 Anonymous usage statistics / 匿名使用统计
+
+Source: `apps/desktop/src-tauri/src/activity_reporting.rs`, `infra/metrics/src/activity.mjs`
+
+| Item / 项目 | Behavior / 实际行为 |
 | --- | --- |
-| **Default state / 默认开关** | **Enabled by default** (`enabled: true`) when `activity-reporting.json` does not exist. If the file exists but cannot be read, reporting stays disabled so a prior opt-out is never overridden. |
-| **How to opt out / 关闭方式** | **Settings → General → Anonymous usage statistics**（设置 → 常规 → 匿名使用统计）. Changes take effect immediately and persist across restarts. |
-| **Local state file / 本地状态文件** | `<data_dir>/activity-reporting.json` (`0600` permissions on Unix), stored outside profile/config backups. |
-| **Endpoint / 传输目的地** | `POST https://crossbow-metrics.aaaayu1019.workers.dev/api/v1/active` (`Content-Type: application/json`, 5s timeout, no redirects, expects HTTP `204`). |
-| **Frequency & retry / 频次与重试** | At most **once per UTC+8 calendar day**. Direct requests disable environment proxy auto-detection (`.proxy(None)`). Direct delivery allows up to 6 attempts (1 initial + 5 retries at `60s, 120s, 300s, 900s, 1800s`). After a direct attempt fails while Crossbow's core and TUN or system proxy are active, a separate local-proxy retry budget allows up to 6 attempts (1 initial + 5 retries at the same backoff intervals) via `http://127.0.0.1:<mixed_port>`. |
+| **Default / 默认** | **Enabled** (`enabled: true`) when `activity-reporting.json` does not exist. If the file exists but cannot be read, reporting stays off. / 文件不存在时默认开启。文件存在但读失败时保持关闭。 |
+| **Opt out / 关闭** | **Settings → General → Anonymous usage statistics**（设置 → 常规 → 匿名使用统计）. Takes effect immediately and persists. / 立即生效并在重启后保持。 |
+| **Local state / 本地状态** | `<data_dir>/activity-reporting.json`. Unix files are `0600`. Windows inherits the user data-directory ACL. Excluded from config-package backups. / Unix 下为 `0600`；Windows 继承用户数据目录 ACL。不进入配置包备份。 |
+| **Request / 请求** | `POST`, `Content-Type: application/json`, 5s timeout, no redirects, success is HTTP `204`. |
+| **Frequency / 频次** | At most once per UTC+8 calendar day. Direct delivery allows 1 attempt + 5 retries at `60s, 120s, 300s, 900s, 1800s`. After a direct failure, if the core is running and TUN or system proxy is active, a separate local-proxy budget allows the same 6 attempts through `http://127.0.0.1:<mixed_port>`. |
 
-### Exact JSON Payload / 实际上报字段
+Exact JSON body / 实际上报 JSON：
 
 ```json
 {
   "day": 20500,
-  "daily_id": "32-char lowercase UUID v4 (rotated daily)",
+  "daily_id": "32-char lowercase hex UUID v4, rotated daily",
   "platform": "macos | windows | linux",
   "version": "<app version>"
 }
 ```
 
-- `day`: Integer UTC+8 (Beijing time) calendar day index (`(unix_secs + 8 * 3600) / 86400`).
-- `daily_id`: Random UUID v4 regenerated every UTC+8 day, used solely to deduplicate same-day reports. It cannot correlate an installation across days.
-- `platform`: Operating system name (`std::env::consts::OS`).
-- `version`: Crossbow desktop application version (`app.package_info().version`).
+- `day`: UTC+8 calendar day index `(unix_secs + 8 * 3600) / 86400`.
+- `daily_id`: random 32-character hex ID regenerated every UTC+8 day, used only to drop same-day duplicates. It cannot link one installation across days.
+- `platform`: `std::env::consts::OS`.
+- `version`: desktop application version.
 
-### What Is Never Sent / 明确不采集的内容
+The report does **not** include subscription URLs, proxy addresses, credentials, node names, routing rules, DNS queries, connection history, traffic content, account names, hostnames, or persistent device IDs. The JSON has no IP field. The metrics database schema stores only `day`, `daily_id`, `platform`, and `version`. The Worker configuration turns off automatic invocation logs and traces.
 
-- No subscription URLs, proxy server addresses, credentials, or node names.
-- No routing rules, DNS queries, connection history, or traffic content.
-- No account identifiers, usernames, hostnames, or persistent hardware/device IDs.
-- No IP address field in the JSON payload. *(Note: as with any HTTPS request, the Cloudflare Workers edge endpoint receives the connecting IP at the network layer during request handling; the metrics database does not store IP addresses.)*
+上报**不包含**订阅链接、代理地址、凭据、节点名、分流规则、DNS 查询、连接历史、流量内容、账号名、主机名或持久设备 ID。JSON 没有 IP 字段。统计库表只保存 `day`、`daily_id`、`platform`、`version`。Worker 配置关闭了自动调用日志和跟踪。
+
+### 2.2 Other desktop requests / 其他桌面请求
+
+- **Update check / 更新检查**: the updater requests the public `latest.json` URL above. The Crossbow source does not add subscription data, node lists, or the anonymous `daily_id` to that request. GitHub still receives ordinary HTTPS metadata, including the connecting IP. This document does not list the updater plugin's exact User-Agent string, because that string is not set in Crossbow source.
+- **Update download / 更新下载**: after a new version is found and a download starts, the client fetches the release asset named by `latest.json`. Auto-download is off by default.
+- **Subscription fetch / 订阅拉取**: `GET` of the URL you entered, with User-Agent `Crossbow/0.1 (clash-verge-compatible)`. If the URL contains a token or password, that value is sent to the subscription host as part of the URL. The response body and `subscription-userinfo` header stay on the device.
+- **Rule-set fetch / 规则集拉取**: `GET` of the URL you entered. Crossbow source passes no custom User-Agent on this call.
+- **Geo download / 地理数据下载**: `GET` of the public GeoIP/GeoSite files listed above. These requests do not include subscription URLs or node credentials.
+- **Feedback / 反馈**: opening the form sends no logs or diagnostics. GitHub sees the browser request if you continue.
+
+- **更新检查**：更新器请求上述公开 `latest.json`。Crossbow 源码没有把订阅、节点列表或匿名 `daily_id` 加入该请求。GitHub 仍会收到普通 HTTPS 元数据，包括连接 IP。更新器插件的具体 User-Agent 未在 Crossbow 源码中设置，本文不填写该字符串。
+- **更新下载**：发现新版本并开始下载后，客户端获取 `latest.json` 给出的 Release 资产。自动下载默认关闭。
+- **订阅拉取**：对你填写的地址发 `GET`，User-Agent 为 `Crossbow/0.1 (clash-verge-compatible)`。若地址含令牌或密码，该值会随 URL 发给订阅主机。响应正文和 `subscription-userinfo` 头留在本机。
+- **规则集拉取**：对你填写的地址发 `GET`。Crossbow 源码在这次调用中不设置自定义 User-Agent。
+- **地理数据下载**：`GET` 上述公开 GeoIP/GeoSite 文件。请求不包含订阅链接或节点凭据。
+- **反馈**：打开表单时不附带日志或诊断。若你继续访问，GitHub 会看到浏览器请求。
+
+### 2.3 Website / 官网
+
+The website is a static Astro site. The repository currently includes no third-party analytics scripts, advertising trackers, or tracking cookies. Home and download pages request GitHub's public Releases API from the visitor's browser and cache that public metadata for 10 minutes in `localStorage` (`crossbow-release-cache-v1`). Theme and language preferences stay in the browser's `localStorage`.
+
+官网是静态 Astro 站点。仓库当前未接入第三方统计脚本、广告追踪器或追踪 Cookie。首页和下载页由访客浏览器请求 GitHub 公共 Releases API，并把该公开元数据在 `localStorage`（`crossbow-release-cache-v1`）中缓存 10 分钟。主题和语言偏好只保存在浏览器 `localStorage`。
+
+Before any cookie-free website analytics is added, this document and the website privacy pages will be updated first.
+
+若以后接入无 Cookie 的官网访问统计，会先更新本文和官网隐私页。
 
 ---
 
-## 2. In-App Feedback & Sanitized Diagnostics / 应用内反馈与脱敏诊断
+## 3. Processors / 处理方
+
+| Processor / 处理方 | Role / 角色 | Data involved / 涉及数据 |
+| --- | --- | --- |
+| Cloudflare Workers and D1 (`crossbow-metrics` / `crossbow-stats`) | Receives anonymous activity reports; stores daily GitHub snapshots / 接收匿名活跃上报；保存 GitHub 日快照 | The four report fields; connecting IP at the HTTPS edge; public GitHub counts / 上述四个上报字段；HTTPS 边缘上的连接 IP；公开 GitHub 计数 |
+| GitHub | Hosts source, Releases, update files, the Releases API, and the feedback issue forms / 托管源码、Release、更新文件、Releases API 和反馈 Issue 表单 | Ordinary HTTPS metadata for those requests; any text you submit in a GitHub issue / 这些请求的普通 HTTPS 元数据；你在 Issue 中自行提交的文本 |
+| Netlify | Hosts the static website at `crossbow-client.netlify.app` / 托管静态官网 | Ordinary website request metadata, including visitor IP / 普通网站请求元数据，包括访客 IP |
+| Your subscription provider / 你的订阅服务商 | Serves the subscription you imported / 提供你导入的订阅 | The subscription URL, including any embedded credential, plus connecting IP / 订阅地址（含其中的凭据）以及连接 IP |
+| Your rule-set host / 你的规则集托管方 | Serves a remote rule set you added / 提供你添加的远程规则集 | The rule-set URL and connecting IP / 规则集地址和连接 IP |
+| Geo file hosts (`gh-proxy.com`, jsDelivr, GitHub MetaCubeX) | Serve public GeoIP/GeoSite files / 提供公开地理数据文件 | Connecting IP for those downloads / 这些下载的连接 IP |
+| Your selected proxy nodes / 你选用的代理节点 | Carry proxied traffic when you use them / 在你使用代理时转发流量 | Traffic handled by that node under the provider's own policy / 该节点按其自身政策处理的流量 |
+
+Crossbow does not send subscription URLs, node credentials, or browsing history to the metrics Worker, GitHub feedback entry, or the website.
+
+Crossbow 不会把订阅链接、节点凭据或访问历史发给统计 Worker、GitHub 反馈入口或官网。
+
+Cloudflare, GitHub, Netlify, subscription providers, rule-set hosts, geo hosts, and proxy providers process connection data under their own policies. This repository does not set those providers' retention periods.
+
+Cloudflare、GitHub、Netlify、订阅服务商、规则集托管方、地理数据源和代理节点按各自政策处理连接数据。本仓库没有配置这些服务商自己的保留期限。
+
+---
+
+## 4. Credential handling / 凭据处理
+
+Desktop Crossbow does **not** store subscription URLs or node credentials in Windows Credential Manager, macOS Keychain, or another OS secret store. Repository search finds no `keyring` dependency. `docs/DESIGN.md` still mentions Credential Manager / Keychain as a design target; that path is not implemented in the current desktop code.
+
+桌面端 **不会** 把订阅链接或节点凭据存进 Windows 凭据管理器、macOS 钥匙串或其他系统密钥库。仓库中检索不到 `keyring` 依赖。`docs/DESIGN.md` 仍把凭据管理器 / 钥匙串写成设计目标；当前桌面代码没有实现这条路径。
+
+Actual storage / 实际保存方式:
+
+- Remote profile URLs, downloaded subscription content, node credentials inside that content, overrides, and rule-set URLs are stored in local `store.json`.
+- Data directories:
+  - Windows: `%APPDATA%\com.richard.crossbow\`
+  - macOS: `~/Library/Application Support/com.richard.crossbow/`
+  - Linux: `~/.local/share/com.richard.crossbow/`, or `$XDG_DATA_HOME/com.richard.crossbow/` when `XDG_DATA_HOME` is set
+- `store.json` is pretty-printed JSON. It is not encrypted by Crossbow.
+- Before each save, Crossbow keeps up to 5 snapshots under `snapshots/`. Those snapshots can contain the same credentials.
+- Unix: owned directories `0700`, files `0600`. Windows: files inherit the parent directory ACL; the code does not apply a separate Windows ACL migration.
+- Config-package export is unencrypted JSON and can contain subscription tokens and node credentials.
+- Runtime copies of the active configuration can also exist under the data directory while the core is running.
+
+- 远程配置 URL、下载的订阅内容、内容中的节点凭据、覆写和规则集 URL 保存在本机 `store.json`。
+- 数据目录：Windows 为 `%APPDATA%\com.richard.crossbow\`；macOS 为 `~/Library/Application Support/com.richard.crossbow/`；Linux 为 `~/.local/share/com.richard.crossbow/`（若设置了 `XDG_DATA_HOME`，则为该目录下的 `com.richard.crossbow/`）。
+- `store.json` 是格式化 JSON，Crossbow 不对其加密。
+- 每次保存前最多保留 5 份 `snapshots/` 快照，快照里可以含有相同凭据。
+- Unix：自有目录 `0700`、文件 `0600`。Windows：文件继承父目录 ACL；代码不做单独的 Windows ACL 迁移。
+- 配置包导出是未加密 JSON，可能包含订阅令牌和节点凭据。
+- 内核运行期间，数据目录下还可能有当前配置的运行时副本。
+
+These credentials are used locally to fetch subscriptions and to run the proxy core. They are not sent to the metrics Worker or to a Crossbow account server. A subscription or rule-set host necessarily receives the URL you asked Crossbow to fetch.
+
+这些凭据只用于本机拉取订阅和运行代理内核，不会发给统计 Worker 或 Crossbow 账号服务器。订阅或规则集主机必然会收到你让 Crossbow 去拉取的那个地址。
+
+The local controller channel uses a random secret on a Unix domain socket or Windows named pipe, or on loopback for service-managed cores. That secret stays on the device.
+
+本机控制通道在 Unix domain socket 或 Windows named pipe 上使用随机 secret；服务托管内核走 loopback。该 secret 留在本机。
+
+---
+
+## 5. Retention and deletion / 保留与删除
+
+### 5.1 Metrics service / 统计服务
+
+Sources: `infra/metrics/src/activity.mjs`, `infra/metrics/src/worker.mjs`, `infra/metrics/migrations/0002_activity_reports.sql`, `infra/metrics/wrangler.jsonc`
+
+- `activity_reports` keeps the most recent **7 Beijing calendar days**. The daily prune job runs at Beijing 00:05 and deletes rows whose `day` is older than that window. Tests confirm that totals remain after raw rows are pruned.
+- `activity_daily_totals` stores only `(day, platform, version, devices)` counts. The prune job does not delete this table. **No retention period for these aggregate totals is configured in the repository.**
+- `github_daily_snapshots` stores public GitHub star and download-count snapshots. **No deletion job or retention period for this table is configured in the repository.**
+- Worker logs are enabled for scheduled snapshot and prune results. Automatic invocation logs and traces are disabled. **Cloudflare's own log retention period is not configured in this repository.**
+- Because `daily_id` changes every UTC+8 day and is not tied to an account, Crossbow cannot look up one person's historical reports in order to delete them on request. After 7 Beijing days, the raw report rows for that window are removed by the prune job. Aggregate counts remain.
+
+- `activity_reports` 保留最近 **7 个北京时间自然日**。每日北京时间 00:05 的清理任务会删除窗口之外的行。测试确认原始行清理后汇总计数仍在。
+- `activity_daily_totals` 只保存 `(day, platform, version, devices)` 计数。清理任务不删除这张表。**仓库没有为这些汇总计数配置保留期限。**
+- `github_daily_snapshots` 保存公开的 GitHub Star 与下载计数快照。**仓库没有为这张表配置删除任务或保留期限。**
+- Worker 日志用于记录定时快照和清理结果。自动调用日志和跟踪已关闭。**Cloudflare 自身的日志保留期限未在本仓库配置。**
+- 因为 `daily_id` 每个北京时间自然日更换，且不绑定账号，Crossbow 无法按人查出历史原始上报并应请求删除。满 7 个北京时间自然日后，该窗口的原始行由清理任务删除。汇总计数仍保留。
+
+This disclosure follows the metrics code in the repository. It does not independently inspect the live Cloudflare D1 database.
+
+本文依据仓库中的统计代码。本次没有单独检查线上 Cloudflare D1 数据库内容。
+
+### 5.2 Local device / 本机
+
+- Anonymous-reporting state remains in `activity-reporting.json` until you delete the data directory.
+- Local traffic statistics stay in `traffic-stats.json` for 30 local days, with a 4 MiB file cap that can drop older days sooner. They stay on the device.
+- Local logs default to 7 days; you can choose 1, 3, 5, 7, 15, or 30 days. Turning log saving off stops new writes and does not delete existing files.
+- `store.json` and its snapshots remain until you delete profiles in the app or delete the data directory.
+- Windows uninstall removes the install directory and `$INSTDIR\service-runtime`. The uninstaller intentionally leaves `%APPDATA%\com.richard.crossbow` in place, including recovery journals. Reinstalling therefore keeps subscriptions and settings.
+- This repository does not contain a macOS or Linux uninstaller that deletes the data directory. Removing the application files does not by itself document deletion of that directory.
+
+- 匿名统计状态留在 `activity-reporting.json`，直到你删除数据目录。
+- 本地流量统计保存在 `traffic-stats.json`，保留 30 个本地自然日；文件上限 4 MiB，超限时可能更早丢掉较旧日期。这些数据留在本机。
+- 本地日志默认保留 7 天，可选 1、3、5、7、15、30 天。关闭日志保存只停止新写入，不删除已有文件。
+- `store.json` 及其快照一直保留，直到你在应用内删除配置或删除数据目录。
+- Windows 卸载会删除安装目录和 `$INSTDIR\service-runtime`。卸载程序有意保留 `%APPDATA%\com.richard.crossbow`，其中包括恢复用 journal。因此重装后订阅和设置仍在。
+- 本仓库没有会删除数据目录的 macOS 或 Linux 卸载程序。只移除应用程序文件，并不等于删除该数据目录。
+
+To delete local Crossbow data, quit the app and delete the data directory listed above. On Windows, uninstall first if you also want the program files and service removed.
+
+若要删除本机 Crossbow 数据，先退出应用，再删除上述数据目录。在 Windows 上，若还要去掉程序文件和服务，请先卸载。
+
+---
+
+## 6. User controls / 用户控制
+
+- Turn anonymous statistics off or on: **Settings → General → Anonymous usage statistics**.
+- Turn automatic update checks off: **Settings → Logs & updates → Check for updates automatically**. Manual **Check for updates** remains available on macOS and Windows.
+- Leave automatic update download off, or turn it on, in the same Logs & updates section. Default is off.
+- Choose whether a remote profile updates itself, and the interval, on the profile card. Default interval is off (`0`).
+- Pause or clear local traffic statistics on the **Stats** page.
+- Change log saving and retention under **Settings → Logs & updates**.
+- Open feedback only if you choose to: **Settings → Logs & updates → Feedback → Open feedback form**. Review any diagnostics or logs locally before pasting them into GitHub.
+- Delete a profile, rule set, or override in the app to remove it from the local store. Delete the data directory to remove remaining local files.
+- Website theme and language stay in the browser; clearing site data removes the GitHub release cache and those preferences.
+
+- 开关匿名统计：**设置 → 常规 → 匿名使用统计**。
+- 关闭自动检查更新：**设置 → 日志与更新 → 自动检查更新**。macOS 与 Windows 仍可手动检查更新。
+- 同一「日志与更新」页可保持或打开自动下载更新。默认关闭。
+- 在配置卡片上选择远程配置是否自动更新及间隔。默认关闭（`0`）。
+- 在「统计」页暂停或清除本地流量统计。
+- 在 **设置 → 日志与更新** 更改日志保存和保留天数。
+- 仅在你选择时打开反馈：**设置 → 日志与更新 → 反馈问题 → 打开反馈表单**。粘贴到 GitHub 前先在本地核对诊断或日志。
+- 在应用内删除配置、规则集或覆写，即可从本地库移除。删除数据目录可去掉剩余本地文件。
+- 官网主题和语言保存在浏览器中；清除站点数据会去掉 GitHub Release 缓存和这些偏好。
+
+---
+
+## 7. In-app feedback / 应用内反馈
 
 Source: `apps/desktop/src-tauri/src/commands/feedback.rs`
 
-- Clicking **Settings → Logs & updates → Feedback → Open feedback form**（设置 → 日志与更新 → 反馈问题 → 打开反馈表单）calls `open_feedback_page`, which **only opens** `https://github.com/Richard-Zhang1019/Crossbow/issues/new/choose` in your system browser.
-- The action carries **no** URL query parameters, logs, or diagnostic data automatically, and passes through no custom backend.
-- If you choose to include troubleshooting info in a GitHub issue, you can separately copy the whitelist-sanitized summary in **Diagnostics** or export sanitized logs in **Logs**, review the text locally, and paste it manually.
+**Settings → Logs & updates → Feedback → Open feedback form** only opens `https://github.com/Richard-Zhang1019/Crossbow/issues/new/choose` in the system browser. The action adds no query parameters, logs, or diagnostic data, and it does not pass through a Crossbow backend.
 
----
+If you want troubleshooting text in an issue, copy the whitelist-sanitized summary from **Diagnostics** or export sanitized logs from **Logs**, review the text locally, and paste it yourself.
 
-## 3. Website Privacy & Future Analytics / 官网隐私与访问统计说明
+**设置 → 日志与更新 → 反馈问题 → 打开反馈表单** 只会用系统浏览器打开上述 GitHub 页面。该动作不附加查询参数、日志或诊断数据，也不经过 Crossbow 后端。
 
-Source: `apps/site/`
-
-- The Crossbow website is a static site (Astro) that currently includes **no** third-party analytics scripts, advertising trackers, or tracking cookies.
-- To populate installer download links, the home and download pages query GitHub's public Releases API (`https://api.github.com/repos/Richard-Zhang1019/Crossbow/releases/latest`) directly from your browser and cache that public release metadata for 10 minutes in `localStorage` (`crossbow-release-cache-v1`). Theme and language preferences are also stored only in browser `localStorage` on your device.
-- **Commitment before enabling website analytics**: Before adding any privacy-friendly, cookie-free website analytics in the future, this document and the website's Privacy page (`/guide/privacy` and `/zh/guide/privacy`) will be updated first to disclose the provider, collected metrics, and retention policy.
+若要在 Issue 中附带排查信息，可在「诊断」页复制白名单脱敏摘要，或在「日志」页导出脱敏日志，自行核对后再粘贴。
