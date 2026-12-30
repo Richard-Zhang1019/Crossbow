@@ -44,3 +44,12 @@ test('website sources contain no hardcoded Crossbow app version literals',()=>{
   assert.equal(/\bv0\.\d+(?:\.\d+)?\b|\b(?:mihomo|sing-box)\s+v?\d+(?:\.\d+)+/.test(text),false,`hardcoded app or kernel version in ${path.relative(srcRoot,file)}`);
  }
 });
+test('docs pagination positions previous and next links explicitly by role',()=>{
+ const layout=readFileSync(new URL('../src/layouts/DocsLayout.astro',import.meta.url),'utf8');
+ const css=readFileSync(new URL('../src/docs/docs.css',import.meta.url),'utf8');
+ assert(layout.includes('class="docs-pagination-prev"'),'DocsLayout must mark previous link with docs-pagination-prev');
+ assert(layout.includes('class="docs-pagination-next"'),'DocsLayout must mark next link with docs-pagination-next');
+ assert(!/\.docs-pagination\s+a:last-child/.test(css),'docs.css must not rely on a:last-child for pagination alignment');
+ assert(/\.docs-pagination-prev\s*\{[^}]*grid-column:\s*1;[^}]*text-align:\s*left;/.test(css),'previous link must align left in column 1');
+ assert(/\.docs-pagination-next\s*\{[^}]*grid-column:\s*2;[^}]*text-align:\s*right;/.test(css),'next link must align right in column 2');
+});

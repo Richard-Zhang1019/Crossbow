@@ -51,8 +51,8 @@ const body=(await Astro.slots.render('default')).replace(/<h([23])([^>]*)>([\s\S
    </header>
    <div class="docs-prose" set:html={body}/>
    <nav class="docs-pagination" aria-label={i18n('docs.layout.paginationAria')}>
-    {previous?<a href={href(previous.slug)}><small>{i18n('docs.layout.previous')}</small><span>← {previous.title[lang]}</span></a>:<span/>}
-    {next&&<a href={href(next.slug)}><small>{i18n('docs.layout.next')}</small><span>{next.title[lang]} →</span></a>}
+    {previous&&<a class="docs-pagination-prev" href={href(previous.slug)}><small>{i18n('docs.layout.previous')}</small><span>← {previous.title[lang]}</span></a>}
+    {next&&<a class="docs-pagination-next" href={href(next.slug)}><small>{i18n('docs.layout.next')}</small><span>{next.title[lang]} →</span></a>}
    </nav>
   </article>
   <aside class="docs-onpage" aria-label={i18n('docs.layout.onPageAria')}>
