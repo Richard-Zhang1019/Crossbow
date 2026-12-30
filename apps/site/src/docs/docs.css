@@ -324,7 +324,12 @@
   color: var(--faint);
   font-size: var(--doc-caption);
 }
-.docs-pagination a:last-child {
+.docs-pagination-prev {
+  grid-column: 1;
+  text-align: left;
+}
+.docs-pagination-next {
+  grid-column: 2;
   text-align: right;
 }
 .docs-pagination a:hover span {
