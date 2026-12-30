@@ -6,7 +6,7 @@ slug: rule-sets
 
 ## Add a remote rule set
 
-Open **Configuration → Rule sets**. Enter a name, URL, match behavior, target policy and update interval. Saving downloads and validates the list first. Supported content is the domain, ipcidr and classical text subset in YAML `payload` or plain text. Unsupported entries are rejected, not silently dropped.
+Open **Configuration → Routing rules → Rule sets**. Enter a name, URL, match behavior, target policy and update interval. Saving downloads and validates the list first. Supported content is the domain, ipcidr and classical text subset in YAML `payload` or plain text. Unsupported entries are rejected, not silently dropped.
 
 Each rule set is limited to 2 MiB and 50,000 entries. Binary MRS/SRS is not supported. A routing rule set is not a node subscription.
 

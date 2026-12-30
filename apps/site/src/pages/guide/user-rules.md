@@ -6,7 +6,7 @@ slug: user-rules
 
 ## Set a policy for a domain or IP
 
-Open **Configuration → User rules**. You can also prefill a target from **Monitor → Connections → Connection details → Create domain/IP rule**, then review and save it.
+Open **Configuration → Routing rules → User rules**. You can also prefill a target from **Monitor → Connections → Connection details → Create domain/IP rule**, then review and save it.
 
 | Match | Scope |
 | --- | --- |

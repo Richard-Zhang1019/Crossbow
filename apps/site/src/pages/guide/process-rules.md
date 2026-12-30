@@ -6,7 +6,7 @@ slug: process-rules
 
 ## Route by application
 
-Open **Configuration → Process rules → Add rule**. Enter the actual process name, such as `Telegram` or `curl`, and choose direct, block or a proxy policy. An identified process can also be added from a connection row's action menu.
+Open **Configuration → Routing rules → Process rules → Add rule**. Enter the actual process name, such as `Telegram` or `curl`, and choose direct, block or a proxy policy. An identified process can also be added from a connection row's action menu.
 
 Saving applies the rule and reloads the core, which may briefly affect existing connections. Check a newly created connection's matched rule and outbound chain.
 

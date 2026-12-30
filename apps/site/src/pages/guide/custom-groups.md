@@ -20,3 +20,5 @@ Open **Nodes → Custom groups → Add group**. These groups are managed indepen
 A URL-test group requires a URL, interval and tolerance. Saving it enables periodic network requests to that URL.
 
 Membership currently supports inline concrete nodes in that profile, excluding DIRECT, nested groups and cross-subscription providers. If the source is inactive, removed or has missing members, select the source and review the preview again.
+
+Custom groups can travel in [portable package v2](/guide/migration). Domain/IP user rules still stay on this device.
