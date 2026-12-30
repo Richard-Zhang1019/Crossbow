@@ -18,7 +18,9 @@ Crossbow makes these outbound requests. As with any HTTPS request, the destinati
 - **App updates**: on macOS and Windows, Crossbow requests `https://github.com/Richard-Zhang1019/Crossbow/releases/latest/download/latest.json` 30 seconds after launch and every 6 hours when automatic checks are on, and whenever you check manually. A later download fetches the release asset named in that file. Linux builds do not offer in-app updates. If the core is running, the update request can go through the local mixed port.
 - **Subscriptions**: importing or updating a remote profile sends a `GET` to the subscription URL you entered, with User-Agent `Crossbow/0.1 (clash-verge-compatible)`.
 - **Rule sets**: saving or refreshing a remote rule set sends a `GET` to the URL you entered.
-- **GeoIP / GeoSite files**: if the core runtime is missing these files, Crossbow downloads them from `gh-proxy.com`, `cdn.jsdelivr.net`, or `github.com/MetaCubeX/meta-rules-dat`.
+- **GeoIP / GeoSite and `sing-box` `.srs` files**: if the core runtime is missing GeoIP/GeoSite files, or when `sing-box` uses geoip/geosite rules, Crossbow downloads them from `gh-proxy.com`, `cdn.jsdelivr.net`, `raw.githubusercontent.com`, or `github.com/MetaCubeX/meta-rules-dat` (environment proxy auto-detection disabled).
+- **Core binary downloads**: only when you install a missing core (`mihomo` or `sing-box`) in Settings, Crossbow downloads pinned archives verified against hardcoded SHA-256 digests from `gh-proxy.com`, `github.com/MetaCubeX/mihomo`, or `github.com/SagerNet/sing-box` (environment proxy auto-detection disabled). No subscription or node data is sent.
+- **Latency tests & diagnostics probes**: node latency tests, diagnostics, and reachability checks send lightweight `generate_204` HTTP or DNS probes to `www.gstatic.com`, `cp.cloudflare.com`, or a URL-test target you configured, without subscription URLs, node lists, or account data.
 - **Feedback**: the in-app button only opens the GitHub issue template picker in your browser.
 - **This website**: the home and download pages ask your browser to read GitHub's public Releases API.
 
@@ -54,7 +56,8 @@ A subscription fetch sends the URL you entered to that subscription host. If the
 | Netlify | Host this static website at `crossbow-client.netlify.app` |
 | Your subscription provider | Serve the subscription URL you imported |
 | Your rule-set host | Serve a remote rule set you added |
-| Geo file hosts | Serve public GeoIP / GeoSite files |
+| Geo, `.srs`, and core release hosts | Serve public GeoIP / GeoSite, `.srs` rule sets, and optional core archives (`gh-proxy.com`, jsDelivr, `raw.githubusercontent.com`, GitHub MetaCubeX / SagerNet) |
+| Connectivity probe hosts | Answer latency tests, diagnostics, and reachability probes (`www.gstatic.com` / Google, `cp.cloudflare.com` / Cloudflare) |
 | Your selected proxy nodes | Carry traffic when you use those nodes |
 
 Crossbow does not send subscription URLs, node credentials, or browsing history to the metrics Worker, the feedback entry, or this website. Cloudflare, GitHub, Netlify, subscription providers, rule-set hosts, geo hosts, and proxy providers process connection data under their own policies. This project does not set those providers' retention periods.
@@ -69,7 +72,7 @@ Desktop Crossbow does **not** store subscription URLs or node credentials in Win
 
 `store.json` in that directory holds profile URLs, downloaded subscription content, node credentials inside that content, overrides, and rule-set URLs. The file is JSON and is not encrypted by Crossbow. Crossbow keeps up to five snapshots before saving; those snapshots can contain the same credentials. On Unix, owned directories use `0700` and files use `0600`. On Windows, files inherit the parent directory ACL.
 
-A config-package export is unencrypted JSON and can contain subscription tokens and node credentials. See [Data & log locations](/guide/data-locations) for the directory layout.
+A config-package export is unencrypted JSON and can contain subscription tokens and node credentials. Runtime copies of the active configuration can also exist under the data directory while the core is running (and under `$INSTDIR\service-runtime` for the Windows service). See [Data & log locations](/guide/data-locations) for the directory layout.
 
 These credentials are used on the device to fetch subscriptions and run the proxy core. They are not uploaded to the metrics Worker or to a Crossbow account server. The subscription or rule-set host still receives the URL you asked Crossbow to fetch.
 

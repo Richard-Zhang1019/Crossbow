@@ -18,7 +18,9 @@ Crossbow 会发出下列出站请求。与普通 HTTPS 请求一样，目标服�
 - **应用更新**：在 macOS 与 Windows 上，自动检查开启时，启动 30 秒后以及之后每 6 小时，Crossbow 会请求 `https://github.com/Richard-Zhang1019/Crossbow/releases/latest/download/latest.json`；手动检查时也会请求。随后下载该文件给出的 Release 资产。Linux 构建不提供应用内更新。内核运行时，更新请求可以走本机混合端口。
 - **订阅**：导入或更新远程配置时，向你填写的订阅地址发送 `GET`，User-Agent 为 `Crossbow/0.1 (clash-verge-compatible)`。
 - **规则集**：保存或刷新远程规则集时，向你填写的地址发送 `GET`。
-- **GeoIP / GeoSite 文件**：内核运行目录缺少这些文件时，Crossbow 会从 `gh-proxy.com`、`cdn.jsdelivr.net` 或 `github.com/MetaCubeX/meta-rules-dat` 下载。
+- **GeoIP / GeoSite 与 `sing-box` `.srs` 文件**：内核运行目录缺少 GeoIP/GeoSite 文件，或 `sing-box` 使用 geoip/geosite 规则时，Crossbow 会从 `gh-proxy.com`、`cdn.jsdelivr.net`、`raw.githubusercontent.com` 或 `github.com/MetaCubeX/meta-rules-dat` 下载（关闭环境代理自动探测）。
+- **内核二进制下载**：仅当你在设置中主动下载缺失内核（`mihomo` 或 `sing-box`）时，Crossbow 会从 `gh-proxy.com`、`github.com/MetaCubeX/mihomo` 或 `github.com/SagerNet/sing-box` 下载经硬编码 SHA-256 校验的固定版本归档（关闭环境代理自动探测），不发送订阅或节点数据。
+- **测速与诊断探测**：节点测速、网络诊断与连通性探测会向 `www.gstatic.com`、`cp.cloudflare.com` 或你自定义的测速目标 URL 发起轻量 `generate_204` HTTP 或 DNS 探测，不发送订阅链接、节点列表或账号数据。
 - **反馈**：应用内按钮只会在浏览器中打开 GitHub Issue 模板选择页。
 - **本官网**：首页和下载页由你的浏览器读取 GitHub 公共 Releases API。
 
@@ -54,7 +56,8 @@ Crossbow 会发出下列出站请求。与普通 HTTPS 请求一样，目标服�
 | Netlify | 托管静态官网 `crossbow-client.netlify.app` |
 | 你的订阅服务商 | 提供你导入的订阅地址 |
 | 你的规则集托管方 | 提供你添加的远程规则集 |
-| 地理数据源 | 提供公开的 GeoIP / GeoSite 文件 |
+| 地理数据、`.srs` 与内核发布源 | 提供公开 GeoIP / GeoSite、`.srs` 规则集与可选内核归档（`gh-proxy.com`、jsDelivr、`raw.githubusercontent.com`、GitHub MetaCubeX / SagerNet） |
+| 连通性探测目标 | 响应测速、诊断与连通性探测（`www.gstatic.com` / Google、`cp.cloudflare.com` / Cloudflare） |
 | 你选用的代理节点 | 在你使用这些节点时转发流量 |
 
 Crossbow 不会把订阅链接、节点凭据或访问历史发给统计 Worker、反馈入口或本官网。Cloudflare、GitHub、Netlify、订阅服务商、规则集托管方、地理数据源和代理节点按各自政策处理连接数据。本项目没有配置这些服务商自己的保留期限。
@@ -69,7 +72,7 @@ Crossbow 不会把订阅链接、节点凭据或访问历史发给统计 Worker�
 
 该目录中的 `store.json` 保存配置 URL、下载的订阅内容、内容中的节点凭据、覆写和规则集 URL。文件是 JSON，Crossbow 不对其加密。保存前最多保留 5 份快照，快照里可以含有相同凭据。Unix 下自有目录权限为 `0700`、文件为 `0600`。Windows 下文件继承父目录 ACL。
 
-配置包导出是未加密 JSON，可能包含订阅令牌和节点凭据。目录结构见 [数据与日志位置](/guide/data-locations)。
+配置包导出是未加密 JSON，可能包含订阅令牌和节点凭据。内核运行期间，数据目录下（以及 Windows 服务使用的 `$INSTDIR\service-runtime` 下）还可能存在当前配置的运行时副本。目录结构见 [数据与日志位置](/guide/data-locations)。
 
 这些凭据只用于本机拉取订阅和运行代理内核，不会上传到统计 Worker 或 Crossbow 账号服务器。订阅或规则集主机仍会收到你让 Crossbow 去拉取的那个地址。
 

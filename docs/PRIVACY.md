@@ -27,13 +27,15 @@ Crossbow 自身会发出下列出站请求。与普通 HTTPS 请求一样，目�
 | App update check and download / 应用更新检查与下载 | macOS and Windows: 30s after launch and every 6 hours when auto-check is on; also on manual check. Linux builds do not offer in-app updates / macOS 与 Windows：自动检查开启时，启动 30 秒后及之后每 6 小时；也可手动检查。Linux 构建不提供应用内更新 | `https://github.com/Richard-Zhang1019/Crossbow/releases/latest/download/latest.json`, then the release asset URL in that file / 随后下载该文件给出的 Release 资产地址 |
 | Subscription fetch / 订阅拉取 | When you import or update a remote profile / 导入或更新远程配置时 | The subscription URL you entered / 你填写的订阅地址 |
 | Rule-set fetch / 规则集拉取 | When you save or refresh a remote rule set / 保存或刷新远程规则集时 | The rule-set URL you entered / 你填写的规则集地址 |
-| GeoIP / GeoSite download / 地理数据下载 | When the core runtime is missing those files / 内核运行目录缺少这些文件时 | `gh-proxy.com`, `cdn.jsdelivr.net`, and `github.com/MetaCubeX/meta-rules-dat` |
+| GeoIP / GeoSite and `sing-box` `.srs` downloads / 地理数据与 `sing-box` `.srs` 规则集下载 | When the core runtime is missing GeoIP/GeoSite files, or when `sing-box` uses geoip/geosite rules / 内核运行目录缺少地理数据文件，或 `sing-box` 配置使用 geoip/geosite 规则时 | `gh-proxy.com`, `cdn.jsdelivr.net`, `raw.githubusercontent.com`, and `github.com/MetaCubeX/meta-rules-dat` |
+| Core binary download / 内核二进制下载 | Only when you install a missing core (`mihomo` or `sing-box`) in Settings / 仅当你在设置中主动下载缺失内核（`mihomo` 或 `sing-box`）时 | `gh-proxy.com`, `github.com/MetaCubeX/mihomo`, and `github.com/SagerNet/sing-box` |
+| Latency tests & diagnostics probes / 测速与诊断探测 | When you run node latency tests, diagnostics, or reachability checks / 进行节点测速、网络诊断或连通性探测时 | `www.gstatic.com`, `cp.cloudflare.com`, or a URL-test target you configured / 或你自定义的测速目标 URL |
 | Feedback entry / 反馈入口 | Only when you click the in-app button / 仅在你点击应用内按钮时 | Opens `https://github.com/Richard-Zhang1019/Crossbow/issues/new/choose` in the system browser / 用系统浏览器打开该页 |
 | Website download metadata / 官网下载信息 | When a visitor opens the home or download page / 访客打开首页或下载页时 | The visitor's browser requests `https://api.github.com/repos/Richard-Zhang1019/Crossbow/releases/latest` |
 
-When the core is running, update checks and downloads can go through the local mixed port, so GitHub then sees the proxy path rather than a direct connection. Subscription, rule-set, geo, and direct statistics requests disable environment-proxy auto-detection.
+When the core is running, update checks and downloads can go through the local mixed port, so GitHub then sees the proxy path rather than a direct connection. Subscription, rule-set, geo/`.srs`, core binary download, and direct statistics requests disable environment-proxy auto-detection.
 
-内核运行时，更新检查和下载可以走本机混合端口，此时 GitHub 看到的是代理路径上的连接。订阅、规则集、地理数据和统计直连请求会关闭环境代理自动探测。
+内核运行时，更新检查和下载可以走本机混合端口，此时 GitHub 看到的是代理路径上的连接。订阅、规则集、地理数据/`.srs`、内核下载和统计直连请求会关闭环境代理自动探测。
 
 The metrics Worker also reads public GitHub repository and Release download counts on a daily schedule. That job does not receive desktop user profiles.
 
@@ -81,14 +83,18 @@ The report does **not** include subscription URLs, proxy addresses, credentials,
 - **Update download / 更新下载**: after a new version is found and a download starts, the client fetches the release asset named by `latest.json`. Auto-download is off by default.
 - **Subscription fetch / 订阅拉取**: `GET` of the URL you entered, with User-Agent `Crossbow/0.1 (clash-verge-compatible)`. If the URL contains a token or password, that value is sent to the subscription host as part of the URL. The response body and `subscription-userinfo` header stay on the device.
 - **Rule-set fetch / 规则集拉取**: `GET` of the URL you entered. Crossbow source passes no custom User-Agent on this call.
-- **Geo download / 地理数据下载**: `GET` of the public GeoIP/GeoSite files listed above. These requests do not include subscription URLs or node credentials.
+- **Geo & `.srs` download / 地理数据与 `.srs` 下载**: `GET` of the public GeoIP/GeoSite and `sing-box` `.srs` files listed above. These requests do not include subscription URLs or node credentials.
+- **Core binary download / 内核下载**: `GET` of pinned `mihomo` or `sing-box` release archives only when you install a missing core in Settings, verified against hardcoded SHA-256 digests. No subscription or node data is sent.
+- **Latency tests & diagnostics probes / 测速与诊断探测**: lightweight `generate_204` HTTP or DNS probes to `www.gstatic.com`, `cp.cloudflare.com`, or a user-configured URL-test target. No subscription URLs, node lists, or account data are sent.
 - **Feedback / 反馈**: opening the form sends no logs or diagnostics. GitHub sees the browser request if you continue.
 
 - **更新检查**：更新器请求上述公开 `latest.json`。Crossbow 源码没有把订阅、节点列表或匿名 `daily_id` 加入该请求。GitHub 仍会收到普通 HTTPS 元数据，包括连接 IP。更新器插件的具体 User-Agent 未在 Crossbow 源码中设置，本文不填写该字符串。
 - **更新下载**：发现新版本并开始下载后，客户端获取 `latest.json` 给出的 Release 资产。自动下载默认关闭。
 - **订阅拉取**：对你填写的地址发 `GET`，User-Agent 为 `Crossbow/0.1 (clash-verge-compatible)`。若地址含令牌或密码，该值会随 URL 发给订阅主机。响应正文和 `subscription-userinfo` 头留在本机。
 - **规则集拉取**：对你填写的地址发 `GET`。Crossbow 源码在这次调用中不设置自定义 User-Agent。
-- **地理数据下载**：`GET` 上述公开 GeoIP/GeoSite 文件。请求不包含订阅链接或节点凭据。
+- **地理数据与 `.srs` 下载**：`GET` 上述公开 GeoIP/GeoSite 与 `sing-box` `.srs` 文件。请求不包含订阅链接或节点凭据。
+- **内核下载**：仅在设置中主动下载缺失的 `mihomo` 或 `sing-box` 时发起 `GET`，并按硬编码 SHA-256 校验。不发送订阅或节点数据。
+- **测速与诊断探测**：向 `www.gstatic.com`、`cp.cloudflare.com` 或用户配置的测速目标 URL 发起轻量 `generate_204` HTTP 或 DNS 探测。不发送订阅链接、节点列表或账号数据。
 - **反馈**：打开表单时不附带日志或诊断。若你继续访问，GitHub 会看到浏览器请求。
 
 ### 2.3 Website / 官网
@@ -112,7 +118,8 @@ Before any cookie-free website analytics is added, this document and the website
 | Netlify | Hosts the static website at `crossbow-client.netlify.app` / 托管静态官网 | Ordinary website request metadata, including visitor IP / 普通网站请求元数据，包括访客 IP |
 | Your subscription provider / 你的订阅服务商 | Serves the subscription you imported / 提供你导入的订阅 | The subscription URL, including any embedded credential, plus connecting IP / 订阅地址（含其中的凭据）以及连接 IP |
 | Your rule-set host / 你的规则集托管方 | Serves a remote rule set you added / 提供你添加的远程规则集 | The rule-set URL and connecting IP / 规则集地址和连接 IP |
-| Geo file hosts (`gh-proxy.com`, jsDelivr, GitHub MetaCubeX) | Serve public GeoIP/GeoSite files / 提供公开地理数据文件 | Connecting IP for those downloads / 这些下载的连接 IP |
+| Geo, `.srs`, and core release hosts (`gh-proxy.com`, jsDelivr, `raw.githubusercontent.com`, GitHub MetaCubeX / SagerNet) | Serve public GeoIP/GeoSite, `.srs` rule sets, and optional core archives / 提供公开地理数据、`.srs` 规则集与可选内核归档 | Connecting IP for those downloads / 这些下载的连接 IP |
+| Connectivity probe hosts (`www.gstatic.com` / Google, `cp.cloudflare.com` / Cloudflare) / 连通性探测目标 | Answer latency tests, diagnostics, and reachability probes / 响应测速、诊断与连通性探测 | Connecting IP and lightweight probe request (no subscription or account data) / 连接 IP 与轻量探测请求（不含订阅或账号数据） |
 | Your selected proxy nodes / 你选用的代理节点 | Carry proxied traffic when you use them / 在你使用代理时转发流量 | Traffic handled by that node under the provider's own policy / 该节点按其自身政策处理的流量 |
 
 Crossbow does not send subscription URLs, node credentials, or browsing history to the metrics Worker, GitHub feedback entry, or the website.
