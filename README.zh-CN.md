@@ -23,7 +23,7 @@ Crossbow 使用 **Tauri 2**、**React** 与 **Rust** 构建，支持 **mihomo** 
   <img alt="Crossbow 概览工作台" src="./apps/site/public/app-overview-zh-light.png" />
 </picture>
 
-**当前版本：** [v0.16.3](https://github.com/Richard-Zhang1019/Crossbow/releases/tag/v0.16.3)。
+**当前版本：** [v0.16.4](https://github.com/Richard-Zhang1019/Crossbow/releases/tag/v0.16.4)。
 
 提供正式稳定版的 macOS Apple Silicon DMG（已签名与公证）与 Windows x64 安装包（附带受控 TUN 服务），另提供实验性的 Linux x86_64 压缩包。支持级别、系统要求与已知限制见 [平台支持矩阵](docs/PLATFORM-SUPPORT.md)。
 
@@ -63,12 +63,12 @@ Crossbow 使用 **Tauri 2**、**React** 与 **Rust** 构建，支持 **mihomo** 
 
 | 平台 | 支持级别 | 安装包 | 系统要求与说明 |
 |---|---|---|---|
-| macOS Apple Silicon | ![稳定版](https://img.shields.io/badge/级别-稳定版-1b7247) | [下载 DMG](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.3/Crossbow_0.16.3_aarch64.dmg) | macOS 13.0+（`arm64`）；拖入「应用程序」后启动；Developer ID 签名与公证 |
-| Windows x64 | ![稳定版](https://img.shields.io/badge/级别-稳定版-1b7247) | [下载安装程序](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.3/Crossbow_0.16.3_x64-setup.exe) | Windows 10 / 11 x64（NTFS）；可选 Authenticode 签名，未签名时请核对官方来源及校验文件 |
+| macOS Apple Silicon | ![稳定版](https://img.shields.io/badge/级别-稳定版-1b7247) | [下载 DMG](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.4/Crossbow_0.16.4_aarch64.dmg) | macOS 13.0+（`arm64`）；拖入「应用程序」后启动；Developer ID 签名与公证 |
+| Windows x64 | ![稳定版](https://img.shields.io/badge/级别-稳定版-1b7247) | [下载安装程序](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.4/Crossbow_0.16.4_x64-setup.exe) | Windows 10 / 11 x64（NTFS）；可选 Authenticode 签名，未签名时请核对官方来源及校验文件 |
 
 ### 实验性平台
 
-![实验版](https://img.shields.io/badge/级别-实验版-b45309) **Linux x86_64** — [下载 tar.gz](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.3/Crossbow_0.16.3_linux_x86_64.tar.gz)
+![实验版](https://img.shields.io/badge/级别-实验版-b45309) **Linux x86_64** — [下载 tar.gz](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.4/Crossbow_0.16.4_linux_x86_64.tar.gz)
 
 需 Ubuntu 24.04（`glibc 2.39+`）、GTK3、WebKitGTK 4.1 与 AppIndicator；解压后以普通用户运行 `run.sh`（依赖及可选 TUN 安装见包内 `README.txt`）。暂不支持系统代理开关、AppImage/DEB/RPM 与应用内自动更新；安装前请先阅读 [Linux 已知限制](docs/PLATFORM-SUPPORT.md#linux-known-limitations) 与 [平台支持矩阵](docs/PLATFORM-SUPPORT.md)。
 
