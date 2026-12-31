@@ -64,7 +64,7 @@ Crossbow does not send subscription URLs, node credentials, or browsing history 
 
 ## Credential handling
 
-Desktop Crossbow encrypts subscription URLs, downloaded subscription content, and node credentials in local store files with AES-256-GCM. The data key is protected with Windows DPAPI for the current user, macOS Keychain, or the Linux kernel keyring when it is available. If the Linux kernel keyring cannot store the key, Crossbow keeps a permission-restricted key file and still encrypts the payloads.
+Desktop Crossbow encrypts subscription URLs, downloaded subscription content, and node credentials in local store files with AES-256-GCM. The data key is protected with Windows DPAPI for the current user, macOS Keychain, or Linux Secret Service (for example, GNOME Keyring or KWallet) when it is available. If Linux Secret Service cannot store the key, Crossbow keeps a permission-restricted key file and still encrypts the payloads.
 
 - Windows: `%APPDATA%\com.richard.crossbow\`
 - macOS: `~/Library/Application Support/com.richard.crossbow/`

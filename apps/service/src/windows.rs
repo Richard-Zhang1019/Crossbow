@@ -463,10 +463,25 @@ fn remove_leftover_runtime_configs(runtime: &Path) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
-            let leftover = path.join("runtime.yaml");
-            let _ = std::fs::remove_file(leftover);
+        if no_leaf_reparse(&path).is_err() {
+            continue;
         }
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 || !meta.is_dir() {
+            continue;
+        }
+        let leftover = path.join("runtime.yaml");
+        let Ok(leftover_meta) = std::fs::symlink_metadata(&leftover) else {
+            continue;
+        };
+        if leftover_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            || !leftover_meta.is_file()
+        {
+            continue;
+        }
+        let _ = std::fs::remove_file(&leftover);
     }
 }
 

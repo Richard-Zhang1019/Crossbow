@@ -2,7 +2,7 @@
 use crate::AppState;
 use crossbow_core::config_package::{
     export_sealed_package, open_package_bytes, package_needs_password, ConfigImportReport,
-    ConfigPayload, MAX_PACKAGE_BYTES,
+    ConfigPayload, MAX_SEALED_PACKAGE_BYTES,
 };
 use crossbow_core::NodeChanges;
 #[cfg(test)]
@@ -235,7 +235,7 @@ fn package_target(data: &crossbow_core::StoreSchema) -> Result<[u8; 32], String>
 
 fn read_config_package(path: &std::path::Path) -> Result<Vec<u8>, String> {
     use crate::platform::fs_perms::{read_bounded_regular_file, BoundedReadError};
-    read_bounded_regular_file(path, MAX_PACKAGE_BYTES).map_err(|err| match err {
+    read_bounded_regular_file(path, MAX_SEALED_PACKAGE_BYTES).map_err(|err| match err {
         BoundedReadError::TooLarge => "pkg.errorSize".into(),
         BoundedReadError::Read => "pkg.errorRead".into(),
     })
@@ -314,18 +314,42 @@ pub async fn preview_config_package(
     };
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
+        let needs_password = package_needs_password(&bytes);
         {
             let mut session = state
                 .package_session
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            session.pending_bytes = Some(bytes.clone());
+            session.pending_bytes = needs_password.then(|| bytes.clone());
         }
-        if package_needs_password(&bytes) && password.as_deref().unwrap_or("").is_empty() {
+        if needs_password && password.as_deref().unwrap_or("").is_empty() {
             return Err("pkg.errorPassword".into());
         }
-        let plain = open_package_bytes(&bytes, password.as_deref()).map_err(|e| e.to_string())?;
-        let payload = ConfigPayload::parse(&plain).map_err(|e| e.to_string())?;
+        let plain = match open_package_bytes(&bytes, password.as_deref()) {
+            Ok(plain) => plain,
+            Err(error) => {
+                let code = error.to_string();
+                if code != "pkg.errorPassword" && code != "pkg.errorDecrypt" {
+                    let mut session = state
+                        .package_session
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    session.pending_bytes = None;
+                }
+                return Err(code);
+            }
+        };
+        let payload = match ConfigPayload::parse(&plain) {
+            Ok(payload) => payload,
+            Err(error) => {
+                let mut session = state
+                    .package_session
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                session.pending_bytes = None;
+                return Err(error.to_string());
+            }
+        };
         let mut session = state
             .package_session
             .lock()
@@ -812,7 +836,7 @@ mod tests {
             .write(true)
             .open(&path)
             .unwrap()
-            .set_len(MAX_PACKAGE_BYTES as u64 + 1)
+            .set_len(MAX_SEALED_PACKAGE_BYTES as u64 + 1)
             .unwrap();
         assert_eq!(read_config_package(&path).unwrap_err(), "pkg.errorSize");
         assert_eq!(

@@ -721,7 +721,10 @@ mod tests {
             let visible = fs::read_dir(root.path())
                 .unwrap()
                 .filter_map(|e| e.ok())
-                .filter(|e| e.file_name() != LOCK_FILE_NAME)
+                .filter(|e| {
+                    let name = e.file_name();
+                    name != LOCK_FILE_NAME && name != crate::secret_store::KEY_FILE
+                })
                 .count();
             assert_eq!(visible, 2);
         }
@@ -1232,6 +1235,24 @@ mod transaction_tests {
             .file_name()
             .to_string_lossy()
             .starts_with("store.json.corrupt-")));
+    }
+
+    #[test]
+    fn missing_key_does_not_wipe_store_or_generate_replacement_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        store.data_mut().active_profile = Some("keep-me".into());
+        store.save().unwrap();
+        let path = dir.path().join("store.json");
+        let before = fs::read(&path).unwrap();
+        let key_file = dir.path().join(crate::secret_store::KEY_FILE);
+        if key_file.exists() {
+            fs::remove_file(&key_file).unwrap();
+        }
+        let err = Store::open(dir.path()).unwrap_err();
+        assert!(matches!(err, Error::Secret(_)));
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(!key_file.exists());
     }
 
     #[test]

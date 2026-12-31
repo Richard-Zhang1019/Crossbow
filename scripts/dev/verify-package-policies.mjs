@@ -61,6 +61,47 @@ try{
    await page.waitForFunction(()=>(window.__cb.payloadLog.notification_resolve??[]).some(p=>p?.source==='pkg-import'));
    assert.equal(await page.evaluate(()=>(window.__cb.payloadLog.notification_publish??[]).filter(p=>p?.notice?.source==='pkg-import'&&(p?.notice?.kind==='success'||p?.notice?.kind==='info')).length),0,`${lang}: import success must not emit success/info notification`);
   }
+  // Encrypted import password prompt: missing password -> wrong password -> cancel -> valid password.
+  await page.evaluate(()=>{
+   const f=window.__cb.packageFixture;f.pendingCancels=0;f.fail=false;
+   window.__cb.payloadLog.notification_publish=[];window.__cb.payloadLog.notification_resolve=[];
+   window.__cb.setCommands({
+    preview_config_package:(args)=>{
+     const pwd=args?.password;
+     if(!pwd)throw Error('pkg.errorPassword');
+     if(pwd!=='pw1')throw Error('pkg.errorDecrypt');
+     return {id:'sealed-preview',report:{added_profiles:1,replaced_profiles:0,added_overrides:0,replaced_overrides:0,selects_profile:false,added_process_rules:0,replaced_process_rules:0,added_rule_sets:0,replaced_rule_sets:0,policy_conflicts:0,same_name_items:0,unverified_targets:0}};
+    },
+    cancel_pending_config_package:()=>{f.pendingCancels++;},
+   });
+   window.__cb.emit('ui://lang','en');
+  });
+  await page.getByRole('button',{name:'Backup & migrate',exact:true}).click();
+  await page.getByRole('button',{name:'Import config package',exact:false}).click();
+  await dialog.waitFor();
+  const importPwdInput=dialog.locator('input[type=password]');
+  await importPwdInput.waitFor();
+  assert(await dialog.getByRole('button',{name:'Import Config Package',exact:true}).isDisabled());
+  await importPwdInput.fill('wrong');
+  assert(!(await dialog.getByRole('button',{name:'Import Config Package',exact:true}).isDisabled()));
+  await dialog.getByRole('button',{name:'Import Config Package',exact:true}).click();
+  await page.waitForFunction(()=>(window.__cb.payloadLog.notification_publish??[]).some(p=>p?.notice?.source==='pkg-preview'&&p?.notice?.kind==='error'));
+  assert.equal(await dialog.count(),1,'decrypt error must keep password modal open');
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  await dialog.waitFor({state:'detached'});
+  await page.waitForFunction(()=>window.__cb.packageFixture.pendingCancels>=1);
+  await page.getByRole('button',{name:'Backup & migrate',exact:true}).click();
+  await page.getByRole('button',{name:'Import config package',exact:false}).click();
+  await dialog.locator('input[type=password]').fill('pw1');
+  await dialog.getByRole('button',{name:'Import Config Package',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('.cb-modal') && !document.querySelector('.cb-modal input[type=password]'));
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  await dialog.waitFor({state:'detached'});
+  await page.evaluate(()=>{
+   window.__cb.setCommands({
+    preview_config_package:()=>({id:'synthetic-preview',report:{added_profiles:2,replaced_profiles:1,added_overrides:1,replaced_overrides:0,selects_profile:true,added_process_rules:3,replaced_process_rules:1,added_rule_sets:2,replaced_rule_sets:1,policy_conflicts:0,same_name_items:1,unverified_targets:1}}),
+   });
+  });
   await page.evaluate(()=>{window.__cb.emit('ui://lang','en');window.__cb.emit('ui://theme','dark');});await page.setViewportSize({width:880,height:560});await page.locator('.cb-backup-trigger').click();await page.locator('.cb-backup-menu-item').filter({hasText:/Import/i}).click();await dialog.waitFor();await page.screenshot({path:out+'/dark-small.png'});assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
  }
  assert.deepEqual(errors,[]);console.log('Portable-policy production dialog checks passed');

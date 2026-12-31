@@ -74,6 +74,12 @@ export default function ProfilesPage({
         void ipc.cancelConfigPackage(previewId).catch(() => {});
       };
   }, [previewId]);
+  useEffect(() => {
+    if (importPasswordOpen)
+      return () => {
+        void ipc.cancelPendingConfigPackage().catch(() => {});
+      };
+  }, [importPasswordOpen]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const importingFiles = useRef(false);
   useEffect(() => {
@@ -216,7 +222,7 @@ export default function ProfilesPage({
     }
   };
   const exportPasswordReady =
-    exportPassword.length >= 8 && exportPassword === exportPasswordConfirm;
+    Array.from(exportPassword).length >= 8 && exportPassword === exportPasswordConfirm;
   const exportPackage = () =>
     runPackageOperation("export", async () => {
       if (!exportPasswordReady) return;
@@ -490,7 +496,7 @@ export default function ProfilesPage({
               <Button
                 variant="primary"
                 loading={pkgBusy === "preview"}
-                disabled={importPassword.length < 8}
+                disabled={importPassword.length === 0}
                 onClick={() => void submitImportPassword()}
               >
                 {t("pkg.import")}

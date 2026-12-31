@@ -52,6 +52,17 @@ pub(super) fn spawn_and_watch(
     }
 }
 
+pub(super) fn config_sha256(content: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(content.as_bytes());
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
+}
+
 #[derive(serde::Deserialize)]
 pub(super) struct CoreDescriptor {
     #[serde(default)]
@@ -62,6 +73,10 @@ pub(super) struct CoreDescriptor {
     pub(super) pid: u32,
     #[serde(default)]
     pub(super) binary_path: Option<PathBuf>,
+    #[serde(default)]
+    pub(super) config_sha256: Option<String>,
+    /// Legacy plaintext snapshot field kept read-only for one-shot adoption
+    /// across upgrades from older Crossbow builds.
     #[serde(default)]
     pub(super) config: Option<String>,
 }
@@ -74,8 +89,12 @@ impl CoreDescriptor {
     }
 
     pub(super) fn verified_config(&self, path: &Path) -> Option<String> {
-        let snapshot = self.config.as_ref()?;
-        (std::fs::read_to_string(path).ok().as_ref() == Some(snapshot)).then(|| snapshot.clone())
+        let disk = std::fs::read_to_string(path).ok()?;
+        if let Some(expected_hash) = self.config_sha256.as_deref() {
+            return (config_sha256(&disk) == expected_hash).then_some(disk);
+        }
+        let snapshot = self.config.as_deref()?;
+        (disk == snapshot).then_some(disk)
     }
 }
 

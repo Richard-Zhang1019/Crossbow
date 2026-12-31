@@ -39,4 +39,4 @@ windows-sys = { version = "0.61", features = [
 keyring = { version = "3", default-features = false, features = ["apple-native"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "3", default-features = false, features = ["linux-native"] }
+keyring = { version = "3", default-features = false, features = ["sync-secret-service", "crypto-rust"] }

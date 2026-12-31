@@ -64,7 +64,7 @@ Crossbow 不会把订阅链接、节点凭据或访问历史发给统计 Worker�
 
 ## 凭据处理
 
-桌面端用 AES-256-GCM 加密本机存储中的订阅链接、下载的订阅内容和节点凭据。数据密钥交给 Windows 当前用户的 DPAPI、macOS 钥匙串，或在可用时交给 Linux 内核密钥环。若 Linux 内核密钥环无法保存该密钥，Crossbow 会保留权限受限的密钥文件，载荷仍加密。
+桌面端用 AES-256-GCM 加密本机存储中的订阅链接、下载的订阅内容和节点凭据。数据密钥交给 Windows 当前用户的 DPAPI、macOS 钥匙串，或在可用时交给 Linux Secret Service（例如 GNOME Keyring 或 KWallet）。若 Linux Secret Service 无法保存该密钥，Crossbow 会保留权限受限的密钥文件，载荷仍加密。
 
 - Windows：`%APPDATA%\com.richard.crossbow\`
 - macOS：`~/Library/Application Support/com.richard.crossbow/`

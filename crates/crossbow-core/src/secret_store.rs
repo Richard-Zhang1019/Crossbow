@@ -4,8 +4,9 @@
 //!
 //! - Windows: DPAPI for the current user
 //! - macOS: Keychain
-//! - Linux: the kernel keyring when available; otherwise a 0600 key file beside
-//!   the data directory, still encrypting payloads with AES-256-GCM
+//! - Linux: Secret Service (GNOME Keyring / KWallet) when available; otherwise
+//!   a 0600 key file beside the data directory, still encrypting payloads with
+//!   AES-256-GCM
 //!
 //! This module does not invent a cipher. A failed decrypt returns an error and
 //! never replaces the caller's bytes.
@@ -28,10 +29,13 @@ use crate::{Error, Result};
 const MAGIC: &[u8; 8] = b"CBXEN1\0\0";
 const NONCE_LEN: usize = 12;
 const KEY_LEN: usize = 32;
-const KEY_FILE: &str = "store.key";
+pub(crate) const KEY_FILE: &str = "store.key";
 const PACKAGE_FORMAT: &str = "crossbow-sealed-package";
 const PACKAGE_KDF: &str = "pbkdf2-sha256";
 const PACKAGE_ITERATIONS: u32 = 600_000;
+const MIN_PACKAGE_ITERATIONS: u32 = 100_000;
+const MAX_PACKAGE_ITERATIONS: u32 = 2_000_000;
+const MIN_PACKAGE_SALT_LEN: usize = 16;
 const MIN_PASSWORD_CHARS: usize = 8;
 
 pub fn is_sealed(bytes: &[u8]) -> bool {
@@ -46,7 +50,7 @@ pub fn is_sealed_package(bytes: &[u8]) -> bool {
 
 /// Encrypt `plaintext` for files that live under `data_dir`.
 pub fn seal(data_dir: &Path, plaintext: &[u8]) -> Result<Vec<u8>> {
-    let mut key = master_key(data_dir)?;
+    let mut key = get_or_create_master_key(data_dir)?;
     let sealed = seal_with_key(&key, plaintext);
     key.zeroize();
     sealed
@@ -58,7 +62,7 @@ pub fn unseal(data_dir: &Path, bytes: &[u8]) -> Result<Vec<u8>> {
     if !is_sealed(bytes) {
         return Err(Error::Secret("not a sealed Crossbow blob".into()));
     }
-    let mut key = master_key(data_dir)?;
+    let mut key = load_existing_master_key(data_dir)?;
     let opened = unseal_with_key(&key, bytes);
     key.zeroize();
     opened
@@ -100,12 +104,15 @@ pub fn unseal_package(bytes: &[u8], password: &str) -> Result<Vec<u8>> {
     if package.format != PACKAGE_FORMAT || package.version != 1 || package.kdf != PACKAGE_KDF {
         return Err(Error::Secret("sealed package format is unsupported".into()));
     }
-    if package.iterations < 100_000 {
+    if !(MIN_PACKAGE_ITERATIONS..=MAX_PACKAGE_ITERATIONS).contains(&package.iterations) {
         return Err(Error::Secret(
             "sealed package KDF parameters are unsupported".into(),
         ));
     }
     let salt = unb64(&package.salt)?;
+    if salt.len() < MIN_PACKAGE_SALT_LEN {
+        return Err(Error::Secret("sealed package salt is invalid".into()));
+    }
     let nonce = unb64(&package.nonce)?;
     let ciphertext = unb64(&package.ciphertext)?;
     if nonce.len() != NONCE_LEN {
@@ -158,14 +165,23 @@ fn unseal_with_key(key: &[u8; KEY_LEN], bytes: &[u8]) -> Result<Vec<u8>> {
         .map_err(|_| Error::Secret("could not decrypt local secrets".into()))
 }
 
-fn master_key(data_dir: &Path) -> Result<[u8; KEY_LEN]> {
+fn load_existing_master_key(data_dir: &Path) -> Result<[u8; KEY_LEN]> {
+    load_master_key(data_dir)?
+        .ok_or_else(|| Error::Secret("local encryption key is missing".into()))
+}
+
+fn get_or_create_master_key(data_dir: &Path) -> Result<[u8; KEY_LEN]> {
     secure_write::ensure_private_dir(data_dir)?;
     if let Some(existing) = load_master_key(data_dir)? {
         return Ok(existing);
     }
     let mut key = [0u8; KEY_LEN];
     fill_random(&mut key)?;
-    store_master_key(data_dir, &key)?;
+    let stored = store_master_key(data_dir, &key);
+    if let Err(error) = stored {
+        key.zeroize();
+        return Err(error);
+    }
     Ok(key)
 }
 
@@ -228,8 +244,10 @@ fn dpapi_protect(plaintext: &[u8]) -> Result<Vec<u8>> {
 
 #[cfg(windows)]
 fn dpapi_unprotect(blob: &[u8]) -> Result<[u8; KEY_LEN]> {
-    let plain = dpapi(blob, false)?;
-    key_from_slice(&plain)
+    let mut plain = dpapi(blob, false)?;
+    let key = key_from_slice(&plain);
+    plain.zeroize();
+    key
 }
 
 #[cfg(windows)]
@@ -239,9 +257,11 @@ fn dpapi(input: &[u8], protect: bool) -> Result<Vec<u8>> {
         CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
     };
 
+    let cb_data = u32::try_from(input.len())
+        .map_err(|_| Error::Secret("Windows DPAPI input too large".into()))?;
     let in_blob = CRYPT_INTEGER_BLOB {
-        cbData: input.len() as u32,
-        pbData: input.as_ptr() as *mut u8,
+        cbData: cb_data,
+        pbData: input.as_ptr().cast_mut(),
     };
     let mut out_blob = CRYPT_INTEGER_BLOB {
         cbData: 0,
@@ -273,63 +293,142 @@ fn dpapi(input: &[u8], protect: bool) -> Result<Vec<u8>> {
     if ok == FALSE || out_blob.pbData.is_null() {
         return Err(Error::Secret("Windows DPAPI operation failed".into()));
     }
-    let bytes =
-        unsafe { std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize) }.to_vec();
+    let len = out_blob.cbData as usize;
+    let bytes = unsafe { std::slice::from_raw_parts(out_blob.pbData, len) }.to_vec();
+    if !protect {
+        unsafe {
+            std::slice::from_raw_parts_mut(out_blob.pbData, len).zeroize();
+        }
+    }
     unsafe {
         LocalFree(out_blob.pbData as _);
     }
     Ok(bytes)
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(all(not(test), any(target_os = "macos", target_os = "linux")))]
 fn load_master_key(data_dir: &Path) -> Result<Option<[u8; KEY_LEN]>> {
-    if let Ok(entry) = keyring_entry(data_dir) {
-        if let Ok(secret) = entry.get_secret() {
-            return key_from_slice(&secret).map(Some);
-        }
-    }
+    load_keyring_key(data_dir)
+}
+
+#[cfg(all(not(test), any(target_os = "macos", target_os = "linux")))]
+fn store_master_key(data_dir: &Path, key: &[u8; KEY_LEN]) -> Result<()> {
+    store_keyring_key(data_dir, key)
+}
+
+// Unit tests use per-TempDir key files so running `cargo test` never pollutes
+// the developer's login Keychain with orphaned entries. Dedicated keyring
+// tests invoke `load_keyring_key` / `store_keyring_key` directly with cleanup.
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+fn load_master_key(data_dir: &Path) -> Result<Option<[u8; KEY_LEN]>> {
     load_fallback_key(data_dir)
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 fn store_master_key(data_dir: &Path, key: &[u8; KEY_LEN]) -> Result<()> {
-    if let Ok(entry) = keyring_entry(data_dir) {
-        if entry.set_secret(key).is_ok() {
-            let _ = fs::remove_file(key_path(data_dir));
-            return Ok(());
+    secure_write::write_private_atomic(&key_path(data_dir), key)?;
+    Ok(())
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg_attr(all(test, target_os = "linux"), allow(dead_code))]
+fn load_keyring_key(data_dir: &Path) -> Result<Option<[u8; KEY_LEN]>> {
+    let entry = match keyring_entry(data_dir) {
+        Ok(entry) => entry,
+        #[cfg(target_os = "linux")]
+        Err(keyring::Error::NoStorageAccess(_) | keyring::Error::PlatformFailure(_)) => {
+            return load_fallback_key(data_dir);
         }
+        Err(error) => {
+            return Err(Error::Secret(format!(
+                "OS credential store unavailable: {error}"
+            )));
+        }
+    };
+    match entry.get_secret() {
+        Ok(mut secret) => {
+            let key = key_from_slice(&secret);
+            secret.zeroize();
+            key.map(Some)
+        }
+        Err(keyring::Error::NoEntry) => load_fallback_key(data_dir),
+        #[cfg(target_os = "linux")]
+        Err(keyring::Error::NoStorageAccess(_) | keyring::Error::PlatformFailure(_)) => {
+            load_fallback_key(data_dir)
+        }
+        #[cfg(target_os = "macos")]
+        Err(error) => Err(Error::Secret(format!(
+            "macOS Keychain read failed: {error}"
+        ))),
+        #[cfg(target_os = "linux")]
+        Err(error) => Err(Error::Secret(format!(
+            "Linux secret store read failed: {error}"
+        ))),
     }
-    #[cfg(target_os = "macos")]
-    {
-        Err(Error::Secret(
-            "macOS Keychain is unavailable for the Crossbow data key".into(),
-        ))
-    }
-    #[cfg(target_os = "linux")]
-    {
-        // Headless Linux may lack a usable kernel keyring. Keep the data key in
-        // a 0600 file and continue to encrypt payloads with AES-256-GCM.
-        secure_write::write_private_atomic(&key_path(data_dir), key)?;
-        Ok(())
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg_attr(all(test, target_os = "linux"), allow(dead_code))]
+fn store_keyring_key(data_dir: &Path, key: &[u8; KEY_LEN]) -> Result<()> {
+    match keyring_entry(data_dir) {
+        Ok(entry) => match entry.set_secret(key) {
+            Ok(()) => {
+                let _ = fs::remove_file(key_path(data_dir));
+                Ok(())
+            }
+            #[cfg(target_os = "macos")]
+            Err(error) => Err(Error::Secret(format!(
+                "macOS Keychain is unavailable for the Crossbow data key: {error}"
+            ))),
+            #[cfg(target_os = "linux")]
+            Err(keyring::Error::NoStorageAccess(_) | keyring::Error::PlatformFailure(_)) => {
+                // Headless Linux may lack a usable Secret Service daemon. Keep the
+                // data key in a 0600 file and continue encrypting with AES-256-GCM.
+                secure_write::write_private_atomic(&key_path(data_dir), key)?;
+                Ok(())
+            }
+            #[cfg(target_os = "linux")]
+            Err(error) => Err(Error::Secret(format!(
+                "Linux secret store write failed: {error}"
+            ))),
+        },
+        #[cfg(target_os = "macos")]
+        Err(error) => Err(Error::Secret(format!(
+            "macOS Keychain is unavailable for the Crossbow data key: {error}"
+        ))),
+        #[cfg(target_os = "linux")]
+        Err(keyring::Error::NoStorageAccess(_) | keyring::Error::PlatformFailure(_)) => {
+            secure_write::write_private_atomic(&key_path(data_dir), key)?;
+            Ok(())
+        }
+        #[cfg(target_os = "linux")]
+        Err(error) => Err(Error::Secret(format!(
+            "OS credential store unavailable: {error}"
+        ))),
     }
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn load_fallback_key(data_dir: &Path) -> Result<Option<[u8; KEY_LEN]>> {
     match fs::read(key_path(data_dir)) {
-        Ok(bytes) => key_from_slice(&bytes).map(Some),
+        Ok(mut bytes) => {
+            let key = key_from_slice(&bytes);
+            bytes.zeroize();
+            key.map(Some)
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
     }
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn keyring_entry(data_dir: &Path) -> Result<keyring::Entry> {
+#[cfg_attr(all(test, target_os = "linux"), allow(dead_code))]
+fn keyring_entry(data_dir: &Path) -> std::result::Result<keyring::Entry, keyring::Error> {
+    let canonical = fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
     let mut hasher = Sha256::new();
-    hasher.update(data_dir.to_string_lossy().as_bytes());
+    hasher.update(canonical.to_string_lossy().as_bytes());
     let account = format!("{:x}", hasher.finalize());
     keyring::Entry::new("com.richard.crossbow.store", &account)
-        .map_err(|error| Error::Secret(format!("OS credential store unavailable: {error}")))
 }
 
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
@@ -368,21 +467,6 @@ pub fn seal_file_if_plaintext(data_dir: &Path, path: &Path) -> Result<bool> {
     Ok(true)
 }
 
-/// Decrypt a runtime file for a core process that must read plaintext YAML.
-pub fn materialize_runtime_file(data_dir: &Path, path: &Path) -> Result<bool> {
-    let raw = match fs::read(path) {
-        Ok(raw) => raw,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error.into()),
-    };
-    if !is_sealed(&raw) {
-        return Ok(false);
-    }
-    let plain = unseal(data_dir, &raw)?;
-    secure_write::write_private_atomic(path, &plain)?;
-    Ok(true)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -417,5 +501,69 @@ mod tests {
         assert_eq!(unseal_package(&sealed, "correct-horse").unwrap(), plain);
         assert!(unseal_package(&sealed, "wrong-password").is_err());
         assert!(seal_package(plain, "short").is_err());
+    }
+
+    #[test]
+    fn unseal_with_missing_key_does_not_create_key() {
+        let writer = tempfile::tempdir().unwrap();
+        let sealed = seal(writer.path(), b"secret-value").unwrap();
+        let reader = tempfile::tempdir().unwrap();
+        let err = unseal(reader.path(), &sealed).unwrap_err();
+        assert!(matches!(err, Error::Secret(_)));
+        assert!(!key_path(reader.path()).exists());
+    }
+
+    #[test]
+    fn unseal_package_rejects_excessive_iterations_and_short_salt() {
+        let excessive = serde_json::to_vec(&SealedPackage {
+            format: PACKAGE_FORMAT.into(),
+            version: 1,
+            kdf: PACKAGE_KDF.into(),
+            iterations: u32::MAX,
+            salt: b64(&[0u8; 16]),
+            nonce: b64(&[0u8; NONCE_LEN]),
+            ciphertext: b64(&[0u8; 32]),
+        })
+        .unwrap();
+        assert!(matches!(
+            unseal_package(&excessive, "correct-horse"),
+            Err(Error::Secret(_))
+        ));
+
+        let short_salt = serde_json::to_vec(&SealedPackage {
+            format: PACKAGE_FORMAT.into(),
+            version: 1,
+            kdf: PACKAGE_KDF.into(),
+            iterations: MIN_PACKAGE_ITERATIONS,
+            salt: b64(&[0u8; 8]),
+            nonce: b64(&[0u8; NONCE_LEN]),
+            ciphertext: b64(&[0u8; 32]),
+        })
+        .unwrap();
+        assert!(matches!(
+            unseal_package(&short_salt, "correct-horse"),
+            Err(Error::Secret(_))
+        ));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_keychain_round_trip_cleans_up() {
+        struct Cleanup(Option<keyring::Entry>);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                if let Some(entry) = self.0.take() {
+                    let _ = entry.delete_credential();
+                }
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let entry = keyring_entry(dir.path()).unwrap();
+        let _cleanup = Cleanup(Some(entry));
+        let mut expected = [0u8; KEY_LEN];
+        fill_random(&mut expected).unwrap();
+        store_keyring_key(dir.path(), &expected).unwrap();
+        assert_eq!(load_keyring_key(dir.path()).unwrap(), Some(expected));
     }
 }

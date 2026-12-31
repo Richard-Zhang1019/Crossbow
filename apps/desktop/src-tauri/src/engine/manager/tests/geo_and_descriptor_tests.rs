@@ -283,12 +283,22 @@ fn adopted_cache_requires_a_known_unchanged_snapshot() {
         record.verified_config(&path).is_none(),
         "legacy records cannot guess live config"
     );
-    record.config = Some("mode: rule\n".into());
-    assert_eq!(record.verified_config(&path), record.config);
+    record.config_sha256 = Some(config_sha256("mode: rule\n"));
+    assert_eq!(
+        record.verified_config(&path).as_deref(),
+        Some("mode: rule\n")
+    );
     std::fs::write(&path, "mode: direct\n").unwrap();
     assert!(
         record.verified_config(&path).is_none(),
         "uncommitted disk edits are not live config"
+    );
+    // Legacy plaintext descriptor field remains accepted on read for upgrades.
+    record.config_sha256 = None;
+    record.config = Some("mode: direct\n".into());
+    assert_eq!(
+        record.verified_config(&path).as_deref(),
+        Some("mode: direct\n")
     );
     std::fs::remove_file(&path).unwrap();
     assert!(record.verified_config(&path).is_none());
@@ -428,10 +438,9 @@ fn real_handoff_keeps_reload_snapshot_and_process() {
         .unwrap();
     replacement.replace_cached_config(config.clone());
     assert_eq!(replacement.pid(), pid);
-    assert_eq!(
-        Shared::read_descriptor(dir.path()).unwrap().config,
-        Some(config)
-    );
+    let updated_desc = Shared::read_descriptor(dir.path()).unwrap();
+    assert_eq!(updated_desc.config, None);
+    assert_eq!(updated_desc.config_sha256, Some(config_sha256(&config)));
     assert!(replacement.stop());
     reaper.join().unwrap().unwrap();
 }
