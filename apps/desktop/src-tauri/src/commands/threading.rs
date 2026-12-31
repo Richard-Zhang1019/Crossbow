@@ -32,6 +32,7 @@ const SYNC_OK: &[&str] = &[
     "logs_settings",
     "profile_statuses",
     "cancel_config_package",
+    "cancel_pending_config_package",
     // 只处理内存里的数据，不等待任何外部资源
     "traffic_stats",
     "redact_log_lines",

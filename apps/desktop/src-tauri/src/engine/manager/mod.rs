@@ -164,6 +164,19 @@ pub(crate) type CoreSpawner = Box<dyn FnMut(&Path, &Path) -> Result<u32, String>
 type ServiceStopHook = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 
 impl Shared {
+    fn seal_runtime_config_at_rest(&self) {
+        let Some(data_dir) = self.work_dir.parent() else {
+            return;
+        };
+        if self.work_dir.file_name().and_then(|name| name.to_str()) != Some("runtime") {
+            return;
+        }
+        for name in ["config.yaml", "config-notun.yaml"] {
+            let path = self.work_dir.join(name);
+            let _ = crossbow_core::secret_store::seal_file_if_plaintext(data_dir, &path);
+        }
+    }
+
     fn next_generation(&self) -> u64 {
         let generation = NEXT_SESSION_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
         // fetch_max avoids letting a concurrent, older allocation roll this
@@ -304,13 +317,19 @@ impl Shared {
         secret: &str,
         binary: &Path,
     ) -> Result<(), String> {
+        let config_sha256 = self
+            .config_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_deref()
+            .map(config_sha256);
         let record = serde_json::json!({
             "endpoint": endpoint,
             "port": endpoint.tcp_port().unwrap_or(0),
             "secret": secret,
             "pid": pid,
             "binary_path": binary.display().to_string(),
-            "config": self.config_cache.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            "config_sha256": config_sha256,
         });
         // A restart must not see a truncated descriptor. Keep credentials private.
         let contents = serde_json::to_vec(&record).map_err(|e| e.to_string())?;

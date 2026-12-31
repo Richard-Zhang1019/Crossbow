@@ -879,6 +879,7 @@ fn harden_data_files(dir: &std::path::Path) {
             || lower.ends_with(".yaml")
             || lower.ends_with(".yml")
             || lower.ends_with(".log")
+            || lower.ends_with(".key")
             || lower.ends_with(".json.bak")
             || lower.contains(".json.bak-")
             || lower.ends_with(".yaml.bak")

@@ -814,6 +814,7 @@ impl CoreManager {
             }
         }
         if stopped {
+            self.shared.seal_runtime_config_at_rest();
             self.shared.notify(CoreStatus::Stopped);
         } else {
             self.shared.notify(CoreStatus::Crashed(

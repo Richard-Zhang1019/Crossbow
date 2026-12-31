@@ -373,10 +373,9 @@ fn update_handoff_adopts_and_preserves_actual_binary_across_generations() {
     let reloaded = "mode: direct\n".to_string();
     replacement.write_config_file(&reloaded).unwrap();
     replacement.replace_cached_config(reloaded.clone());
-    assert_eq!(
-        Shared::read_descriptor(dir.path()).unwrap().config,
-        Some(reloaded)
-    );
+    let reloaded_desc = Shared::read_descriptor(dir.path()).unwrap();
+    assert_eq!(reloaded_desc.config, None);
+    assert_eq!(reloaded_desc.config_sha256, Some(config_sha256(&reloaded)));
     assert_eq!(replacement.binary_path(), PathBuf::from("/bin/sleep"));
     assert_eq!(replacement.prepare_handoff().unwrap(), Some(pid));
     let record = Shared::read_descriptor(dir.path()).unwrap();

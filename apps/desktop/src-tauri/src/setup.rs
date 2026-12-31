@@ -113,6 +113,7 @@ pub(crate) fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::
     let adopted = core.adopt_external(restart_adopted_core_death(app.handle().clone()));
     if !adopted {
         core.trim_startup_log();
+        seal_idle_runtime_configs(&data_dir);
     }
     if adopted {
         eprintln!("adopted detached core from previous lightweight session");
@@ -418,5 +419,12 @@ pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowE
             let _ = window.hide();
         }
         api.prevent_close();
+    }
+}
+
+fn seal_idle_runtime_configs(data_dir: &std::path::Path) {
+    for name in ["runtime/config.yaml", "runtime/config-notun.yaml"] {
+        let path = data_dir.join(name);
+        let _ = crossbow_core::secret_store::seal_file_if_plaintext(data_dir, &path);
     }
 }

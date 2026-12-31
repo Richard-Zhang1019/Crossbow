@@ -171,7 +171,12 @@ export const zh = {
   "pkg.export": "导出配置包",
   "pkg.import": "导入配置包",
   "pkg.exportHint":
-    "未加密 JSON，包含配置/订阅凭据、覆写及绑定、进程规则、独立规则集元数据与已验证缓存。排除 SSID、DNS、内核/端口、系统代理/TUN、权限、日志和诊断。请私密保存。",
+    "使用你设置的密码加密：包含配置/订阅凭据、覆写及绑定、进程规则、独立规则集元数据与已验证缓存。排除 SSID、DNS、内核/端口、系统代理/TUN、权限、日志和诊断。请另行保存密码。",
+  "pkg.password": "配置包密码",
+  "pkg.passwordConfirm": "确认密码",
+  "pkg.passwordHint": "至少 8 个字符。之后导入此配置包时需要该密码。",
+  "pkg.passwordMismatch": "两次输入的密码不一致。",
+  "pkg.importPassword": "此配置包已加密。输入密码后才能预览。",
   "pkg.chooseSave": "选择保存位置",
   "pkg.importHint":
     "同 ID 替换，其余条目保留；规则按本机未替换项、包内顺序排列。缺失目标不会变为 DIRECT；确认后验证有效配置，失败整批回滚。预览不下载订阅/规则；确认后保留的更新计划可联网。仅导入可信包，覆写可能含脚本。",
@@ -191,6 +196,8 @@ export const zh = {
     "此包会替换其他本地配置正在使用的覆写。请改用包含这些配置的包，或解除相关绑定后重试。",
   "pkg.errorRead": "无法读取配置包文件。",
   "pkg.errorWrite": "无法保存配置包文件。",
+  "pkg.errorPassword": "请输入配置包密码。",
+  "pkg.errorDecrypt": "无法解密配置包。请检查密码后重试。",
   "pkg.errorStale": "本机配置已改变，或预览已失效。请重新选择文件并确认。",
   "pkg.errorActive": "当前内核无法渲染包内选中的配置及其覆写。",
   "pkg.errorCommit": "导入失败，请检查当前配置和内核状态。可在「恢复快照」中查看写前快照。",

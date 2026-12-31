@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 
 pub const PACKAGE_VERSION: u32 = 2;
 pub const MAX_PACKAGE_BYTES: usize = 8 * 1024 * 1024;
+/// Upper bound for base64-wrapped sealed packages (8 MiB plaintext expands by ~4/3).
+pub const MAX_SEALED_PACKAGE_BYTES: usize = 12 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 struct ConfigPackage {
@@ -74,6 +76,47 @@ pub enum PackageError {
     SharedOverride,
     #[error("pkg.errorPolicies")]
     Policies,
+    #[error("pkg.errorPassword")]
+    Password,
+    #[error("pkg.errorDecrypt")]
+    Decrypt,
+}
+
+pub fn package_needs_password(text: &[u8]) -> bool {
+    crate::secret_store::is_sealed_package(text)
+}
+
+pub fn open_package_bytes(text: &[u8], password: Option<&str>) -> Result<Vec<u8>, PackageError> {
+    if text.len() > MAX_SEALED_PACKAGE_BYTES {
+        return Err(PackageError::Size);
+    }
+    if crate::secret_store::is_sealed_package(text) {
+        let password = password
+            .filter(|value| !value.is_empty())
+            .ok_or(PackageError::Password)?;
+        let plain = crate::secret_store::unseal_package(text, password)
+            .map_err(|_| PackageError::Decrypt)?;
+        if plain.len() > MAX_PACKAGE_BYTES {
+            return Err(PackageError::Size);
+        }
+        Ok(plain)
+    } else {
+        if text.len() > MAX_PACKAGE_BYTES {
+            return Err(PackageError::Size);
+        }
+        Ok(text.to_vec())
+    }
+}
+
+pub fn export_sealed_package(data: &StoreSchema, password: &str) -> Result<Vec<u8>, PackageError> {
+    crate::secret_store::validate_password(password).map_err(|_| PackageError::Password)?;
+    let text = export_package(data)?;
+    let sealed = crate::secret_store::seal_package(text.as_bytes(), password)
+        .map_err(|_| PackageError::Format)?;
+    if sealed.len() > MAX_SEALED_PACKAGE_BYTES {
+        return Err(PackageError::Size);
+    }
+    Ok(sealed)
 }
 
 pub fn export_package(data: &StoreSchema) -> Result<String, PackageError> {
@@ -1195,5 +1238,59 @@ mod portable_policy_tests {
             singbox_payload.validate_for_engine(crate::Engine::SingBox),
             Err(PackageError::Policies)
         ));
+    }
+
+    #[test]
+    fn sealed_package_round_trip_and_legacy_plaintext_still_opens() {
+        let data = source();
+        let exported = export_package(&data).unwrap();
+        let sealed = export_sealed_package(&data, "package-secret").unwrap();
+        assert!(package_needs_password(&sealed));
+        assert!(!String::from_utf8_lossy(&sealed).contains("package_version"));
+        let opened = open_package_bytes(&sealed, Some("package-secret")).unwrap();
+        assert_eq!(opened, exported.as_bytes());
+        assert!(ConfigPayload::parse(&opened).is_ok());
+        assert!(matches!(
+            open_package_bytes(&sealed, None),
+            Err(PackageError::Password)
+        ));
+        assert!(matches!(
+            open_package_bytes(&sealed, Some("wrong-password")),
+            Err(PackageError::Decrypt)
+        ));
+        assert_eq!(
+            open_package_bytes(exported.as_bytes(), None).unwrap(),
+            exported.as_bytes()
+        );
+        assert!(matches!(
+            export_sealed_package(&data, "short"),
+            Err(PackageError::Password)
+        ));
+    }
+
+    #[test]
+    fn sealed_package_allows_base64_expansion_above_plaintext_limit() {
+        let mut data = source();
+        // Build a valid ~6.6 MiB plaintext package via three rule sets so base64
+        // sealing pushes the envelope above MAX_PACKAGE_BYTES (8 MiB) while
+        // staying within MAX_SEALED_PACKAGE_BYTES (12 MiB).
+        let template = data.rule_sets[0].clone();
+        let entries: Vec<String> = (0..40_000)
+            .map(|i| format!("h{i:05}.sub.example-domain-name-0123.test"))
+            .collect();
+        data.rule_sets.clear();
+        for idx in 0..3 {
+            let mut rs = template.clone();
+            rs.id = format!("rs-large-{idx}");
+            rs.name = format!("Large Set {idx}");
+            rs.payload = entries.clone();
+            data.rule_sets.push(rs);
+        }
+        let sealed = export_sealed_package(&data, "package-secret").unwrap();
+        assert!(sealed.len() > MAX_PACKAGE_BYTES);
+        assert!(sealed.len() <= MAX_SEALED_PACKAGE_BYTES);
+        let opened = open_package_bytes(&sealed, Some("package-secret")).unwrap();
+        assert!(opened.len() <= MAX_PACKAGE_BYTES);
+        assert!(ConfigPayload::parse(&opened).is_ok());
     }
 }

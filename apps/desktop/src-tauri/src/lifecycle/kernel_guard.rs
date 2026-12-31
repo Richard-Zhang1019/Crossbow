@@ -288,6 +288,13 @@ fn recover<B: SysProxyBackend>(
 fn english(dir: &Path) -> bool {
     read(&dir.join("store.json"))
         .ok()
+        .and_then(|raw| {
+            if crossbow_core::secret_store::is_sealed(&raw) {
+                crossbow_core::secret_store::unseal(dir, &raw).ok()
+            } else {
+                Some(raw)
+            }
+        })
         .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
         .is_some_and(|value| value.pointer("/ui/lang").and_then(|v| v.as_str()) == Some("en"))
 }

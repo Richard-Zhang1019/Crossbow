@@ -64,15 +64,15 @@ Crossbow 不会把订阅链接、节点凭据或访问历史发给统计 Worker�
 
 ## 凭据处理
 
-桌面端 **不会** 把订阅链接或节点凭据存进 Windows 凭据管理器或 macOS 钥匙串。这些内容保存在本机文件中。
+桌面端用 AES-256-GCM 加密本机存储中的订阅链接、下载的订阅内容和节点凭据。数据密钥交给 Windows 当前用户的 DPAPI、macOS 钥匙串，或在可用时交给 Linux Secret Service（例如 GNOME Keyring 或 KWallet）。若 Linux Secret Service 无法保存该密钥，Crossbow 会保留权限受限的密钥文件，载荷仍加密。
 
 - Windows：`%APPDATA%\com.richard.crossbow\`
 - macOS：`~/Library/Application Support/com.richard.crossbow/`
 - Linux：`~/.local/share/com.richard.crossbow/`（若设置了 `XDG_DATA_HOME`，则为该目录下的 `com.richard.crossbow/`）
 
-该目录中的 `store.json` 保存配置 URL、下载的订阅内容、内容中的节点凭据、覆写和规则集 URL。文件是 JSON，Crossbow 不对其加密。保存前最多保留 5 份快照，快照里可以含有相同凭据。Unix 下自有目录权限为 `0700`、文件为 `0600`。Windows 下文件继承父目录 ACL。
+该目录中的 `store.json` 保存配置 URL、下载的订阅内容、内容中的节点凭据、覆写和规则集 URL。Crossbow 会密封该文件、快照，以及遗留的损坏备份或旧备份副本。旧的明文文件仍可加载，随后会被改写成密封形式。解密失败时保留原文件。Unix 下自有目录权限为 `0700`、文件为 `0600`。Windows 下文件继承父目录 ACL。
 
-配置包导出是未加密 JSON，可能包含订阅令牌和节点凭据。内核运行期间，数据目录下（以及 Windows 服务使用的 `$INSTDIR\service-runtime` 下）还可能存在当前配置的运行时副本。目录结构见 [数据与日志位置](/guide/data-locations)。
+配置包导出使用你设置的密码加密。旧的未加密配置包仍可导入。内核运行期间，`runtime/config.yaml` 保持明文，因为内核直接读取该文件；内核停止后 Crossbow 会密封它。Windows 服务只在其内核运行期间写入 `$INSTDIR\service-runtime`，停止时删除该运行时副本。目录结构见 [数据与日志位置](/guide/data-locations)。
 
 这些凭据只用于本机拉取订阅和运行代理内核，不会上传到统计 Worker 或 Crossbow 账号服务器。订阅或规则集主机仍会收到你让 Crossbow 去拉取的那个地址。
 

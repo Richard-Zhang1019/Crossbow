@@ -1,7 +1,7 @@
 import ImportCompatibility from "./ImportCompatibility";
 import { readProfileSnapshot } from "./profileSnapshot";
 import { EmptyState } from "@/components/EmptyState";
-import { Textarea } from "@/components/Controls";
+import { Input, Textarea } from "@/components/Controls";
 import type { NavigationTarget } from "@/lib/workflow";
 import ConfigRecovery from "@/components/ConfigRecovery";
 import { Button, ButtonBase } from "@/components/Button";
@@ -52,6 +52,10 @@ export default function ProfilesPage({
   const [confirmRemove, setConfirmRemove] = useState<Profile | null>(null);
   const [pkgBusy, setPkgBusy] = useState<"export" | "preview" | "import" | null>(null);
   const [exportingPackage, setExportingPackage] = useState(false);
+  const [exportPassword, setExportPassword] = useState("");
+  const [exportPasswordConfirm, setExportPasswordConfirm] = useState("");
+  const [importPasswordOpen, setImportPasswordOpen] = useState(false);
+  const [importPassword, setImportPassword] = useState("");
   const [pkgPreview, setPkgPreview] = useState<PackagePreview | null>(null);
   const packageOperation = useRef(false);
   const mounted = useRef(false);
@@ -70,6 +74,12 @@ export default function ProfilesPage({
         void ipc.cancelConfigPackage(previewId).catch(() => {});
       };
   }, [previewId]);
+  useEffect(() => {
+    if (importPasswordOpen)
+      return () => {
+        void ipc.cancelPendingConfigPackage().catch(() => {});
+      };
+  }, [importPasswordOpen]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const importingFiles = useRef(false);
   useEffect(() => {
@@ -211,24 +221,48 @@ export default function ProfilesPage({
       if (mounted.current) setPkgBusy(null);
     }
   };
+  const exportPasswordReady =
+    Array.from(exportPassword).length >= 8 && exportPassword === exportPasswordConfirm;
   const exportPackage = () =>
     runPackageOperation("export", async () => {
-      const saved = await ipc.exportConfigPackage();
+      if (!exportPasswordReady) return;
+      const saved = await ipc.exportConfigPackage(exportPassword);
       if (saved) {
-        if (mounted.current) setExportingPackage(false);
+        if (mounted.current) {
+          setExportingPackage(false);
+          setExportPassword("");
+          setExportPasswordConfirm("");
+        }
         void notify.resolve("pkg-export");
       }
     });
+  const applyPreview = async (preview: PackagePreview | null) => {
+    void notify.resolve("pkg-preview");
+    if (!preview) return;
+    if (!mounted.current) {
+      await ipc.cancelConfigPackage(preview.id);
+      return;
+    }
+    setImportPasswordOpen(false);
+    setImportPassword("");
+    setPkgPreview(preview);
+  };
   const importPackage = () =>
     runPackageOperation("preview", async () => {
-      const preview = await ipc.previewConfigPackage();
-      void notify.resolve("pkg-preview");
-      if (!preview) return;
-      if (!mounted.current) {
-        await ipc.cancelConfigPackage(preview.id);
-        return;
+      try {
+        await applyPreview(await ipc.previewConfigPackage());
+      } catch (error) {
+        const code = error instanceof Error ? error.message : String(error);
+        if (code === "pkg.errorPassword") {
+          if (mounted.current) setImportPasswordOpen(true);
+          return;
+        }
+        throw error;
       }
-      setPkgPreview(preview);
+    });
+  const submitImportPassword = () =>
+    runPackageOperation("preview", async () => {
+      await applyPreview(await ipc.previewConfigPackage(importPassword));
     });
   const confirmImport = () =>
     runPackageOperation("import", async () => {
@@ -244,7 +278,17 @@ export default function ProfilesPage({
       }
     });
   const closeExportPackage = () => {
-    if (!packageOperation.current) setExportingPackage(false);
+    if (!packageOperation.current) {
+      setExportingPackage(false);
+      setExportPassword("");
+      setExportPasswordConfirm("");
+    }
+  };
+  const closeImportPassword = () => {
+    if (packageOperation.current) return;
+    setImportPasswordOpen(false);
+    setImportPassword("");
+    void ipc.cancelPendingConfigPackage().catch(() => {});
   };
   const closeImportPackage = () => {
     if (!packageOperation.current) setPkgPreview(null);
@@ -403,6 +447,7 @@ export default function ProfilesPage({
               <Button
                 variant="primary"
                 loading={pkgBusy === "export"}
+                disabled={!exportPasswordReady}
                 onClick={() => void exportPackage()}
               >
                 {t("pkg.chooseSave")}
@@ -414,6 +459,65 @@ export default function ProfilesPage({
           onCancel={closeExportPackage}
         >
           <p className="cb-control-note">{t("pkg.exportHint")}</p>
+          <label>
+            {t("pkg.password")}
+            <Input
+              type="password"
+              aria-label={t("pkg.password")}
+              value={exportPassword}
+              autoComplete="new-password"
+              onChange={(event) => setExportPassword(event.target.value)}
+            />
+          </label>
+          <label>
+            {t("pkg.passwordConfirm")}
+            <Input
+              type="password"
+              aria-label={t("pkg.passwordConfirm")}
+              value={exportPasswordConfirm}
+              autoComplete="new-password"
+              onChange={(event) => setExportPasswordConfirm(event.target.value)}
+            />
+          </label>
+          <p className="cb-control-note">{t("pkg.passwordHint")}</p>
+          {exportPasswordConfirm && exportPassword !== exportPasswordConfirm && (
+            <p className="cb-control-note">{t("pkg.passwordMismatch")}</p>
+          )}
+        </Modal>
+      )}
+      {importPasswordOpen && (
+        <Modal
+          open
+          footer={
+            <div className="actions">
+              <Button onClick={closeImportPassword} disabled={pkgBusy !== null}>
+                {t("ov.cancel")}
+              </Button>
+              <Button
+                variant="primary"
+                loading={pkgBusy === "preview"}
+                disabled={importPassword.length === 0}
+                onClick={() => void submitImportPassword()}
+              >
+                {t("pkg.import")}
+              </Button>
+            </div>
+          }
+          closeDisabled={pkgBusy !== null}
+          title={t("pkg.import")}
+          onCancel={closeImportPassword}
+        >
+          <p className="cb-control-note">{t("pkg.importPassword")}</p>
+          <label>
+            {t("pkg.password")}
+            <Input
+              type="password"
+              aria-label={t("pkg.password")}
+              value={importPassword}
+              autoComplete="current-password"
+              onChange={(event) => setImportPassword(event.target.value)}
+            />
+          </label>
         </Modal>
       )}
       {pkgPreview && (

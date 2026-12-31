@@ -581,9 +581,11 @@ export const ipc = {
   openLogsDir: () => invoke<void>("open_logs_dir"),
   coreStop: () => invoke<void>("core_stop"),
   appVersion: () => getVersion(),
-  exportConfigPackage: () => invoke<boolean>("export_config_package"),
-  previewConfigPackage: () => invoke<PackagePreview | null>("preview_config_package"),
+  exportConfigPackage: (password: string) => invoke<boolean>("export_config_package", { password }),
+  previewConfigPackage: (password?: string) =>
+    invoke<PackagePreview | null>("preview_config_package", { password: password ?? null }),
   cancelConfigPackage: (id: string) => invoke<void>("cancel_config_package", { id }),
+  cancelPendingConfigPackage: () => invoke<void>("cancel_pending_config_package"),
   importConfigPackage: (id: string) => invoke<void>("import_config_package", { id }),
   testSite: (id: string) => invoke<SiteResult>("test_site", { id }),
   coreStatus: () => invoke<CoreStatus>("core_status"),

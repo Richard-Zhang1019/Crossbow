@@ -432,6 +432,7 @@ pub fn run() {
             workflow::export_config_package,
             workflow::preview_config_package,
             workflow::cancel_config_package,
+            workflow::cancel_pending_config_package,
             workflow::import_config_package,
             workflow::redact_log_lines,
             workflow::export_log_lines,
