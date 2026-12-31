@@ -17,7 +17,9 @@ use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 use base64::Engine;
 use pbkdf2::pbkdf2_hmac;
-use sha2::{Digest, Sha256};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use sha2::Digest;
+use sha2::Sha256;
 use zeroize::Zeroize;
 
 use crate::secure_write;
@@ -237,7 +239,7 @@ fn dpapi(input: &[u8], protect: bool) -> Result<Vec<u8>> {
         CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
     };
 
-    let mut in_blob = CRYPT_INTEGER_BLOB {
+    let in_blob = CRYPT_INTEGER_BLOB {
         cbData: input.len() as u32,
         pbData: input.as_ptr() as *mut u8,
     };
@@ -248,7 +250,7 @@ fn dpapi(input: &[u8], protect: bool) -> Result<Vec<u8>> {
     let ok = unsafe {
         if protect {
             CryptProtectData(
-                &mut in_blob,
+                &in_blob,
                 std::ptr::null(),
                 std::ptr::null(),
                 std::ptr::null(),
@@ -258,7 +260,7 @@ fn dpapi(input: &[u8], protect: bool) -> Result<Vec<u8>> {
             )
         } else {
             CryptUnprotectData(
-                &mut in_blob,
+                &in_blob,
                 std::ptr::null_mut(),
                 std::ptr::null(),
                 std::ptr::null(),
@@ -299,9 +301,9 @@ fn store_master_key(data_dir: &Path, key: &[u8; KEY_LEN]) -> Result<()> {
     }
     #[cfg(target_os = "macos")]
     {
-        return Err(Error::Secret(
+        Err(Error::Secret(
             "macOS Keychain is unavailable for the Crossbow data key".into(),
-        ));
+        ))
     }
     #[cfg(target_os = "linux")]
     {
