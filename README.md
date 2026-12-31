@@ -23,7 +23,7 @@ Crossbow is built with **Tauri 2**, **React**, and **Rust**, supporting the **mi
   <img alt="Crossbow Overview workbench" src="./apps/site/public/app-overview-en-light.png" />
 </picture>
 
-**Current version:** [v0.16.3](https://github.com/Richard-Zhang1019/Crossbow/releases/tag/v0.16.3).
+**Current version:** [v0.16.4](https://github.com/Richard-Zhang1019/Crossbow/releases/tag/v0.16.4).
 
 Stable releases for macOS Apple Silicon (signed & notarized DMG) and Windows x64 (installer with a controlled TUN service), plus an experimental Linux x86_64 archive. See the [Platform support matrix](docs/PLATFORM-SUPPORT.md) for support tiers, system requirements, and known limitations.
 
@@ -63,12 +63,12 @@ Stable releases for macOS Apple Silicon (signed & notarized DMG) and Windows x64
 
 | Platform | Status | Package | System requirements & notes |
 |---|---|---|---|
-| macOS Apple Silicon | ![Stable](https://img.shields.io/badge/status-stable-1b7247) | [Download DMG](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.3/Crossbow_0.16.3_aarch64.dmg) | macOS 13.0+ (`arm64`); drag into Applications; Developer ID signed and notarized |
-| Windows x64 | ![Stable](https://img.shields.io/badge/status-stable-1b7247) | [Download installer](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.3/Crossbow_0.16.3_x64-setup.exe) | Windows 10 / 11 x64 (NTFS); optional Authenticode signing — otherwise unsigned, verify source and checksums |
+| macOS Apple Silicon | ![Stable](https://img.shields.io/badge/status-stable-1b7247) | [Download DMG](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.4/Crossbow_0.16.4_aarch64.dmg) | macOS 13.0+ (`arm64`); drag into Applications; Developer ID signed and notarized |
+| Windows x64 | ![Stable](https://img.shields.io/badge/status-stable-1b7247) | [Download installer](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.4/Crossbow_0.16.4_x64-setup.exe) | Windows 10 / 11 x64 (NTFS); optional Authenticode signing — otherwise unsigned, verify source and checksums |
 
 ### Experimental platforms
 
-![Experimental](https://img.shields.io/badge/status-experimental-b45309) **Linux x86_64** — [Download tar.gz](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.3/Crossbow_0.16.3_linux_x86_64.tar.gz)
+![Experimental](https://img.shields.io/badge/status-experimental-b45309) **Linux x86_64** — [Download tar.gz](https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.4/Crossbow_0.16.4_linux_x86_64.tar.gz)
 
 Requires Ubuntu 24.04 (`glibc 2.39+`), GTK3, WebKitGTK 4.1, and AppIndicator; extract and run `run.sh` as a regular user (dependencies and optional TUN setup are in the bundled `README.txt`). System proxy toggle, AppImage/DEB/RPM packages, and in-app auto-update are not available yet — review [Linux known limitations](docs/PLATFORM-SUPPORT.md#linux-known-limitations) and the [Platform support matrix](docs/PLATFORM-SUPPORT.md) before installing.
 
