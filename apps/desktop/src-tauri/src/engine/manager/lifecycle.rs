@@ -166,7 +166,10 @@ impl CoreManager {
         // sing-box 会 FATAL 退出、mihomo 静默失去代理能力——直接给出可操作的错误。
         // 常见占用者其实是本应用自己的残留内核（TUN root 内核 EPERM 杀不掉）：
         // 先按可执行路径识别并清理（root 走管理员补杀），重试一次，仍失败才报错。
-        let address = if engine_rt.allow_lan {
+        let singbox_dual_lan = engine_rt.engine == crossbow_core::Engine::SingBox
+            && engine_rt.allow_lan
+            && engine_rt.lan_auth.is_some();
+        let address = if engine_rt.allow_lan && !singbox_dual_lan {
             SocketAddr::from(([0, 0, 0, 0], engine_rt.mixed_port))
         } else {
             SocketAddr::from(([127, 0, 0, 1], engine_rt.mixed_port))
@@ -269,6 +272,21 @@ impl CoreManager {
         }
         let mut spawner = spawner;
         let mut avoid_ports = vec![engine_rt.mixed_port];
+        if singbox_dual_lan {
+            let lan_port = engine_rt.effective_lan_port();
+            let lan_addr = SocketAddr::from(([0, 0, 0, 0], lan_port));
+            let try_lan = || check_mixed_port_available(lan_addr);
+            if let Err(e) = wait_for_mixed_port(&try_lan, Duration::from_secs(2)) {
+                let message = crate::trf!(
+                    "局域网代理端口 {} 无法绑定（{e}）。请更换混合监听端口，或关闭占用该端口的程序",
+                    "LAN proxy port {} cannot bind ({e}). Change the mixed port or quit the app using it",
+                    lan_port
+                );
+                self.shared.notify(CoreStatus::Crashed(message.clone()));
+                return Err(CoreStartError::port_unavailable(lan_port, message));
+            }
+            avoid_ports.push(lan_port);
+        }
         let max_attempts = if spawner.is_some() {
             CONTROLLER_PORT_RETRY_LIMIT
         } else {

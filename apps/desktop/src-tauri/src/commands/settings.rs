@@ -320,22 +320,43 @@ pub(crate) async fn get_engine_config(app: AppHandle) -> Result<EngineView, Stri
 }
 
 fn get_engine_config_blocking(state: &AppState) -> EngineView {
-    let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    let need = match store.data().engine.engine {
+    let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+    if store.data().engine.allow_lan
+        && store.data().engine.lan_auth_enabled
+        && (store.data().engine.lan_auth_password.is_empty()
+            || store.data().engine.lan_auth_username.trim().is_empty())
+    {
+        let _ = store.transaction(|data| {
+            crossbow_core::model::ensure_lan_auth_credentials(&mut data.engine)?;
+            Ok(())
+        });
+    }
+    let engine = &store.data().engine;
+    let need = match engine.engine {
         crossbow_core::Engine::SingBox => "sing-box",
         crossbow_core::Engine::Mihomo => "mihomo",
     };
     let core_installed = crate::engine::download::resolve_core_for(&state.data_dir, Some(need))
         .map(|p| crate::engine::download::is_core_bin(&p, need))
         .unwrap_or(false);
+    let lan_port = if engine.engine == crossbow_core::Engine::SingBox && engine.lan_auth_enabled {
+        crossbow_core::model::singbox_lan_port(engine.mixed_port)
+    } else {
+        engine.mixed_port
+    };
     EngineView {
-        engine: format!("{:?}", store.data().engine.engine).to_lowercase(),
-        mixed_port: store.data().engine.mixed_port,
-        allow_lan: store.data().engine.allow_lan,
-        flag_emoji: store.data().engine.flag_emoji,
-        unified_delay: store.data().engine.unified_delay,
-        linux_wireguard_coexist: store.data().engine.linux_wireguard_coexist,
-        proxy_bypass: store.data().engine.proxy_bypass.clone(),
+        engine: format!("{:?}", engine.engine).to_lowercase(),
+        mixed_port: engine.mixed_port,
+        allow_lan: engine.allow_lan,
+        lan_auth_enabled: engine.lan_auth_enabled,
+        lan_auth_username: engine.lan_auth_username.clone(),
+        lan_auth_password: engine.lan_auth_password.clone(),
+        lan_allowed_ips: engine.lan_allowed_ips.clone(),
+        lan_port,
+        flag_emoji: engine.flag_emoji,
+        unified_delay: engine.unified_delay,
+        linux_wireguard_coexist: engine.linux_wireguard_coexist,
+        proxy_bypass: engine.proxy_bypass.clone(),
         core_installed,
     }
 }

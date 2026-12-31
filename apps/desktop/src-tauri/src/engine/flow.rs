@@ -189,13 +189,20 @@ fn start_core_locked_checked(
     // 引擎设置跟内核要跑的那份配置走：应用草稿时，存储里还是旧状态。
     let engine = match &candidate {
         Some(draft) => draft.engine.clone(),
-        None => state
-            .store
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .data()
-            .engine
-            .clone(),
+        None => {
+            let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+            if store.data().engine.allow_lan
+                && store.data().engine.lan_auth_enabled
+                && (store.data().engine.lan_auth_password.is_empty()
+                    || store.data().engine.lan_auth_username.trim().is_empty())
+            {
+                let _ = store.transaction(|data| {
+                    crossbow_core::model::ensure_lan_auth_credentials(&mut data.engine)?;
+                    Ok(())
+                });
+            }
+            store.data().engine.clone()
+        }
     };
     let is_singbox = engine.engine == crossbow_core::Engine::SingBox;
     let need = if is_singbox { "sing-box" } else { "mihomo" };
@@ -478,6 +485,10 @@ pub(crate) fn commit_config_change_locked(
         service_managed: cfg!(any(windows, target_os = "linux")) && before.engine.tun_enable,
     };
     let after = &staged.after;
+    let lan_security_changed = before.engine.lan_auth_enabled != after.engine.lan_auth_enabled
+        || before.engine.lan_auth_username != after.engine.lan_auth_username
+        || before.engine.lan_auth_password != after.engine.lan_auth_password
+        || before.engine.lan_allowed_ips != after.engine.lan_allowed_ips;
     let plan = if crate::engine::config_transition::needs_new_process(
         before.engine.engine,
         after.engine.engine,
@@ -485,6 +496,7 @@ pub(crate) fn commit_config_change_locked(
         after.engine.mixed_port,
         before.engine.allow_lan,
         after.engine.allow_lan,
+        lan_security_changed,
         before.engine.tun_enable,
         after.engine.tun_enable,
     ) {
@@ -821,10 +833,17 @@ fn runtime_from_engine(
     controller_secret: String,
     native_ipv6: bool,
 ) -> RuntimeConfig {
+    let lan_auth =
+        (engine.allow_lan && engine.lan_auth_enabled).then(|| crossbow_core::runtime::LanAuth {
+            username: engine.lan_auth_username.clone(),
+            password: engine.lan_auth_password.clone(),
+        });
     RuntimeConfig {
         engine: engine.engine,
         mixed_port: engine.mixed_port,
         allow_lan: engine.allow_lan,
+        lan_auth,
+        lan_allowed_ips: engine.lan_allowed_ips.clone(),
         controller: None,
         controller_port,
         controller_secret,
@@ -1073,6 +1092,11 @@ pub(crate) struct EngineView {
     pub(crate) engine: String,
     pub(crate) mixed_port: u16,
     pub(crate) allow_lan: bool,
+    pub(crate) lan_auth_enabled: bool,
+    pub(crate) lan_auth_username: String,
+    pub(crate) lan_auth_password: String,
+    pub(crate) lan_allowed_ips: Vec<String>,
+    pub(crate) lan_port: u16,
     pub(crate) flag_emoji: bool,
     pub(crate) unified_delay: bool,
     pub(crate) linux_wireguard_coexist: bool,
@@ -1351,14 +1375,52 @@ mod restart_window_tests {
             unified_delay: false,
             mixed_port: 8899,
             allow_lan: true,
+            lan_auth_enabled: true,
+            lan_auth_username: "crossbow".into(),
+            lan_auth_password: "StrongPassword123456".into(),
+            lan_allowed_ips: vec!["192.168.1.0/24".into()],
             ..crossbow_core::EngineConfig::default()
         };
         let rt = super::runtime_from_engine(&engine, 9090, "secret".into(), false);
         assert!(!rt.unified_delay);
         assert_eq!(rt.mixed_port, 8899);
         assert!(rt.allow_lan);
+        assert_eq!(
+            rt.lan_auth,
+            Some(crossbow_core::runtime::LanAuth {
+                username: "crossbow".into(),
+                password: "StrongPassword123456".into(),
+            })
+        );
+        assert_eq!(rt.lan_allowed_ips, vec!["192.168.1.0/24"]);
         assert_eq!(rt.controller_port, 9090);
         assert!(!rt.native_ipv6);
+    }
+
+    #[test]
+    fn runtime_from_engine_computes_singbox_lan_port_when_auth_enabled() {
+        let engine = crossbow_core::EngineConfig {
+            engine: crossbow_core::Engine::SingBox,
+            mixed_port: 7897,
+            allow_lan: true,
+            lan_auth_enabled: true,
+            lan_auth_username: "crossbow".into(),
+            lan_auth_password: "StrongPassword123456".into(),
+            ..crossbow_core::EngineConfig::default()
+        };
+        let rt = super::runtime_from_engine(&engine, 9090, "secret".into(), true);
+        assert_eq!(rt.effective_lan_port(), 7898);
+        let rt_no_auth = super::runtime_from_engine(
+            &crossbow_core::EngineConfig {
+                lan_auth_enabled: false,
+                ..engine
+            },
+            9090,
+            "secret".into(),
+            true,
+        );
+        assert!(rt_no_auth.lan_auth.is_none());
+        assert_eq!(rt_no_auth.effective_lan_port(), 7897);
     }
     #[test]
     fn profile_switch_skips_blocking_outbound_rollback_but_triggers_warning_check() {
