@@ -14,13 +14,18 @@ const _: () = assert!(MAX_ASSET > MAX_CONFIG);
 /// 未列入的键（含上游未来新增的键）一律丢弃，默认拒绝。
 /// 不放行：端口/监听类（port、socks-port、listeners、tunnels…）、controller 的
 /// unix/pipe/tls/cors 与 external-ui*、tls（证书路径）、experimental、ntp、iptables、
-/// ebpf、interface-name、routing-mark、authentication 等入站/系统级键。
+/// ebpf、interface-name、routing-mark 等入站/系统级键；局域网鉴权相关三键
+/// （authentication、skip-auth-prefixes、lan-allowed-ips）在 sanitize_nested_fields
+/// 中强制校验格式与回环边界。
 const ALLOWED_TOP_LEVEL_KEYS: &[&str] = &[
     "mixed-port",
     "external-controller",
     "secret",
     "allow-lan",
     "bind-address",
+    "authentication",
+    "skip-auth-prefixes",
+    "lan-allowed-ips",
     "mode",
     "unified-delay",
     "log-level",
@@ -246,6 +251,73 @@ fn sanitize_nested_fields(root: &mut Mapping) -> Result<(), String> {
         if let Some(items) = groups.as_sequence_mut() {
             for group in items.iter_mut().filter_map(Value::as_mapping_mut) {
                 drop_invalid_url(group, "url");
+            }
+        }
+    }
+    sanitize_lan_security(root)?;
+    Ok(())
+}
+
+fn parse_cidr(value: &str) -> Option<(IpAddr, u8)> {
+    let (addr_str, prefix_str) = value.split_once('/')?;
+    if prefix_str.is_empty() || prefix_str.contains('/') {
+        return None;
+    }
+    let addr: IpAddr = addr_str.parse().ok()?;
+    let prefix: u8 = prefix_str.parse().ok()?;
+    let max_prefix = if addr.is_ipv4() { 32 } else { 128 };
+    (prefix <= max_prefix).then_some((addr, prefix))
+}
+
+fn sanitize_lan_security(root: &Mapping) -> Result<(), String> {
+    if let Some(auth) = root.get(Value::from("authentication")) {
+        let items = auth
+            .as_sequence()
+            .filter(|seq| seq.len() <= 16)
+            .ok_or("invalid authentication list")?;
+        for item in items {
+            let entry = item.as_str().ok_or("invalid authentication entry")?;
+            let (user, pass) = entry
+                .split_once(':')
+                .ok_or("invalid authentication entry")?;
+            if !(1..=64).contains(&user.len())
+                || !(8..=128).contains(&pass.len())
+                || !user.bytes().all(|b| b.is_ascii_graphic() && b != b':')
+                || !pass.bytes().all(|b| b.is_ascii_graphic() && b != b':')
+            {
+                return Err("invalid authentication entry".into());
+            }
+        }
+    }
+    if let Some(skip) = root.get(Value::from("skip-auth-prefixes")) {
+        let items = skip
+            .as_sequence()
+            .filter(|seq| seq.len() <= 16)
+            .ok_or("skip-auth-prefixes only permits loopback CIDRs")?;
+        for item in items {
+            let entry = item
+                .as_str()
+                .ok_or("skip-auth-prefixes only permits loopback CIDRs")?;
+            let (addr, prefix) =
+                parse_cidr(entry).ok_or("skip-auth-prefixes only permits loopback CIDRs")?;
+            let loopback_ok = match addr {
+                IpAddr::V4(v4) => v4.is_loopback() && (8..=32).contains(&prefix),
+                IpAddr::V6(v6) => v6.is_loopback() && prefix == 128,
+            };
+            if !loopback_ok {
+                return Err("skip-auth-prefixes only permits loopback CIDRs".into());
+            }
+        }
+    }
+    if let Some(allowed) = root.get(Value::from("lan-allowed-ips")) {
+        let items = allowed
+            .as_sequence()
+            .filter(|seq| seq.len() <= 64)
+            .ok_or("invalid lan-allowed-ips entry")?;
+        for item in items {
+            let entry = item.as_str().ok_or("invalid lan-allowed-ips entry")?;
+            if parse_cidr(entry).is_none() {
+                return Err("invalid lan-allowed-ips entry".into());
             }
         }
     }
@@ -683,7 +755,6 @@ mod tests {
             root.insert(Value::from(*key), Value::from(1));
         }
         let unknown = [
-            "authentication",
             "experimental",
             "future-feature",
             "listeners",
@@ -855,5 +926,36 @@ mod tests {
             .contains("BEGIN CERTIFICATE"));
         assert_eq!(p[2]["private-key"].as_str(), Some("aGVsbG8vd29ybGQ="));
         assert_eq!(p[3]["private-key"].as_str(), Some("bWFzcXVl"));
+    }
+
+    #[test]
+    fn lan_security_keys_are_validated_strictly() {
+        let good = format!(
+            "{}allow-lan: true\nauthentication:\n  - crossbow:StrongPass123456\nskip-auth-prefixes:\n  - 127.0.0.1/32\n  - ::1/128\nlan-allowed-ips:\n  - 127.0.0.1/32\n  - 192.168.0.0/16\n",
+            base()
+        );
+        let doc = parse_and_sanitize(good.as_bytes()).unwrap().document;
+        assert_eq!(
+            doc["authentication"][0].as_str(),
+            Some("crossbow:StrongPass123456")
+        );
+        assert_eq!(doc["skip-auth-prefixes"].as_sequence().unwrap().len(), 2);
+        assert_eq!(doc["lan-allowed-ips"].as_sequence().unwrap().len(), 2);
+
+        for bad_snippet in [
+            "authentication:\n  - crossbow:short\n",
+            "authentication:\n  - :StrongPass123456\n",
+            "authentication: nope\n",
+            "skip-auth-prefixes:\n  - 0.0.0.0/0\n",
+            "skip-auth-prefixes:\n  - 192.168.0.0/16\n",
+            "lan-allowed-ips:\n  - not-a-cidr\n",
+            "lan-allowed-ips:\n  - 192.168.0.0/33\n",
+        ] {
+            let src = format!("{}{bad_snippet}", base());
+            assert!(
+                parse_and_sanitize(src.as_bytes()).is_err(),
+                "expected reject for {bad_snippet}"
+            );
+        }
     }
 }

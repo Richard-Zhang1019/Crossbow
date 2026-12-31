@@ -152,11 +152,24 @@ export interface EngineConfigView {
   engine: "mihomo" | "singbox";
   mixed_port: number;
   allow_lan: boolean;
+  lan_auth_enabled?: boolean;
+  lan_auth_username?: string;
+  lan_auth_password?: string;
+  lan_allowed_ips?: string[];
+  lan_port?: number;
   flag_emoji: boolean;
   unified_delay: boolean;
   linux_wireguard_coexist: boolean;
   proxy_bypass?: string[];
   core_installed: boolean;
+}
+
+export interface LanSecurityPatch {
+  auth_enabled?: boolean;
+  username?: string;
+  password?: string;
+  regenerate_password?: boolean;
+  allowed_ips?: string[];
 }
 
 /// #567 本地流量统计：单行（key = 域名/出口节点/日期）与查询结果。
@@ -615,6 +628,7 @@ export const ipc = {
   setLinuxWireguardCoexist: (enabled: boolean) =>
     invoke<void>("set_linux_wireguard_coexist", { enabled }),
   setAllowLan: (enabled: boolean) => invoke<void>("set_allow_lan", { enabled }),
+  setLanSecurity: (patch: LanSecurityPatch) => invoke<void>("set_lan_security", { patch }),
   lanAddresses: () => invoke<LanAddress[]>("lan_addresses"),
   /** #598 DNS 配置：读取 / 保存（保存后需走 apply_overrides 事务生效） */
   getDnsSettings: () => invoke<DnsSettings>("get_dns_settings"),

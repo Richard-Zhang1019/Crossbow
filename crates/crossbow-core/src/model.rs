@@ -138,6 +138,174 @@ pub struct EngineConfig {
     /// 用户自定义追加的系统代理绕过规则（自动合并在平台内置本地绕过列表之后）。
     #[serde(default)]
     pub proxy_bypass: Vec<String>,
+    /// 开启局域网共享时是否强制要求代理认证（默认开启，安全优先）。
+    #[serde(default = "default_lan_auth_enabled")]
+    pub lan_auth_enabled: bool,
+    /// 局域网代理认证用户名。
+    #[serde(default = "default_lan_auth_username")]
+    pub lan_auth_username: String,
+    /// 局域网代理认证密码（随 store.json 通过 secret_store 加密落盘）。
+    #[serde(default)]
+    pub lan_auth_password: String,
+    /// 局域网代理允许的来源网段（空时默认仅 RFC1918 私网及 IPv6 ULA/link-local）。
+    #[serde(default)]
+    pub lan_allowed_ips: Vec<String>,
+}
+
+pub const DEFAULT_LAN_AUTH_USERNAME: &str = "crossbow";
+pub const DEFAULT_LAN_ALLOWED_IPS: [&str; 5] = [
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "fc00::/7",
+    "fe80::/10",
+];
+pub const MAX_LAN_ALLOWED_IPS: usize = 64;
+
+const LAN_PASSWORD_LEN: usize = 24;
+const LAN_PASSWORD_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+
+fn default_lan_auth_enabled() -> bool {
+    true
+}
+
+fn default_lan_auth_username() -> String {
+    DEFAULT_LAN_AUTH_USERNAME.to_string()
+}
+
+/// `sing-box` 的 `mixed` 入站不支持 `skip-auth-prefixes`，开启鉴权时拆为本机免认证
+/// `mixed_port` 与局域网鉴权 `lan_port` 双入站。
+pub fn singbox_lan_port(mixed_port: u16) -> u16 {
+    if mixed_port < u16::MAX {
+        mixed_port + 1
+    } else {
+        mixed_port - 1
+    }
+}
+
+/// 生成 24 位无歧义、URL/YAML 安全的随机局域网代理密码（使用 OS CSPRNG）。
+pub fn generate_lan_password() -> Result<String, String> {
+    let mut bytes = [0u8; LAN_PASSWORD_LEN];
+    crate::secret_store::fill_random(&mut bytes).map_err(|e| e.to_string())?;
+    let mut out = String::with_capacity(LAN_PASSWORD_LEN);
+    for b in bytes {
+        out.push(LAN_PASSWORD_ALPHABET[(b as usize) % LAN_PASSWORD_ALPHABET.len()] as char);
+    }
+    Ok(out)
+}
+
+/// 校验局域网代理凭据：禁止空白、控制字符与 `:`（mihomo `user:pass` 分隔符）。
+pub fn validate_lan_credentials(username: &str, password: &str) -> Result<(), String> {
+    if !(1..=64).contains(&username.len())
+        || !username.bytes().all(|b| b.is_ascii_graphic() && b != b':')
+    {
+        return Err(crate::i18n::tr(
+            "局域网用户名需为 1-64 个不含冒号和空格的可打印 ASCII 字符",
+            "LAN proxy username must be 1-64 printable ASCII characters without spaces or ':'",
+        )
+        .to_string());
+    }
+    if !(8..=128).contains(&password.len())
+        || !password.bytes().all(|b| b.is_ascii_graphic() && b != b':')
+    {
+        return Err(crate::i18n::tr(
+            "局域网密码需为 8-128 个不含冒号和空格的可打印 ASCII 字符",
+            "LAN proxy password must be 8-128 printable ASCII characters without spaces or ':'",
+        )
+        .to_string());
+    }
+    Ok(())
+}
+
+/// 校验并规范化 IPv4/IPv6 CIDR 或裸 IP（裸 IP 补全 `/32` 或 `/128`）。
+pub fn normalize_lan_allowed_ips(entries: &[String]) -> Result<Vec<String>, String> {
+    let mut normalized = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for raw in entries {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let cidr = if let Some((addr_str, prefix_str)) = trimmed.split_once('/') {
+            if prefix_str.is_empty() || prefix_str.contains('/') {
+                return Err(crate::trf!(
+                    "无效的局域网允许网段：{}",
+                    "Invalid LAN allowed CIDR: {}",
+                    trimmed
+                ));
+            }
+            let addr: std::net::IpAddr = addr_str.parse().map_err(|_| {
+                crate::trf!(
+                    "无效的局域网允许网段：{}",
+                    "Invalid LAN allowed CIDR: {}",
+                    trimmed
+                )
+            })?;
+            let prefix: u8 = prefix_str.parse().map_err(|_| {
+                crate::trf!(
+                    "无效的局域网允许网段：{}",
+                    "Invalid LAN allowed CIDR: {}",
+                    trimmed
+                )
+            })?;
+            let max_prefix = if addr.is_ipv4() { 32 } else { 128 };
+            if prefix > max_prefix {
+                return Err(crate::trf!(
+                    "无效的局域网允许网段：{}",
+                    "Invalid LAN allowed CIDR: {}",
+                    trimmed
+                ));
+            }
+            format!("{addr}/{prefix}")
+        } else {
+            let addr: std::net::IpAddr = trimmed.parse().map_err(|_| {
+                crate::trf!(
+                    "无效的局域网允许网段：{}",
+                    "Invalid LAN allowed CIDR: {}",
+                    trimmed
+                )
+            })?;
+            let max_prefix = if addr.is_ipv4() { 32 } else { 128 };
+            format!("{addr}/{max_prefix}")
+        };
+        if seen.insert(cidr.to_ascii_lowercase()) {
+            normalized.push(cidr);
+        }
+        if normalized.len() > MAX_LAN_ALLOWED_IPS {
+            return Err(crate::trf!(
+                "局域网允许网段最多支持 {} 条",
+                "At most {} LAN allowed CIDR entries are supported",
+                MAX_LAN_ALLOWED_IPS
+            ));
+        }
+    }
+    Ok(normalized)
+}
+
+/// 返回实际生效的局域网来源白名单（自定义为空时使用默认 RFC1918 + IPv6 本地段）。
+pub fn effective_lan_allowed_ips(custom: &[String]) -> Vec<String> {
+    if custom.is_empty() {
+        DEFAULT_LAN_ALLOWED_IPS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect()
+    } else {
+        custom.to_vec()
+    }
+}
+
+/// 确保开启局域网且启用鉴权时存在默认用户名与随机密码；返回是否发生变更。
+pub fn ensure_lan_auth_credentials(engine: &mut EngineConfig) -> Result<bool, String> {
+    let mut changed = false;
+    if engine.lan_auth_username.trim().is_empty() {
+        engine.lan_auth_username = default_lan_auth_username();
+        changed = true;
+    }
+    if engine.allow_lan && engine.lan_auth_enabled && engine.lan_auth_password.is_empty() {
+        engine.lan_auth_password = generate_lan_password()?;
+        changed = true;
+    }
+    Ok(changed)
 }
 
 pub const MAX_PROXY_BYPASS_ENTRIES: usize = 128;
@@ -242,6 +410,10 @@ impl Default for EngineConfig {
             tun_enable: false,
             linux_wireguard_coexist: false,
             proxy_bypass: Vec::new(),
+            lan_auth_enabled: default_lan_auth_enabled(),
+            lan_auth_username: default_lan_auth_username(),
+            lan_auth_password: String::new(),
+            lan_allowed_ips: Vec::new(),
         }
     }
 }
@@ -732,6 +904,47 @@ mod tests {
                 "*.corp.internal",
                 "10.20.0.0/16"
             ]
+        );
+    }
+
+    #[test]
+    fn lan_auth_defaults_credentials_and_cidrs_validate_properly() {
+        let legacy: EngineConfig = serde_json::from_str(r#"{"allow_lan":true}"#).unwrap();
+        assert!(legacy.allow_lan);
+        assert!(legacy.lan_auth_enabled);
+        assert_eq!(legacy.lan_auth_username, DEFAULT_LAN_AUTH_USERNAME);
+        assert!(legacy.lan_auth_password.is_empty());
+        assert!(legacy.lan_allowed_ips.is_empty());
+
+        let pwd = generate_lan_password().unwrap();
+        assert_eq!(pwd.len(), LAN_PASSWORD_LEN);
+        assert!(validate_lan_credentials(DEFAULT_LAN_AUTH_USERNAME, &pwd).is_ok());
+        assert!(validate_lan_credentials("", &pwd).is_err());
+        assert!(validate_lan_credentials("a:b", &pwd).is_err());
+        assert!(validate_lan_credentials("ok", "short").is_err());
+        assert!(validate_lan_credentials("ok", "has:colon123").is_err());
+
+        assert_eq!(singbox_lan_port(7897), 7898);
+        assert_eq!(singbox_lan_port(65535), 65534);
+
+        let cidrs = normalize_lan_allowed_ips(&[
+            " 192.168.1.0/24 ".into(),
+            "10.0.0.5".into(),
+            "FE80::1".into(),
+            "192.168.1.0/24".into(),
+            "".into(),
+        ])
+        .unwrap();
+        assert_eq!(cidrs, vec!["192.168.1.0/24", "10.0.0.5/32", "fe80::1/128"]);
+        for bad in ["not-an-ip", "192.168.1.0/33", "fe80::/129", "10.0.0.0/8/16"] {
+            assert!(normalize_lan_allowed_ips(&[bad.into()]).is_err(), "{bad}");
+        }
+        assert_eq!(
+            effective_lan_allowed_ips(&[]),
+            DEFAULT_LAN_ALLOWED_IPS
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect::<Vec<_>>()
         );
     }
 }

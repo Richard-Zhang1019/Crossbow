@@ -144,8 +144,124 @@ pub(crate) async fn set_allow_lan(app: AppHandle, enabled: bool) -> Result<(), S
 }
 
 fn set_allow_lan_blocking(state: &AppState, enabled: bool) -> Result<(), String> {
+    // Pre-generate any needed random password ONCE before commit_config_change,
+    // because StagedConfig re-runs the edit closure for both staging and commit.
+    let generated_password = if enabled {
+        let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        let needs_pwd = store.data().engine.lan_auth_enabled
+            && store.data().engine.lan_auth_password.is_empty();
+        drop(store);
+        if needs_pwd {
+            Some(crossbow_core::model::generate_lan_password()?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     commit_config_change(state, |data| {
         data.engine.allow_lan = enabled;
+        if enabled {
+            if data.engine.lan_auth_username.trim().is_empty() {
+                data.engine.lan_auth_username =
+                    crossbow_core::model::DEFAULT_LAN_AUTH_USERNAME.to_string();
+            }
+            if data.engine.lan_auth_enabled && data.engine.lan_auth_password.is_empty() {
+                if let Some(pwd) = &generated_password {
+                    data.engine.lan_auth_password = pwd.clone();
+                }
+            }
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub(crate) struct LanSecurityPatch {
+    pub(crate) auth_enabled: Option<bool>,
+    pub(crate) username: Option<String>,
+    pub(crate) password: Option<String>,
+    pub(crate) regenerate_password: Option<bool>,
+    pub(crate) allowed_ips: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone)]
+struct PreparedLanSecurity {
+    auth_enabled: bool,
+    username: String,
+    password: String,
+    allowed_ips: Option<Vec<String>>,
+}
+
+fn prepare_lan_security_patch(
+    current: &crossbow_core::EngineConfig,
+    patch: LanSecurityPatch,
+) -> Result<PreparedLanSecurity, String> {
+    let auth_enabled = patch.auth_enabled.unwrap_or(current.lan_auth_enabled);
+    let username = match patch.username {
+        Some(value) => value.trim().to_string(),
+        None if current.lan_auth_username.trim().is_empty() => {
+            crossbow_core::model::DEFAULT_LAN_AUTH_USERNAME.to_string()
+        }
+        None => current.lan_auth_username.clone(),
+    };
+    let mut password = if patch.regenerate_password.unwrap_or(false) {
+        crossbow_core::model::generate_lan_password()?
+    } else {
+        patch
+            .password
+            .unwrap_or_else(|| current.lan_auth_password.clone())
+    };
+    if auth_enabled && password.is_empty() {
+        password = crossbow_core::model::generate_lan_password()?;
+    }
+    if auth_enabled || !password.is_empty() {
+        crossbow_core::model::validate_lan_credentials(&username, &password)?;
+    }
+    let allowed_ips = patch
+        .allowed_ips
+        .map(|entries| crossbow_core::model::normalize_lan_allowed_ips(&entries))
+        .transpose()?;
+    Ok(PreparedLanSecurity {
+        auth_enabled,
+        username,
+        password,
+        allowed_ips,
+    })
+}
+
+fn apply_prepared_lan_security(
+    data: &mut crossbow_core::StoreSchema,
+    prepared: &PreparedLanSecurity,
+) {
+    data.engine.lan_auth_enabled = prepared.auth_enabled;
+    data.engine.lan_auth_username = prepared.username.clone();
+    data.engine.lan_auth_password = prepared.password.clone();
+    if let Some(allowed) = &prepared.allowed_ips {
+        data.engine.lan_allowed_ips = allowed.clone();
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn set_lan_security(
+    app: AppHandle,
+    patch: LanSecurityPatch,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_lan_security_blocking(&app.state::<AppState>(), patch)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn set_lan_security_blocking(state: &AppState, patch: LanSecurityPatch) -> Result<(), String> {
+    let prepared = {
+        let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        prepare_lan_security_patch(&store.data().engine, patch)?
+    };
+    commit_config_change(state, |data| {
+        apply_prepared_lan_security(data, &prepared);
         Ok(())
     })?;
     Ok(())
@@ -507,4 +623,82 @@ pub(crate) async fn sysproxy_fault_evidence(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod lan_security_tests {
+    use super::*;
+
+    #[test]
+    fn lan_security_patch_validates_regenerates_and_rolls_back_on_save_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        store.data_mut().engine.allow_lan = true;
+        let pwd = crossbow_core::model::generate_lan_password().unwrap();
+        store.data_mut().engine.lan_auth_password = pwd.clone();
+        store.save().unwrap();
+
+        // Invalid CIDR is rejected before mutating the store.
+        assert!(prepare_lan_security_patch(
+            &store.data().engine,
+            LanSecurityPatch {
+                auth_enabled: None,
+                username: None,
+                password: None,
+                regenerate_password: None,
+                allowed_ips: Some(vec!["not-a-cidr".into()]),
+            },
+        )
+        .is_err());
+
+        // Invalid credentials are rejected when auth is enabled.
+        assert!(prepare_lan_security_patch(
+            &store.data().engine,
+            LanSecurityPatch {
+                auth_enabled: Some(true),
+                username: Some("bad:user".into()),
+                password: None,
+                regenerate_password: None,
+                allowed_ips: None,
+            },
+        )
+        .is_err());
+
+        // Regenerating password produces a new valid secret; save failure keeps old state.
+        let prepared = prepare_lan_security_patch(
+            &store.data().engine,
+            LanSecurityPatch {
+                auth_enabled: Some(true),
+                username: None,
+                password: None,
+                regenerate_password: Some(true),
+                allowed_ips: Some(vec!["192.168.10.0/24".into()]),
+            },
+        )
+        .unwrap();
+        assert_ne!(prepared.password, pwd);
+        assert_eq!(
+            prepared.allowed_ips.as_deref(),
+            Some(&["192.168.10.0/24".to_string()][..])
+        );
+
+        let _inject =
+            crossbow_core::secure_write::inject_path_at(&dir.path().join("store.json"), 2);
+        assert!(store
+            .transaction(|data| {
+                apply_prepared_lan_security(data, &prepared);
+                Ok(())
+            })
+            .is_err());
+        assert_eq!(store.data().engine.lan_auth_password, pwd);
+        assert!(store.data().engine.lan_allowed_ips.is_empty());
+        assert_eq!(
+            Store::open(dir.path())
+                .unwrap()
+                .data()
+                .engine
+                .lan_auth_password,
+            pwd
+        );
+    }
 }

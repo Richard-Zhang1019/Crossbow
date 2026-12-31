@@ -50,6 +50,13 @@ impl ControllerEndpoint {
     }
 }
 
+/// 局域网代理鉴权凭据。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanAuth {
+    pub username: String,
+    pub password: String,
+}
+
 /// 壳层决定并传给内核的运行时参数。
 #[derive(Debug, Clone)]
 pub struct RuntimeConfig {
@@ -59,6 +66,10 @@ pub struct RuntimeConfig {
     pub mixed_port: u16,
     /// 是否允许局域网（false 时绑定 127.0.0.1）。
     pub allow_lan: bool,
+    /// 开启局域网时注入的代理鉴权凭据；`None` 表示用户已显式关闭鉴权。
+    pub lan_auth: Option<LanAuth>,
+    /// 开启局域网时允许的来源网段（空时使用默认私网段；始终自动包含本机回环）。
+    pub lan_allowed_ips: Vec<String>,
     /// 显式控制器端点（优先于 `controller_port`）。
     pub controller: Option<ControllerEndpoint>,
     /// External Controller 监听端口（仅 127.0.0.1，向后兼容旧调用方/测试）。
@@ -87,6 +98,15 @@ impl RuntimeConfig {
             })
         })
     }
+
+    /// 局域网设备实际连接的代理端口：`sing-box` 鉴权开启时使用独立 `lan-in` 端口以保持本机回环免认证。
+    pub fn effective_lan_port(&self) -> u16 {
+        if self.engine == Engine::SingBox && self.allow_lan && self.lan_auth.is_some() {
+            crate::model::singbox_lan_port(self.mixed_port)
+        } else {
+            self.mixed_port
+        }
+    }
 }
 
 impl Default for RuntimeConfig {
@@ -95,6 +115,8 @@ impl Default for RuntimeConfig {
             engine: Engine::Mihomo,
             mixed_port: 7897,
             allow_lan: false,
+            lan_auth: None,
+            lan_allowed_ips: Vec::new(),
             controller: None,
             controller_port: 0, // 0 = 由调用方分配空闲端口
             controller_secret: String::new(),
@@ -240,11 +262,67 @@ fn apply_runtime_mihomo(base_yaml: &str, rt: &RuntimeConfig) -> Result<String, S
     let patch_yaml = serde_yaml::to_string(&Value::Mapping(patch)).map_err(|e| e.to_string())?;
     let merged = apply_merge(base_yaml, &patch_yaml).map_err(|e| e.to_string())?;
     let merged = apply_mihomo_controller(merged, controller.as_ref(), &rt.controller_secret)?;
+    let merged = apply_mihomo_lan_security(merged, rt)?;
     if rt.tun_enable {
         inject_private_direct_rules(merged)
     } else {
         Ok(merged)
     }
+}
+
+fn lan_allowed_cidrs_with_loopback(custom: &[String]) -> Result<Vec<String>, String> {
+    let base = if custom.is_empty() {
+        crate::model::effective_lan_allowed_ips(&[])
+    } else {
+        crate::model::normalize_lan_allowed_ips(custom)?
+    };
+    let mut out = vec!["127.0.0.1/32".to_string(), "::1/128".to_string()];
+    for cidr in base {
+        if !out
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&cidr))
+        {
+            out.push(cidr);
+        }
+    }
+    Ok(out)
+}
+
+fn apply_mihomo_lan_security(merged: String, rt: &RuntimeConfig) -> Result<String, String> {
+    let mut root: Value = crate::yaml_util::parse_yaml(&merged).map_err(|e| e.to_string())?;
+    let Some(map) = root.as_mapping_mut() else {
+        return Err("mihomo config must be a YAML mapping".into());
+    };
+    for key in [
+        "authentication",
+        "skip-auth-prefixes",
+        "lan-allowed-ips",
+        "lan-disallowed-ips",
+    ] {
+        map.remove(Value::from(key));
+    }
+    if rt.allow_lan {
+        let allowed = lan_allowed_cidrs_with_loopback(&rt.lan_allowed_ips)?;
+        map.insert(
+            Value::from("lan-allowed-ips"),
+            Value::Sequence(allowed.into_iter().map(Value::from).collect()),
+        );
+        if let Some(auth) = &rt.lan_auth {
+            crate::model::validate_lan_credentials(&auth.username, &auth.password)?;
+            map.insert(
+                Value::from("authentication"),
+                Value::Sequence(vec![Value::from(format!(
+                    "{}:{}",
+                    auth.username, auth.password
+                ))]),
+            );
+            map.insert(
+                Value::from("skip-auth-prefixes"),
+                Value::Sequence(vec![Value::from("127.0.0.1/32"), Value::from("::1/128")]),
+            );
+        }
+    }
+    serde_yaml::to_string(&root).map_err(|e| e.to_string())
 }
 
 fn validate_tcp_controller(port: u16, secret: &str) -> Result<(), String> {
@@ -358,16 +436,86 @@ fn apply_runtime_singbox(base_json: &str, rt: &RuntimeConfig) -> Result<String, 
         .to_string());
     }
 
-    let bind = if rt.allow_lan { "::" } else { "127.0.0.1" };
+    let local_only = !rt.allow_lan || rt.lan_auth.is_some();
+    let bind = if local_only { "127.0.0.1" } else { "::" };
     if let Some(inbounds) = v
         .get_mut("inbounds")
         .and_then(serde_json::Value::as_array_mut)
     {
+        inbounds
+            .retain(|item| item.get("tag").and_then(serde_json::Value::as_str) != Some("lan-in"));
         for inb in inbounds.iter_mut() {
             if inb.get("type").and_then(serde_json::Value::as_str) == Some("mixed") {
                 inb["listen"] = json!(bind);
                 inb["listen_port"] = json!(rt.mixed_port);
+                if let Some(obj) = inb.as_object_mut() {
+                    obj.remove("users");
+                }
             }
+        }
+    }
+    // Strip any previously injected LAN allowlist guard rule before re-applying.
+    if let Some(rules) = v
+        .get_mut("route")
+        .and_then(|r| r.get_mut("rules"))
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        rules.retain(|rule| !is_lan_allowlist_guard_rule(rule));
+    }
+    if rt.allow_lan {
+        let allowed = lan_allowed_cidrs_with_loopback(&rt.lan_allowed_ips)?;
+        let guarded_inbound = if let Some(auth) = &rt.lan_auth {
+            crate::model::validate_lan_credentials(&auth.username, &auth.password)?;
+            if !v.get("inbounds").is_some_and(serde_json::Value::is_array) {
+                v["inbounds"] = json!([]);
+            }
+            if let Some(inbounds) = v
+                .get_mut("inbounds")
+                .and_then(serde_json::Value::as_array_mut)
+            {
+                inbounds.push(json!({
+                    "type": "mixed",
+                    "tag": "lan-in",
+                    "listen": "::",
+                    "listen_port": rt.effective_lan_port(),
+                    "users": [
+                        {
+                            "username": auth.username,
+                            "password": auth.password,
+                        }
+                    ]
+                }));
+            }
+            "lan-in"
+        } else {
+            "mixed-in"
+        };
+        if !v.get("route").is_some_and(serde_json::Value::is_object) {
+            v["route"] = json!({"rules": []});
+        }
+        if !v["route"]["rules"].is_array() {
+            v["route"]["rules"] = json!([]);
+        }
+        if let Some(rules) = v["route"]["rules"].as_array_mut() {
+            let insert_at = usize::from(
+                rules
+                    .first()
+                    .and_then(|rule| rule.get("action"))
+                    .and_then(serde_json::Value::as_str)
+                    == Some("sniff"),
+            );
+            rules.insert(
+                insert_at,
+                json!({
+                    "type": "logical",
+                    "mode": "and",
+                    "rules": [
+                        { "inbound": [guarded_inbound] },
+                        { "source_ip_cidr": allowed, "invert": true }
+                    ],
+                    "action": "reject"
+                }),
+            );
         }
     }
     if let Some(log) = v.get_mut("log").filter(|l| serde_json::Value::is_object(l)) {
@@ -476,6 +624,35 @@ fn apply_runtime_singbox(base_json: &str, rt: &RuntimeConfig) -> Result<String, 
 }
 
 /// mihomo 日志级别 → sing-box（warning→warn，silent→disable）。
+fn is_lan_allowlist_guard_rule(rule: &serde_json::Value) -> bool {
+    if rule.get("type").and_then(serde_json::Value::as_str) != Some("logical")
+        || rule.get("mode").and_then(serde_json::Value::as_str) != Some("and")
+        || rule.get("action").and_then(serde_json::Value::as_str) != Some("reject")
+    {
+        return false;
+    }
+    let Some(sub) = rule.get("rules").and_then(serde_json::Value::as_array) else {
+        return false;
+    };
+    if sub.len() != 2 {
+        return false;
+    }
+    let has_inbound = sub.iter().any(|item| {
+        item.get("inbound")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|arr| {
+                arr.len() == 1 && matches!(arr[0].as_str(), Some("lan-in" | "mixed-in"))
+            })
+    });
+    let has_inverted_source = sub.iter().any(|item| {
+        item.get("invert").and_then(serde_json::Value::as_bool) == Some(true)
+            && item
+                .get("source_ip_cidr")
+                .is_some_and(serde_json::Value::is_array)
+    });
+    has_inbound && has_inverted_source
+}
+
 fn sb_log_level(level: &str) -> &str {
     match level {
         "warning" => "warn",
@@ -693,6 +870,7 @@ mod tests {
                 log_level: "warning".into(),
                 tun_enable: false,
                 native_ipv6: true,
+                ..RuntimeConfig::default()
             },
         )
         .unwrap();
@@ -1255,5 +1433,191 @@ mod tun_tests {
         )
         .unwrap_err();
         assert!(sb_port_err.contains("1024"), "{sb_port_err}");
+    }
+
+    #[test]
+    fn mihomo_lan_auth_and_allowlist_render_and_fail_closed() {
+        let out = apply_runtime(
+            "authentication:\n  - stale:oldpass123\nproxies: []\n",
+            &RuntimeConfig {
+                allow_lan: true,
+                lan_auth: Some(LanAuth {
+                    username: "crossbow".into(),
+                    password: "StrongPassword123456".into(),
+                }),
+                ..RuntimeConfig::default()
+            },
+        )
+        .unwrap();
+        let doc: Value = serde_yaml::from_str(&out).unwrap();
+        assert_eq!(doc["bind-address"].as_str(), Some("*"));
+        assert_eq!(
+            doc["authentication"],
+            Value::Sequence(vec![Value::from("crossbow:StrongPassword123456")])
+        );
+        assert_eq!(
+            doc["skip-auth-prefixes"],
+            Value::Sequence(vec![Value::from("127.0.0.1/32"), Value::from("::1/128")])
+        );
+        let allowed: Vec<&str> = doc["lan-allowed-ips"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(allowed.contains(&"127.0.0.1/32"));
+        assert!(allowed.contains(&"::1/128"));
+        assert!(allowed.contains(&"192.168.0.0/16"));
+
+        let custom = apply_runtime(
+            "proxies: []\n",
+            &RuntimeConfig {
+                allow_lan: true,
+                lan_auth: Some(LanAuth {
+                    username: "crossbow".into(),
+                    password: "StrongPassword123456".into(),
+                }),
+                lan_allowed_ips: vec!["192.168.50.0/24".into()],
+                ..RuntimeConfig::default()
+            },
+        )
+        .unwrap();
+        let custom_doc: Value = serde_yaml::from_str(&custom).unwrap();
+        let custom_allowed: Vec<&str> = custom_doc["lan-allowed-ips"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(
+            custom_allowed,
+            vec!["127.0.0.1/32", "::1/128", "192.168.50.0/24"]
+        );
+
+        assert!(apply_runtime(
+            "proxies: []\n",
+            &RuntimeConfig {
+                allow_lan: true,
+                lan_auth: Some(LanAuth {
+                    username: "crossbow".into(),
+                    password: "".into(),
+                }),
+                ..RuntimeConfig::default()
+            },
+        )
+        .is_err());
+
+        let off = apply_runtime(
+            "authentication:\n  - stale:oldpass123\nskip-auth-prefixes:\n  - 0.0.0.0/0\nlan-allowed-ips:\n  - 0.0.0.0/0\nproxies: []\n",
+            &RuntimeConfig {
+                allow_lan: false,
+                ..RuntimeConfig::default()
+            },
+        )
+        .unwrap();
+        let off_doc: Value = serde_yaml::from_str(&off).unwrap();
+        assert!(off_doc.get("authentication").is_none());
+        assert!(off_doc.get("skip-auth-prefixes").is_none());
+        assert!(off_doc.get("lan-allowed-ips").is_none());
+    }
+
+    #[test]
+    fn singbox_lan_auth_splits_dual_inbound_and_guards_with_logical_reject() {
+        let base = r#"{
+  "log": { "level": "info", "timestamp": true },
+  "dns": { "final": "proxy-dns" },
+  "inbounds": [
+    { "type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 7897 }
+  ],
+  "outbounds": [{ "type": "direct", "tag": "DIRECT" }],
+  "route": { "final": "DIRECT" },
+  "experimental": { "cache_file": { "enabled": true } }
+}"#;
+        let rt_auth = RuntimeConfig {
+            engine: Engine::SingBox,
+            mixed_port: 7897,
+            allow_lan: true,
+            lan_auth: Some(LanAuth {
+                username: "crossbow".into(),
+                password: "StrongPassword123456".into(),
+            }),
+            ..RuntimeConfig::default()
+        };
+        assert_eq!(rt_auth.effective_lan_port(), 7898);
+        let once = apply_runtime(base, &rt_auth).unwrap();
+        let twice = apply_runtime(&once, &rt_auth).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&twice).unwrap();
+        let inbounds = v["inbounds"].as_array().unwrap();
+        assert_eq!(inbounds.len(), 2);
+        assert_eq!(inbounds[0]["tag"], "mixed-in");
+        assert_eq!(inbounds[0]["listen"], "127.0.0.1");
+        assert_eq!(inbounds[0]["listen_port"], 7897);
+        assert!(inbounds[0].get("users").is_none());
+        assert_eq!(inbounds[1]["tag"], "lan-in");
+        assert_eq!(inbounds[1]["listen"], "::");
+        assert_eq!(inbounds[1]["listen_port"], 7898);
+        assert_eq!(
+            inbounds[1]["users"],
+            serde_json::json!([{ "username": "crossbow", "password": "StrongPassword123456" }])
+        );
+        let rules = v["route"]["rules"].as_array().unwrap();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0]["type"], "logical");
+        assert_eq!(rules[0]["mode"], "and");
+        assert_eq!(rules[0]["action"], "reject");
+        assert_eq!(
+            rules[0]["rules"][0]["inbound"],
+            serde_json::json!(["lan-in"])
+        );
+        assert_eq!(rules[0]["rules"][1]["invert"], true);
+
+        let no_auth = apply_runtime(
+            &twice,
+            &RuntimeConfig {
+                engine: Engine::SingBox,
+                mixed_port: 7897,
+                allow_lan: true,
+                lan_auth: None,
+                ..RuntimeConfig::default()
+            },
+        )
+        .unwrap();
+        let na: serde_json::Value = serde_json::from_str(&no_auth).unwrap();
+        assert_eq!(na["inbounds"].as_array().unwrap().len(), 1);
+        assert_eq!(na["inbounds"][0]["listen"], "::");
+        assert!(na["inbounds"][0].get("users").is_none());
+        assert_eq!(
+            na["route"]["rules"][0]["rules"][0]["inbound"],
+            serde_json::json!(["mixed-in"])
+        );
+
+        let off = apply_runtime(
+            &twice,
+            &RuntimeConfig {
+                engine: Engine::SingBox,
+                mixed_port: 7897,
+                allow_lan: false,
+                ..RuntimeConfig::default()
+            },
+        )
+        .unwrap();
+        let off_v: serde_json::Value = serde_json::from_str(&off).unwrap();
+        assert_eq!(off_v["inbounds"].as_array().unwrap().len(), 1);
+        assert_eq!(off_v["inbounds"][0]["listen"], "127.0.0.1");
+        assert_eq!(off_v["route"]["rules"].as_array().unwrap().len(), 0);
+
+        assert!(apply_runtime(
+            base,
+            &RuntimeConfig {
+                engine: Engine::SingBox,
+                allow_lan: true,
+                lan_auth: Some(LanAuth {
+                    username: "crossbow".into(),
+                    password: "bad".into(),
+                }),
+                ..RuntimeConfig::default()
+            },
+        )
+        .is_err());
     }
 }

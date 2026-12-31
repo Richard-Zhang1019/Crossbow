@@ -25,8 +25,14 @@ try {
   await page.locator(".cb-system-foot", { hasText: "Crossbow v" }).waitFor();
   await page.evaluate(() => {
     const fixture = {
+      engine: "mihomo",
       allow_lan: false,
       mixed_port: 7897,
+      lan_auth_enabled: true,
+      lan_auth_username: "crossbow",
+      lan_auth_password: "StubLanPassword12345678",
+      lan_allowed_ips: [],
+      regenCount: 0,
       failToggle: false,
       failRead: false,
       addresses: [
@@ -37,9 +43,17 @@ try {
     window.__cb.lanFixture = fixture;
     window.__cb.setCommands({
       get_engine_config: () => ({
-        engine: "mihomo",
+        engine: fixture.engine,
         mixed_port: fixture.mixed_port,
         allow_lan: fixture.allow_lan,
+        lan_auth_enabled: fixture.lan_auth_enabled,
+        lan_auth_username: fixture.lan_auth_username,
+        lan_auth_password: fixture.lan_auth_password,
+        lan_allowed_ips: fixture.lan_allowed_ips,
+        lan_port:
+          fixture.engine === "singbox" && fixture.lan_auth_enabled
+            ? fixture.mixed_port + 1
+            : fixture.mixed_port,
         flag_emoji: true,
         unified_delay: true,
         core_installed: true,
@@ -47,6 +61,15 @@ try {
       set_allow_lan: ({ enabled }) => {
         if (fixture.failToggle) throw new Error("Simulated listener restart failure");
         fixture.allow_lan = enabled;
+      },
+      set_lan_security: ({ patch }) => {
+        if (patch.auth_enabled !== undefined) fixture.lan_auth_enabled = patch.auth_enabled;
+        if (patch.username !== undefined) fixture.lan_auth_username = patch.username;
+        if (patch.regenerate_password) {
+          fixture.regenCount += 1;
+          fixture.lan_auth_password = `RegeneratedPass${fixture.regenCount}XYZ123`;
+        }
+        if (patch.allowed_ips !== undefined) fixture.lan_allowed_ips = patch.allowed_ips;
       },
       set_mixed_port: ({ port }) => { fixture.mixed_port = port; },
       lan_addresses: () => {
@@ -83,10 +106,58 @@ try {
   await panel.getByRole("button", { name: "已复制" }).waitFor();
   assert.equal(await page.evaluate(() => window.__cb.clipboard), "192.168.1.24:7897");
 
+  // Credentials are shown when auth is enabled by default.
+  await panel.getByText("crossbow", { exact: true }).waitFor();
+  await panel.getByRole("button", { name: "复制用户名" }).click();
+  assert.equal(await page.evaluate(() => window.__cb.clipboard), "crossbow");
+  await panel.getByRole("button", { name: "复制密码" }).click();
+  assert.equal(await page.evaluate(() => window.__cb.clipboard), "StubLanPassword12345678");
+  await panel.getByRole("button", { name: "复制代理链接" }).first().click();
+  assert.equal(
+    await page.evaluate(() => window.__cb.clipboard),
+    "http://crossbow:StubLanPassword12345678@192.168.1.24:7897",
+  );
+  await panel.getByRole("button", { name: "重新生成" }).click();
+  await panel.getByRole("button", { name: "显示" }).click();
+  await panel.getByText("RegeneratedPass1XYZ123", { exact: true }).waitFor();
+
+  // Allowed subnets inline editor.
+  await panel.getByRole("button", { name: "编辑网段" }).click();
+  await panel.getByLabel("每行一条 IPv4/IPv6 CIDR 或 IP（留空时仅允许默认内网段）。本机回环始终放行。").fill("192.168.10.0/24\n10.20.0.0/16");
+  await panel.getByRole("button", { name: "保存网段" }).click();
+  await panel.getByText("自定义 2 条网段", { exact: true }).waitFor();
+
+  // Disabling auth requires secondary confirmation modal.
+  const authSwitch = panel.getByRole("switch", { name: "要求代理认证" });
+  await authSwitch.click();
+  const modal = page.getByRole("dialog");
+  await modal.getByText("确认关闭局域网认证？").waitFor();
+  if (out) await page.screenshot({ path: `${out}/disable-auth-modal.png`, animations: "disabled" });
+  await modal.getByRole("button", { name: "取消" }).click();
+  assert.equal(await authSwitch.getAttribute("aria-checked"), "true");
+  await authSwitch.click();
+  await page.getByRole("dialog").getByRole("button", { name: "关闭认证" }).click();
+  await panel.getByText("当前未要求密码认证，允许网段内的任意设备均可直接使用此代理端口。").waitFor();
+  await authSwitch.click();
+  await panel.getByRole("group", { name: "代理凭据" }).waitFor();
+
+  // sing-box with auth enabled displays dedicated LAN port and note.
+  await page.evaluate(() => {
+    window.__cb.lanFixture.engine = "singbox";
+  });
+  await panel.getByRole("button", { name: "重新生成" }).click();
+  await panel.getByText("192.168.1.24:7898", { exact: true }).waitFor();
+  await panel.getByText("独立端口 7898", { exact: false }).waitFor();
   await page.getByRole("button", { name: "修改 混合监听端口" }).click();
   const port = page.getByRole("textbox", { name: "混合监听端口" });
   await port.fill("7898");
   await port.press("Enter");
+  await panel.getByText("192.168.1.24:7899", { exact: true }).waitFor();
+  await panel.getByText("独立端口 7899", { exact: false }).waitFor();
+  await page.evaluate(() => {
+    window.__cb.lanFixture.engine = "mihomo";
+  });
+  await panel.getByRole("button", { name: "重新生成" }).click();
   await panel.getByText("192.168.1.24:7898", { exact: true }).waitFor();
 
   const refresh = panel.getByRole("button", { name: "刷新地址" });

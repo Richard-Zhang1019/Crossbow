@@ -53,7 +53,7 @@ pub fn plan_identity(live: LiveCore) -> Plan {
     }
 }
 
-/// 引擎、端口、局域网、TUN 任一变化都不是「只改订阅内容」。
+/// 引擎、端口、局域网（含鉴权/白名单）、TUN 任一变化都不是「只改订阅内容」。
 // before/after 平铺参数对天然对称，结构体化反而加一层包装——豁免。
 #[allow(clippy::too_many_arguments)]
 pub fn needs_new_process(
@@ -63,12 +63,14 @@ pub fn needs_new_process(
     after_port: u16,
     before_lan: bool,
     after_lan: bool,
+    lan_security_changed: bool,
     before_tun: bool,
     after_tun: bool,
 ) -> bool {
     before_engine != after_engine
         || before_port != after_port
         || before_lan != after_lan
+        || ((before_lan || after_lan) && lan_security_changed)
         || before_tun != after_tun
 }
 
@@ -388,6 +390,7 @@ mod tests {
             false,
             false,
             false,
+            false,
             false
         ));
         assert!(needs_new_process(
@@ -395,6 +398,7 @@ mod tests {
             Engine::Mihomo,
             7897,
             7898,
+            false,
             false,
             false,
             false,
@@ -408,6 +412,7 @@ mod tests {
             false,
             true,
             false,
+            false,
             false
         ));
         assert!(needs_new_process(
@@ -415,6 +420,18 @@ mod tests {
             Engine::Mihomo,
             7897,
             7897,
+            true,
+            true,
+            true,
+            false,
+            false
+        ));
+        assert!(needs_new_process(
+            Engine::Mihomo,
+            Engine::Mihomo,
+            7897,
+            7897,
+            false,
             false,
             false,
             false,
@@ -427,6 +444,7 @@ mod tests {
             7897,
             false,
             false,
+            true,
             true,
             true
         ));

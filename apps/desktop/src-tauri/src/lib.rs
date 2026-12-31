@@ -414,6 +414,7 @@ pub fn run() {
             set_activity_reporting,
             set_mixed_port,
             set_allow_lan,
+            set_lan_security,
             autostart_status,
             autostart_set,
             core_binary_info_for,

@@ -353,7 +353,21 @@ export function NetworkSection({
         )}
         <LanSharing
           enabled={engine?.allow_lan ?? false}
-          port={engine?.mixed_port}
+          engine={engine?.engine ?? "mihomo"}
+          port={
+            engine?.mixed_port === undefined
+              ? undefined
+              : engine.engine === "singbox" && (engine.lan_auth_enabled ?? true)
+                ? engine.mixed_port < 65535
+                  ? engine.mixed_port + 1
+                  : engine.mixed_port - 1
+                : engine.mixed_port
+          }
+          mixedPort={engine?.mixed_port}
+          authEnabled={engine?.lan_auth_enabled ?? true}
+          username={engine?.lan_auth_username ?? "crossbow"}
+          password={engine?.lan_auth_password ?? ""}
+          allowedIps={engine?.lan_allowed_ips ?? []}
           onChange={(enabled) =>
             saveSetting(
               "lan",
@@ -361,6 +375,15 @@ export function NetworkSection({
               () => ipc.setAllowLan(enabled),
               load,
               enabled ? t("settings.lanOn") : t("settings.lanOff"),
+            )
+          }
+          onUpdateSecurity={(patch, successMessage) =>
+            saveSetting(
+              "lan-security",
+              t("settings.lanAuth"),
+              () => ipc.setLanSecurity(patch),
+              load,
+              successMessage,
             )
           }
         />
