@@ -185,7 +185,12 @@ export const en = {
   "pkg.export": "Export Config Package",
   "pkg.import": "Import Config Package",
   "pkg.exportHint":
-    "Unencrypted JSON: profiles/subscription credentials, overrides/bindings, process rules and rule-set metadata with validated cache. Excludes SSIDs, DNS, core/ports, system proxy/TUN, permissions, logs and diagnostics. Store privately.",
+    "Encrypted with your password: profiles/subscription credentials, overrides/bindings, process rules and rule-set metadata with validated cache. Excludes SSIDs, DNS, core/ports, system proxy/TUN, permissions, logs and diagnostics. Store the password separately.",
+  "pkg.password": "Package password",
+  "pkg.passwordConfirm": "Confirm password",
+  "pkg.passwordHint": "At least 8 characters. Needed later to import this package.",
+  "pkg.passwordMismatch": "The two passwords do not match.",
+  "pkg.importPassword": "This package is encrypted. Enter its password to preview it.",
   "pkg.chooseSave": "Choose Save Location",
   "pkg.importHint":
     "Matching IDs are replaced; others remain. Rules keep unrelated local entries first, then package order. Missing targets never become DIRECT; confirmation validates the effective configuration and rolls back failures. Preview downloads nothing; retained update schedules may access the network after confirmation. Trust the source: overrides may contain scripts.",
@@ -209,6 +214,8 @@ export const en = {
     "This package would replace an override used by other local profiles. Use a package containing those profiles or remove the conflicting bindings and try again.",
   "pkg.errorRead": "Could not read the config package file.",
   "pkg.errorWrite": "Could not save the config package file.",
+  "pkg.errorPassword": "Enter the config package password.",
+  "pkg.errorDecrypt": "Could not decrypt the config package. Check the password and try again.",
   "pkg.errorStale":
     "Local configuration changed or the preview expired. Choose the file again to review and confirm.",
   "pkg.errorActive": "The current core could not render the selected profile and its overrides.",

@@ -64,15 +64,15 @@ Crossbow does not send subscription URLs, node credentials, or browsing history 
 
 ## Credential handling
 
-Desktop Crossbow does **not** store subscription URLs or node credentials in Windows Credential Manager or macOS Keychain. Those secrets stay in local files.
+Desktop Crossbow encrypts subscription URLs, downloaded subscription content, and node credentials in local store files with AES-256-GCM. The data key is protected with Windows DPAPI for the current user, macOS Keychain, or the Linux kernel keyring when it is available. If the Linux kernel keyring cannot store the key, Crossbow keeps a permission-restricted key file and still encrypts the payloads.
 
 - Windows: `%APPDATA%\com.richard.crossbow\`
 - macOS: `~/Library/Application Support/com.richard.crossbow/`
 - Linux: `~/.local/share/com.richard.crossbow/`, or `$XDG_DATA_HOME/com.richard.crossbow/` when `XDG_DATA_HOME` is set
 
-`store.json` in that directory holds profile URLs, downloaded subscription content, node credentials inside that content, overrides, and rule-set URLs. The file is JSON and is not encrypted by Crossbow. Crossbow keeps up to five snapshots before saving; those snapshots can contain the same credentials. On Unix, owned directories use `0700` and files use `0600`. On Windows, files inherit the parent directory ACL.
+`store.json` in that directory holds profile URLs, downloaded subscription content, node credentials inside that content, overrides, and rule-set URLs. Crossbow seals that file, its snapshots, and leftover corrupt or backup copies. Existing plaintext files still load, then they are rewritten in the sealed form. A failed decrypt leaves the original file in place. On Unix, owned directories use `0700` and files use `0600`. On Windows, files inherit the parent directory ACL.
 
-A config-package export is unencrypted JSON and can contain subscription tokens and node credentials. Runtime copies of the active configuration can also exist under the data directory while the core is running (and under `$INSTDIR\service-runtime` for the Windows service). See [Data & log locations](/guide/data-locations) for the directory layout.
+A config-package export is encrypted with a password you choose. Older unencrypted packages can still be imported. While the core is running, `runtime/config.yaml` stays plaintext because the core reads that file directly; Crossbow seals it after the core stops. The Windows service writes `$INSTDIR\service-runtime` only while its core is running and deletes that runtime copy on stop. See [Data & log locations](/guide/data-locations) for the directory layout.
 
 These credentials are used on the device to fetch subscriptions and run the proxy core. They are not uploaded to the metrics Worker or to a Crossbow account server. The subscription or rule-set host still receives the URL you asked Crossbow to fetch.
 

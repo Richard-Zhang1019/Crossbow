@@ -211,15 +211,18 @@ impl Store {
             Err(error) => return Err(error.into()),
         }
         if present {
-            match Self::load_bytes(&fs::read(&path)?) {
+            let raw = fs::read(&path)?;
+            match Self::load_protected(dir, &raw) {
                 Ok(data) => {
+                    Self::rewrite_legacy_secret_files(dir, &path)?;
                     return Ok(Self {
                         path,
                         data,
                         recovery: None,
-                    })
+                    });
                 }
                 Err(error @ Error::SchemaTooNew { .. }) => return Err(error),
+                Err(error @ Error::Secret(_)) => return Err(error),
                 Err(_) => {}
             }
         }
@@ -227,7 +230,7 @@ impl Store {
         let mut recovered = None;
         for snapshot in Self::snapshots_valid_sorted(dir)? {
             let raw = fs::read(&snapshot)?;
-            match Self::load_bytes(&raw) {
+            match Self::load_protected(dir, &raw) {
                 Ok(data) => {
                     recovered = Some((
                         data,
@@ -242,6 +245,7 @@ impl Store {
                     break;
                 }
                 Err(error @ Error::SchemaTooNew { .. }) => return Err(error),
+                Err(error @ Error::Secret(_)) => return Err(error),
                 Err(_) => {}
             }
         }
@@ -284,7 +288,8 @@ impl Store {
                 ),
             ),
         };
-        crate::secure_write::write_private_atomic(&path, &serde_json::to_vec_pretty(&data)?)?;
+        Self::write_sealed(dir, &path, &data)?;
+        Self::rewrite_legacy_secret_files(dir, &path)?;
         Ok(Self {
             path,
             data,
@@ -353,6 +358,55 @@ impl Store {
         Self::load_bytes(raw.as_bytes())
     }
 
+    fn load_protected(dir: &Path, raw: &[u8]) -> Result<StoreSchema> {
+        if crate::secret_store::is_sealed(raw) {
+            let plain = crate::secret_store::unseal(dir, raw)?;
+            Self::load_bytes(&plain)
+        } else {
+            Self::load_bytes(raw)
+        }
+    }
+
+    fn write_sealed(dir: &Path, path: &Path, data: &StoreSchema) -> Result<()> {
+        let plain = serde_json::to_vec_pretty(data)?;
+        let sealed = crate::secret_store::seal(dir, &plain)?;
+        crate::secure_write::write_private_atomic(path, &sealed).map_err(Error::Io)
+    }
+
+    /// Rewrite leftover plaintext copies after a successful load. A decrypt
+    /// failure never reaches this path, so user files stay untouched.
+    fn rewrite_legacy_secret_files(dir: &Path, primary: &Path) -> Result<()> {
+        Self::seal_file_if_plaintext(dir, primary)?;
+        if let Ok(snapshots) = Self::snapshots_valid_sorted(dir) {
+            for snapshot in snapshots {
+                let _ = Self::seal_file_if_plaintext(dir, &snapshot);
+            }
+        }
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let Some(name) = name.to_str() else { continue };
+                if name.starts_with("store.json.corrupt-") || name.starts_with("store.json.bak-") {
+                    let _ = Self::seal_file_if_plaintext(dir, &entry.path());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn seal_file_if_plaintext(dir: &Path, path: &Path) -> Result<()> {
+        let raw = match fs::read(path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        if raw.is_empty() || crate::secret_store::is_sealed(&raw) {
+            return Ok(());
+        }
+        let sealed = crate::secret_store::seal(dir, &raw)?;
+        crate::secure_write::write_private_atomic(path, &sealed).map_err(Error::Io)
+    }
+
     fn load_bytes(raw: &[u8]) -> Result<StoreSchema> {
         #[derive(serde::Deserialize)]
         struct Version {
@@ -409,14 +463,15 @@ impl Store {
         if let Err(error) = candidate.save_unlocked() {
             let expected =
                 serde_json::to_vec_pretty(&candidate.data).map_err(|error| error.to_string())?;
+            let parent = self.parent_dir().map_err(|error| error.to_string())?;
             let disk = fs::read(&self.path);
             let mut detail = crate::trf!("保存失败：{error}", "Save failed: {error}");
-            if disk.as_deref().ok() == Some(expected.as_slice()) {
-                let previous =
-                    serde_json::to_vec_pretty(&self.data).map_err(|error| error.to_string())?;
-                if let Err(restore) =
-                    crate::secure_write::write_private_atomic(&self.path, &previous)
-                {
+            let disk_plain = disk
+                .as_deref()
+                .ok()
+                .and_then(|raw| crate::secret_store::decode(parent, raw).ok());
+            if disk_plain.as_deref() == Some(expected.as_slice()) {
+                if let Err(restore) = Self::write_sealed(parent, &self.path, &self.data) {
                     detail.push_str(&crate::trf!(
                         "；恢复写入未能确认完成：{restore}",
                         "; rollback write could not be verified: {restore}"
@@ -424,7 +479,7 @@ impl Store {
                 }
             }
             match fs::read(&self.path) {
-                Ok(raw) => match Self::load_bytes(&raw) {
+                Ok(raw) => match Self::load_protected(parent, &raw) {
                     Ok(actual) => self.data = actual,
                     Err(_) => detail.push_str(crate::i18n::tr(
                         "；磁盘配置无法解析，请重新加载后确认状态",
@@ -456,11 +511,7 @@ impl Store {
         }
         // #595/#596：私有原子写入（0600 + 独占临时文件 + 文件/父目录 sync
         // + 失败清理），替代固定名 tmp 的裸 write+rename。
-        crate::secure_write::write_private_atomic(
-            &self.path,
-            &serde_json::to_vec_pretty(&self.data)?,
-        )
-        .map_err(Error::Io)
+        Self::write_sealed(self.parent_dir()?, &self.path, &self.data)
     }
 
     fn rotate_snapshot(&self) -> Result<()> {
@@ -507,7 +558,8 @@ impl Store {
             .ok_or_else(|| {
                 std::io::Error::new(std::io::ErrorKind::NotFound, "Snapshot not found")
             })?;
-        Self::load_str(&fs::read_to_string(path)?)
+        let raw = fs::read(&path)?;
+        Self::load_protected(self.parent_dir()?, &raw)
     }
 
     /// 列出可用快照（设置页「回滚配置」用）。
@@ -583,8 +635,11 @@ mod tests {
         let snaps = store.snapshots().unwrap();
         assert_eq!(snaps.len(), MAX_SNAPSHOTS);
         // 快照内容是上一次保存前的状态。
-        let raw = fs::read_to_string(snaps.last().unwrap()).unwrap();
-        assert!(raw.contains("\"p6\""));
+        let raw = fs::read(snaps.last().unwrap()).unwrap();
+        assert!(crate::secret_store::is_sealed(&raw));
+        let plain = crate::secret_store::unseal(dir.path(), &raw).unwrap();
+        assert!(String::from_utf8(plain).unwrap().contains("\"p6\""));
+        assert!(!raw.windows(4).any(|window| window == b"\"p6\""));
     }
 
     #[cfg(unix)]
@@ -1096,6 +1151,87 @@ mod transaction_tests {
         assert!(result.is_err());
         assert!(store.data().profiles.is_empty());
         assert!(!dir.path().join("store.json").exists());
+    }
+
+    #[test]
+    fn plaintext_store_loads_then_rewrites_sealed() {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = r#"{"schema_version":2,"profiles":[{"id":"p1","name":"p1","kind":"remote","url":"https://example.invalid/sub?token=legacy-secret","content":"proxies:\n- name: n\n  type: ss\n  password: node-secret"}],"overrides":[],"active_profile":"p1"}"#;
+        fs::write(dir.path().join("store.json"), raw).unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        assert_eq!(store.data().active_profile.as_deref(), Some("p1"));
+        assert_eq!(
+            store.data().profiles[0].url.as_deref(),
+            Some("https://example.invalid/sub?token=legacy-secret")
+        );
+        let sealed = fs::read(dir.path().join("store.json")).unwrap();
+        assert!(crate::secret_store::is_sealed(&sealed));
+        assert!(!sealed
+            .windows(b"legacy-secret".len())
+            .any(|window| window == b"legacy-secret"));
+        assert!(!sealed
+            .windows(b"node-secret".len())
+            .any(|window| window == b"node-secret"));
+        let reopened = Store::open(dir.path()).unwrap();
+        assert_eq!(
+            reopened.data().profiles[0].url.as_deref(),
+            Some("https://example.invalid/sub?token=legacy-secret")
+        );
+    }
+
+    #[test]
+    fn sealed_round_trip_keeps_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        store.data_mut().profiles.push(crate::model::Profile {
+            id: "p1".into(),
+            name: "p1".into(),
+            kind: crate::ProfileKind::Remote,
+            url: Some("https://example.invalid/sub?token=round-trip-secret".into()),
+            content: "password: node-round-trip".into(),
+            update_interval_min: 0,
+            override_ids: Vec::new(),
+            last_updated: None,
+            traffic: None,
+            last_update: None,
+            trust_inbounds: false,
+        });
+        store.data_mut().active_profile = Some("p1".into());
+        store.save().unwrap();
+        let sealed = fs::read(dir.path().join("store.json")).unwrap();
+        assert!(crate::secret_store::is_sealed(&sealed));
+        assert!(!sealed
+            .windows(b"round-trip-secret".len())
+            .any(|window| window == b"round-trip-secret"));
+        let reopened = Store::open(dir.path()).unwrap();
+        assert_eq!(
+            reopened.data().profiles[0].url.as_deref(),
+            Some("https://example.invalid/sub?token=round-trip-secret")
+        );
+        assert!(reopened.data().profiles[0]
+            .content
+            .contains("node-round-trip"));
+    }
+
+    #[test]
+    fn decrypt_failure_does_not_wipe_or_replace_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        store.data_mut().active_profile = Some("keep-me".into());
+        store.save().unwrap();
+        let path = dir.path().join("store.json");
+        let mut sealed = fs::read(&path).unwrap();
+        let last = sealed.len() - 1;
+        sealed[last] ^= 0xff;
+        fs::write(&path, &sealed).unwrap();
+        let before = fs::read(&path).unwrap();
+        let err = Store::open(dir.path()).unwrap_err();
+        assert!(matches!(err, Error::Secret(_)));
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(dir.path().read_dir().unwrap().flatten().all(|entry| !entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with("store.json.corrupt-")));
     }
 
     #[test]

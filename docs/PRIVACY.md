@@ -1,10 +1,10 @@
 # Privacy & Telemetry Disclosure / 隐私与数据披露说明
 
-This disclosure describes Crossbow desktop builds from v0.16.3 and the current `main` sources that the website is generated from. Between v0.16.3 and current `main`, the privacy-relevant network fields, endpoints, credential storage, and retention rules below are the same; later `main` only changed HTTP client call syntax for the same reporting request.
+This disclosure describes Crossbow desktop builds from current `main` sources that the website is generated from. Released v0.16.3 still stores subscription URLs and node credentials as unencrypted JSON. Current `main` encrypts those local copies as described in section 4. Network fields, endpoints, and retention rules otherwise match v0.16.3, aside from an HTTP client syntax change for the same reporting request.
 
 Crossbow is a local-first proxy desktop client. Subscription URLs, proxy nodes, routing rules, DNS settings, logs, and browsing traffic are stored on the device. Crossbow does not operate a user-account backend and does not upload those files to a Crossbow server.
 
-本文对照 v0.16.3 与当前 `main` 源码，记录 Crossbow 的外部网络处理、传输数据、处理方、凭据保存、保留/删除和用户控制。v0.16.3 与当前 `main` 在这些隐私相关行为上一致；`main` 之后仅把同一上报请求的 HTTP 客户端写法换成新 API。
+本文对照当前 `main` 源码，记录 Crossbow 的外部网络处理、传输数据、处理方、凭据保存、保留/删除和用户控制。已发布的 v0.16.3 仍把订阅链接和节点凭据存成未加密 JSON。当前 `main` 按第 4 节加密这些本机副本。其余网络字段、目的地和保留规则与 v0.16.3 一致，仅同一上报请求的 HTTP 客户端写法有变化。
 
 Crossbow 是本地优先的代理桌面客户端。订阅链接、节点、分流规则、DNS 设置、日志和访问流量保存在本机。Crossbow 没有用户账号后端，也不会把这些文件上传到 Crossbow 服务器。
 
@@ -134,9 +134,9 @@ Cloudflare、GitHub、Netlify、订阅服务商、规则集托管方、地理数
 
 ## 4. Credential handling / 凭据处理
 
-Desktop Crossbow does **not** store subscription URLs or node credentials in Windows Credential Manager, macOS Keychain, or another OS secret store. Repository search finds no `keyring` dependency. `docs/DESIGN.md` still mentions Credential Manager / Keychain as a design target; that path is not implemented in the current desktop code.
+Desktop Crossbow encrypts subscription URLs, downloaded subscription content, node credentials, and other secrets in local store files with AES-256-GCM. The data key is protected with the operating system where that is the normal method: Windows DPAPI for the current user, macOS Keychain, and the Linux kernel keyring when it is available. If the Linux kernel keyring cannot store the key, Crossbow keeps a `0600` key file beside the data directory and still encrypts the payloads. Crossbow does not use a home-made cipher.
 
-桌面端 **不会** 把订阅链接或节点凭据存进 Windows 凭据管理器、macOS 钥匙串或其他系统密钥库。仓库中检索不到 `keyring` 依赖。`docs/DESIGN.md` 仍把凭据管理器 / 钥匙串写成设计目标；当前桌面代码没有实现这条路径。
+桌面端用 AES-256-GCM 加密本机存储中的订阅链接、下载的订阅内容、节点凭据和其他秘密。数据密钥在系统提供常规保护时交给操作系统：Windows 使用当前用户的 DPAPI，macOS 使用钥匙串，Linux 在可用时使用内核密钥环。若 Linux 内核密钥环无法保存该密钥，Crossbow 会在数据目录旁保留权限为 `0600` 的密钥文件，载荷仍加密。Crossbow 不使用自制密码算法。
 
 Actual storage / 实际保存方式:
 
@@ -145,19 +145,19 @@ Actual storage / 实际保存方式:
   - Windows: `%APPDATA%\com.richard.crossbow\`
   - macOS: `~/Library/Application Support/com.richard.crossbow/`
   - Linux: `~/.local/share/com.richard.crossbow/`, or `$XDG_DATA_HOME/com.richard.crossbow/` when `XDG_DATA_HOME` is set
-- `store.json` is pretty-printed JSON. It is not encrypted by Crossbow.
-- Before each save, Crossbow keeps up to 5 snapshots under `snapshots/`. Those snapshots can contain the same credentials.
+- `store.json`, its snapshots, and leftover `store.json.corrupt-*` / `store.json.bak-*` copies are sealed. Existing plaintext files still load, then Crossbow rewrites them in the sealed form. A failed decrypt leaves the file unchanged and does not replace it with defaults.
+- Before each save, Crossbow keeps up to 5 snapshots under `snapshots/`. Those snapshots use the same protection as `store.json`.
 - Unix: owned directories `0700`, files `0600`. Windows: files inherit the parent directory ACL; the code does not apply a separate Windows ACL migration.
-- Config-package export is unencrypted JSON and can contain subscription tokens and node credentials.
-- Runtime copies of the active configuration can also exist under the data directory while the core is running.
+- Config-package export is encrypted with a password you choose, using PBKDF2-SHA256 and AES-256-GCM. Older unencrypted packages can still be imported. The package has to stay portable across machines, so it is not bound to this computer's DPAPI, Keychain, or keyring.
+- While the proxy core is running, `runtime/config.yaml` must stay plaintext because mihomo and sing-box read that file directly. After the core stops, and on the next start if no core was adopted, Crossbow seals that runtime copy. The Windows service writes `$INSTDIR\service-runtime\<SID>\runtime.yaml` only while the service-managed core is running and deletes it on stop; leftover copies from a crash are removed the next time the service starts.
 
 - 远程配置 URL、下载的订阅内容、内容中的节点凭据、覆写和规则集 URL 保存在本机 `store.json`。
 - 数据目录：Windows 为 `%APPDATA%\com.richard.crossbow\`；macOS 为 `~/Library/Application Support/com.richard.crossbow/`；Linux 为 `~/.local/share/com.richard.crossbow/`（若设置了 `XDG_DATA_HOME`，则为该目录下的 `com.richard.crossbow/`）。
-- `store.json` 是格式化 JSON，Crossbow 不对其加密。
-- 每次保存前最多保留 5 份 `snapshots/` 快照，快照里可以含有相同凭据。
+- `store.json`、快照，以及遗留的 `store.json.corrupt-*` / `store.json.bak-*` 副本都会密封保存。旧的明文文件仍可加载，随后会被改写成密封形式。解密失败时保留原文件，不会改写成默认配置。
+- 每次保存前最多保留 5 份 `snapshots/` 快照，保护方式与 `store.json` 相同。
 - Unix：自有目录 `0700`、文件 `0600`。Windows：文件继承父目录 ACL；代码不做单独的 Windows ACL 迁移。
-- 配置包导出是未加密 JSON，可能包含订阅令牌和节点凭据。
-- 内核运行期间，数据目录下还可能有当前配置的运行时副本。
+- 配置包导出使用你设置的密码加密，算法为 PBKDF2-SHA256 与 AES-256-GCM。旧的未加密配置包仍可导入。配置包需要能在另一台机器上打开，因此不绑定本机的 DPAPI、钥匙串或密钥环。
+- 代理内核运行期间，`runtime/config.yaml` 必须保持明文，因为 mihomo 和 sing-box 直接读取该文件。内核停止后，以及下次启动且没有收养到仍在运行的内核时，Crossbow 会密封这份运行时副本。Windows 服务只在服务托管内核运行期间写入 `$INSTDIR\service-runtime\<SID>\runtime.yaml`，停止时删除；崩溃留下的副本会在服务下次启动时删除。
 
 These credentials are used locally to fetch subscriptions and to run the proxy core. They are not sent to the metrics Worker or to a Crossbow account server. A subscription or rule-set host necessarily receives the URL you asked Crossbow to fetch.
 

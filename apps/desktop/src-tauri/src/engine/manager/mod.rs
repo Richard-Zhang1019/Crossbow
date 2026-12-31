@@ -164,6 +164,19 @@ pub(crate) type CoreSpawner = Box<dyn FnMut(&Path, &Path) -> Result<u32, String>
 type ServiceStopHook = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 
 impl Shared {
+    fn seal_runtime_config_at_rest(&self) {
+        let Some(data_dir) = self.work_dir.parent() else {
+            return;
+        };
+        if self.work_dir.file_name().and_then(|name| name.to_str()) != Some("runtime") {
+            return;
+        }
+        for name in ["config.yaml", "config-notun.yaml"] {
+            let path = self.work_dir.join(name);
+            let _ = crossbow_core::secret_store::seal_file_if_plaintext(data_dir, &path);
+        }
+    }
+
     fn next_generation(&self) -> u64 {
         let generation = NEXT_SESSION_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
         // fetch_max avoids letting a concurrent, older allocation roll this

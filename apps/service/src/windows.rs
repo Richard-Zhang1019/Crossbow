@@ -457,6 +457,19 @@ fn sid() -> Result<String, String> {
     }))
 }
 
+fn remove_leftover_runtime_configs(runtime: &Path) {
+    let Ok(entries) = std::fs::read_dir(runtime) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            let leftover = path.join("runtime.yaml");
+            let _ = std::fs::remove_file(leftover);
+        }
+    }
+}
+
 fn read_limited(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     no_leaf_reparse(path)?;
     let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
@@ -530,6 +543,10 @@ impl Broker {
         restrict_service_only_acl(&runtime).map_err(|e| {
             BrokerInitError::new(31, format!("secure service runtime directory: {e}"))
         })?;
+        // A previous crash can leave runtime.yaml with node credentials.
+        // The core needs that file in plaintext while it runs, so leftovers
+        // are removed instead of kept on disk.
+        remove_leftover_runtime_configs(&runtime);
         Ok(Self {
             dir,
             runtime,

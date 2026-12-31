@@ -74,6 +74,33 @@ pub enum PackageError {
     SharedOverride,
     #[error("pkg.errorPolicies")]
     Policies,
+    #[error("pkg.errorPassword")]
+    Password,
+    #[error("pkg.errorDecrypt")]
+    Decrypt,
+}
+
+pub fn package_needs_password(text: &[u8]) -> bool {
+    crate::secret_store::is_sealed_package(text)
+}
+
+pub fn open_package_bytes(text: &[u8], password: Option<&str>) -> Result<Vec<u8>, PackageError> {
+    if text.len() > MAX_PACKAGE_BYTES {
+        return Err(PackageError::Size);
+    }
+    if crate::secret_store::is_sealed_package(text) {
+        let password = password
+            .filter(|value| !value.is_empty())
+            .ok_or(PackageError::Password)?;
+        crate::secret_store::unseal_package(text, password).map_err(|_| PackageError::Decrypt)
+    } else {
+        Ok(text.to_vec())
+    }
+}
+
+pub fn export_sealed_package(data: &StoreSchema, password: &str) -> Result<Vec<u8>, PackageError> {
+    let text = export_package(data)?;
+    crate::secret_store::seal_package(text.as_bytes(), password).map_err(|_| PackageError::Password)
 }
 
 pub fn export_package(data: &StoreSchema) -> Result<String, PackageError> {
@@ -1195,5 +1222,29 @@ mod portable_policy_tests {
             singbox_payload.validate_for_engine(crate::Engine::SingBox),
             Err(PackageError::Policies)
         ));
+    }
+
+    #[test]
+    fn sealed_package_round_trip_and_legacy_plaintext_still_opens() {
+        let data = source();
+        let exported = export_package(&data).unwrap();
+        let sealed = export_sealed_package(&data, "package-secret").unwrap();
+        assert!(package_needs_password(&sealed));
+        assert!(!String::from_utf8_lossy(&sealed).contains("package_version"));
+        let opened = open_package_bytes(&sealed, Some("package-secret")).unwrap();
+        assert_eq!(opened, exported.as_bytes());
+        assert!(ConfigPayload::parse(&opened).is_ok());
+        assert!(matches!(
+            open_package_bytes(&sealed, None),
+            Err(PackageError::Password)
+        ));
+        assert!(matches!(
+            open_package_bytes(&sealed, Some("wrong-password")),
+            Err(PackageError::Decrypt)
+        ));
+        assert_eq!(
+            open_package_bytes(exported.as_bytes(), None).unwrap(),
+            exported.as_bytes()
+        );
     }
 }

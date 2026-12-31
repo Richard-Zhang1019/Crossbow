@@ -21,6 +21,7 @@ pub mod rule_sets;
 pub mod runtime;
 mod safe_http;
 pub mod script_override;
+pub mod secret_store;
 pub mod secure_write;
 mod share_links;
 pub mod singbox_convert;
@@ -61,6 +62,8 @@ pub enum Error {
     ProfileNotFound(String),
     #[error("store schema {found} is newer than supported {supported}")]
     SchemaTooNew { found: u32, supported: u32 },
+    #[error("secret storage: {0}")]
+    Secret(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

@@ -31,6 +31,9 @@ try{
    },lang);
    await page.getByRole('button',{name:menuLabel,exact:true}).click();
    await page.getByRole('button',{name:exportEntry,exact:false}).click();await dialog.waitFor();
+   const passwordInputs=dialog.locator('input[type=password]');
+   await passwordInputs.nth(0).fill('package-secret');
+   await passwordInputs.nth(1).fill('package-secret');
    const startExp=await page.evaluate(()=>window.__cb.calls.export_config_package??0);
    await dialog.getByRole('button',{name:exportBtn,exact:true}).click();
    await page.waitForFunction(n=>(window.__cb.calls.export_config_package??0)>n,startExp);
@@ -39,10 +42,14 @@ try{
    assert.equal(await page.evaluate(()=>(window.__cb.payloadLog.notification_resolve??[]).filter(p=>p?.source==='pkg-export').length),0,`${lang}: export cancel must not resolve pkg-export`);
    assert.equal(await page.evaluate(()=>(window.__cb.payloadLog.notification_publish??[]).filter(p=>p?.notice?.source==='pkg-export').length),0,`${lang}: export cancel must not publish notice`);
    await page.evaluate(()=>{window.__cb.packageFixture.exportMode='fail';});
+   await dialog.locator('input[type=password]').nth(0).fill('package-secret');
+   await dialog.locator('input[type=password]').nth(1).fill('package-secret');
    await dialog.getByRole('button',{name:exportBtn,exact:true}).click();
    await page.waitForFunction(()=>(window.__cb.payloadLog.notification_publish??[]).some(p=>p?.notice?.source==='pkg-export'&&p?.notice?.kind==='error'));
    assert.equal(await dialog.count(),1,`${lang}: export failure must keep modal open`);
    await page.evaluate(()=>{window.__cb.packageFixture.exportMode='ok';});
+   await dialog.locator('input[type=password]').nth(0).fill('package-secret');
+   await dialog.locator('input[type=password]').nth(1).fill('package-secret');
    await dialog.getByRole('button',{name:exportBtn,exact:true}).click();
    await dialog.waitFor({state:'detached'});
    await page.waitForFunction(()=>(window.__cb.payloadLog.notification_resolve??[]).some(p=>p?.source==='pkg-export'));
