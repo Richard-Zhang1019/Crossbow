@@ -543,6 +543,30 @@ pub(crate) async fn set_tun(app: AppHandle, enable: bool) -> Result<(), String> 
     .map_err(|e| e.to_string())?
 }
 
+/// 撤销 macOS TUN 授权并清理系统级与遗留用户目录 setuid 副本（#983）。
+#[tauri::command]
+pub(crate) async fn revoke_tun_authorization(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        #[cfg(target_os = "macos")]
+        {
+            let result = crate::network::tun::revoke_authorization(&state);
+            let actual = effective_tun_enabled(&state);
+            let _ = app.emit("tun://status", actual);
+            refresh_tray(&app);
+            notifications::result(&app, "tun-revoke", "tray.tun", result.clone());
+            result
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = state;
+            Err("TUN authorization revocation is only used on macOS".into())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn set_tun_blocking(app: &AppHandle, state: &AppState, enable: bool) -> Result<(), String> {
     set_tun_with_source(app, state, enable, "tun-switch")
 }

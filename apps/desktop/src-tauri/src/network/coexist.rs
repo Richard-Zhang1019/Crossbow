@@ -41,6 +41,7 @@ fn is_default_destination(destination: &str) -> bool {
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 fn is_own_core_path(line: &str) -> bool {
     line.contains("/Crossbow.app/")
+        || line.contains("/Library/Application Support/Crossbow/core/")
         || line.contains("com.richard.crossbow")
         || line.contains("com.crossbow.app")
 }

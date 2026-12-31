@@ -1,10 +1,17 @@
-//! macOS TUN 授权与版本化 setuid 内核副本管理。
+//! macOS TUN 授权与系统级 root 持有目录内的版本化 setuid 内核管理（#983）。
 
 use std::path::{Path, PathBuf};
 
 use crate::AppState;
 
-/// 内核二进制的 setuid 状态（必须为 root 属主、非符号链接、常规文件、无组写/其他用户写/全局可执行）。
+pub(crate) const SYSTEM_TUN_APP_ROOT: &str = "/Library/Application Support/Crossbow";
+pub(crate) const SYSTEM_TUN_ROOT: &str = "/Library/Application Support/Crossbow/core";
+
+pub(crate) fn system_tun_root() -> &'static Path {
+    Path::new(SYSTEM_TUN_ROOT)
+}
+
+#[cfg(test)]
 pub(super) fn current_uid() -> u32 {
     unsafe { libc::geteuid() }
 }
@@ -44,43 +51,48 @@ pub fn is_setuid(bin: &std::path::Path) -> bool {
     )
 }
 
-pub(super) fn is_private_owned_dir(dir: &Path) -> bool {
+pub(super) fn is_owned_dir_mode(
+    dir: &Path,
+    expected_uid: u32,
+    expected_gid: Option<u32>,
+    expected_mode: u32,
+) -> bool {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let Ok(meta) = std::fs::symlink_metadata(dir) else {
         return false;
     };
     !meta.file_type().is_symlink()
         && meta.is_dir()
-        && meta.uid() == current_uid()
-        && (meta.permissions().mode() & 0o7777) == 0o700
+        && meta.uid() == expected_uid
+        && expected_gid.is_none_or(|g| meta.gid() == g)
+        && (meta.permissions().mode() & 0o7777) == expected_mode
 }
 
-/// 路径是否指向 `data_dir/tun-binaries/`（兼容 `data_dir` 或目标路径祖先含符号链接的规范化路径）。
-pub(crate) fn is_tun_binary_path(data_dir: &Path, path: &Path) -> bool {
-    let raw_tun_dir = data_dir.join("tun-binaries");
-    if path.starts_with(&raw_tun_dir) {
+pub(super) fn is_root_owned_dir(dir: &Path, expected_gid: Option<u32>, expected_mode: u32) -> bool {
+    is_owned_dir_mode(dir, 0, expected_gid, expected_mode)
+}
+
+#[cfg(test)]
+pub(super) fn is_private_owned_dir(dir: &Path) -> bool {
+    is_owned_dir_mode(dir, current_uid(), None, 0o700)
+}
+
+fn path_under_dir(dir: &Path, path: &Path) -> bool {
+    if path.starts_with(dir) {
         return true;
     }
-    let Ok(canonical_tun_dir) = std::fs::canonicalize(data_dir).map(|d| d.join("tun-binaries"))
-    else {
+    let Ok(canon_dir) = std::fs::canonicalize(dir) else {
         return false;
     };
-    path.starts_with(&canonical_tun_dir)
+    path.starts_with(&canon_dir)
         || std::fs::canonicalize(path)
             .ok()
-            .is_some_and(|canon| canon.starts_with(&canonical_tun_dir))
+            .is_some_and(|canon| canon.starts_with(&canon_dir))
 }
 
-fn verify_private_owned_dir(dir: &Path) -> Result<(), String> {
-    if is_private_owned_dir(dir) {
-        Ok(())
-    } else {
-        Err(crate::trf!(
-            "TUN 目录权限或属主无效：{}",
-            "TUN directory ownership or permissions are invalid: {}",
-            dir.display()
-        ))
-    }
+/// 路径是否指向系统级 `/Library/Application Support/Crossbow/core/` 或遗留 `data_dir/tun-binaries/`。
+pub(crate) fn is_tun_binary_path(data_dir: &Path, path: &Path) -> bool {
+    path_under_dir(system_tun_root(), path) || path_under_dir(&data_dir.join("tun-binaries"), path)
 }
 
 fn safe_path_str(path: &Path) -> Result<&str, String> {
@@ -141,16 +153,30 @@ pub(super) fn validate_sha256_hex(hex: &str) -> Result<(), String> {
 }
 
 pub(super) struct TunTarget {
-    canonical_data_dir: PathBuf,
     source: PathBuf,
     source_sha256: String,
-    tun_binaries_dir: PathBuf,
+    app_root: PathBuf,
+    core_dir: PathBuf,
     version_dir: PathBuf,
     target: PathBuf,
 }
 
-/// 解析要授权的权威源内核并确定版本化目标路径（仅读取摘要与版本号，不在用户目录预先落盘）。
+/// 解析要授权的权威源内核并确定系统级版本化目标路径（仅读取摘要与版本号，不写入用户目录）。
 pub(super) fn resolve_tun_target(data_dir: &Path, source: &Path) -> Result<TunTarget, String> {
+    resolve_tun_target_in(
+        data_dir,
+        Path::new(SYSTEM_TUN_APP_ROOT),
+        system_tun_root(),
+        source,
+    )
+}
+
+pub(super) fn resolve_tun_target_in(
+    data_dir: &Path,
+    app_root: &Path,
+    core_dir: &Path,
+    source: &Path,
+) -> Result<TunTarget, String> {
     let need = if crate::engine::download::is_core_bin(source, "sing-box") {
         "sing-box"
     } else if crate::engine::download::is_core_bin(source, "mihomo") {
@@ -168,8 +194,8 @@ pub(super) fn resolve_tun_target(data_dir: &Path, source: &Path) -> Result<TunTa
             "Failed to canonicalize app data directory: {e}"
         )
     })?;
-    safe_path_str(&canonical_data_dir)?;
-    let tun_binaries_dir = canonical_data_dir.join("tun-binaries");
+    safe_path_str(app_root)?;
+    safe_path_str(core_dir)?;
     let source_is_tun_copy = is_tun_binary_path(data_dir, source);
     let effective_source = if source_is_tun_copy {
         crate::engine::download::resolve_core_for(&canonical_data_dir, Some(need))
@@ -221,13 +247,13 @@ pub(super) fn resolve_tun_target(data_dir: &Path, source: &Path) -> Result<TunTa
     let name = canonical_source.file_name().ok_or_else(|| {
         crate::tr_msg("内核路径缺少文件名", "Core path is missing a filename").to_string()
     })?;
-    let version_dir = tun_binaries_dir.join(&version);
+    let version_dir = core_dir.join(&version);
     let target = version_dir.join(name);
     Ok(TunTarget {
-        canonical_data_dir,
         source: canonical_source,
         source_sha256,
-        tun_binaries_dir,
+        app_root: app_root.to_path_buf(),
+        core_dir: core_dir.to_path_buf(),
         version_dir,
         target,
     })
@@ -235,32 +261,102 @@ pub(super) fn resolve_tun_target(data_dir: &Path, source: &Path) -> Result<TunTa
 
 pub(super) fn build_authorize_script(
     source: &Path,
-    tun_binaries_dir: &Path,
+    app_root: &Path,
+    core_dir: &Path,
     version_dir: &Path,
     target: &Path,
     expected_sha256: &str,
-    owner_uid: u32,
     owner_gid: u32,
 ) -> Result<String, String> {
+    build_authorize_script_for_uid(
+        source,
+        app_root,
+        core_dir,
+        version_dir,
+        target,
+        expected_sha256,
+        0,
+        owner_gid,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_authorize_script_for_uid(
+    source: &Path,
+    app_root: &Path,
+    core_dir: &Path,
+    version_dir: &Path,
+    target: &Path,
+    expected_sha256: &str,
+    root_uid: u32,
+    owner_gid: u32,
+) -> Result<String, String> {
+    if core_dir.parent() != Some(app_root)
+        || version_dir.parent() != Some(core_dir)
+        || target.parent() != Some(version_dir)
+    {
+        return Err(crate::tr_msg(
+            "TUN 授权目录层级无效",
+            "Invalid TUN authorization directory hierarchy",
+        )
+        .to_string());
+    }
     let src = crate::engine::manager::shell_quote(safe_path_str(source)?);
-    let root_dir = crate::engine::manager::shell_quote(safe_path_str(tun_binaries_dir)?);
+    let app_dir = crate::engine::manager::shell_quote(safe_path_str(app_root)?);
+    let root_dir = crate::engine::manager::shell_quote(safe_path_str(core_dir)?);
     let ver_dir = crate::engine::manager::shell_quote(safe_path_str(version_dir)?);
     let dst = crate::engine::manager::shell_quote(safe_path_str(target)?);
     validate_sha256_hex(expected_sha256)?;
     let expected = crate::engine::manager::shell_quote(expected_sha256);
+    let root_mode_cmd = if root_uid == 0 {
+        "/usr/sbin/chown -- \"0:$owner_gid\" \"$stage/core\"\n/bin/chmod -- 4750 \"$stage/core\""
+    } else {
+        "/bin/chmod -- 0750 \"$stage/core\""
+    };
+    let app_chown = if root_uid == 0 {
+        "/usr/sbin/chown -- 0:0 \"$app_dir\""
+    } else {
+        ":"
+    };
+    let dir_chown = if root_uid == 0 {
+        "/usr/sbin/chown -- \"0:$owner_gid\""
+    } else {
+        ":"
+    };
     Ok(format!(
         "set -eu\n\
-umask 077\n\
+umask 022\n\
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin\n\
 unset PERL5OPT PERL5LIB PERLLIB ENV BASH_ENV IFS\n\
 src={src}\n\
-root_dir={root_dir}\n\
+app_dir={app_dir}\n\
+core_dir={root_dir}\n\
 ver_dir={ver_dir}\n\
 target={dst}\n\
 expected={expected}\n\
-owner_uid={owner_uid}\n\
+root_uid={root_uid}\n\
 owner_gid={owner_gid}\n\
-stage=$(/usr/bin/mktemp -d /private/tmp/crossbow-tun-auth.XXXXXX)\n\
+parent_dir=$(/usr/bin/dirname -- \"$app_dir\")\n\
+[ \"$(/usr/bin/stat -f '%HT:%u' -- \"$parent_dir\")\" = \"Directory:$root_uid\" ] || exit 1\n\
+[ ! -L \"$app_dir\" ] || exit 1\n\
+if [ ! -e \"$app_dir\" ]; then\n\
+  /bin/mkdir -m 0755 -- \"$app_dir\"\n\
+  {app_chown}\n\
+fi\n\
+[ \"$(/usr/bin/stat -f '%HT:%u:%Lp' -- \"$app_dir\")\" = \"Directory:$root_uid:755\" ] || exit 1\n\
+[ ! -L \"$core_dir\" ] || exit 1\n\
+if [ ! -e \"$core_dir\" ]; then\n\
+  /bin/mkdir -m 0750 -- \"$core_dir\"\n\
+  {dir_chown} \"$core_dir\"\n\
+fi\n\
+[ \"$(/usr/bin/stat -f '%HT:%u:%Lp' -- \"$core_dir\")\" = \"Directory:$root_uid:750\" ] || exit 1\n\
+[ ! -L \"$ver_dir\" ] || exit 1\n\
+if [ ! -e \"$ver_dir\" ]; then\n\
+  /bin/mkdir -m 0750 -- \"$ver_dir\"\n\
+  {dir_chown} \"$ver_dir\"\n\
+fi\n\
+[ \"$(/usr/bin/stat -f '%HT:%u:%Lp' -- \"$ver_dir\")\" = \"Directory:$root_uid:750\" ] || exit 1\n\
+stage=$(/usr/bin/mktemp -d \"$core_dir/.stage.XXXXXX\")\n\
 trap '/bin/rm -rf -- \"$stage\"' EXIT\n\
 trap 'exit 130' INT\n\
 trap 'exit 143' TERM\n\
@@ -272,63 +368,107 @@ trap 'exit 129' HUP\n\
 [ -f \"$stage/core\" ] || exit 1\n\
 actual=$(/usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/shasum -a 256 < \"$stage/core\" | /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/awk '{{print $1}}')\n\
 [ \"$actual\" = \"$expected\" ] || exit 1\n\
-/usr/sbin/chown -- \"0:$owner_gid\" \"$stage/core\"\n\
-/bin/chmod -- 4750 \"$stage/core\"\n\
-for d in \"$root_dir\" \"$ver_dir\"; do\n\
-  [ \"$(/usr/bin/stat -f '%HT:%u:%Lp' -- \"$d\")\" = \"Directory:$owner_uid:700\" ] || exit 1\n\
-done\n\
+{root_mode_cmd}\n\
+[ \"$(/usr/bin/stat -f '%HT:%u:%Lp' -- \"$app_dir\")\" = \"Directory:$root_uid:755\" ] || exit 1\n\
+[ \"$(/usr/bin/stat -f '%HT:%u:%Lp' -- \"$core_dir\")\" = \"Directory:$root_uid:750\" ] || exit 1\n\
+[ \"$(/usr/bin/stat -f '%HT:%u:%Lp' -- \"$ver_dir\")\" = \"Directory:$root_uid:750\" ] || exit 1\n\
 [ ! -L \"$target\" ] || exit 1\n\
 [ ! -d \"$target\" ] || exit 1\n\
 /bin/mv -f -- \"$stage/core\" \"$target\"\n\
 [ ! -L \"$target\" ] || exit 1\n\
-[ -f \"$target\" ] || exit 1"
+[ -f \"$target\" ] || exit 1\n\
+for old in \"$core_dir\"/*; do\n\
+  [ -e \"$old\" ] || [ -L \"$old\" ] || continue\n\
+  [ \"$old\" = \"$ver_dir\" ] && continue\n\
+  [ ! -L \"$old\" ] || continue\n\
+  [ -d \"$old\" ] || continue\n\
+  /bin/rm -rf -- \"$old\"\n\
+done"
     ))
 }
 
-/// Remove authorized kernel copies for older versions once the current copy is
-/// ready. Version directories are created by this app under data_dir, and the
-/// current version is retained so a failed/partial upgrade cannot delete the
-/// binary that is about to be launched.
-pub(super) fn cleanup_stale_tun_binaries(data_dir: &Path, current_bin: &Path) {
-    let binaries_dir = data_dir.join("tun-binaries");
-    let Ok(meta) = std::fs::symlink_metadata(&binaries_dir) else {
+pub(super) fn build_revoke_script(app_root: &Path, core_dir: &Path) -> Result<String, String> {
+    build_revoke_script_for_uid(app_root, core_dir, 0)
+}
+
+pub(super) fn build_revoke_script_for_uid(
+    app_root: &Path,
+    core_dir: &Path,
+    expected_uid: u32,
+) -> Result<String, String> {
+    if core_dir.parent() != Some(app_root) {
+        return Err(crate::tr_msg(
+            "TUN 撤销目录层级无效",
+            "Invalid TUN revoke directory hierarchy",
+        )
+        .to_string());
+    }
+    let app_dir = crate::engine::manager::shell_quote(safe_path_str(app_root)?);
+    let root_dir = crate::engine::manager::shell_quote(safe_path_str(core_dir)?);
+    Ok(format!(
+        "set -eu\n\
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin\n\
+app_dir={app_dir}\n\
+core_dir={root_dir}\n\
+expected_uid={expected_uid}\n\
+[ ! -L \"$app_dir\" ] || exit 1\n\
+[ ! -L \"$core_dir\" ] || exit 1\n\
+if [ -e \"$core_dir\" ]; then\n\
+  [ \"$(/usr/bin/stat -f '%HT:%u' -- \"$core_dir\")\" = \"Directory:$expected_uid\" ] || exit 1\n\
+  /bin/rm -rf -- \"$core_dir\"\n\
+fi\n\
+if [ -d \"$app_dir\" ]; then\n\
+  /bin/rmdir -- \"$app_dir\" 2>/dev/null || true\n\
+fi"
+    ))
+}
+
+/// 清理遗留的用户目录 `<data_dir>/tun-binaries`，消除用户目录内残留 setuid 文件。
+/// 若交接中的旧内核仍在其中某个版本子目录运行，则仅保留该活跃子目录。
+pub fn cleanup_legacy_user_tun_binaries(data_dir: &Path, keep_binary: Option<&Path>) {
+    let legacy_dir = data_dir.join("tun-binaries");
+    let Ok(meta) = std::fs::symlink_metadata(&legacy_dir) else {
         return;
     };
     if meta.file_type().is_symlink() || !meta.is_dir() {
         return;
     }
-    let current_version_dir = current_bin.parent();
-    let Ok(entries) = std::fs::read_dir(&binaries_dir) else {
+    let keep_version_dir = keep_binary
+        .filter(|p| path_under_dir(&legacy_dir, p))
+        .and_then(Path::parent);
+    if keep_version_dir.is_none() {
+        if let Err(error) = std::fs::remove_dir_all(&legacy_dir) {
+            eprintln!(
+                "tun: failed to remove legacy user tun-binaries {}: {error}",
+                legacy_dir.display()
+            );
+        }
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(&legacy_dir) else {
         return;
     };
-
     for entry in entries.flatten() {
         let version_dir = entry.path();
         let Ok(kind) = entry.file_type() else {
             continue;
         };
-        if current_version_dir == Some(version_dir.as_path()) || kind.is_symlink() || !kind.is_dir()
-        {
+        if keep_version_dir == Some(version_dir.as_path()) || kind.is_symlink() || !kind.is_dir() {
             continue;
         }
         if let Err(error) = std::fs::remove_dir_all(&version_dir) {
             eprintln!(
-                "tun: failed to remove stale authorized kernel copy {}: {error}",
+                "tun: failed to remove legacy user tun version {}: {error}",
                 version_dir.display()
             );
         }
     }
 }
 
-/// 确保 TUN 目标内核是受限的 setuid root（`04750`、用户私有 `0700` 目录且 SHA-256 一致），并返回持久化副本路径。
+/// 确保 TUN 目标内核位于 root 持有的 `/Library/Application Support/Crossbow/core/<版本>/`（`04750` 且 SHA-256 一致）。
 pub fn ensure_root_binary(state: &AppState, source: &Path) -> Result<PathBuf, String> {
     let plan = resolve_tun_target(&state.data_dir, source)?;
-    crossbow_core::secure_write::ensure_private_dir(&plan.tun_binaries_dir)
-        .map_err(|e| format!("prepare tun-binaries directory: {e}"))?;
-    crossbow_core::secure_write::ensure_private_dir(&plan.version_dir)
-        .map_err(|e| format!("prepare tun version directory: {e}"))?;
-    verify_private_owned_dir(&plan.tun_binaries_dir)?;
-    verify_private_owned_dir(&plan.version_dir)?;
+    let gid = current_gid();
 
     if let Ok(meta) = std::fs::symlink_metadata(&plan.target) {
         if meta.file_type().is_symlink() || meta.is_dir() {
@@ -340,18 +480,21 @@ pub fn ensure_root_binary(state: &AppState, source: &Path) -> Result<PathBuf, St
         }
     }
 
-    let already_valid = is_setuid(&plan.target)
+    let already_valid = is_root_owned_dir(&plan.app_root, None, 0o755)
+        && is_root_owned_dir(&plan.core_dir, Some(gid), 0o750)
+        && is_root_owned_dir(&plan.version_dir, Some(gid), 0o750)
+        && is_setuid(&plan.target)
         && sha256_file_nofollow(&plan.target).is_ok_and(|hash| hash == plan.source_sha256);
     if !already_valid {
         crate::lifecycle::authorization::require_interactive()?;
         let script = build_authorize_script(
             &plan.source,
-            &plan.tun_binaries_dir,
+            &plan.app_root,
+            &plan.core_dir,
             &plan.version_dir,
             &plan.target,
             &plan.source_sha256,
-            current_uid(),
-            current_gid(),
+            gid,
         )?;
         let applescript = crate::engine::manager::privileged_shell_script(&script);
         let out = crate::process::command("/usr/bin/osascript")
@@ -365,8 +508,16 @@ pub fn ensure_root_binary(state: &AppState, source: &Path) -> Result<PathBuf, St
                 String::from_utf8_lossy(&out.stderr).trim()
             ));
         }
-        verify_private_owned_dir(&plan.tun_binaries_dir)?;
-        verify_private_owned_dir(&plan.version_dir)?;
+        if !is_root_owned_dir(&plan.app_root, None, 0o755)
+            || !is_root_owned_dir(&plan.core_dir, Some(gid), 0o750)
+            || !is_root_owned_dir(&plan.version_dir, Some(gid), 0o750)
+        {
+            return Err(crate::tr_msg(
+                "提权后系统 TUN 目录属主或权限校验未通过",
+                "System TUN directory ownership or permissions check failed after authorization",
+            )
+            .into());
+        }
         if !is_setuid(&plan.target) {
             return Err(crate::tr_msg(
                 "提权后 root setuid (04750) 校验未通过",
@@ -383,18 +534,24 @@ pub fn ensure_root_binary(state: &AppState, source: &Path) -> Result<PathBuf, St
             .into());
         }
     }
-    cleanup_stale_tun_binaries(&plan.canonical_data_dir, &plan.target);
+    cleanup_legacy_user_tun_binaries(&state.data_dir, None);
     Ok(plan.target)
 }
 
-/// 是否存在已授权（root `04750`、位于私有 `0700` 目录树内且非符号链接）的 TUN 内核副本。
-pub fn authorized_copy_exists(data_dir: &std::path::Path, need: &str) -> bool {
+pub(super) fn authorized_copy_exists_in(
+    app_root: &Path,
+    core_dir: &Path,
+    expected_uid: u32,
+    expected_gid: u32,
+    need: &str,
+) -> bool {
     let bin_name = crate::engine::download::core_bin_file(need);
-    let tun_binaries = data_dir.join("tun-binaries");
-    if !is_private_owned_dir(&tun_binaries) {
+    if !is_owned_dir_mode(app_root, expected_uid, None, 0o755)
+        || !is_owned_dir_mode(core_dir, expected_uid, Some(expected_gid), 0o750)
+    {
         return false;
     }
-    let Ok(versions) = std::fs::read_dir(&tun_binaries) else {
+    let Ok(versions) = std::fs::read_dir(core_dir) else {
         return false;
     };
     for version in versions.flatten() {
@@ -405,7 +562,7 @@ pub fn authorized_copy_exists(data_dir: &std::path::Path, need: &str) -> bool {
             continue;
         }
         let version_dir = version.path();
-        if !is_private_owned_dir(&version_dir) {
+        if !is_owned_dir_mode(&version_dir, expected_uid, Some(expected_gid), 0o750) {
             continue;
         }
         if is_setuid(&version_dir.join(&bin_name)) {
@@ -413,4 +570,46 @@ pub fn authorized_copy_exists(data_dir: &std::path::Path, need: &str) -> bool {
         }
     }
     false
+}
+
+/// 仅信任系统级 root 持有目录 `/Library/Application Support/Crossbow/core/` 内的有效 setuid 副本。
+pub fn authorized_copy_exists(_data_dir: &std::path::Path, need: &str) -> bool {
+    authorized_copy_exists_in(
+        Path::new(SYSTEM_TUN_APP_ROOT),
+        system_tun_root(),
+        0,
+        current_gid(),
+        need,
+    )
+}
+
+/// 撤销系统级 TUN 授权副本并清理遗留的用户目录副本。
+pub fn revoke_authorized_copies(data_dir: &Path) -> Result<(), String> {
+    cleanup_legacy_user_tun_binaries(data_dir, None);
+    let core_dir = system_tun_root();
+    if std::fs::symlink_metadata(core_dir).is_err() {
+        return Ok(());
+    }
+    crate::lifecycle::authorization::require_interactive()?;
+    let script = build_revoke_script(Path::new(SYSTEM_TUN_APP_ROOT), core_dir)?;
+    let applescript = crate::engine::manager::privileged_shell_script(&script);
+    let out = crate::process::command("/usr/bin/osascript")
+        .args(["-e", &applescript])
+        .output()
+        .map_err(|e| format!("run osascript: {e}"))?;
+    if !out.status.success() {
+        return Err(crate::trf!(
+            "撤销 TUN 授权失败：{}",
+            "Failed to revoke TUN authorization: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    if std::fs::symlink_metadata(core_dir).is_ok() {
+        return Err(crate::tr_msg(
+            "撤销后系统 TUN 目录仍然存在",
+            "System TUN directory still exists after revocation",
+        )
+        .into());
+    }
+    Ok(())
 }

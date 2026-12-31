@@ -188,6 +188,7 @@ export function stubSource() {
       linux_wireguard_coexist: false, proxy_bypass: [], core_installed: true,
     },
     "set_lan_security": null,
+    "revoke_tun_authorization": null,
     "set_proxy_bypass": ({ entries }) => entries,
     "core_binary_info_for": { path: "/stub/binaries/mihomo", source: "builtin", version: "mihomo v1.19.32 (stub)" },
     "engine_preflight": null,

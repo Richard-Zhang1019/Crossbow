@@ -1,5 +1,7 @@
+import { useState, type MutableRefObject, type RefObject } from "react";
 import { Button } from "@/components/Button";
 import { ControlRow as Row, Input, Switch } from "@/components/Controls";
+import Modal from "@/components/Modal";
 import Select from "@/components/Select";
 import { useT } from "@/i18n/i18n";
 import { notificationText, notify } from "@/notifications/service";
@@ -9,7 +11,6 @@ import {
   type EngineConfigView,
   type PlatformCapabilities,
 } from "@/services/ipc";
-import type { MutableRefObject, RefObject } from "react";
 import type { SaveSettingFn } from "./useSettingsState";
 import { LanSharing } from "./LanSharing";
 import { SettingsGroup } from "./SettingsGroup";
@@ -100,6 +101,8 @@ export function NetworkSection({
   setDnsDrawerOpen,
 }: NetworkSectionProps) {
   const t = useT();
+  const [revokeModalOpen, setRevokeModalOpen] = useState(false);
+  const isMacos = !isLinux && /Mac|Macintosh/i.test(navigator.userAgent);
   return (
     <>
       <SettingsGroup title={t("settings.coreSection")}>
@@ -310,6 +313,13 @@ export function NetworkSection({
             )}
           </div>
         </Row>
+        {isMacos && capabilities?.tun && tun?.ready && (
+          <Row label={t("settings.tunState")} hint={t("settings.macosTunHint")}>
+            <Button size="small" tone="danger" onClick={() => setRevokeModalOpen(true)}>
+              {t("settings.macosTunRevoke")}
+            </Button>
+          </Row>
+        )}
         {isLinux && (
           <Row label={t("settings.tunState")} hint={t("linux.tunHint")}>
             <span
@@ -416,6 +426,25 @@ export function NetworkSection({
           </Button>
         </Row>
       </SettingsGroup>
+      <Modal
+        open={revokeModalOpen}
+        title={t("settings.macosTunRevokeTitle")}
+        okText={t("settings.macosTunRevokeConfirm")}
+        okButtonProps={{ variant: "primary", tone: "danger" }}
+        onCancel={() => setRevokeModalOpen(false)}
+        onOk={() => {
+          setRevokeModalOpen(false);
+          void saveSetting(
+            "tun-revoke",
+            t("settings.macosTunRevoke"),
+            () => ipc.revokeTunAuthorization(),
+            load,
+            t("settings.macosTunRevoked"),
+          );
+        }}
+      >
+        <p>{t("settings.macosTunRevokeBody")}</p>
+      </Modal>
     </>
   );
 }

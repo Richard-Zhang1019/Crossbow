@@ -158,6 +158,16 @@ pub(super) fn core_binary_candidates(binary_path: &Path, work_dir: &Path) -> Vec
             }
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(versions) = std::fs::read_dir(crate::network::tun::system_tun_root()) {
+            for v in versions.flatten() {
+                for name in ["mihomo", "sing-box"] {
+                    candidates.push(v.path().join(crate::engine::download::core_bin_file(name)));
+                }
+            }
+        }
+    }
     if let Some(data_dir) = work_dir.parent() {
         let tb = data_dir.join("tun-binaries");
         if let Ok(versions) = std::fs::read_dir(&tb) {

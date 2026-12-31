@@ -21,8 +21,8 @@ mod route_tests;
 #[path = "tun_routes.rs"]
 mod routes;
 
-pub(crate) use auth::is_tun_binary_path;
 pub use auth::{authorized_copy_exists, ensure_root_binary, is_setuid};
+pub(crate) use auth::{cleanup_legacy_user_tun_binaries, is_tun_binary_path, system_tun_root};
 pub(crate) use routes::diagnostic_capture_route;
 pub use routes::{has_native_ipv6, takeover_drift};
 
@@ -376,4 +376,36 @@ fn toggle_tun_locked(state: &AppState, enable: bool) -> Result<(), String> {
         state.sysproxy.restore_after_tun()?;
     }
     Ok(())
+}
+
+/// 撤销 macOS TUN 管理员授权：先关闭 TUN 并切回非特权内核，再删除系统级与遗留用户目录副本。
+pub fn revoke_authorization(state: &AppState) -> Result<(), String> {
+    let _operation = state.core_op.lock().unwrap_or_else(|e| e.into_inner());
+    state.exit.ensure_open()?;
+    let _transition = state.begin_config_transition();
+    let tun_enabled = {
+        let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        store.data().engine.tun_enable
+    };
+    if tun_enabled {
+        toggle_tun_locked(state, false)?;
+    }
+    let current = state.core().binary_path();
+    let was_running = matches!(
+        state.core().status(),
+        crate::CoreStatus::Running | crate::CoreStatus::Starting
+    );
+    if is_tun_binary_path(&state.data_dir, &current) {
+        let need = if crate::engine::download::is_core_bin(&current, "sing-box") {
+            "sing-box"
+        } else {
+            "mihomo"
+        };
+        let unprivileged =
+            crate::engine::flow::ensure_unprivileged_core_binary(state, need, current)?;
+        if was_running && unprivileged.exists() {
+            let _ = crate::start_core_locked(state);
+        }
+    }
+    auth::revoke_authorized_copies(&state.data_dir)
 }

@@ -625,6 +625,7 @@ export const ipc = {
   setMixedPort: (port: number) => invoke<void>("set_mixed_port", { port }),
   tunStatus: () => invoke<{ enabled: boolean; ready: boolean; coreRunning: boolean }>("tun_status"),
   setTun: (enable: boolean) => invoke<void>("set_tun", { enable }),
+  revokeTunAuthorization: () => invoke<void>("revoke_tun_authorization"),
   setLinuxWireguardCoexist: (enabled: boolean) =>
     invoke<void>("set_linux_wireguard_coexist", { enabled }),
   setAllowLan: (enabled: boolean) => invoke<void>("set_allow_lan", { enabled }),

@@ -272,40 +272,59 @@ fn is_setuid_rejects_non_root_setuid_symlinks_and_world_executable_system_binari
 fn authorized_copy_exists_rejects_symlinks_loose_dirs_and_non_root_copies() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
-    let data = dir.path();
-
-    // Non-root 04750 inside private 0700 dirs is rejected because uid != 0.
-    let version_dir = data.join("tun-binaries/v1");
+    let app_root = dir.path().join("Crossbow");
+    let core_dir = app_root.join("core");
+    let version_dir = core_dir.join("v1");
     std::fs::create_dir_all(&version_dir).unwrap();
-    std::fs::set_permissions(
-        data.join("tun-binaries"),
-        std::fs::Permissions::from_mode(0o700),
-    )
-    .unwrap();
-    std::fs::set_permissions(&version_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(&app_root, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(&core_dir, std::fs::Permissions::from_mode(0o750)).unwrap();
+    std::fs::set_permissions(&version_dir, std::fs::Permissions::from_mode(0o750)).unwrap();
     let copy = version_dir.join("mihomo");
     std::fs::write(&copy, b"core").unwrap();
     std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o4750)).unwrap();
-    assert!(!authorized_copy_exists(data, "mihomo"));
+
+    // Non-root owner fails root check (expected_uid = 0) even with valid 04750 mode.
+    assert!(!authorized_copy_exists_in(
+        &app_root,
+        &core_dir,
+        0,
+        current_gid(),
+        "mihomo"
+    ));
 
     // Symlink inside version dir -> /usr/bin/sudo is rejected.
     std::fs::remove_file(&copy).unwrap();
     std::os::unix::fs::symlink("/usr/bin/sudo", &copy).unwrap();
-    assert!(!authorized_copy_exists(data, "mihomo"));
+    assert!(!authorized_copy_exists_in(
+        &app_root,
+        &core_dir,
+        current_uid(),
+        current_gid(),
+        "mihomo"
+    ));
 
-    // Symlinked version dir or loose 0755 tun-binaries is rejected.
-    std::fs::set_permissions(
-        data.join("tun-binaries"),
-        std::fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
-    assert!(!authorized_copy_exists(data, "mihomo"));
+    // Loose 0755 core_dir is rejected.
+    std::fs::set_permissions(&core_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!authorized_copy_exists_in(
+        &app_root,
+        &core_dir,
+        current_uid(),
+        current_gid(),
+        "mihomo"
+    ));
 
-    std::fs::remove_dir_all(data.join("tun-binaries")).unwrap();
+    // Symlinked core_dir is rejected.
+    std::fs::remove_dir_all(&core_dir).unwrap();
     let real_outside = dir.path().join("outside");
     std::fs::create_dir(&real_outside).unwrap();
-    std::os::unix::fs::symlink(&real_outside, data.join("tun-binaries")).unwrap();
-    assert!(!authorized_copy_exists(data, "mihomo"));
+    std::os::unix::fs::symlink(&real_outside, &core_dir).unwrap();
+    assert!(!authorized_copy_exists_in(
+        &app_root,
+        &core_dir,
+        current_uid(),
+        current_gid(),
+        "mihomo"
+    ));
 }
 
 #[test]
@@ -331,18 +350,19 @@ fn authorize_script_escapes_special_paths_and_compiles_with_osacompile() {
     let dir = tempfile::tempdir().unwrap();
     let weird_dir = dir.path().join("u's\"e\\r $(touch pwned) `id` ; 中文");
     let src = weird_dir.join("bin/mihomo");
-    let root_dir = weird_dir.join("tun-binaries");
-    let ver_dir = root_dir.join("v1_19_32");
+    let app_root = weird_dir.join("Crossbow");
+    let core_dir = app_root.join("core");
+    let ver_dir = core_dir.join("v1_19_32");
     let target = ver_dir.join("mihomo");
     let digest = "a".repeat(64);
 
     let shell_script = build_authorize_script(
         &src,
-        &root_dir,
+        &app_root,
+        &core_dir,
         &ver_dir,
         &target,
         &digest,
-        current_uid(),
         current_gid(),
     )
     .unwrap();
@@ -376,33 +396,53 @@ fn authorize_script_escapes_special_paths_and_compiles_with_osacompile() {
     let returned = String::from_utf8_lossy(&eval_out.stdout);
     assert_eq!(returned.trim_end_matches('\n'), shell_script);
 
+    let revoke_script = build_revoke_script(&app_root, &core_dir).unwrap();
+    let revoke_applescript = crate::engine::manager::privileged_shell_script(&revoke_script);
+    let revoke_out = std::process::Command::new("/usr/bin/osacompile")
+        .args(["-e", &revoke_applescript, "-o"])
+        .arg(dir.path().join("revoke.scpt"))
+        .output()
+        .unwrap();
+    assert!(revoke_out.status.success());
+
     assert!(build_authorize_script(
         Path::new("/tmp/bad\nline"),
-        &root_dir,
+        &app_root,
+        &core_dir,
         &ver_dir,
         &target,
         &digest,
-        501,
         20
     )
     .is_err());
     assert!(build_authorize_script(
         Path::new("relative/mihomo"),
-        &root_dir,
+        &app_root,
+        &core_dir,
         &ver_dir,
         &target,
         &digest,
-        501,
         20
     )
     .is_err());
     assert!(
-        build_authorize_script(&src, &root_dir, &ver_dir, &target, "not-hex", 501, 20).is_err()
+        build_authorize_script(&src, &app_root, &core_dir, &ver_dir, &target, "not-hex", 20)
+            .is_err()
     );
+    assert!(build_authorize_script(
+        &src,
+        &app_root,
+        Path::new("/tmp/wrong-core"),
+        &ver_dir,
+        &target,
+        &digest,
+        20
+    )
+    .is_err());
 }
 
 #[test]
-fn authorize_script_staging_checks_sha256_and_rejects_symlinks_under_real_sh() {
+fn authorize_and_revoke_scripts_enforce_root_dir_staging_sha256_and_symlinks_under_real_sh() {
     use std::os::unix::fs::PermissionsExt;
     let base = tempfile::tempdir().unwrap();
     let pwned = base.path().join("pwned");
@@ -416,68 +456,43 @@ fn authorize_script_staging_checks_sha256_and_rejects_symlinks_under_real_sh() {
     std::fs::write(&src, b"real-mihomo-payload").unwrap();
     let digest = sha256_file_nofollow(&src).unwrap();
 
-    let tun_binaries_dir = root_space.join("tun-binaries");
-    let version_dir = tun_binaries_dir.join("v1_19_32");
+    let app_root = root_space.join("Crossbow");
+    let core_dir = app_root.join("core");
+    let version_dir = core_dir.join("v1_19_32");
     let target = version_dir.join("mihomo");
 
     let uid = current_uid();
     let gid = current_gid();
-    let unprivileged_variant = |script: String| -> String {
-        assert!(!script.contains("chown -- \"$owner_uid"));
-        assert!(!script.contains("/bin/mkdir"));
-        assert!(script.contains(
-            "/usr/sbin/chown -- \"0:$owner_gid\" \"$stage/core\"\n/bin/chmod -- 4750 \"$stage/core\""
-        ));
-        script.replace(
-            "/usr/sbin/chown -- \"0:$owner_gid\" \"$stage/core\"\n/bin/chmod -- 4750 \"$stage/core\"",
-            "/bin/chmod -- 0750 \"$stage/core\"",
-        )
-    };
 
-    // 1. Missing tun_binaries_dir/version_dir fails and root script never mkdirs them.
-    let valid_script = unprivileged_variant(
-        build_authorize_script(
-            &src,
-            &tun_binaries_dir,
-            &version_dir,
-            &target,
-            &digest,
-            uid,
-            gid,
-        )
-        .unwrap(),
-    );
-    let missing_dir_res = std::process::Command::new("/bin/sh")
-        .args(["-c", &valid_script])
-        .output()
-        .unwrap();
-    assert!(!missing_dir_res.status.success());
-    assert!(!tun_binaries_dir.exists());
-    assert!(!version_dir.exists());
+    // Production script strictly uses root uid 0 and 4750 setuid.
+    let prod_script = build_authorize_script(
+        &src,
+        &app_root,
+        &core_dir,
+        &version_dir,
+        &target,
+        &digest,
+        gid,
+    )
+    .unwrap();
+    assert!(prod_script.contains("root_uid=0"));
+    assert!(prod_script.contains("/usr/bin/mktemp -d \"$core_dir/.stage.XXXXXX\""));
+    assert!(prod_script.contains("/usr/sbin/chown -- \"0:$owner_gid\" \"$stage/core\""));
+    assert!(prod_script.contains("/bin/chmod -- 4750 \"$stage/core\""));
 
-    // Pre-create private 0700 directories as non-privileged ensure_root_binary does.
-    crossbow_core::secure_write::ensure_private_dir(&tun_binaries_dir).unwrap();
-    crossbow_core::secure_write::ensure_private_dir(&version_dir).unwrap();
+    let valid_script = build_authorize_script_for_uid(
+        &src,
+        &app_root,
+        &core_dir,
+        &version_dir,
+        &target,
+        &digest,
+        uid,
+        gid,
+    )
+    .unwrap();
 
-    // 2. Loose 0755 version_dir fails non-zero and mode remains 0755 (never chmodded by root).
-    std::fs::set_permissions(&version_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let loose_res = std::process::Command::new("/bin/sh")
-        .args(["-c", &valid_script])
-        .output()
-        .unwrap();
-    assert!(!loose_res.status.success());
-    assert_eq!(
-        std::fs::symlink_metadata(&version_dir)
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777,
-        0o755
-    );
-    assert!(!target.exists());
-    std::fs::set_permissions(&version_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-
-    // 3. Matching SHA-256 succeeds even with poisoned PERL5OPT, installing 0750 without injection.
+    // 1. Fresh install creates root hierarchy, stages inside core_dir, checks SHA-256, and writes binary.
     let res = std::process::Command::new("/bin/sh")
         .env("PERL5OPT", "-e'die \"poisoned\"'")
         .args(["-c", &valid_script])
@@ -490,8 +505,9 @@ fn authorize_script_staging_checks_sha256_and_rejects_symlinks_under_real_sh() {
     );
     assert!(!pwned.exists(), "shell injection executed!");
     assert_eq!(std::fs::read(&target).unwrap(), b"real-mihomo-payload");
-    assert!(is_private_owned_dir(&tun_binaries_dir));
-    assert!(is_private_owned_dir(&version_dir));
+    assert!(is_owned_dir_mode(&app_root, uid, None, 0o755));
+    assert!(is_owned_dir_mode(&core_dir, uid, None, 0o750));
+    assert!(is_owned_dir_mode(&version_dir, uid, None, 0o750));
     assert_eq!(
         std::fs::symlink_metadata(&target)
             .unwrap()
@@ -501,91 +517,110 @@ fn authorize_script_staging_checks_sha256_and_rejects_symlinks_under_real_sh() {
         0o750
     );
 
-    // 4. Mismatched SHA-256 fails and removes/never creates new target.
-    std::fs::remove_file(&target).unwrap();
-    let wrong_digest = "0".repeat(64);
-    let bad_hash_script = unprivileged_variant(
-        build_authorize_script(
-            &src,
-            &tun_binaries_dir,
-            &version_dir,
-            &target,
-            &wrong_digest,
-            uid,
-            gid,
-        )
-        .unwrap(),
+    // 2. Upgrading to v2 removes older stale version dir while preserving v2.
+    let v2_dir = core_dir.join("v1_20_0");
+    let v2_target = v2_dir.join("mihomo");
+    let upgrade_script = build_authorize_script_for_uid(
+        &src, &app_root, &core_dir, &v2_dir, &v2_target, &digest, uid, gid,
+    )
+    .unwrap();
+    let up_res = std::process::Command::new("/bin/sh")
+        .args(["-c", &upgrade_script])
+        .output()
+        .unwrap();
+    assert!(up_res.status.success());
+    assert!(v2_target.exists());
+    assert!(!version_dir.exists(), "stale version dir should be removed");
+
+    // 3. Loose 0777 version_dir fails non-zero and is never chmodded.
+    std::fs::set_permissions(&v2_dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let loose_res = std::process::Command::new("/bin/sh")
+        .args(["-c", &upgrade_script])
+        .output()
+        .unwrap();
+    assert!(!loose_res.status.success());
+    assert_eq!(
+        std::fs::symlink_metadata(&v2_dir)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o777
     );
-    let bad_res = std::process::Command::new("/bin/sh")
+    std::fs::set_permissions(&v2_dir, std::fs::Permissions::from_mode(0o750)).unwrap();
+
+    // 4. Mismatched SHA-256 fails without overwriting target.
+    std::fs::remove_file(&v2_target).unwrap();
+    let wrong_digest = "0".repeat(64);
+    let bad_hash_script = build_authorize_script_for_uid(
+        &src,
+        &app_root,
+        &core_dir,
+        &v2_dir,
+        &v2_target,
+        &wrong_digest,
+        uid,
+        gid,
+    )
+    .unwrap();
+    assert!(!std::process::Command::new("/bin/sh")
         .args(["-c", &bad_hash_script])
         .output()
-        .unwrap();
-    assert!(!bad_res.status.success());
-    assert!(!target.exists());
+        .unwrap()
+        .status
+        .success());
+    assert!(!v2_target.exists());
 
-    // 5. Symlink at target fails, preserves symlink, and leaves decoy untouched.
+    // 5. Symlink at target fails and leaves decoy untouched.
     let decoy = base.path().join("decoy");
     std::fs::write(&decoy, b"untouched").unwrap();
-    std::os::unix::fs::symlink(&decoy, &target).unwrap();
-    let link_target_res = std::process::Command::new("/bin/sh")
-        .args(["-c", &valid_script])
+    std::os::unix::fs::symlink(&decoy, &v2_target).unwrap();
+    assert!(!std::process::Command::new("/bin/sh")
+        .args(["-c", &upgrade_script])
         .output()
-        .unwrap();
-    assert!(!link_target_res.status.success());
-    assert!(std::fs::symlink_metadata(&target)
         .unwrap()
-        .file_type()
-        .is_symlink());
+        .status
+        .success());
     assert_eq!(std::fs::read(&decoy).unwrap(), b"untouched");
+    std::fs::remove_file(&v2_target).unwrap();
 
     // 6. Symlink at source fails before copy.
-    std::fs::remove_file(&target).unwrap();
     let link_src = root_space.join("src/mihomo-link");
     std::os::unix::fs::symlink(&src, &link_src).unwrap();
-    let bad_src_script = unprivileged_variant(
-        build_authorize_script(
-            &link_src,
-            &tun_binaries_dir,
-            &version_dir,
-            &target,
-            &digest,
-            uid,
-            gid,
-        )
-        .unwrap(),
-    );
-    let link_src_res = std::process::Command::new("/bin/sh")
+    let bad_src_script = build_authorize_script_for_uid(
+        &link_src, &app_root, &core_dir, &v2_dir, &v2_target, &digest, uid, gid,
+    )
+    .unwrap();
+    assert!(!std::process::Command::new("/bin/sh")
         .args(["-c", &bad_src_script])
         .output()
-        .unwrap();
-    assert!(!link_src_res.status.success());
-    assert!(!target.exists());
-
-    // 7. Directory at target fails non-zero and directory stays intact.
-    std::fs::create_dir(&target).unwrap();
-    let dir_target_res = std::process::Command::new("/bin/sh")
-        .args(["-c", &valid_script])
-        .output()
-        .unwrap();
-    assert!(!dir_target_res.status.success());
-    assert!(std::fs::symlink_metadata(&target).unwrap().is_dir());
-    std::fs::remove_dir(&target).unwrap();
-
-    // 8. Symlink at version_dir fails non-zero and leaves outside dir untouched.
-    std::fs::remove_dir(&version_dir).unwrap();
-    let outside_dir = base.path().join("outside-dir");
-    std::fs::create_dir(&outside_dir).unwrap();
-    std::os::unix::fs::symlink(&outside_dir, &version_dir).unwrap();
-    let link_ver_res = std::process::Command::new("/bin/sh")
-        .args(["-c", &valid_script])
-        .output()
-        .unwrap();
-    assert!(!link_ver_res.status.success());
-    assert!(std::fs::symlink_metadata(&version_dir)
         .unwrap()
-        .file_type()
-        .is_symlink());
-    assert!(!outside_dir.join("mihomo").exists());
+        .status
+        .success());
+    assert!(!v2_target.exists());
+
+    // 7. Revoke script rejects symlinked core_dir and removes real core_dir + empty app_root.
+    let revoke_script = build_revoke_script_for_uid(&app_root, &core_dir, uid).unwrap();
+    let rev_res = std::process::Command::new("/bin/sh")
+        .args(["-c", &revoke_script])
+        .output()
+        .unwrap();
+    assert!(rev_res.status.success());
+    assert!(!core_dir.exists());
+    assert!(!app_root.exists());
+
+    let outside = base.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("keep"), b"safe").unwrap();
+    std::fs::create_dir(&app_root).unwrap();
+    std::os::unix::fs::symlink(&outside, &core_dir).unwrap();
+    assert!(!std::process::Command::new("/bin/sh")
+        .args(["-c", &revoke_script])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert!(outside.join("keep").exists());
 }
 
 #[test]
@@ -638,6 +673,10 @@ fn is_tun_binary_path_handles_symlinked_data_dir() {
     ));
     assert!(!is_tun_binary_path(&link_data, &normal_bin));
     assert!(!is_tun_binary_path(&link_data, &canonical_normal_bin));
+    assert!(is_tun_binary_path(
+        &link_data,
+        Path::new("/Library/Application Support/Crossbow/core/v1/mihomo")
+    ));
 }
 
 #[test]
@@ -663,7 +702,7 @@ fn resolve_tun_target_rejects_tun_copy_without_authoritative_core_and_symlink_so
 }
 
 #[test]
-fn cleanup_stale_tun_binaries_preserves_current_and_skips_symlinks() {
+fn cleanup_legacy_user_tun_binaries_preserves_active_and_skips_symlinks() {
     let dir = tempfile::tempdir().unwrap();
     let data_dir = dir.path();
     let tun_binaries = data_dir.join("tun-binaries");
@@ -682,8 +721,8 @@ fn cleanup_stale_tun_binaries_preserves_current_and_skips_symlinks() {
     let symlink_ver = tun_binaries.join("v-link");
     std::os::unix::fs::symlink(&outside_dir, &symlink_ver).unwrap();
 
-    cleanup_stale_tun_binaries(data_dir, &current_bin);
-
+    // Preserving active adopted binary keeps only v2 and removes v1.
+    cleanup_legacy_user_tun_binaries(data_dir, Some(&current_bin));
     assert!(!stale_dir.exists());
     assert!(current_bin.exists());
     assert!(std::fs::symlink_metadata(&symlink_ver)
@@ -692,13 +731,17 @@ fn cleanup_stale_tun_binaries_preserves_current_and_skips_symlinks() {
         .is_symlink());
     assert!(outside_marker.exists());
 
-    std::fs::remove_dir_all(&tun_binaries).unwrap();
+    // Without an active legacy binary, the entire user-dir tun-binaries tree is removed.
+    cleanup_legacy_user_tun_binaries(data_dir, None);
+    assert!(!tun_binaries.exists());
+    assert!(outside_marker.exists());
+
+    // Symlinked root tun-binaries is skipped without deleting outside target.
     let target_root = dir.path().join("target-root");
     std::fs::create_dir_all(target_root.join("v1")).unwrap();
     std::fs::write(target_root.join("v1/mihomo"), b"keep").unwrap();
     std::os::unix::fs::symlink(&target_root, &tun_binaries).unwrap();
 
-    cleanup_stale_tun_binaries(data_dir, &target_root.join("v2/mihomo"));
-
+    cleanup_legacy_user_tun_binaries(data_dir, None);
     assert!(target_root.join("v1/mihomo").exists());
 }

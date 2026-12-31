@@ -699,6 +699,14 @@ export const zh = {
   "settings.invalidPort": "端口需为 1024–65535 的整数",
   "settings.tun": "TUN 模式",
   "settings.tunState": "TUN 授权状态",
+  "settings.macosTunHint":
+    "已授权副本存放于 /Library/Application Support/Crossbow/core（仅 root 可写）。",
+  "settings.macosTunRevoke": "撤销授权",
+  "settings.macosTunRevoked": "已撤销 TUN 授权",
+  "settings.macosTunRevokeTitle": "确认撤销 macOS TUN 授权？",
+  "settings.macosTunRevokeBody":
+    "将关闭 TUN 模式并删除 /Library/Application Support/Crossbow/core 及遗留用户目录中的提权内核副本。下次开启 TUN 时会重新请求管理员密码。",
+  "settings.macosTunRevokeConfirm": "撤销授权",
   "dns.mode": "DNS 解析",
   "dns.summaryInherit": "当前：沿用订阅配置",
   "dns.summaryCustom": "当前：自定义上游（{n} 条）",

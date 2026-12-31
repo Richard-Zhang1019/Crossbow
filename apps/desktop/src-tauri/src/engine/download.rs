@@ -1,7 +1,7 @@
 //! 内核二进制解析与下载。
 //!
 //! 定位链（`resolve_core_binary`）：
-//! 1. `CROSSBOW_MIHOMO_BIN` 环境变量（开发/调试）
+//! 1. `CROSSBOW_MIHOMO_BIN` 环境变量（仅 debug 构建，开发/调试）
 //! 2. 打包 .app 内置 sidecar（与主可执行文件同目录，externalBin 随包分发）
 //! 3. 数据目录缓存 `binaries/mihomo`（手动安装或下载所得）
 //!
@@ -148,12 +148,26 @@ pub struct CoreBinaryInfo {
     pub version: String,
 }
 
-/// 启动期定位链：env 覆盖 → mihomo → sing-box（任一可用内核）。
+/// 启动期定位链：env 覆盖（仅 debug 构建） → mihomo → sing-box（任一可用内核）。
 pub fn resolve_core_binary(data_dir: &Path) -> Option<PathBuf> {
-    if let Some(env) = std::env::var_os("CROSSBOW_MIHOMO_BIN") {
-        let p = PathBuf::from(env);
-        if p.exists() {
-            return Some(p);
+    let env_override = if cfg!(debug_assertions) {
+        std::env::var_os("CROSSBOW_MIHOMO_BIN").map(PathBuf::from)
+    } else {
+        None
+    };
+    resolve_core_binary_with(data_dir, cfg!(debug_assertions), env_override)
+}
+
+fn resolve_core_binary_with(
+    data_dir: &Path,
+    allow_env_override: bool,
+    env_override: Option<PathBuf>,
+) -> Option<PathBuf> {
+    if allow_env_override {
+        if let Some(p) = env_override {
+            if p.exists() {
+                return Some(p);
+            }
         }
     }
     resolve_exact(data_dir, "mihomo").or_else(|| resolve_exact(data_dir, "sing-box"))
@@ -917,5 +931,27 @@ mod tests {
         ));
         // UTF-8 多字节文件名前缀不 panic。
         assert!(!is_staged_backup_name("中文.exe", "mihomo.exe"));
+    }
+
+    #[test]
+    fn env_override_is_ignored_when_disallowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake_env_bin = dir.path().join("env-mihomo");
+        std::fs::write(&fake_env_bin, b"fake").unwrap();
+
+        let data_dir = dir.path().join("data");
+        let cached_dir = data_dir.join("binaries");
+        std::fs::create_dir_all(&cached_dir).unwrap();
+        let cached = cached_dir.join(core_bin_file("mihomo"));
+        std::fs::write(&cached, b"cached").unwrap();
+
+        assert_eq!(
+            resolve_core_binary_with(&data_dir, true, Some(fake_env_bin.clone())),
+            Some(fake_env_bin.clone())
+        );
+        assert_eq!(
+            resolve_core_binary_with(&data_dir, false, Some(fake_env_bin)),
+            resolve_exact(&data_dir, "mihomo")
+        );
     }
 }
