@@ -94,6 +94,22 @@ pub(crate) fn security_path(path: &Path) -> Vec<u16> {
     wide(normal_path(path).as_os_str())
 }
 
+fn long_path_spelling(path: &Path) -> Result<PathBuf, String> {
+    // Expand 8.3 components without resolving the path to a reparse target.
+    // GetFinalPathNameByHandleW returns long names even for a short-name open.
+    let input = security_path(path);
+    let needed = unsafe { GetLongPathNameW(input.as_ptr(), std::ptr::null_mut(), 0) };
+    if needed == 0 {
+        return Err(format!("GetLongPathNameW: {}", error()));
+    }
+    let mut buffer = vec![0; needed as usize];
+    let len = unsafe { GetLongPathNameW(input.as_ptr(), buffer.as_mut_ptr(), needed) };
+    if len == 0 || len >= needed {
+        return Err(format!("GetLongPathNameW: {}", error()));
+    }
+    Ok(PathBuf::from(OsString::from_wide(&buffer[..len as usize])))
+}
+
 pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     a.to_string_lossy()
         .eq_ignore_ascii_case(&b.to_string_lossy())
@@ -280,14 +296,14 @@ pub(crate) fn apply_protected_dacl(
     no_reparse(path)?;
     // Keep the intended path as the comparison target. Canonicalizing it
     // here could bless a newly redirected ancestor before opening the handle.
-    let expected = normal_path(path);
+    let expected = long_path_spelling(path)?;
     let flags = if expect_dir {
         FILE_FLAG_BACKUP_SEMANTICS
     } else {
         0
     };
     let handle = open_nofollow(
-        &expected,
+        path,
         WRITE_DAC | READ_CONTROL | FILE_READ_ATTRIBUTES,
         FILE_SHARE_READ | FILE_SHARE_WRITE,
         OPEN_EXISTING,
@@ -603,6 +619,7 @@ fn verify_trusted_sy_ba_dir_handle(handle: HANDLE) -> Result<(), String> {
 
 fn ensure_trusted_programdata_dir(base: &Path, sddl: &str) -> Result<(Handle, PathBuf), String> {
     no_reparse(base)?;
+    let expected = long_path_spelling(base)?.join("Crossbow");
     let dir = normal_path(&base.join("Crossbow"));
     let sd = parse_sddl_descriptor(sddl)?;
     let sa = SECURITY_ATTRIBUTES {
@@ -630,7 +647,7 @@ fn ensure_trusted_programdata_dir(base: &Path, sddl: &str) -> Result<(Handle, Pa
     .map_err(|e| e.to_string())?;
     verify_trusted_sy_ba_dir_handle(handle.0)?;
     let final_dir = handle_final_path(handle.0)?;
-    if !same_path(&final_dir, &dir) {
+    if !same_path(&final_dir, &expected) {
         return Err("ProgramData\\Crossbow resolved outside expected path".into());
     }
     Ok((handle, final_dir))

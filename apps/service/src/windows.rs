@@ -806,9 +806,17 @@ mod tests {
     #[test]
     fn restrict_acl_helpers_apply_to_real_directory_and_file() {
         let scratch = AclScratch::new();
-        assert_eq!(restrict_write_acl(&scratch.canon_root, true), Ok(()));
-        assert_eq!(restrict_write_acl(&scratch.canon_file, false), Ok(()));
-        assert_eq!(restrict_service_only_acl(&scratch.canon_runtime), Ok(()));
+        // Use the original temp path, which on hosted Windows runners
+        // contains an 8.3 account name, for both directory and file opens.
+        assert_eq!(restrict_write_acl(&scratch.raw_root, true), Ok(()));
+        assert_eq!(
+            restrict_write_acl(&scratch.raw_root.join(MIHOMO_BIN), false),
+            Ok(())
+        );
+        assert_eq!(
+            restrict_service_only_acl(&scratch.raw_root.join("service-runtime")),
+            Ok(())
+        );
     }
 
     #[test]

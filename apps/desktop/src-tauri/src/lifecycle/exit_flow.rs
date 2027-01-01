@@ -748,6 +748,21 @@ mod deelevate_fs {
             .eq_ignore_ascii_case(&b.to_string_lossy())
     }
 
+    fn long_path_spelling(path: &Path) -> Result<PathBuf, String> {
+        // Match the handle's long spelling without resolving reparse targets.
+        let input = wide(normal_path(path).as_os_str());
+        let needed = unsafe { GetLongPathNameW(input.as_ptr(), std::ptr::null_mut(), 0) };
+        if needed == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        let mut buffer = vec![0; needed as usize];
+        let len = unsafe { GetLongPathNameW(input.as_ptr(), buffer.as_mut_ptr(), needed) };
+        if len == 0 || len >= needed {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        Ok(PathBuf::from(OsString::from_wide(&buffer[..len as usize])))
+    }
+
     fn open_nofollow(
         path: &Path,
         access: u32,
@@ -929,6 +944,7 @@ mod deelevate_fs {
 
     pub(super) fn ensure_trusted_deelevate_dir(base: &Path) -> Result<(Handle, PathBuf), String> {
         no_reparse_ancestors(base)?;
+        let expected = long_path_spelling(base)?.join("Crossbow");
         let dir = normal_path(&base.join("Crossbow"));
         let mut descriptor: *mut c_void = std::ptr::null_mut();
         let sddl = wide(OsStr::new(SERVICE_ONLY_DIR_SDDL));
@@ -966,7 +982,7 @@ mod deelevate_fs {
         .map_err(|e| e.to_string())?;
         verify_dir_acl(handle.0)?;
         let final_dir = handle_final_path(handle.0)?;
-        if !same_path(&final_dir, &dir) {
+        if !same_path(&final_dir, &expected) {
             return Err("deelevate directory escaped expected path".into());
         }
         Ok((handle, final_dir))
