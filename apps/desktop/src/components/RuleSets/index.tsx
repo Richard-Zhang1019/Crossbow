@@ -8,10 +8,12 @@ import PopoverPanel from "@/components/PopoverPanel";
 import { subscriptionCleanup } from "@/lib/unlisten";
 import { notify } from "@/notifications/service";
 import { useT } from "@/i18n/i18n";
+import { useDesktopState } from "@/state/DesktopStateProvider";
 import { ipc, type RuleSetDraft, type RuleSetsStatus } from "@/services/ipc";
 import "./RuleSets.css";
 export default function RuleSets() {
   const t = useT();
+  const { subscribeProfileSwitched, subscribeProfileUpdated } = useDesktopState();
   const [status, setStatus] = useState<RuleSetsStatus | null>(null);
   const [failed, setFailed] = useState(false);
   const [draft, setDraft] = useState<RuleSetDraft | null>(null);
@@ -39,16 +41,16 @@ export default function RuleSets() {
     alive.current = true;
     void load();
     const off = [
-      ipc.onRuleSetsUpdated(() => void load()),
-      ipc.onProfileSwitched(() => void load()),
-      ipc.onProfileUpdated(() => void load()),
-    ].map((promise) => subscriptionCleanup(promise));
+      subscriptionCleanup(ipc.onRuleSetsUpdated(() => void load())),
+      subscribeProfileSwitched(() => void load()),
+      subscribeProfileUpdated(() => void load()),
+    ];
     return () => {
       alive.current = false;
       ++revision.current;
       for (const cleanup of off) cleanup();
     };
-  }, [load]);
+  }, [load, subscribeProfileSwitched, subscribeProfileUpdated]);
   const run = async (key: string, task: () => Promise<void>, close = false) => {
     if (pending.current) return;
     pending.current = true;

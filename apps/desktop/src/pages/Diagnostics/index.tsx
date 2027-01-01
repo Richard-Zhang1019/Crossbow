@@ -5,6 +5,7 @@ import { Button, ButtonBase } from "@/components/Button";
 import { notify, notificationText } from "@/notifications/service";
 import { formatError } from "@/lib/diagLog";
 import { useOperationNotice } from "@/notifications/NotificationProvider";
+import { useDesktopState } from "@/state/DesktopStateProvider";
 import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import {
   ipc,
@@ -238,6 +239,7 @@ export default function DiagnosticsPage({
       : fixing?.fix === "start_core"
         ? t("diag.startingCore")
         : t("diag.switchingProxy");
+  const { subscribeCoreStatus } = useDesktopState();
   const fixingRef = useRef(false);
   const active = useRef(true);
   const runId = useRef<string | null>(null);
@@ -273,8 +275,9 @@ export default function DiagnosticsPage({
           }
         });
     };
+    const offCore = subscribeCoreStatus(load);
     void Promise.allSettled(
-      [ipc.onFaultEvidenceUpdated, ipc.onSysproxyStatus, ipc.onCoreStatus].map((register) =>
+      [ipc.onFaultEvidenceUpdated, ipc.onSysproxyStatus].map((register) =>
         register(load).then((off) => {
           if (cancelled) off();
           else offs.push(off);
@@ -300,10 +303,11 @@ export default function DiagnosticsPage({
     return () => {
       cancelled = true;
       ++request;
+      offCore();
       for (const off of offs) off();
       window.removeEventListener("focus", load);
     };
-  }, []);
+  }, [subscribeCoreStatus]);
 
   const stale = !!report && isStale(report, revision.current);
   useEffect(() => {

@@ -3,7 +3,7 @@ import { EmptyState } from "@/components/EmptyState";
 import PopoverPanel from "@/components/PopoverPanel";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { reportDiagError } from "@/lib/diagLog";
-import { currentLang, initLang, translate, useT } from "@/i18n/i18n";
+import { asLang, currentLang, initLang, setLang, translate, useT } from "@/i18n/i18n";
 import { subscriptionCleanup } from "@/lib/unlisten";
 import { ProgressRing } from "@/components/ProgressRing";
 import { Icon } from "@/components/Icon";
@@ -594,7 +594,7 @@ export function NotificationHistory() {
 
 export function NotificationWindow() {
   useEffect(() => {
-    initLang();
+    initLang({ skipRead: true });
     const apply = (theme: string) =>
       document.documentElement.classList.toggle(
         "dark",
@@ -606,7 +606,9 @@ export function NotificationWindow() {
     void ipc
       .getUiSettings()
       .then((settings) => {
-        if (alive) apply(settings.theme);
+        if (!alive) return;
+        setLang(asLang(settings.lang));
+        apply(settings.theme);
       })
       .catch((error) => {
         if (alive) reportDiagError("notification-window-theme", error);

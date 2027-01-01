@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/Button";
 import { ipc, type ConfigDiagnostic, type ImportInspection } from "@/services/ipc";
 import { notify } from "@/notifications/service";
-import { subscriptionCleanup } from "@/lib/unlisten";
+import { useDesktopState } from "@/state/DesktopStateProvider";
 import { type TKey, useT } from "@/i18n/i18n";
 import "./ImportCompatibility.css";
 
@@ -37,19 +37,18 @@ export default function ImportCompatibility({
   onReady: (ready: boolean) => void;
 }) {
   const t = useT();
+  const { subscribeEngineChanged } = useDesktopState();
   const [report, setReport] = useState<ImportInspection | null>(null);
   const [revision, setRevision] = useState(0);
   const [failed, setFailed] = useState(false);
   const [version, setVersion] = useState("—");
   useEffect(
     () =>
-      subscriptionCleanup(
-        ipc.onEngineChanged(() => {
-          onReady(false);
-          setRevision((n) => n + 1);
-        }),
-      ),
-    [onReady],
+      subscribeEngineChanged(() => {
+        onReady(false);
+        setRevision((n) => n + 1);
+      }),
+    [onReady, subscribeEngineChanged],
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision intentionally retriggers inspection when engine changes
   useEffect(() => {

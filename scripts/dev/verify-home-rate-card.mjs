@@ -214,7 +214,7 @@ try {
     await page.evaluate(() => {
       window.__cb.setCommands({ get_engine_config: { engine: "mihomo", mixed_port: 7897, allow_lan: false, flag_emoji: true,
         linux_wireguard_coexist: false, proxy_bypass: [], core_installed: false } });
-      window.__cb.emit("engine://changed", null);
+      window.__cb.emit("engine://changed", "mihomo");
     });
     await page.locator(".cb-route-flow").getByRole("button", { name: "下载内核", exact: true }).waitFor();
     const download = await measure("first-connection-download-640");

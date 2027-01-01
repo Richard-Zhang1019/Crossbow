@@ -7,18 +7,12 @@ import {
   resolveFocusAnchorIds,
   type SettingsSection,
 } from "./settingsReadiness";
-import { subscriptionCleanup } from "@/lib/unlisten";
-import type { NavigationTarget } from "@/lib/workflow";
 import { useOperationNotice } from "@/notifications/NotificationProvider";
+import { useDesktopState } from "@/state/DesktopStateProvider";
 import { notificationText, notify } from "@/notifications/service";
-import {
-  ipc,
-  type CoreBinaryInfo,
-  type EngineConfigView,
-  type UiSettings,
-  type UpdateState,
-} from "@/services/ipc";
+import { ipc, type CoreBinaryInfo, type EngineConfigView, type UiSettings } from "@/services/ipc";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { NavigationTarget } from "@/lib/workflow";
 
 /** 保存设置的失败标题：多数是 settings.<key>，这几项的字典键与之不同。 */
 const SETTING_TITLE_KEYS = {
@@ -85,7 +79,14 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
   const [autoCheck, setAutoCheck] = useState(true);
   const [autoDownload, setAutoDownload] = useState(false);
   const [updateChecked, setUpdateChecked] = useState(false);
-  const [updateState, setUpdateState] = useState<UpdateState | null>(null);
+  const {
+    updateState,
+    refreshUpdateState,
+    commitUpdateState,
+    refreshTunStatus,
+    refreshEngineConfig,
+    subscribeTunStatus,
+  } = useDesktopState();
   const [updateChecking, setUpdateChecking] = useState(false);
   const updateCheckInFlight = useRef(false);
   const [lightweight, setLightweight] = useState(false);
@@ -173,15 +174,20 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
       }
     };
     await Promise.all([
-      read("engine", ipc.getEngineConfig, (e) => {
-        setEngine(e);
-        engineRef.current = e;
-        if (!dirtyPort.current) setPortDraft(String(e.mixed_port));
-        if (!engineTouched.current) {
-          setSelectedEngine(e.engine);
-          selectedEngineRef.current = e.engine;
-        }
-      }),
+      read(
+        "engine",
+        () => refreshEngineConfig({ joinInFlight: true, throwOnError: true }),
+        (e) => {
+          if (!e) return;
+          setEngine(e);
+          engineRef.current = e;
+          if (!dirtyPort.current) setPortDraft(String(e.mixed_port));
+          if (!engineTouched.current) {
+            setSelectedEngine(e.engine);
+            selectedEngineRef.current = e.engine;
+          }
+        },
+      ),
       read("ui", ipc.getUiSettings, (ui) => {
         setLangState(asLang(ui.lang));
         setLightweight(ui.lightweight_close);
@@ -193,10 +199,15 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
       }),
       read("activity", ipc.getActivityReporting, setActivityReporting),
       read("autostart", ipc.autostartStatus, setAutostart),
-      read("tun", ipc.tunStatus, (value) => {
-        const enabled = latestTunEvent.current ?? value.enabled;
-        setTun({ ...value, enabled, canRevoke: value.canRevoke || enabled });
-      }),
+      read(
+        "tun",
+        () => refreshTunStatus({ joinInFlight: true, throwOnError: true }),
+        (value) => {
+          if (!value) return;
+          const enabled = latestTunEvent.current ?? value.enabled;
+          setTun({ ...value, enabled, canRevoke: value.canRevoke || enabled });
+        },
+      ),
       read("logs", ipc.logsSettings, (lg) => {
         setLogsSave(lg.save_enabled);
         setLogsRetention(lg.retention_days);
@@ -235,11 +246,9 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
     // 通用标题 + 各字段原始错误：只给一句话，用户无从判断是哪一项、为什么失败。
     if (failed) notify.error(problems.join("\n"), "settings-read", "settings.readFailed");
     else void notify.resolve("settings-read");
-    void ipc
-      .updateStateGet()
-      .then((state) => {
+    void refreshUpdateState({ joinInFlight: true, throwOnError: true })
+      .then(() => {
         if (!isAlive() || !settingsGate.current.current("load", revision)) return;
-        setUpdateState(state);
         void notify.resolve("update-state-read");
       })
       .catch((e) => {
@@ -263,7 +272,7 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
         if (isAlive() && settingsGate.current.current("load", revision))
           notify.error(e, "dns-settings-read");
       });
-  }, [isAlive]);
+  }, [isAlive, refreshEngineConfig, refreshTunStatus, refreshUpdateState]);
   const version = actualBin === null ? "…" : actualBin.version || t("settings.notInstalled");
 
   const actualEngine = engine?.engine ?? "mihomo";
@@ -329,9 +338,7 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
   }, [downloadRunning, load]);
 
   useEffect(() => {
-    let alive = true;
-    const un = ipc.onTunStatus((enabled) => {
-      if (!alive) return;
+    return subscribeTunStatus((enabled) => {
       latestTunEvent.current = enabled;
       // The event only updates running state; readiness and revocation also
       // depend on copies left by other engines or a previous session.
@@ -343,25 +350,7 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
         canRevoke: current?.canRevoke || enabled,
       }));
     });
-    const cleanup = subscriptionCleanup(un);
-    return () => {
-      alive = false;
-      cleanup();
-    };
-  }, []);
-
-  useEffect(() => {
-    let alive = true;
-    const cleanup = subscriptionCleanup(
-      ipc.onUpdateState((state) => {
-        if (alive) setUpdateState(state);
-      }),
-    );
-    return () => {
-      alive = false;
-      cleanup();
-    };
-  }, []);
+  }, [subscribeTunStatus]);
 
   const saving = useRef(new Set<string>());
   const saveSetting: SaveSettingFn = async (
@@ -401,7 +390,7 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
       const version = await ipc.updateCheckNow();
       const state = await ipc.updateStateGet();
       if (!isAlive()) return;
-      setUpdateState(
+      commitUpdateState(
         state ?? (version ? { version, notes: null, downloaded: false, progress: null } : null),
       );
       setUpdateChecked(true);

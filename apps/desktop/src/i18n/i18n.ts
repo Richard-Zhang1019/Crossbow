@@ -69,14 +69,16 @@ export function lookup(key: string, params?: Record<string, string | number>): s
 
 /** 启动时调用：读取持久化语言并跟随设置页修改。 */
 let initialized = false;
-export function initLang() {
+export function initLang({ skipRead = false }: { skipRead?: boolean } = {}) {
   if (initialized) return;
   initialized = true;
   syncDocumentLang(lang);
-  ipc
-    .getUiSettings()
-    .then((u) => setLang(asLang(u.lang)))
-    .catch((error) => reportDiagError("i18n-init-settings", error)); // 读取失败保持默认语言，设置页可再改
+  if (!skipRead) {
+    ipc
+      .getUiSettings()
+      .then((u) => setLang(asLang(u.lang)))
+      .catch((error) => reportDiagError("i18n-init-settings", error)); // 读取失败保持默认语言，设置页可再改
+  }
   // 应用生命周期监听：模块单例存活期间永不退订（有意为之）；
   // 注册失败则语言固定为默认，避免未处理 rejection（#562-7）
   ipc

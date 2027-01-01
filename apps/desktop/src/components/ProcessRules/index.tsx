@@ -8,12 +8,13 @@ import { Input } from "@/components/Controls";
 import { notify } from "@/notifications/service";
 import { ipc, type ProcessRuleStatus } from "@/services/ipc";
 import { useT } from "@/i18n/i18n";
-import { subscriptionCleanup } from "@/lib/unlisten";
+import { useDesktopState } from "@/state/DesktopStateProvider";
 import "./ProcessRules.css";
 
 type Draft = { id: string | null; process: string; target: string };
 export default function ProcessRules({ presetProcess }: { presetProcess?: string }) {
   const t = useT();
+  const { subscribeProfileSwitched, subscribeProfileUpdated } = useDesktopState();
   const [status, setStatus] = useState<ProcessRuleStatus | null>(null);
   const [readError, setReadError] = useState(false);
   const [editing, setEditing] = useState<Draft | null>(null);
@@ -50,15 +51,15 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
     alive.current = true;
     void load();
     const off = [
-      ipc.onProfileSwitched(() => void load()),
-      ipc.onProfileUpdated(() => void load()),
-    ].map((promise) => subscriptionCleanup(promise));
+      subscribeProfileSwitched(() => void load()),
+      subscribeProfileUpdated(() => void load()),
+    ];
     return () => {
       alive.current = false;
       sequence.current++;
       for (const cleanup of off) cleanup();
     };
-  }, [load]);
+  }, [load, subscribeProfileSwitched, subscribeProfileUpdated]);
   useEffect(() => {
     if (presetProcess) {
       setProcessInvalid(false);
