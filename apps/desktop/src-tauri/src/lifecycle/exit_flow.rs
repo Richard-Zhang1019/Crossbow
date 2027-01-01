@@ -670,6 +670,416 @@ pub(crate) fn show_fatal(msg: &str) {
 /// GUI 不需要管理员（TUN 由 LocalSystem 服务承载），发现被提权就用
 /// explorer.exe 派生交互用户会话的降权实例并退出。
 #[cfg(target_os = "windows")]
+mod deelevate_fs {
+    use std::ffi::{c_void, OsStr, OsString};
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::os::windows::fs::MetadataExt;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    use windows_sys::Win32::Foundation::*;
+    use windows_sys::Win32::Security::Authorization::*;
+    use windows_sys::Win32::Security::*;
+    use windows_sys::Win32::Storage::FileSystem::*;
+
+    const SERVICE_ONLY_DIR_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+    const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
+    const UNTRUSTED_DIR_WRITE_MASK: u32 = FILE_WRITE_DATA
+        | FILE_APPEND_DATA
+        | FILE_WRITE_EA
+        | FILE_WRITE_ATTRIBUTES
+        | FILE_DELETE_CHILD
+        | DELETE
+        | WRITE_DAC
+        | WRITE_OWNER
+        | GENERIC_WRITE
+        | GENERIC_ALL
+        | STANDARD_RIGHTS_WRITE;
+
+    struct Handle(HANDLE);
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            if !self.0.is_null() && self.0 != INVALID_HANDLE_VALUE {
+                unsafe {
+                    CloseHandle(self.0);
+                }
+            }
+        }
+    }
+
+    struct Local(*mut c_void);
+    impl Drop for Local {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    LocalFree(self.0);
+                }
+            }
+        }
+    }
+
+    fn wide(s: &OsStr) -> Vec<u16> {
+        s.encode_wide().chain(Some(0)).collect()
+    }
+
+    fn normal_path(path: &Path) -> PathBuf {
+        let s = path.as_os_str().to_string_lossy();
+        let normal = s
+            .strip_prefix(r"\\?\UNC\")
+            .map(|rest| format!(r"\\{rest}"))
+            .or_else(|| s.strip_prefix(r"\\?\").map(str::to_string))
+            .unwrap_or_else(|| s.to_string());
+        PathBuf::from(normal)
+    }
+
+    fn same_path(a: &Path, b: &Path) -> bool {
+        a.to_string_lossy()
+            .eq_ignore_ascii_case(&b.to_string_lossy())
+    }
+
+    fn open_nofollow(
+        path: &Path,
+        access: u32,
+        share: u32,
+        disposition: u32,
+        flags: u32,
+    ) -> Result<Handle, std::io::Error> {
+        let target = wide(normal_path(path).as_os_str());
+        let h = unsafe {
+            CreateFileW(
+                target.as_ptr(),
+                access,
+                share,
+                std::ptr::null(),
+                disposition,
+                flags | FILE_FLAG_OPEN_REPARSE_POINT,
+                std::ptr::null_mut(),
+            )
+        };
+        if h == INVALID_HANDLE_VALUE || h.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(Handle(h))
+    }
+
+    fn handle_info(handle: HANDLE, expect_dir: bool) -> Result<BY_HANDLE_FILE_INFORMATION, String> {
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { GetFileInformationByHandle(handle, &mut info) } == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err("reparse point rejected".into());
+        }
+        let is_dir = info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
+        if is_dir != expect_dir {
+            return Err("unexpected file type".into());
+        }
+        Ok(info)
+    }
+
+    fn handle_final_path(handle: HANDLE) -> Result<PathBuf, String> {
+        let needed = unsafe { GetFinalPathNameByHandleW(handle, std::ptr::null_mut(), 0, 0) };
+        if needed == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        let mut buf = vec![0u16; needed as usize + 1];
+        let len =
+            unsafe { GetFinalPathNameByHandleW(handle, buf.as_mut_ptr(), buf.len() as u32, 0) };
+        if len == 0 || len as usize >= buf.len() {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        Ok(normal_path(&PathBuf::from(OsString::from_wide(
+            &buf[..len as usize],
+        ))))
+    }
+
+    fn mark_delete(handle: HANDLE) -> Result<(), String> {
+        let info = FILE_DISPOSITION_INFO { DeleteFile: 1 };
+        if unsafe {
+            SetFileInformationByHandle(
+                handle,
+                FileDispositionInfo,
+                (&info as *const FILE_DISPOSITION_INFO).cast(),
+                std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+            )
+        } == 0
+        {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        Ok(())
+    }
+
+    fn no_reparse_ancestors(path: &Path) -> Result<(), String> {
+        for part in normal_path(path).ancestors() {
+            if std::fs::symlink_metadata(part)
+                .map_err(|e| e.to_string())?
+                .file_attributes()
+                & FILE_ATTRIBUTE_REPARSE_POINT
+                != 0
+            {
+                return Err("reparse point rejected".into());
+            }
+        }
+        Ok(())
+    }
+
+    fn well_known_sid(sid_type: WELL_KNOWN_SID_TYPE) -> Result<Vec<u8>, String> {
+        let mut size = SECURITY_MAX_SID_SIZE;
+        let mut buf = vec![0u8; size as usize];
+        if unsafe {
+            CreateWellKnownSid(
+                sid_type,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr().cast(),
+                &mut size,
+            )
+        } == 0
+        {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        buf.truncate(size as usize);
+        Ok(buf)
+    }
+
+    fn is_trusted_sid(sid: PSID, sy_sid: &[u8], ba_sid: &[u8]) -> bool {
+        !sid.is_null()
+            && unsafe {
+                EqualSid(sid, sy_sid.as_ptr().cast_mut().cast()) != 0
+                    || EqualSid(sid, ba_sid.as_ptr().cast_mut().cast()) != 0
+            }
+    }
+
+    fn verify_dir_acl(handle: HANDLE) -> Result<(), String> {
+        handle_info(handle, true)?;
+        let mut owner: PSID = std::ptr::null_mut();
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        let code = unsafe {
+            GetSecurityInfo(
+                handle,
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                &mut owner,
+                std::ptr::null_mut(),
+                &mut dacl,
+                std::ptr::null_mut(),
+                &mut sd,
+            )
+        };
+        if code != 0 {
+            return Err(std::io::Error::from_raw_os_error(code as i32).to_string());
+        }
+        let _sd_guard = Local(sd);
+        if dacl.is_null() {
+            return Err("null DACL".into());
+        }
+        let sy_sid = well_known_sid(WinLocalSystemSid)?;
+        let ba_sid = well_known_sid(WinBuiltinAdministratorsSid)?;
+        if !is_trusted_sid(owner, &sy_sid, &ba_sid) {
+            return Err("untrusted directory owner".into());
+        }
+        let mut control: u16 = 0;
+        let mut revision: u32 = 0;
+        if unsafe { GetSecurityDescriptorControl(sd, &mut control, &mut revision) } == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        if control & SE_DACL_PROTECTED == 0 {
+            return Err("directory DACL is not protected".into());
+        }
+        let mut acl_info: ACL_SIZE_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe {
+            GetAclInformation(
+                dacl,
+                (&mut acl_info as *mut ACL_SIZE_INFORMATION).cast(),
+                std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
+                AclSizeInformation,
+            )
+        } == 0
+        {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        for idx in 0..acl_info.AceCount {
+            let mut ace_ptr: *mut c_void = std::ptr::null_mut();
+            if unsafe { GetAce(dacl, idx, &mut ace_ptr) } == 0 || ace_ptr.is_null() {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+            let header = unsafe { &*ace_ptr.cast::<ACE_HEADER>() };
+            if header.AceType == ACCESS_ALLOWED_ACE_TYPE {
+                let ace = unsafe { &*ace_ptr.cast::<ACCESS_ALLOWED_ACE>() };
+                let ace_sid = (&ace.SidStart as *const u32).cast_mut().cast::<c_void>();
+                if !is_trusted_sid(ace_sid, &sy_sid, &ba_sid)
+                    && (ace.Mask & UNTRUSTED_DIR_WRITE_MASK) != 0
+                {
+                    return Err("directory grants write rights to untrusted SID".into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn ensure_trusted_deelevate_dir(base: &Path) -> Result<PathBuf, String> {
+        no_reparse_ancestors(base)?;
+        let expected =
+            normal_path(&base.canonicalize().map_err(|e| e.to_string())?).join("Crossbow");
+        let dir = normal_path(&base.join("Crossbow"));
+        let mut descriptor: *mut c_void = std::ptr::null_mut();
+        let sddl = wide(OsStr::new(SERVICE_ONLY_DIR_SDDL));
+        if unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
+        } == 0
+        {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        let sd = Local(descriptor);
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd.0,
+            bInheritHandle: 0,
+        };
+        let dir_wide = wide(dir.as_os_str());
+        if unsafe { CreateDirectoryW(dir_wide.as_ptr(), &sa) } == 0 {
+            let last = unsafe { GetLastError() };
+            if last != ERROR_ALREADY_EXISTS {
+                return Err(std::io::Error::from_raw_os_error(last as i32).to_string());
+            }
+        }
+        let handle = open_nofollow(
+            &dir,
+            READ_CONTROL | FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+        )
+        .map_err(|e| e.to_string())?;
+        verify_dir_acl(handle.0)?;
+        let final_dir = handle_final_path(handle.0)?;
+        if !same_path(&final_dir, &expected) {
+            return Err("deelevate directory escaped expected path".into());
+        }
+        Ok(final_dir)
+    }
+
+    fn filetime_to_system_time(ft: FILETIME) -> Option<SystemTime> {
+        const WINDOWS_TICK_SECS: u64 = 10_000_000;
+        const EPOCH_DIFF_SECS: u64 = 11_644_473_600;
+        let ticks = ((ft.dwHighDateTime as u64) << 32) | (ft.dwLowDateTime as u64);
+        let secs = ticks / WINDOWS_TICK_SECS;
+        let nanos = (ticks % WINDOWS_TICK_SECS) * 100;
+        let unix_secs = secs.checked_sub(EPOCH_DIFF_SECS)?;
+        UNIX_EPOCH.checked_add(Duration::new(unix_secs, nanos as u32))
+    }
+
+    pub(super) fn consume_fresh_marker_nofollow(
+        dir: &Path,
+        max_age: Duration,
+    ) -> Result<bool, String> {
+        let marker = dir.join("deelevate.marker");
+        let handle = match open_nofollow(
+            &marker,
+            FILE_READ_ATTRIBUTES | DELETE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            OPEN_EXISTING,
+            0,
+        ) {
+            Ok(h) => h,
+            Err(e) if e.raw_os_error() == Some(ERROR_FILE_NOT_FOUND as i32) => return Ok(false),
+            Err(e) => return Err(e.to_string()),
+        };
+        let info = handle_info(handle.0, false)?;
+        let fresh = filetime_to_system_time(info.ftLastWriteTime)
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|elapsed| elapsed < max_age);
+        if fresh {
+            mark_delete(handle.0)?;
+        }
+        Ok(fresh)
+    }
+
+    pub(super) fn delete_marker_nofollow(path: &Path) {
+        if let Ok(handle) = open_nofollow(
+            path,
+            DELETE | FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            OPEN_EXISTING,
+            0,
+        ) {
+            if handle_info(handle.0, false).is_ok() {
+                let _ = mark_delete(handle.0);
+            }
+        }
+    }
+
+    pub(super) fn write_marker_atomic_nofollow(dir: &Path) -> Result<PathBuf, String> {
+        let marker = dir.join("deelevate.marker");
+        match open_nofollow(
+            &marker,
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            OPEN_EXISTING,
+            0,
+        ) {
+            Ok(existing) => {
+                handle_info(existing.0, false)?;
+            }
+            Err(e) if e.raw_os_error() == Some(ERROR_FILE_NOT_FOUND as i32) => {}
+            Err(e) => return Err(e.to_string()),
+        }
+        let tmp_path = dir.join(format!(".deelevate-tmp-{}.tmp", std::process::id()));
+        let tmp_handle = open_nofollow(
+            &tmp_path,
+            GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES,
+            0,
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL,
+        )
+        .map_err(|e| e.to_string())?;
+        if let Err(err) = (|| -> Result<(), String> {
+            handle_info(tmp_handle.0, false)?;
+            let mut written = 0u32;
+            let data = b"1";
+            if unsafe {
+                WriteFile(
+                    tmp_handle.0,
+                    data.as_ptr(),
+                    data.len() as u32,
+                    &mut written,
+                    std::ptr::null_mut(),
+                )
+            } == 0
+                || written as usize != data.len()
+            {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+            Ok(())
+        })() {
+            let _ = mark_delete(tmp_handle.0);
+            return Err(err);
+        }
+        drop(tmp_handle);
+        let tmp_wide = wide(tmp_path.as_os_str());
+        let marker_wide = wide(marker.as_os_str());
+        if unsafe {
+            MoveFileExW(
+                tmp_wide.as_ptr(),
+                marker_wide.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING,
+            )
+        } == 0
+        {
+            let err = std::io::Error::last_os_error().to_string();
+            delete_marker_nofollow(&tmp_path);
+            return Err(err);
+        }
+        Ok(marker)
+    }
+}
+
+#[cfg(target_os = "windows")]
 pub(crate) fn deelevate_if_needed() {
     const SKIP_ENV: &str = "CROSSBOW_DEELEVATED";
     if std::env::var_os(SKIP_ENV).is_some() || !is_elevated() {
@@ -677,30 +1087,39 @@ pub(crate) fn deelevate_if_needed() {
     }
     // explorer.exe 转交启动请求给常驻 shell 时环境变量不会传给目标进程
     // （UAC 关闭的机器上目标仍带完整管理员令牌），单靠 env 防循环会无限
-    // 重启（#325）。改用 ProgramData 标记 + 时间窗兜底：跨账号、跨 shell
-    // 交接都稳定；120s 过期避免误伤后续手动提权运行。
-    let marker = deelevate_marker_path();
-    if let Some(dir) = marker.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let fresh = std::fs::metadata(&marker)
-        .ok()
-        .and_then(|m| m.modified().ok())
-        .and_then(|t| t.elapsed().ok())
-        .map(|elapsed| elapsed < std::time::Duration::from_secs(120))
-        .unwrap_or(false);
+    // 重启（#325）。改用受 SY/BA ACL 保护的 ProgramData 标记 + 时间窗兜底（#984）。
+    let marker_hint = deelevate_marker_path();
+    let Some(base) = marker_hint.parent().and_then(std::path::Path::parent) else {
+        return;
+    };
+    let dir = match deelevate_fs::ensure_trusted_deelevate_dir(base) {
+        Ok(dir) => dir,
+        Err(err) => {
+            eprintln!("deelevate skipped: untrusted ProgramData directory: {err}");
+            return;
+        }
+    };
+    let fresh = match deelevate_fs::consume_fresh_marker_nofollow(
+        &dir,
+        std::time::Duration::from_secs(120),
+    ) {
+        Ok(fresh) => fresh,
+        Err(err) => {
+            eprintln!("deelevate skipped: marker check failed: {err}");
+            return;
+        }
+    };
     if fresh {
         // 刚降权过仍被提权（UAC 关闭环境）：不再循环，直接运行。
-        let _ = std::fs::remove_file(&marker);
         eprintln!("elevated again within deelevate window; continuing as-is");
         return;
     }
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
-    if std::fs::write(&marker, b"1").is_err() {
+    let Ok(marker) = deelevate_fs::write_marker_atomic_nofollow(&dir) else {
         return; // 标记写不进去就无法防循环，宁可直接提权运行
-    }
+    };
     let spawned = std::process::Command::new("explorer.exe")
         .arg(&exe)
         .env(SKIP_ENV, "1")
@@ -715,7 +1134,7 @@ pub(crate) fn deelevate_if_needed() {
         std::process::exit(0);
     }
     // explorer 派生失败（shell 未运行等）→ 回滚标记，继续提权运行，可用性优先。
-    let _ = std::fs::remove_file(&marker);
+    deelevate_fs::delete_marker_nofollow(&marker);
     eprintln!("deelevate relaunch failed; continuing elevated");
 }
 

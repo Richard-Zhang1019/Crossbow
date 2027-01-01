@@ -5,7 +5,10 @@
 ## 服务定位与运行身份
 
 - `CrossbowService` 由安装器以 `LocalSystem` 注册，仅用于托管同安装目录下的 `mihomo.exe`，使普通交互用户在开启 TUN 时无需重复提权弹窗。
-- 服务启动时通过 `restrict_write_acl` 对安装目录及 `crossbow-service.exe`、`mihomo.exe`、`wintun.dll`、`crossbow-desktop.exe` 施加受保护 DACL：`SYSTEM`（`SY`）与 `Administrators`（`BA`）完全控制，普通用户（`BU`）仅只读可执行（`FRFX`）。
+- 安装器在 `NSIS_HOOK_PREINSTALL` 与首次启动服务前的 `NSIS_HOOK_POSTINSTALL` 中先校验 `$INSTDIR`、`$INSTDIR\service-runtime` 与 `$COMMONAPPDATA\Crossbow` 不含 reparse point，并提前收紧受保护 DACL（安装目录及核心二进制：`SY`/`BA` 完全控制、`BU` 仅 `RX`；`service-runtime` 与 `%ProgramData%\Crossbow`：仅限 `SY`/`BA`），消除首次启动前的 DLL/文件替换窗口（#984）。
+- 托管内核不再以完整 `SYSTEM` 特权运行：服务通过 `CreateRestrictedToken(DISABLE_MAX_PRIVILEGE)` 移除危险特权（仅保留 `SeChangeNotifyPrivilege`），并将强制完整性级别从 `System` 降至 `High`（保留 Wintun/IP Helper 所需 SID）；以 `CREATE_SUSPENDED` + `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` 仅继承标准句柄（杜绝句柄泄漏）+ 净化环境变量启动，并在 `ResumeThread` 前绑定 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 的 Job Object，确保服务崩溃或被强杀时内核随之退出（#984）。
+- 所有特权 ACL 更新、文件读取、日志截断、删除与写入均改为持 `FILE_FLAG_OPEN_REPARSE_POINT` 句柄校验类型、无 reparse point 与 `GetFinalPathNameByHandleW` 后执行（`SetSecurityInfo`、`SetFileInformationByHandle(FileDispositionInfo)`），配置/资源写入采用同目录临时文件 + `WriteFile` + `MoveFileExW(MOVEFILE_REPLACE_EXISTING)` 原子替换（#984）。
+- `%ProgramData%\Crossbow` 下的 `service-startup.log`（服务）与 `deelevate.marker`（桌面端）写入前均校验目录无 reparse point、属主为 `SY`/`BA` 且为仅限 `SY`/`BA` 可写的受保护 DACL；不满足则拒绝写入并记录 Event Log 错误 `1004` 或跳过降权标记（#984）。
 
 ## 谁能连接（准入边界与设计取舍）
 

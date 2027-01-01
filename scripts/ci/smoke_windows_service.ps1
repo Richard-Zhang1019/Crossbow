@@ -30,6 +30,36 @@ function Show-ServiceFailure {
 }
 try {
     try { Install-Crossbow } catch { Show-ServiceFailure; throw }
+    # Verify installer ACL hardening and absence of reparse points (#984).
+    $installDir = Join-Path $env:ProgramFiles 'Crossbow'
+    $runtimeDir = Join-Path $installDir 'service-runtime'
+    $programDataDir = Join-Path $env:ProgramData 'Crossbow'
+    foreach ($dir in @($installDir, $runtimeDir, $programDataDir)) {
+        if (-not (Test-Path -LiteralPath $dir)) { throw "Expected directory missing: $dir" }
+        $attr = [IO.File]::GetAttributes($dir)
+        if ($attr -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse point detected: $dir" }
+        $acl = Get-Acl -LiteralPath $dir
+        if (-not $acl.AreAccessRulesProtected) { throw "DACL inheritance not disabled: $dir" }
+    }
+    $installAcl = Get-Acl -LiteralPath $installDir
+    $writeRights = [Security.AccessControl.FileSystemRights]'Write,WriteData,AppendData,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership,Modify,FullControl'
+    foreach ($rule in $installAcl.Access) {
+        if ($rule.AccessControlType -ne 'Allow') { continue }
+        $sid = $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+        if ($sid -eq 'S-1-5-32-545' -and ($rule.FileSystemRights -band $writeRights)) {
+            throw "Users group has unexpected write rights on $installDir"
+        }
+    }
+    foreach ($restrictedDir in @($runtimeDir, $programDataDir)) {
+        $acl = Get-Acl -LiteralPath $restrictedDir
+        foreach ($rule in $acl.Access) {
+            if ($rule.AccessControlType -ne 'Allow') { continue }
+            $sid = $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+            if ($sid -notin @('S-1-5-18', 'S-1-5-32-544')) {
+                throw "Unexpected ACE SID $sid on $restrictedDir"
+            }
+        }
+    }
     # Exercise the same command builder as the broker, with canonical Windows
     # paths and the installed core. Config validation only; no TUN or listeners.
     $previousCoreBin = $env:CROSSBOW_CORE_BIN

@@ -11,8 +11,32 @@ Function .onInstFailed
   ${EndIf}
 FunctionEnd
 
+!macro CrossbowAssertNoReparse Path ErrCode
+  System::Call 'kernel32::SetEnvironmentVariable(t "CB_CHECK_PATH", t "${Path}")'
+  nsExec::ExecToStack 'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command "$$p=$$env:CB_CHECK_PATH; while ($$p) { if (Test-Path -LiteralPath $$p) { $$attr=[IO.File]::GetAttributes($$p); if ($$attr -band [IO.FileAttributes]::ReparsePoint) { Write-Error \"Reparse point rejected: $$p\"; exit 1 } }; $$parent=Split-Path -Parent $$p; if (-not $$parent -or $$parent -eq $$p) { break }; $$p=$$parent }; exit 0"'
+  Pop $0
+  Pop $1
+  ${If} $0 != 0
+    MessageBox MB_ICONSTOP "Unsafe link or junction detected at ${Path}. Please choose a standard NTFS folder." /SD IDOK
+    SetErrorLevel ${ErrCode}
+    Abort
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
-  ; A LocalSystem service must never execute out of a user-writable directory.
+  ; A LocalSystem service must never execute out of a user-writable directory
+  ; or follow a pre-planted junction/reparse point (#984).
+  !insertmacro CrossbowAssertNoReparse "$INSTDIR" 109
+  !insertmacro CrossbowAssertNoReparse "$COMMONAPPDATA\Crossbow" 110
+  CreateDirectory "$COMMONAPPDATA\Crossbow"
+  nsExec::ExecToStack 'icacls.exe "$COMMONAPPDATA\Crossbow" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F'
+  Pop $0
+  Pop $1
+  ${If} $0 != 0
+    MessageBox MB_ICONSTOP "Cannot secure $COMMONAPPDATA\Crossbow for CrossbowService. Please ensure ProgramData is on an NTFS volume and rerun the installer as administrator." /SD IDOK
+    SetErrorLevel 110
+    Abort
+  ${EndIf}
   ; Instead of restricting the install to Program Files, harden ACLs on the
   ; chosen path: strip inherited ACEs and grant SYSTEM/Administrators full
   ; control, Users read-execute only. Files installed afterwards inherit
@@ -60,6 +84,42 @@ FunctionEnd
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  ; Lock down critical binaries, service-runtime, and ProgramData before the
+  ; first service start to close any pre-start DLL/file swap window (#984).
+  !insertmacro CrossbowAssertNoReparse "$INSTDIR" 109
+  !insertmacro CrossbowAssertNoReparse "$INSTDIR\service-runtime" 109
+  !insertmacro CrossbowAssertNoReparse "$COMMONAPPDATA\Crossbow" 110
+  nsExec::ExecToStack 'icacls.exe "$INSTDIR" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX'
+  Pop $0
+  Pop $1
+  ${IfFileExists} "$INSTDIR\crossbow-service.exe"
+    nsExec::ExecToStack 'icacls.exe "$INSTDIR\crossbow-service.exe" /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F *S-1-5-32-545:RX'
+    Pop $0
+    Pop $1
+  ${EndIf}
+  ${IfFileExists} "$INSTDIR\mihomo.exe"
+    nsExec::ExecToStack 'icacls.exe "$INSTDIR\mihomo.exe" /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F *S-1-5-32-545:RX'
+    Pop $0
+    Pop $1
+  ${EndIf}
+  ${IfFileExists} "$INSTDIR\wintun.dll"
+    nsExec::ExecToStack 'icacls.exe "$INSTDIR\wintun.dll" /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F *S-1-5-32-545:RX'
+    Pop $0
+    Pop $1
+  ${EndIf}
+  ${IfFileExists} "$INSTDIR\crossbow-desktop.exe"
+    nsExec::ExecToStack 'icacls.exe "$INSTDIR\crossbow-desktop.exe" /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F *S-1-5-32-545:RX'
+    Pop $0
+    Pop $1
+  ${EndIf}
+  CreateDirectory "$INSTDIR\service-runtime"
+  nsExec::ExecToStack 'icacls.exe "$INSTDIR\service-runtime" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F'
+  Pop $0
+  Pop $1
+  CreateDirectory "$COMMONAPPDATA\Crossbow"
+  nsExec::ExecToStack 'icacls.exe "$COMMONAPPDATA\Crossbow" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F'
+  Pop $0
+  Pop $1
   ; Backslash-quoted inner quotes are for sc.exe's Windows argv parser, while
   ; outer quotes keep the complete image path (including spaces) in one argument.
   nsExec::ExecToStack '"$SYSDIR\sc.exe" create CrossbowService binPath= "\"$INSTDIR\crossbow-service.exe\"" start= auto obj= LocalSystem DisplayName= "Crossbow Service"'

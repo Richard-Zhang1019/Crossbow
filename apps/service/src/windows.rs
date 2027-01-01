@@ -1,19 +1,24 @@
-use std::ffi::{c_void, OsStr, OsString};
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::process::Child;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::*;
-use windows_sys::Win32::Security::Authorization::*;
+use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows_sys::Win32::Security::*;
 use windows_sys::Win32::Storage::FileSystem::*;
 use windows_sys::Win32::System::EventLog::*;
 use windows_sys::Win32::System::Pipes::*;
 use windows_sys::Win32::System::Services::*;
 use windows_sys::Win32::System::Threading::*;
+
+use crate::windows_fs::{
+    append_trusted_startup_log, apply_protected_dacl, delete_file_nofollow, ensure_dir_no_reparse,
+    error, no_leaf_reparse, no_reparse, open_truncated_log_nofollow, parse_sddl_descriptor,
+    read_limited_nofollow, same_path, text, write_service_file, Handle, Local,
+};
 
 const PIPE: &str = "\\\\.\\pipe\\crossbow-service";
 const MIHOMO_BIN: &str = "mihomo.exe";
@@ -24,53 +29,7 @@ const PIPE_SDDL: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)";
 const MAX_PIPE_INSTANCES: u32 = 8;
 const MAX_UNAUTHORIZED_GRACE: usize = 2;
 static STOP: AtomicBool = AtomicBool::new(false);
-static STATUS: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
-
-fn wide(s: &OsStr) -> Vec<u16> {
-    s.encode_wide().chain(Some(0)).collect()
-}
-fn text(s: &str) -> Vec<u16> {
-    wide(OsStr::new(s))
-}
-
-/// canonicalize() produces verbatim (\\?\\) paths. Win32 security APIs and
-/// ancestor walks reject the bare \\?\ namespace root, so normalize once.
-fn normal_path(path: &Path) -> PathBuf {
-    let path = path.as_os_str().to_string_lossy();
-    let normal = path
-        .strip_prefix(r"\\?\UNC\")
-        .map(|rest| format!(r"\\{rest}"))
-        .or_else(|| path.strip_prefix(r"\\?\").map(str::to_string))
-        .unwrap_or_else(|| path.to_string());
-    PathBuf::from(normal)
-}
-
-fn security_path(path: &Path) -> Vec<u16> {
-    wide(normal_path(path).as_os_str())
-}
-fn error() -> String {
-    std::io::Error::last_os_error().to_string()
-}
-
-struct Handle(HANDLE);
-// Pipe instances are not thread-affine; each worker exclusively owns its Handle.
-unsafe impl Send for Handle {}
-impl Drop for Handle {
-    fn drop(&mut self) {
-        unsafe {
-            CloseHandle(self.0);
-        }
-    }
-}
-
-struct Local(*mut c_void);
-impl Drop for Local {
-    fn drop(&mut self) {
-        unsafe {
-            LocalFree(self.0);
-        }
-    }
-}
+static STATUS: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
 
 struct Impersonation;
 impl Impersonation {
@@ -133,18 +92,18 @@ fn report_status(state: u32, win32_exit_code: u32, service_exit_code: u32) {
 }
 
 fn log_startup_failure(code: u32, message: &str) {
-    use std::io::Write;
     let base = std::env::var_os("ProgramData")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\Windows\Temp"));
-    let dir = base.join("Crossbow");
-    let _ = std::fs::create_dir_all(&dir);
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("service-startup.log"))
-    {
-        let _ = writeln!(file, "{code}: {message}");
+        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+    let line = format!("{code}: {message}\r\n");
+    if let Err(err) = append_trusted_startup_log(&base, SERVICE_ONLY_DIR_SDDL, &line) {
+        log_service_error(
+            1004,
+            &format!(
+                "Refused to write startup log under {}: {err}",
+                base.join("Crossbow").display()
+            ),
+        );
     }
 }
 
@@ -225,65 +184,6 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
     }
 }
 
-fn parse_sddl_descriptor(sddl: &str) -> Result<Local, String> {
-    let mut descriptor = std::ptr::null_mut();
-    if unsafe {
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            text(sddl).as_ptr(),
-            1,
-            &mut descriptor,
-            std::ptr::null_mut(),
-        )
-    } == 0
-    {
-        return Err(format!("parse SDDL: {}", error()));
-    }
-    Ok(Local(descriptor))
-}
-
-fn parse_sddl_dacl(sddl: &str) -> Result<(Local, *mut ACL), String> {
-    let descriptor = parse_sddl_descriptor(sddl)?;
-    let mut dacl: *mut ACL = std::ptr::null_mut();
-    let mut present = 0;
-    let mut defaulted = 0;
-    if unsafe { GetSecurityDescriptorDacl(descriptor.0, &mut present, &mut dacl, &mut defaulted) }
-        == 0
-        || present == 0
-        || dacl.is_null()
-    {
-        return Err("security descriptor has no DACL".into());
-    }
-    Ok((descriptor, dacl))
-}
-
-fn apply_protected_dacl(path: &Path, sddl: &str, expect_dir: bool) -> Result<(), String> {
-    no_reparse(path)?;
-    let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-    if meta.is_dir() != expect_dir {
-        return Err(format!("unexpected file type for {}", path.display()));
-    }
-    let (_descriptor, dacl) = parse_sddl_dacl(sddl)?;
-    let mut target = security_path(path);
-    let code = unsafe {
-        SetNamedSecurityInfoW(
-            target.as_mut_ptr(),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            dacl.cast_const(),
-            std::ptr::null(),
-        )
-    };
-    if code != 0 {
-        return Err(format!(
-            "SetNamedSecurityInfoW: {}",
-            std::io::Error::from_raw_os_error(code as i32)
-        ));
-    }
-    Ok(())
-}
-
 /// 服务目录可能位于用户自选盘符（非管理员可写）：启动即收紧安装目录与
 /// 安全关键二进制的 DACL——非管理员只读可执行，封死换文件/DLL 劫持提权。
 fn restrict_write_acl(path: &Path, is_dir: bool) -> Result<(), String> {
@@ -299,103 +199,6 @@ fn restrict_service_only_acl(path: &Path) -> Result<(), String> {
     apply_protected_dacl(path, SERVICE_ONLY_DIR_SDDL, true)
 }
 
-fn no_reparse(path: &Path) -> Result<(), String> {
-    let path = normal_path(path);
-    for part in path.ancestors() {
-        if std::fs::symlink_metadata(part)
-            .map_err(|e| e.to_string())?
-            .file_attributes()
-            & FILE_ATTRIBUTE_REPARSE_POINT
-            != 0
-        {
-            return Err("reparse points are not allowed in service paths".into());
-        }
-    }
-    Ok(())
-}
-
-fn no_leaf_reparse(path: &Path) -> Result<(), String> {
-    if std::fs::symlink_metadata(path)
-        .map_err(|e| e.to_string())?
-        .file_attributes()
-        & FILE_ATTRIBUTE_REPARSE_POINT
-        != 0
-    {
-        return Err("reparse points are not allowed".into());
-    }
-    Ok(())
-}
-
-fn ensure_dir_no_reparse(base: &Path, target: &Path) -> Result<(), String> {
-    let base = normal_path(base);
-    let target = normal_path(target);
-    no_reparse(&base)?;
-    let rel = target
-        .strip_prefix(&base)
-        .map_err(|_| "path escapes service directory".to_string())?;
-    let mut current = base;
-    for component in rel.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::Normal(part) => {
-                current.push(part);
-                match std::fs::symlink_metadata(&current) {
-                    Ok(meta) => {
-                        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-                            return Err("reparse points are not allowed in service paths".into());
-                        }
-                        if !meta.is_dir() {
-                            return Err(format!("expected directory at {}", current.display()));
-                        }
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                        std::fs::create_dir(&current).map_err(|e| e.to_string())?;
-                    }
-                    Err(e) => return Err(e.to_string()),
-                }
-            }
-            _ => return Err("unsafe component in service path".into()),
-        }
-    }
-    no_reparse(&current)
-}
-
-fn write_service_file(
-    root: &Path,
-    relative: impl AsRef<Path>,
-    bytes: &[u8],
-) -> Result<PathBuf, String> {
-    let mut saw_normal = false;
-    for component in relative.as_ref().components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::Normal(_) => saw_normal = true,
-            _ => return Err("unsafe component in service path".into()),
-        }
-    }
-    if !saw_normal {
-        return Err("invalid service output path".into());
-    }
-    let root = normal_path(root);
-    let output = root.join(relative.as_ref());
-    let parent = output.parent().ok_or("invalid service output path")?;
-    ensure_dir_no_reparse(&root, parent)?;
-    match std::fs::symlink_metadata(&output) {
-        Ok(meta) => {
-            if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-                return Err("reparse points are not allowed in service paths".into());
-            }
-            if meta.is_dir() {
-                return Err(format!("expected file at {}", output.display()));
-            }
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.to_string()),
-    }
-    std::fs::write(&output, bytes).map_err(|e| e.to_string())?;
-    Ok(output)
-}
-
 fn process_path(pid: u32) -> Result<(Handle, PathBuf), String> {
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if handle.is_null() {
@@ -409,11 +212,6 @@ fn process_path(pid: u32) -> Result<(Handle, PathBuf), String> {
     }
     let path = PathBuf::from(OsString::from_wide(&buffer[..len as usize]));
     Ok((handle, path.canonicalize().map_err(|e| e.to_string())?))
-}
-
-fn same_path(a: &Path, b: &Path) -> bool {
-    a.to_string_lossy()
-        .eq_ignore_ascii_case(&b.to_string_lossy())
 }
 
 fn sid() -> Result<String, String> {
@@ -473,30 +271,12 @@ fn remove_leftover_runtime_configs(runtime: &Path) {
             continue;
         }
         let leftover = path.join("runtime.yaml");
-        let Ok(leftover_meta) = std::fs::symlink_metadata(&leftover) else {
-            continue;
-        };
-        if leftover_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-            || !leftover_meta.is_file()
-        {
-            continue;
-        }
-        let _ = std::fs::remove_file(&leftover);
+        let _ = delete_file_nofollow(&leftover);
     }
-}
-
-fn read_limited(path: &Path, max: u64) -> Result<Vec<u8>, String> {
-    no_leaf_reparse(path)?;
-    let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-    if !meta.is_file() {
-        return Err("source must be a regular file".into());
-    }
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    crossbow_service::read_limited_file(file, max)
 }
 
 struct Managed {
-    child: Child,
+    core: crate::windows_process::ManagedProcess,
     owner: String,
     runtime_config: PathBuf,
     _proxy: crate::controller_proxy::ControllerProxy,
@@ -504,7 +284,7 @@ struct Managed {
 
 impl Managed {
     fn cleanup_files(&self) {
-        let _ = std::fs::remove_file(&self.runtime_config);
+        let _ = delete_file_nofollow(&self.runtime_config);
     }
 }
 
@@ -570,8 +350,8 @@ impl Broker {
     }
 
     fn reap(&mut self) {
-        if let Some(managed) = self.child.as_mut() {
-            if matches!(managed.child.try_wait(), Ok(Some(_))) {
+        if let Some(managed) = self.child.as_ref() {
+            if managed.core.has_exited() {
                 if let Some(managed) = self.child.take() {
                     managed.cleanup_files();
                 }
@@ -581,8 +361,7 @@ impl Broker {
 
     fn stop(&mut self) {
         if let Some(mut managed) = self.child.take() {
-            let _ = managed.child.kill();
-            let _ = managed.child.wait();
+            managed.core.terminate_and_wait();
             managed.cleanup_files();
         }
     }
@@ -602,7 +381,7 @@ impl Broker {
             Some("status") => Ok(serde_json::json!({
                 "ok": true,
                 "running": self.child.is_some(),
-                "pid": self.child.as_ref().map(|c| c.child.id()),
+                "pid": self.child.as_ref().map(|c| c.core.pid()),
             })),
             Some("stop") => {
                 let had = self.child.is_some();
@@ -636,7 +415,7 @@ impl Broker {
 
                 let source = field("config")?;
                 let base = source.parent().ok_or("invalid config path")?;
-                let bytes = read_limited(&source, crate::policy::MAX_CONFIG)?;
+                let bytes = read_limited_nofollow(&source, crate::policy::MAX_CONFIG)?;
                 let sanitized = crate::policy::parse_and_sanitize(&bytes)?;
                 let mut paths = sanitized.provider_paths.clone();
                 paths.extend(
@@ -659,7 +438,7 @@ impl Broker {
                     let input = base.join(&path);
                     match std::fs::symlink_metadata(&input) {
                         Ok(_) => {
-                            let bytes = read_limited(&input, crate::policy::MAX_ASSET)?;
+                            let bytes = read_limited_nofollow(&input, crate::policy::MAX_ASSET)?;
                             total += bytes.len();
                             if total > 128 * 1024 * 1024 {
                                 return Err("provider assets too large".into());
@@ -670,21 +449,10 @@ impl Broker {
                         Err(e) => return Err(e.to_string()),
                     }
                 }
-                // The supplied path is only opened with the caller's token, never SYSTEM.
+                // The supplied path is opened and truncated via a non-reparse handle
+                // while impersonating the caller, never as SYSTEM.
                 let log_path = field("log")?;
-                if std::fs::symlink_metadata(&log_path).is_ok() {
-                    no_leaf_reparse(&log_path)?;
-                }
-                let log = std::fs::OpenOptions::new()
-                    .create(true)
-                    .write(true)
-                    .truncate(true)
-                    .open(&log_path)
-                    .map_err(|e| e.to_string())?;
-                if !log.metadata().map_err(|e| e.to_string())?.is_file() {
-                    return Err("log path must be a regular file".into());
-                }
-                let stderr = log.try_clone().map_err(|e| e.to_string())?;
+                let log = open_truncated_log_nofollow(&log_path)?;
                 drop(impersonation);
 
                 let internal_port = crate::controller_proxy::reserve_internal_port(&[
@@ -712,19 +480,19 @@ impl Broker {
                     write_service_file(&runtime, &path, &bytes)?;
                 }
                 let config = write_service_file(&runtime, "runtime.yaml", yaml.as_bytes())?;
-                let mut command = crate::core_process::command(&allowed, &runtime, &config)?;
-                command.stdout(log).stderr(stderr);
                 drop(internal_port);
-                let child = match command.spawn() {
-                    Ok(child) => child,
+                let core = match crate::windows_process::spawn_restricted_core(
+                    &allowed, &runtime, &config, log.0,
+                ) {
+                    Ok(core) => core,
                     Err(e) => {
-                        let _ = std::fs::remove_file(&config);
-                        return Err(e.to_string());
+                        let _ = delete_file_nofollow(&config);
+                        return Err(e);
                     }
                 };
-                let pid = child.id();
+                let pid = core.pid();
                 self.child = Some(Managed {
-                    child,
+                    core,
                     owner,
                     runtime_config: config,
                     _proxy: proxy,
@@ -970,6 +738,7 @@ pub fn run() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::windows_fs::{normal_path, parse_sddl_dacl};
     use std::sync::atomic::AtomicU64;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1129,5 +898,115 @@ mod tests {
         let ok = write_service_file(&scratch.canon_runtime, "safe/sub/payload.yaml", b"ok")
             .expect("safe nested write should succeed");
         assert_eq!(std::fs::read(ok).unwrap(), b"ok");
+    }
+
+    #[test]
+    fn apply_protected_dacl_rejects_junction_and_file_mismatch() {
+        let scratch = JunctionScratch::new();
+        assert!(apply_protected_dacl(&scratch.junction, SERVICE_ONLY_DIR_SDDL, true).is_err());
+        assert!(apply_protected_dacl(&scratch.canon_runtime, INSTALL_FILE_SDDL, false).is_err());
+    }
+
+    #[test]
+    fn append_trusted_startup_log_rejects_junction_and_untrusted_dacl() {
+        let scratch = JunctionScratch::new();
+        let junction_base = scratch.raw_root.join("jbase");
+        std::fs::create_dir_all(&junction_base).unwrap();
+        let cross_junction = normal_path(&junction_base.canonicalize().unwrap()).join("Crossbow");
+        let outside_normal = normal_path(&scratch.canon_outside);
+        let output = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&cross_junction)
+            .arg(&outside_normal)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(
+            append_trusted_startup_log(&junction_base, SERVICE_ONLY_DIR_SDDL, "bad\r\n").is_err()
+        );
+        assert!(!scratch.canon_outside.join("service-startup.log").exists());
+        let _ = std::fs::remove_dir(&cross_junction);
+
+        let open_base = scratch.raw_root.join("obase");
+        let open_dir = open_base.join("Crossbow");
+        std::fs::create_dir_all(&open_dir).unwrap();
+        let writable_dir = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;WD)";
+        apply_protected_dacl(&open_dir, writable_dir, true).unwrap();
+        assert!(append_trusted_startup_log(&open_base, SERVICE_ONLY_DIR_SDDL, "bad\r\n").is_err());
+        assert!(!open_dir.join("service-startup.log").exists());
+    }
+
+    #[test]
+    fn restricted_core_token_strips_dangerous_privileges_and_caps_integrity() {
+        let token = crate::windows_process::create_restricted_core_token().unwrap();
+        let rid = crate::windows_process::query_token_integrity_rid(token.0).unwrap();
+        assert!(
+            rid <= crate::windows_process::SECURITY_MANDATORY_HIGH_RID,
+            "expected integrity <= High, got {rid:#x}"
+        );
+        let mut size = 0u32;
+        unsafe {
+            GetTokenInformation(token.0, TokenPrivileges, std::ptr::null_mut(), 0, &mut size);
+        }
+        let mut buf = vec![0usize; (size as usize).div_ceil(std::mem::size_of::<usize>())];
+        assert_ne!(
+            unsafe {
+                GetTokenInformation(
+                    token.0,
+                    TokenPrivileges,
+                    buf.as_mut_ptr().cast(),
+                    size,
+                    &mut size,
+                )
+            },
+            0
+        );
+        let privs = unsafe { &*buf.as_ptr().cast::<TOKEN_PRIVILEGES>() };
+        let entries = unsafe {
+            std::slice::from_raw_parts(privs.Privileges.as_ptr(), privs.PrivilegeCount as usize)
+        };
+        for name in [
+            "SeDebugPrivilege",
+            "SeTcbPrivilege",
+            "SeBackupPrivilege",
+            "SeRestorePrivilege",
+            "SeTakeOwnershipPrivilege",
+            "SeLoadDriverPrivilege",
+            "SeImpersonatePrivilege",
+        ] {
+            let mut luid = LUID {
+                LowPart: 0,
+                HighPart: 0,
+            };
+            if unsafe { LookupPrivilegeValueW(std::ptr::null(), text(name).as_ptr(), &mut luid) }
+                == 0
+            {
+                continue;
+            }
+            let found = entries.iter().any(|entry| {
+                entry.Luid.LowPart == luid.LowPart
+                    && entry.Luid.HighPart == luid.HighPart
+                    && (entry.Attributes & SE_PRIVILEGE_REMOVED) == 0
+            });
+            assert!(!found, "restricted token still contains {name}");
+        }
+    }
+
+    #[test]
+    fn job_object_terminates_child_when_handle_closes() {
+        let scratch = AclScratch::new();
+        let exe = Path::new(r"C:\Windows\System32\cmd.exe");
+        let mut proc = crate::windows_process::spawn_restricted_command(
+            exe,
+            &["/C", "ping -n 30 127.0.0.1 >nul"],
+            &scratch.canon_root,
+        )
+        .unwrap();
+        assert!(!proc.has_exited());
+        proc.close_job_for_test();
+        assert!(
+            proc.wait_for_exit_ms(5000),
+            "child survived Job Object close"
+        );
     }
 }

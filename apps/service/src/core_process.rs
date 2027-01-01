@@ -1,12 +1,15 @@
 //! Keep canonical paths for broker checks and I/O, but pass ordinary Windows
 //! paths to mihomo: its GeoIP/cache helpers append `/` with Go's path.Join.
 //! Verbatim (`\\?\`) Windows paths do not accept that separator.
+#[cfg(test)]
 use std::os::windows::process::CommandExt;
 use std::path::{Component, Path, PathBuf, Prefix};
+#[cfg(test)]
 use std::process::Command;
+#[cfg(test)]
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
-fn core_path(path: &Path) -> Result<PathBuf, String> {
+pub(crate) fn core_path(path: &Path) -> Result<PathBuf, String> {
     let mut components = path.components();
     match components.next() {
         Some(Component::Prefix(prefix)) => match prefix.kind() {
@@ -30,6 +33,7 @@ fn core_path(path: &Path) -> Result<PathBuf, String> {
     }
 }
 
+#[cfg(test)]
 pub fn command(binary: &Path, runtime: &Path, config: &Path) -> Result<Command, String> {
     let mut command = Command::new(binary);
     command
