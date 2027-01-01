@@ -6,7 +6,7 @@ import {
   dismissStaleWarning,
   openDraftBaseline,
   reconcileBackgroundSnapshot,
-  syncDraftBaseline,
+  reconcileFailedSave,
 } from "./draftBaseline.ts";
 
 test("background refreshes without an open draft never capture baseline or warn", () => {
@@ -19,7 +19,7 @@ test("background refreshes without an open draft never capture baseline or warn"
   assert.equal(result.shouldNotify, false);
   assert.equal(result.state.active, false);
   assert.equal(result.state.baseline, null);
-  assert.equal(syncDraftBaseline(initial, { items: [{ id: "g1" }] }), initial);
+  assert.equal(reconcileFailedSave(initial, { items: [{ id: "g1" }] }, "g1").state, initial);
   assert.equal(dismissStaleWarning(initial), initial);
 });
 
@@ -101,22 +101,39 @@ test("preset draft opened before initial load captures first snapshot then guard
   assert.deepEqual(second.state.baseline, { items: [{ id: "a" }] });
 });
 
-test("syncDraftBaseline updates baseline explicitly after save conflict reload and close resets", () => {
+test("failure reload can rebase a retry over changes to another item only", () => {
   const opened = openDraftBaseline({ items: [{ id: "a" }], context: "ctx-1" });
-  const stale = reconcileBackgroundSnapshot(opened, {
-    items: [{ id: "a" }, { id: "b" }],
-    context: "ctx-2",
-  }).state;
-  const synced = syncDraftBaseline(stale, {
-    items: [{ id: "a" }, { id: "b" }],
-    context: "ctx-2",
-  });
-  assert.equal(synced.active, true);
-  assert.equal(synced.stale, false);
-  assert.equal(synced.staleDismissed, false);
-  assert.equal(synced.lastStaleKey, null);
-  assert.deepEqual(synced.baseline, { items: [{ id: "a" }, { id: "b" }], context: "ctx-2" });
+  const updated = { items: [{ id: "b" }, { id: "a" }], context: "ctx-1" };
+  const stale = reconcileBackgroundSnapshot(opened, updated).state;
+  for (const draftId of ["a", "new"]) {
+    const synced = reconcileFailedSave(stale, updated, draftId).state;
+    assert.equal(synced.active, true);
+    assert.equal(synced.stale, false);
+    assert.equal(synced.staleDismissed, false);
+    assert.equal(synced.lastStaleKey, null);
+    assert.deepEqual(synced.baseline, updated);
+  }
 
   const closed = closeDraftBaseline();
   assert.deepEqual(closed, createDraftBaselineState());
+});
+
+test("failure reload preserves baseline for modified, missing or newly occupied IDs and a changed source", () => {
+  const baseline = { items: [{ id: "a", name: "Original" }], context: "ctx-1" };
+  const scenarios = [
+    { draftId: "a", next: { ...baseline, items: [{ id: "a", name: "Remote" }] } },
+    { draftId: "a", next: { ...baseline, items: [] } },
+    { draftId: "new", next: { ...baseline, items: [...baseline.items, { id: "new" }] } },
+    { draftId: "a", next: { ...baseline, context: "ctx-2" } },
+  ];
+  for (const { draftId, next } of scenarios) {
+    const opened = openDraftBaseline(baseline);
+    const failure = reconcileFailedSave(opened, next, draftId);
+    assert.equal(failure.shouldNotify, true);
+    const retry = reconcileFailedSave(dismissStaleWarning(failure.state), next, draftId);
+    assert.equal(retry.state.stale, true);
+    assert.equal(retry.state.staleDismissed, false, "show the recovery action again");
+    assert.equal(retry.shouldNotify, false, "don't duplicate the warning notification");
+    assert.deepEqual(retry.state.baseline, baseline);
+  }
 });

@@ -22,13 +22,13 @@ try{
  // #985: background profile://updated refreshes table when idle, but freezes editing baseline
  // and warns when a draft is open so saving triggers backend conflict instead of silent overwrite.
  await page.getByRole('dialog').getByRole('button',{name:'Cancel',exact:true}).click();
- await page.evaluate(()=>{const f=window.__cb.userFixture;f.fail=false;f.staleNoticesBefore=(window.__cb.payloadLog.notification_publish||[]).filter(p=>(p.notice??p.input??p).source==='user-rules-stale').length;f.rules=[{id:'u-base',kind:'DOMAIN_SUFFIX',value:'base.example.com',target:'DIRECT',enabled:true}];window.__cb.setCommands({user_rules_set:({rules,expected})=>{f.lastExpected=structuredClone(expected);if(JSON.stringify(expected)!==JSON.stringify(f.rules))throw Error('Synthetic stale rules');f.rules=structuredClone(rules);}});window.__cb.emit('profile://updated','p');});
+ await page.evaluate(()=>{const f=window.__cb.userFixture;f.fail=false;f.saves=0;f.staleNoticesBefore=(window.__cb.payloadLog.notification_publish||[]).filter(p=>(p.notice??p.input??p).source==='user-rules-stale').length;f.rules=[{id:'u-base',kind:'DOMAIN_SUFFIX',value:'base.example.com',target:'DIRECT',enabled:true}];window.__cb.setCommands({user_rules_set:({rules,expected})=>{f.saves++;f.lastExpected=structuredClone(expected);if(JSON.stringify(expected)!==JSON.stringify(f.rules))throw Error('Synthetic stale rules');f.rules=structuredClone(rules);}});window.__cb.emit('profile://updated','p');});
  await page.getByRole('cell',{name:/base\.example\.com/}).waitFor();
  assert.equal(await page.evaluate(()=>(window.__cb.payloadLog.notification_publish||[]).filter(p=>(p.notice??p.input??p).source==='user-rules-stale').length),await page.evaluate(()=>window.__cb.userFixture.staleNoticesBefore),'idle background refresh must not emit stale warning');
  await page.getByRole('button',{name:'Edit',exact:true}).first().click();
  const urDialog=page.getByRole('dialog');
  await urDialog.getByRole('textbox').fill('edited.example.com');
- await page.evaluate(()=>{const f=window.__cb.userFixture;f.saveNoticesBeforeStale=(window.__cb.payloadLog.notification_publish||[]).filter(p=>(p.notice??p.input??p).source==='user-rules-save').length;f.rules=[...f.rules,{id:'u-remote',kind:'DOMAIN',value:'remote.example.net',target:'REJECT',enabled:true}];window.__cb.emit('profile://updated','p');});
+ await page.evaluate(()=>{const f=window.__cb.userFixture;f.saveNoticesBeforeStale=(window.__cb.payloadLog.notification_publish||[]).filter(p=>(p.notice??p.input??p).source==='user-rules-save').length;f.rules=[{...f.rules[0],target:'REJECT'},{id:'u-remote',kind:'DOMAIN',value:'remote.example.net',target:'REJECT',enabled:true}];window.__cb.emit('profile://updated','p');});
  await urDialog.locator('.cb-draft-stale').waitFor();
  assert((await page.evaluate(()=>(window.__cb.payloadLog.notification_publish||[]).filter(p=>(p.notice??p.input??p).source==='user-rules-stale').length))>await page.evaluate(()=>window.__cb.userFixture.staleNoticesBefore),'background update during edit must publish stale warning notification');
  await urDialog.getByRole('button',{name:'Keep editing (will conflict on save)',exact:true}).click();
@@ -37,6 +37,12 @@ try{
  await page.waitForFunction(()=>(window.__cb.payloadLog.notification_publish||[]).filter(p=>(p.notice??p.input??p).source==='user-rules-save').length>window.__cb.userFixture.saveNoticesBeforeStale);
  assert.equal(await page.evaluate(()=>window.__cb.userFixture.lastExpected.length),1,'save must submit frozen editing baseline, not refreshed server rules');
  assert(await page.evaluate(()=>window.__cb.userFixture.rules.some(r=>r.id==='u-remote')),'concurrent remote rule must not be overwritten');
+ await urDialog.getByRole('button',{name:'Save',exact:true}).click();
+ await page.waitForFunction(()=>window.__cb.userFixture.saves===2);
+ assert.equal(await page.evaluate(()=>window.__cb.userFixture.lastExpected[0]?.target),'DIRECT','retry must still expect the original version of the edited rule');
+ assert.equal(await page.evaluate(()=>window.__cb.userFixture.rules[0].target),'REJECT','retry must not overwrite edits to the same rule');
+ await urDialog.locator('.cb-draft-stale').waitFor();
+ await page.screenshot({path:out+'/stale-after-retry.png'});
  await page.evaluate(()=>{const f=window.__cb.userFixture;f.rules=[...f.rules,{id:'u-remote-2',kind:'DOMAIN',value:'remote2.example.net',target:'REJECT',enabled:true}];window.__cb.emit('profile://updated','p');});
  await urDialog.locator('.cb-draft-stale').waitFor();
  await urDialog.getByRole('button',{name:'Discard & reload',exact:true}).click();

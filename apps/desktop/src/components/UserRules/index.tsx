@@ -10,7 +10,7 @@ import {
   dismissStaleWarning,
   openDraftBaseline,
   reconcileBackgroundSnapshot,
-  syncDraftBaseline,
+  reconcileFailedSave,
   type DraftBaselineState,
 } from "@/lib/draftBaseline";
 import { notify } from "@/notifications/service";
@@ -26,6 +26,7 @@ export default function UserRules({ preset }: { preset?: string }) {
     alive = useRef(false),
     revision = useRef(0),
     pending = useRef(false),
+    openDraftId = useRef<string | null>(null),
     latestStatus = useRef<UserRuleStatus | null>(null),
     baselineRef = useRef<DraftBaselineState<UserRule>>(createDraftBaselineState());
   const [status, setStatus] = useState<UserRuleStatus | null>(null),
@@ -40,7 +41,7 @@ export default function UserRules({ preset }: { preset?: string }) {
   }, []);
   // Keep background refreshes from overwriting the open draft's optimistic-lock baseline (#985).
   const load = useCallback(
-    async (options?: { syncBaseline?: boolean }) => {
+    async (failedDraftId?: string) => {
       const seq = ++revision.current;
       try {
         const next = await ipc.userRules();
@@ -49,26 +50,23 @@ export default function UserRules({ preset }: { preset?: string }) {
           setStatus(next);
           setFailed(false);
           void notify.resolve("user-rules-read");
-          if (options?.syncBaseline) {
-            updateBaseline(syncDraftBaseline(baselineRef.current, { items: next.rules }));
-            void notify.resolve("user-rules-stale");
-          } else {
-            const reconciled = reconcileBackgroundSnapshot(baselineRef.current, {
-              items: next.rules,
+          const snapshot = { items: next.rules };
+          const reconciled =
+            failedDraftId !== undefined && failedDraftId === openDraftId.current
+              ? reconcileFailedSave(baselineRef.current, snapshot, failedDraftId)
+              : reconcileBackgroundSnapshot(baselineRef.current, snapshot);
+          updateBaseline(reconciled.state);
+          if (reconciled.shouldNotify) {
+            void notify.publish({
+              kind: "warning",
+              code: "draft.stale",
+              titleKey: "ur.title",
+              source: "user-rules-stale",
+              operationId: "user-rules-stale",
+              dedupeKey: "user-rules-stale",
             });
-            updateBaseline(reconciled.state);
-            if (reconciled.shouldNotify) {
-              void notify.publish({
-                kind: "warning",
-                code: "draft.stale",
-                titleKey: "ur.title",
-                source: "user-rules-stale",
-                operationId: "user-rules-stale",
-                dedupeKey: "user-rules-stale",
-              });
-            } else if (!reconciled.state.stale) {
-              void notify.resolve("user-rules-stale");
-            }
+          } else if (!reconciled.state.stale) {
+            void notify.resolve("user-rules-stale");
           }
         }
       } catch (e) {
@@ -99,15 +97,17 @@ export default function UserRules({ preset }: { preset?: string }) {
     };
   }, [load]);
   const openDraft = useCallback(
-    (rule: UserRule) => {
-      const current = latestStatus.current;
-      updateBaseline(openDraftBaseline(current ? { items: current.rules } : null));
+    (rule: UserRule, source: UserRuleStatus | null) => {
+      openDraftId.current = rule.id;
+      updateBaseline(openDraftBaseline(source ? { items: source.rules } : null));
       void notify.resolve("user-rules-stale");
       setDraft(rule);
+      if (source !== latestStatus.current) void load();
     },
-    [updateBaseline],
+    [load, updateBaseline],
   );
   const closeDraft = () => {
+    openDraftId.current = null;
     setDraft(null);
     updateBaseline(closeDraftBaseline());
     void notify.resolve("user-rules-stale");
@@ -118,18 +118,20 @@ export default function UserRules({ preset }: { preset?: string }) {
   };
   useEffect(() => {
     if (preset)
-      openDraft({
-        id: crypto.randomUUID(),
-        ...ruleCandidate(preset),
-        target: "DIRECT",
-        enabled: true,
-      });
+      openDraft(
+        {
+          id: crypto.randomUUID(),
+          ...ruleCandidate(preset),
+          target: "DIRECT",
+          enabled: true,
+        },
+        latestStatus.current,
+      );
   }, [preset, openDraft]);
-  const change = async (rules: UserRule[], expected = latestStatus.current?.rules) => {
-    if (!status || !expected || pending.current || failed) return;
+  const change = async (rules: UserRule[], expected: UserRule[], draftId?: string) => {
+    if (!status || pending.current || failed) return;
     pending.current = true;
     setBusy(true);
-    let saved = false;
     // 开关、上下移、增删改的结果都直接体现在列表里：成功不弹浮层，失败才报告。
     try {
       const result = await notify.run(
@@ -139,21 +141,30 @@ export default function UserRules({ preset }: { preset?: string }) {
         undefined,
         { feedback: "error-only", titleKey: "ur.title" },
       );
-      saved = alive.current && result.ok;
-      if (saved) closeDraft();
+      if (alive.current) {
+        if (result.ok && draftId === openDraftId.current) closeDraft();
+        await load(result.ok ? undefined : draftId);
+      }
     } finally {
       pending.current = false;
       if (alive.current) setBusy(false);
     }
-    // A rejected save is usually a stale list (another writer or a refresh landed
-    // mid-edit). Reload and explicitly sync the baseline so the preserved draft can retry (#951).
-    if (alive.current) await load(saved ? undefined : { syncBaseline: true });
+  };
+  const saveDraft = (rule: UserRule, remove = false) => {
+    const expected = baselineRef.current.baseline?.items;
+    if (!expected) return;
+    const rules = remove
+      ? expected.filter((item) => item.id !== rule.id)
+      : expected.some((item) => item.id === rule.id)
+        ? expected.map((item) => (item.id === rule.id ? rule : item))
+        : [...expected, rule];
+    void change(rules, expected, rule.id);
   };
   const move = (index: number, offset: number) => {
     if (!status) return;
     const rules = [...status.rules];
     [rules[index], rules[index + offset]] = [rules[index + offset], rules[index]];
-    void change(rules);
+    void change(rules, status.rules);
   };
   return (
     <section className="cb-process-rules" aria-label={t("ur.title")}>
@@ -165,13 +176,16 @@ export default function UserRules({ preset }: { preset?: string }) {
           variant="primary"
           disabled={!status || busy || failed}
           onClick={() =>
-            openDraft({
-              id: crypto.randomUUID(),
-              kind: "DOMAIN",
-              value: "",
-              target: "DIRECT",
-              enabled: true,
-            })
+            openDraft(
+              {
+                id: crypto.randomUUID(),
+                kind: "DOMAIN",
+                value: "",
+                target: "DIRECT",
+                enabled: true,
+              },
+              status,
+            )
           }
         >
           {t("pr.add")}
@@ -230,6 +244,7 @@ export default function UserRules({ preset }: { preset?: string }) {
                         status.rules.map((r) =>
                           r.id === rule.id ? { ...r, enabled: !r.enabled } : r,
                         ),
+                        status.rules,
                       )
                     }
                   >
@@ -240,7 +255,7 @@ export default function UserRules({ preset }: { preset?: string }) {
                     label={t("pr.edit")}
                     size="small"
                     disabled={busy}
-                    onClick={() => openDraft({ ...rule })}
+                    onClick={() => openDraft({ ...rule }, status)}
                   />
                 </div>
               </div>
@@ -259,14 +274,8 @@ export default function UserRules({ preset }: { preset?: string }) {
               ) && (
                 <Button
                   tone="danger"
-                  disabled={busy}
-                  onClick={() => {
-                    const expected = baselineRef.current.baseline?.items ?? status?.rules ?? [];
-                    void change(
-                      expected.filter((r) => r.id !== draft.id),
-                      expected,
-                    );
-                  }}
+                  disabled={busy || failed}
+                  onClick={() => saveDraft(draft, true)}
                 >
                   {t("pr.remove")}
                 </Button>
@@ -302,13 +311,7 @@ export default function UserRules({ preset }: { preset?: string }) {
             className="cb-process-form"
             onSubmit={(e) => {
               e.preventDefault();
-              if (status) {
-                const expected = baselineRef.current.baseline?.items ?? status.rules;
-                const rules = expected.some((r) => r.id === draft.id)
-                  ? expected.map((r) => (r.id === draft.id ? draft : r))
-                  : [...expected, draft];
-                void change(rules, expected);
-              }
+              if (draft.value.trim() && status?.targets.includes(draft.target)) saveDraft(draft);
             }}
           >
             {baselineView.stale && !baselineView.staleDismissed && (

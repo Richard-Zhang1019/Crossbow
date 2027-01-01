@@ -19,7 +19,7 @@ import {
   dismissStaleWarning,
   openDraftBaseline,
   reconcileBackgroundSnapshot,
-  syncDraftBaseline,
+  reconcileFailedSave,
   type DraftBaselineState,
 } from "@/lib/draftBaseline";
 import "../ProcessRules/ProcessRules.css";
@@ -51,7 +51,7 @@ export default function CustomGroups({
     setBaselineView(next);
   }, []);
   const load = useCallback(
-    async (options?: { syncBaseline?: boolean }): Promise<CustomGroupStatus | null> => {
+    async (failedDraftId?: string): Promise<CustomGroupStatus | null> => {
       const id = ++seq.current;
       try {
         const result = await ipc.customGroups();
@@ -61,32 +61,23 @@ export default function CustomGroups({
           setStatus(result);
           setFailed(false);
           void notify.resolve("custom-groups-read");
-          if (options?.syncBaseline) {
-            updateBaseline(
-              syncDraftBaseline(baselineRef.current, {
-                items: result.groups,
-                context: result.context,
-              }),
-            );
-            void notify.resolve("custom-groups-stale");
-          } else {
-            const reconciled = reconcileBackgroundSnapshot(baselineRef.current, {
-              items: result.groups,
-              context: result.context,
+          const snapshot = { items: result.groups, context: result.context };
+          const reconciled =
+            failedDraftId === undefined
+              ? reconcileBackgroundSnapshot(baselineRef.current, snapshot)
+              : reconcileFailedSave(baselineRef.current, snapshot, failedDraftId);
+          updateBaseline(reconciled.state);
+          if (reconciled.shouldNotify) {
+            void notify.publish({
+              kind: "warning",
+              code: "draft.stale",
+              titleKey: "cg.title",
+              source: "custom-groups-stale",
+              operationId: "custom-groups-stale",
+              dedupeKey: "custom-groups-stale",
             });
-            updateBaseline(reconciled.state);
-            if (reconciled.shouldNotify) {
-              void notify.publish({
-                kind: "warning",
-                code: "draft.stale",
-                titleKey: "cg.title",
-                source: "custom-groups-stale",
-                operationId: "custom-groups-stale",
-                dedupeKey: "custom-groups-stale",
-              });
-            } else if (!reconciled.state.stale) {
-              void notify.resolve("custom-groups-stale");
-            }
+          } else if (!reconciled.state.stale) {
+            void notify.resolve("custom-groups-stale");
           }
         }
         return readFailed.current ? null : latestStatus.current;
@@ -120,11 +111,15 @@ export default function CustomGroups({
       for (const cleanup of off) cleanup();
     };
   }, [load]);
-  const previewContext = baselineView.baseline?.context ?? status?.context;
+  const previewContext = baselineView.baseline?.context;
+  const previewSourceCurrent = previewContext === status?.context;
   useEffect(() => {
     let current = true;
     setPreview(null);
-    if (!draft || !previewContext) return;
+    if (!draft || !previewContext || !previewSourceCurrent) {
+      setChecking(false);
+      return;
+    }
     setChecking(true);
     const timer = setTimeout(
       () =>
@@ -150,7 +145,7 @@ export default function CustomGroups({
       current = false;
       clearTimeout(timer);
     };
-  }, [draft, previewContext]);
+  }, [draft, previewContext, previewSourceCurrent]);
   // 数字输入在编辑期间保留原始文本：清空输入框不能立刻变成 0（Number("") 是 0），
   // 确实是一个数时才写进草稿；框里为空时禁止保存。
   const [numberText, setNumberText] = useState({ interval: "", tolerance: "" });
@@ -163,13 +158,12 @@ export default function CustomGroups({
   const numberBlank =
     draft?.kind === "url-test" && (!numberText.interval.trim() || !numberText.tolerance.trim());
   const open = (group: CustomGroup) => {
-    const current = latestStatus.current;
-    updateBaseline(
-      openDraftBaseline(current ? { items: current.groups, context: current.context } : null),
-    );
+    if (!status) return;
+    updateBaseline(openDraftBaseline({ items: status.groups, context: status.context }));
     void notify.resolve("custom-groups-stale");
     setNumberText({ interval: String(group.interval), tolerance: String(group.tolerance) });
     setDraft({ ...group, members: [...group.members] });
+    if (status !== latestStatus.current) void load();
   };
   const closeDraft = () => {
     setDraft(null);
@@ -197,23 +191,22 @@ export default function CustomGroups({
       (missing.length > shown.length ? ` +${missing.length - shown.length}` : "")
     );
   };
-  const save = async (
-    groups: CustomGroup[],
-    expected?: CustomGroup[],
-    sourceContext?: string,
-    removedId?: string,
-  ) => {
-    if (!status || pending.current || failed) return;
-    const activeBaseline = baselineRef.current.baseline;
-    const nextExpected = expected ?? activeBaseline?.items ?? status.groups;
-    const nextContext = sourceContext ?? activeBaseline?.context ?? status.context;
+  const save = async (group: CustomGroup, remove = false) => {
+    const baseline = baselineRef.current.baseline;
+    if (!baseline?.context || pending.current || failed) return;
+    const { items: expected, context } = baseline;
+    const groups = remove
+      ? expected.filter((item) => item.id !== group.id)
+      : expected.some((item) => item.id === group.id)
+        ? expected.map((item) => (item.id === group.id ? group : item))
+        : [...expected, group];
     pending.current = true;
     setBusy(true); // 编辑结果直接体现在列表里：成功不弹浮层，失败才报告。
     try {
       const result = await notify.run(
         "custom-groups-save",
         "",
-        () => ipc.setCustomGroups(nextExpected, groups, nextContext),
+        () => ipc.setCustomGroups(expected, groups, context),
         undefined,
         { feedback: "error-only", titleKey: "cg.title" },
       );
@@ -223,11 +216,10 @@ export default function CustomGroups({
           await load();
           if (alive.current) onChanged();
         } else {
-          const reloaded = await load({ syncBaseline: true });
+          const reloaded = await load(group.id);
           if (
             alive.current &&
-            (!reloaded ||
-              (removedId !== undefined && !reloaded.groups.some((g) => g.id === removedId)))
+            (!reloaded || (remove && !reloaded.groups.some((g) => g.id === group.id)))
           ) {
             closeDraft();
           }
@@ -249,15 +241,7 @@ export default function CustomGroups({
               <Button
                 tone="danger"
                 disabled={busy || failed}
-                onClick={() => {
-                  const expected = baselineRef.current.baseline?.items ?? status?.groups ?? [];
-                  void save(
-                    expected.filter((g) => g.id !== draft.id),
-                    expected,
-                    undefined,
-                    draft.id,
-                  );
-                }}
+                onClick={() => void save(draft, true)}
               >
                 {t("pr.remove")}
               </Button>
@@ -273,6 +257,7 @@ export default function CustomGroups({
               disabled={
                 failed ||
                 busy ||
+                !previewSourceCurrent ||
                 checking ||
                 !preview ||
                 !!preview.error ||
@@ -304,19 +289,14 @@ export default function CustomGroups({
             e.preventDefault();
             if (
               !failed &&
+              previewSourceCurrent &&
               !preview?.error &&
               !checking &&
               preview &&
               draft.name.trim() &&
               !numberBlank
             ) {
-              const expected = baselineRef.current.baseline?.items ?? status?.groups ?? [];
-              void save(
-                expected.some((g) => g.id === draft.id)
-                  ? expected.map((g) => (g.id === draft.id ? draft : g))
-                  : [...expected, draft],
-                expected,
-              );
+              void save(draft);
             }
           }}
         >

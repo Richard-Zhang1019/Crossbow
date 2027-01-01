@@ -68,19 +68,28 @@ export function dismissStaleWarning<T>(state: DraftBaselineState<T>): DraftBasel
   };
 }
 
-// Explicit sync used only after a failed save reloads real backend state (#951).
-export function syncDraftBaseline<T>(
+// A retry may pick up changes outside the draft, but must never authorize
+// replacing edits to the same item (including deletion) or a changed source.
+export function reconcileFailedSave<T extends { id: string }>(
   state: DraftBaselineState<T>,
   next: DraftBaselineSnapshot<T>,
-): DraftBaselineState<T> {
-  if (!state.active) return state;
-  return {
-    active: true,
-    baseline: cloneSnapshot(next),
-    stale: false,
-    staleDismissed: false,
-    lastStaleKey: null,
-  };
+  draftId: string,
+): ReconcileResult<T> {
+  const baseline = state.baseline;
+  const itemKey = (items: T[]) => JSON.stringify(items.find((item) => item.id === draftId));
+  if (
+    state.active &&
+    baseline &&
+    baseline.context === next.context &&
+    itemKey(baseline.items) === itemKey(next.items)
+  ) {
+    return reconcileBackgroundSnapshot({ ...state, baseline: cloneSnapshot(next) }, next);
+  }
+  const result = reconcileBackgroundSnapshot(state, next);
+  if (result.state.staleDismissed) {
+    return { ...result, state: { ...result.state, staleDismissed: false } };
+  }
+  return result;
 }
 
 export function reconcileBackgroundSnapshot<T>(
