@@ -68,20 +68,68 @@ export function safeHttpsUrl(value) {
   return typeof value === "string" && /^https:\/\//i.test(value) ? value : null;
 }
 
+export function safeAssetSize(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
 export function parseRelease(d) {
   if (typeof d?.tag_name !== "string" || !d.tag_name.trim()) return null;
   const assets = Array.isArray(d.assets) ? d.assets : [];
   const findAsset = (re) =>
-    safeHttpsUrl(
-      assets.find((a) => a && typeof a.name === "string" && re.test(a.name))?.browser_download_url,
-    );
+    assets.find((a) => a && typeof a.name === "string" && re.test(a.name)) ?? null;
+  const dmg = findAsset(/aarch64\.dmg$/i);
+  const win = findAsset(/_x64-setup\.exe$/i);
+  const linux = findAsset(/_linux_x86_64\.tar\.gz$/i);
   return {
     version: d.tag_name.trim(),
-    dmgUrl: findAsset(/aarch64\.dmg$/i),
-    windowsUrl: findAsset(/_x64-setup\.exe$/i),
-    linuxUrl: findAsset(/_linux_x86_64\.tar\.gz$/i),
+    dmgUrl: safeHttpsUrl(dmg?.browser_download_url),
+    windowsUrl: safeHttpsUrl(win?.browser_download_url),
+    linuxUrl: safeHttpsUrl(linux?.browser_download_url),
+    dmgSize: safeAssetSize(dmg?.size),
+    windowsSize: safeAssetSize(win?.size),
+    linuxSize: safeAssetSize(linux?.size),
     checksumsUrl: safeHttpsUrl(assets.find((a) => a?.name === "SHA256SUMS")?.browser_download_url),
     date: typeof d.published_at === "string" ? d.published_at.slice(0, 10) : null,
+  };
+}
+
+/**
+ * Merge an incoming release snapshot into the current baseline without ever
+ * downgrading the version or blanking out existing direct installer URLs.
+ */
+export function mergeRelease(base, incoming) {
+  if (!incoming || typeof incoming.version !== "string" || !incoming.version.trim()) {
+    return base;
+  }
+  const nextVersion = incoming.version.trim();
+  const baseVersion =
+    typeof base?.version === "string" && base.version.trim() ? base.version.trim() : null;
+  if (baseVersion && nextVersion !== baseVersion && !versionNewer(nextVersion, baseVersion)) {
+    return base;
+  }
+  if (baseVersion && nextVersion === baseVersion) {
+    return {
+      version: baseVersion,
+      dmgUrl: incoming.dmgUrl ?? base.dmgUrl ?? null,
+      windowsUrl: incoming.windowsUrl ?? base.windowsUrl ?? null,
+      linuxUrl: incoming.linuxUrl ?? base.linuxUrl ?? null,
+      dmgSize: incoming.dmgSize ?? base.dmgSize ?? null,
+      windowsSize: incoming.windowsSize ?? base.windowsSize ?? null,
+      linuxSize: incoming.linuxSize ?? base.linuxSize ?? null,
+      checksumsUrl: incoming.checksumsUrl ?? base.checksumsUrl ?? null,
+      date: incoming.date ?? base.date ?? null,
+    };
+  }
+  return {
+    version: nextVersion,
+    dmgUrl: incoming.dmgUrl ?? null,
+    windowsUrl: incoming.windowsUrl ?? null,
+    linuxUrl: incoming.linuxUrl ?? null,
+    dmgSize: incoming.dmgSize ?? null,
+    windowsSize: incoming.windowsSize ?? null,
+    linuxSize: incoming.linuxSize ?? null,
+    checksumsUrl: incoming.checksumsUrl ?? base?.checksumsUrl ?? null,
+    date: incoming.date ?? null,
   };
 }
 
@@ -105,6 +153,9 @@ export function readReleaseCache(now = Date.now(), storage) {
         dmgUrl: safeHttpsUrl(info.dmgUrl),
         windowsUrl: safeHttpsUrl(info.windowsUrl),
         linuxUrl: safeHttpsUrl(info.linuxUrl),
+        dmgSize: safeAssetSize(info.dmgSize),
+        windowsSize: safeAssetSize(info.windowsSize),
+        linuxSize: safeAssetSize(info.linuxSize),
         checksumsUrl: safeHttpsUrl(info.checksumsUrl),
         date: typeof info.date === "string" ? info.date : null,
       },

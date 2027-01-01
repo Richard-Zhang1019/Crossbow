@@ -1,11 +1,13 @@
 ---
 import "../styles/home.css";
 import { createI18n, type Lang } from "../i18n";
+import { getBuildRelease } from "../lib/build-release.mjs";
 import {
   LATEST,
   LATEST_API,
   LATEST_CHECKSUMS_URL,
   LINUX_KNOWN_LIMITATIONS_URL,
+  MANIFEST_URL,
   PLATFORM_SUPPORT_DOC_URL,
   RELEASES,
   REPO,
@@ -20,6 +22,20 @@ const i18n = createI18n(lang);
 
 const base = import.meta.env.BASE_URL.replace(/\/+$/, "");
 const route = (p: string) => `${base}${lang === "zh" ? "/zh" : ""}${p === "/" ? "/" : p}`;
+
+const initialRelease = await getBuildRelease({
+  apiUrl: LATEST_API,
+  manifestUrl: MANIFEST_URL,
+  checksumsUrl: LATEST_CHECKSUMS_URL,
+  repoUrl: REPO,
+});
+const initialChecksumsUrl = initialRelease.checksumsUrl ?? LATEST_CHECKSUMS_URL;
+const heroVersionMeta = initialRelease.version
+  ? `${initialRelease.version} · ${i18n("home.ctaNote")}`
+  : i18n("home.ctaNote");
+const initialVersionPart = initialRelease.version
+  ? `${initialRelease.version}${initialRelease.date ? ` (${initialRelease.date})` : ""}`
+  : "";
 
 const STAGE_VIEWS = [
   {
@@ -119,7 +135,7 @@ const PLATFORMS = {
     badge: i18n("home2.dlPrimaryBadgeMac"),
     cta: i18n("card.2"),
     note: i18n("card.3"),
-    url: LATEST,
+    url: initialRelease.dmgUrl ?? LATEST,
   },
   win: {
     key: "win",
@@ -131,7 +147,7 @@ const PLATFORMS = {
     badge: i18n("home2.dlPrimaryBadgeWin"),
     cta: i18n("card.4"),
     note: i18n("card.5"),
-    url: LATEST,
+    url: initialRelease.windowsUrl ?? LATEST,
   },
   linux: {
     key: "linux",
@@ -143,9 +159,10 @@ const PLATFORMS = {
     badge: i18n("home2.dlPrimaryBadgeLinux"),
     cta: i18n("card.7"),
     note: i18n("card.8"),
-    url: LATEST,
+    url: initialRelease.linuxUrl ?? LATEST,
   },
 };
+const initialPrimarySpec = [PLATFORMS.mac.arch, initialVersionPart].filter(Boolean).join(" · ");
 
 const FAQS = [
   {
@@ -209,7 +226,7 @@ const FAQS = [
         </a>
         <a class="v4-btn-secondary" href={route("/guide/quick-start")}>{i18n("home2.ctaQuickStart")}</a>
       </div>
-      <p class="v4-hero-meta" data-home-version-meta data-note={i18n("home.ctaNote")}>{i18n("home.ctaNote")}</p>
+      <p class="v4-hero-meta" data-home-version-meta data-note={i18n("home.ctaNote")}>{heroVersionMeta}</p>
     </header>
 
     <div class="v4-stage" data-home-stage>
@@ -484,8 +501,8 @@ const FAQS = [
   aria-labelledby="get-heading"
   data-home-download
   data-api-url={LATEST_API}
-  data-version=""
-  data-release-date=""
+  data-version={initialRelease.version ?? ""}
+  data-release-date={initialRelease.date ?? ""}
   data-platforms={JSON.stringify(PLATFORMS)}
 >
   <div class="v4-shell">
@@ -506,7 +523,7 @@ const FAQS = [
           <h3 data-dl-name>{PLATFORMS.mac.name}</h3>
           <span class="v4-tier-badge is-stable" data-dl-tier-badge>{PLATFORMS.mac.tierLabel}</span>
         </div>
-        <p class="v4-dl-spec" data-dl-spec>{PLATFORMS.mac.arch}</p>
+        <p class="v4-dl-spec" data-dl-spec>{initialPrimarySpec}</p>
         <p class="v4-dl-note" data-dl-note>{PLATFORMS.mac.note}</p>
         <p class="v4-dl-linux-extra" data-dl-linux-extra hidden>
           {i18n("home2.dlLinuxThanks")}{" "}
@@ -525,7 +542,7 @@ const FAQS = [
         <div class="v4-dl-meta">
           <span>{i18n("home2.dlMetaNote")}</span>
           <a href={LATEST} target="_blank" rel="noopener noreferrer">{i18n("card.16")}</a>
-          <a href={LATEST_CHECKSUMS_URL} target="_blank" rel="noopener noreferrer" data-dl-checksums>SHA256SUMS ↗</a>
+          <a href={initialChecksumsUrl} target="_blank" rel="noopener noreferrer" data-dl-checksums>SHA256SUMS ↗</a>
         </div>
       </article>
 

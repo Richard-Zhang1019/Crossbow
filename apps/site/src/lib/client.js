@@ -489,10 +489,18 @@ function initHomePage() {
   };
 
   const cached = readReleaseCache();
+  const initialVersion = version;
   if (cached && (!version || versionNewer(cached.info.version, version))) {
     applyRelease(cached.info);
   }
-  if (cached?.fresh) return;
+  if (
+    cached?.fresh &&
+    (!initialVersion ||
+      cached.info.version === initialVersion ||
+      versionNewer(cached.info.version, initialVersion))
+  ) {
+    return;
+  }
 
   // Silent latest-release check: never blocks or shows errors if GitHub API is rate-limited
   const apiUrl = dlSection.dataset.apiUrl;

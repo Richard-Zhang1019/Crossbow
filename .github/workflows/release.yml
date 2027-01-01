@@ -8,6 +8,7 @@ name: release
 #   APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID      —— 公证（Apple ID + App 专用密码）
 #   APPLE_CERTIFICATE / APPLE_CERTIFICATE_PASSWORD —— Developer ID 证书 .p12（base64）
 #   TAURI_SIGNING_PRIVATE_KEY                      —— 更新器签名私钥（~/.tauri/crossbow.key 内容）
+#   NETLIFY_BUILD_HOOK（可选）                      —— 发版后触发 Netlify 官网重建（#990）
 on:
   push:
     tags: ["v*"]
@@ -319,6 +320,7 @@ jobs:
     needs: [preflight, release-windows, release-linux, release-macos]
     permissions:
       contents: write
+      actions: write
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -511,3 +513,28 @@ jobs:
           gh release create "$VERSION" dist-release/* --verify-tag \
             --repo "$GITHUB_REPOSITORY" --title "Crossbow $VERSION" \
             --notes-file /tmp/release-notes.md
+
+      - name: Trigger website rebuild
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NETLIFY_BUILD_HOOK: ${{ secrets.NETLIFY_BUILD_HOOK }}
+        run: |
+          if ! gh workflow run site-deploy.yml --repo "$GITHUB_REPOSITORY" --ref main; then
+            echo "::warning::Failed to dispatch site-deploy.yml; run it manually to refresh GitHub Pages"
+          fi
+          if [ -n "${NETLIFY_BUILD_HOOK:-}" ]; then
+            case "$NETLIFY_BUILD_HOOK" in
+              https://api.netlify.com/build_hooks/*)
+                if ! curl -fsS --max-time 15 -X POST "$NETLIFY_BUILD_HOOK" >/dev/null; then
+                  echo "::warning::Failed to trigger Netlify build hook; trigger a deploy manually"
+                else
+                  echo "Triggered Netlify build hook"
+                fi
+                ;;
+              *)
+                echo "::warning::NETLIFY_BUILD_HOOK does not match https://api.netlify.com/build_hooks/; skipped"
+                ;;
+            esac
+          else
+            echo "NETLIFY_BUILD_HOOK not configured; skipped Netlify rebuild trigger"
+          fi

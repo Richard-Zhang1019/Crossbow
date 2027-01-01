@@ -9,6 +9,8 @@ on:
       - "pnpm-workspace.yaml"
       - "package.json"
       - ".github/workflows/site-deploy.yml"
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -46,6 +48,7 @@ jobs:
         env:
           SITE_BASE: ${{ steps.pages.outputs.base_path || '/' }}
           SITE_URL: ${{ steps.pages.outputs.origin }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # Re-running a run appends another artifact named github-pages; deploy-pages
       # then refuses to pick one. Clear artifacts left by earlier attempts first.
       - name: Drop stale github-pages artifacts from earlier attempts

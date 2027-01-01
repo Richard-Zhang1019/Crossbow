@@ -4,6 +4,7 @@ import { LATEST, LATEST_API, LINUX_KNOWN_LIMITATIONS_URL } from "../site-meta";
 import {
   detectDesktopOs,
   fetchLatestRelease,
+  mergeRelease,
   readReleaseCache,
   versionNewer,
   type ReleaseInfo,
@@ -11,8 +12,8 @@ import {
 
 export type { ReleaseInfo };
 
-/** 下载卡片岛：静态首屏不硬编码版本号（以 releases/latest 与 SHA256SUMS 兜底），
- *  挂载后在 useEffect 中探测桌面系统并优先使用 10 分钟本地缓存 / GitHub latest release。 */
+/** 下载卡片岛：静态首屏直接渲染构建期嵌入的版本号与安装包直链，
+ *  挂载后探测桌面系统并按需做增量刷新；API 限流或失败时保留构建期数据。 */
 export default function DownloadCards({
   lang,
   initial,
@@ -39,10 +40,15 @@ export default function DownloadCards({
     const cached = readReleaseCache();
     let baseline = initial.version;
     if (cached && (!baseline || versionNewer(cached.info.version, baseline))) {
-      setRelease(cached.info);
+      setRelease((prev) => mergeRelease(prev, cached.info));
       baseline = cached.info.version;
     }
-    if (cached?.fresh) {
+    if (
+      cached?.fresh &&
+      (!initial.version ||
+        cached.info.version === initial.version ||
+        versionNewer(cached.info.version, initial.version))
+    ) {
       return () => {
         dead = true;
         controller.abort();
@@ -53,12 +59,8 @@ export default function DownloadCards({
         timeoutMs: 8000,
         signal: controller.signal,
       });
-      if (
-        !dead &&
-        info &&
-        (!baseline || info.version === baseline || versionNewer(info.version, baseline))
-      ) {
-        setRelease(info);
+      if (!dead && info) {
+        setRelease((prev) => mergeRelease(prev, info));
       }
     };
     void run();

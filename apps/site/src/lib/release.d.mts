@@ -3,6 +3,9 @@ export interface ReleaseInfo {
   dmgUrl: string | null;
   windowsUrl: string | null;
   linuxUrl: string | null;
+  dmgSize?: number | null;
+  windowsSize?: number | null;
+  linuxSize?: number | null;
   checksumsUrl: string | null;
   date: string | null;
 }
@@ -23,7 +26,12 @@ export function detectDesktopOs(ua?: string, maxTouchPoints?: number): DesktopOs
  */
 export function versionNewer(next: string, current: string): boolean;
 export function safeHttpsUrl(value: unknown): string | null;
+export function safeAssetSize(value: unknown): number | null;
 export function parseRelease(d: unknown): CachedReleaseInfo | null;
+export function mergeRelease(
+  base: ReleaseInfo,
+  incoming: ReleaseInfo | null | undefined,
+): ReleaseInfo;
 export function readReleaseCache(
   now?: number,
   storage?: Pick<Storage, "getItem"> | null,

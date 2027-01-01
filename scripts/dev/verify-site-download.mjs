@@ -66,19 +66,19 @@ const IOS_UA =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
 
 const release = {
-  tag_name: "v0.15.3",
+  tag_name: "v99.0.2",
   published_at: "2026-11-23T10:00:00Z",
   assets: [
-    { name: "Crossbow_0.15.3_aarch64.dmg", browser_download_url: "https://example.test/a.dmg" },
-    { name: "Crossbow_0.15.3_x64-setup.exe", browser_download_url: "https://example.test/a.exe" },
-    { name: "Crossbow_0.15.3_linux_x86_64.tar.gz", browser_download_url: "https://example.test/a.tar.gz" },
+    { name: "Crossbow_99.0.2_aarch64.dmg", browser_download_url: "https://example.test/a.dmg" },
+    { name: "Crossbow_99.0.2_x64-setup.exe", browser_download_url: "https://example.test/a.exe" },
+    { name: "Crossbow_99.0.2_linux_x86_64.tar.gz", browser_download_url: "https://example.test/a.tar.gz" },
     { name: "SHA256SUMS", browser_download_url: "https://example.test/SHA256SUMS" },
   ],
 };
-const cached = (minutesAgo) => ({
+const cached = (minutesAgo, version = "v99.0.1") => ({
   savedAt: new Date(Date.now() - minutesAgo * 60000).toISOString(),
   info: {
-    version: "v0.15.2",
+    version,
     dmgUrl: "https://example.test/old.dmg",
     windowsUrl: "https://example.test/old.exe",
     linuxUrl: "https://example.test/old.tar.gz",
@@ -86,6 +86,12 @@ const cached = (minutesAgo) => ({
     date: "2026-11-01",
   },
 });
+
+const isDirectAssets = (urls) =>
+  urls.length === 3 &&
+  /aarch64\.dmg$/i.test(urls[0] || "") &&
+  /_x64-setup\.exe$/i.test(urls[1] || "") &&
+  /_linux_x86_64\.tar\.gz$/i.test(urls[2] || "");
 
 async function waitForCondition(fn, description, timeoutMs = 10000) {
   await Promise.race([
@@ -98,12 +104,22 @@ async function waitForCondition(fn, description, timeoutMs = 10000) {
 
 async function scenario(
   name,
-  { path = "/zh/download", api = "ok", cachedMinutes, userAgent = MAC_UA, theme, waitReady } = {},
+  {
+    path = "/zh/download",
+    api = "ok",
+    cachedMinutes,
+    cachedVersion = "v99.0.1",
+    userAgent = MAC_UA,
+    theme,
+    javaScriptEnabled = true,
+    waitReady,
+  } = {},
 ) {
   const context = await browser.newContext({
     viewport: { width: 1440, height: 1000 },
     colorScheme: "light",
     userAgent,
+    javaScriptEnabled,
   });
   let apiCalls = 0;
   let resolveApi;
@@ -122,7 +138,13 @@ async function scenario(
       const action =
         api === "ok"
           ? r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(release) })
-          : r.abort();
+          : api === "403"
+            ? r.fulfill({
+                status: 403,
+                contentType: "application/json",
+                body: JSON.stringify({ message: "API rate limit exceeded" }),
+              })
+            : r.abort();
       return Promise.resolve(action).finally(() => resolveApi?.());
     }
     return r.abort();
@@ -130,21 +152,23 @@ async function scenario(
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  if (cachedMinutes !== undefined) {
+  if (cachedMinutes !== undefined && javaScriptEnabled) {
     await page.addInitScript(
       (payload) => localStorage.setItem("crossbow-release-cache-v1", JSON.stringify(payload)),
-      cached(cachedMinutes),
+      cached(cachedMinutes, cachedVersion),
     );
   }
   await page.goto(`${origin}${base}${path}`, { waitUntil: "networkidle" });
-  const expectApi = cachedMinutes === undefined || cachedMinutes >= 10;
+  const expectApi =
+    javaScriptEnabled &&
+    (cachedMinutes === undefined || cachedMinutes >= 10 || cachedVersion === "v0.0.1");
   if (expectApi) {
     await waitForCondition(apiSettled, `${name} release API request`);
   }
-  if (waitReady) {
+  if (waitReady && javaScriptEnabled) {
     await page.waitForFunction(waitReady, undefined, { timeout: 10000 });
   }
-  if (theme === "dark") {
+  if (theme === "dark" && javaScriptEnabled) {
     await page.locator("[data-pref-button]").first().click();
     await page.locator('[data-theme-pop] input[value="dark"]').check();
     await page.waitForFunction(() => document.documentElement.dataset.theme === "dark", undefined, { timeout: 5000 });
@@ -152,6 +176,14 @@ async function scenario(
   await page.screenshot({ path: `${out}/${prefix}-${name}.png` });
   const state = await page.evaluate(() => ({
     headline: document.querySelector(".section-heading p")?.textContent ?? null,
+    homeVersionMeta: document.querySelector("[data-home-version-meta]")?.textContent ?? null,
+    homeHeroHref: document.querySelector("[data-home-hero-dl]")?.getAttribute("href") ?? null,
+    homeDlSpec: document.querySelector("[data-dl-spec]")?.textContent ?? null,
+    homeButtons: [
+      document.querySelector("[data-dl-btn]")?.getAttribute("href"),
+      document.querySelector('[data-dl-link="win"]')?.getAttribute("href"),
+      document.querySelector('[data-dl-link="linux"]')?.getAttribute("href"),
+    ],
     buttons: [...document.querySelectorAll(".download-platform [data-download-action]")].map((a) =>
       a.getAttribute("href"),
     ),
@@ -170,7 +202,13 @@ async function scenario(
       document.querySelector(".download-experimental .download-platform--experimental.recommended .tier-badge--experimental"),
     ),
     badgeCount: document.querySelectorAll(".download-platform .platform-badge").length,
-    cachedRaw: localStorage.getItem("crossbow-release-cache-v1"),
+    cachedRaw: (() => {
+      try {
+        return localStorage.getItem("crossbow-release-cache-v1");
+      } catch {
+        return null;
+      }
+    })(),
   }));
   await context.close();
   return { name, apiCalls, errors, imageRequests, ...state };
@@ -220,6 +258,15 @@ const activeShotReady = (expectedSubstring) =>
 let fresh;
 let stale;
 let failed;
+let api403Zh;
+let api403En;
+let home403Zh;
+let home403En;
+let noJsDlZh;
+let noJsDlEn;
+let noJsHomeZh;
+let noJsHomeEn;
+let olderCache;
 let ready;
 let linux;
 let ios;
@@ -233,7 +280,7 @@ try {
     api: "fail",
     waitReady: () =>
       Boolean(
-        document.querySelector(".section-heading p")?.textContent?.includes("v0.15.2") &&
+        document.querySelector(".section-heading p")?.textContent?.includes("v99.0.1") &&
           document.querySelectorAll(".download-platform.recommended").length === 1,
       ),
   });
@@ -242,7 +289,7 @@ try {
     api: "fail",
     waitReady: () =>
       Boolean(
-        document.querySelector(".section-heading p")?.textContent?.includes("v0.15.2") &&
+        document.querySelector(".section-heading p")?.textContent?.includes("v99.0.1") &&
           document.querySelectorAll(".download-platform.recommended").length === 1,
       ),
   });
@@ -250,13 +297,44 @@ try {
     api: "fail",
     waitReady: () => document.querySelectorAll(".download-platform.recommended").length === 1,
   });
+  api403Zh = await scenario("api-403-zh", {
+    path: "/zh/download",
+    api: "403",
+    waitReady: () => document.querySelectorAll(".download-platform.recommended").length === 1,
+  });
+  api403En = await scenario("api-403-en", {
+    path: "/download",
+    api: "403",
+    waitReady: () => document.querySelectorAll(".download-platform.recommended").length === 1,
+  });
+  home403Zh = await scenario("home-403-zh", {
+    path: "/zh",
+    api: "403",
+    waitReady: () => Boolean(document.querySelector("[data-dl-spec]")?.textContent?.includes("当前系统推荐")),
+  });
+  home403En = await scenario("home-403-en", {
+    path: "/",
+    api: "403",
+    waitReady: () => Boolean(document.querySelector("[data-dl-spec]")?.textContent?.includes("Recommended for your OS")),
+  });
+  noJsDlZh = await scenario("no-js-download-zh", { path: "/zh/download", api: "403", javaScriptEnabled: false });
+  noJsDlEn = await scenario("no-js-download-en", { path: "/download", api: "403", javaScriptEnabled: false });
+  noJsHomeZh = await scenario("no-js-home-zh", { path: "/zh", api: "403", javaScriptEnabled: false });
+  noJsHomeEn = await scenario("no-js-home-en", { path: "/", api: "403", javaScriptEnabled: false });
+  olderCache = await scenario("older-cache-403", {
+    path: "/zh/download",
+    cachedMinutes: 2,
+    cachedVersion: "v0.0.1",
+    api: "403",
+    waitReady: () => document.querySelectorAll(".download-platform.recommended").length === 1,
+  });
   ready = await scenario("ready", {
     api: "ok",
     waitReady: () =>
       Boolean(
-        document.querySelector(".section-heading p")?.textContent?.includes("v0.15.3") &&
+        document.querySelector(".section-heading p")?.textContent?.includes("v99.0.2") &&
           document.querySelectorAll(".download-platform.recommended").length === 1 &&
-          localStorage.getItem("crossbow-release-cache-v1")?.includes("v0.15.3"),
+          localStorage.getItem("crossbow-release-cache-v1")?.includes("v99.0.2"),
       ),
   });
   linux = await scenario("linux", {
@@ -264,14 +342,14 @@ try {
     userAgent: LINUX_UA,
     waitReady: () =>
       Boolean(
-        document.querySelector(".section-heading p")?.textContent?.includes("v0.15.3") &&
+        document.querySelector(".section-heading p")?.textContent?.includes("v99.0.2") &&
           document.querySelectorAll(".download-platform.recommended").length === 1,
       ),
   });
   ios = await scenario("ios", {
     api: "ok",
     userAgent: IOS_UA,
-    waitReady: () => Boolean(document.querySelector(".section-heading p")?.textContent?.includes("v0.15.3")),
+    waitReady: () => Boolean(document.querySelector(".section-heading p")?.textContent?.includes("v99.0.2")),
   });
 
   // 1. Home page single-fetch, corrupted theme storage safety, tabpanel focusability, and light -> dark switching
@@ -284,7 +362,7 @@ try {
     await waitForCondition(apiSettled, "home release API request");
     await page.waitForFunction(
       () =>
-        Boolean(document.querySelector("[data-home-version-meta]")?.textContent?.includes("v0.15.3")) &&
+        Boolean(document.querySelector("[data-home-version-meta]")?.textContent?.includes("v99.0.2")) &&
         (() => {
           const img = document.querySelector(".v4-window-panel.is-active img");
           return Boolean(
@@ -400,21 +478,54 @@ try {
 }
 
 assert.equal(fresh.apiCalls, 0, "fresh cache is used without hitting the API");
-assert(fresh.headline?.includes("v0.15.2"), "fresh cache renders cached version");
+assert(fresh.headline?.includes("v99.0.1"), "fresh cache renders cached version");
 assert.equal(fresh.buttons.length, 3);
 assert.equal(fresh.buttons[0], "https://example.test/old.dmg");
 
 assert.equal(stale.apiCalls, 1, "stale cache triggers a single background refresh");
-assert(stale.headline?.includes("v0.15.2"), "stale cache preserves cached version on failure");
+assert(stale.headline?.includes("v99.0.1"), "stale cache preserves cached version on failure");
 assert.equal(stale.buttons.length, 3);
 
 assert.equal(failed.apiCalls, 1);
 assert.equal(failed.buttons.length, 3);
-assert(failed.buttons.every((href) => href?.endsWith("/releases/latest")));
+assert(isDirectAssets(failed.buttons), "network failure keeps build-time direct installer links");
+assert.match(failed.headline || "", /v\d+\.\d+\.\d+/, "network failure keeps build-time version");
 assert.equal(failed.hasChecksums, true);
 
+for (const dl403 of [api403Zh, api403En]) {
+  assert.equal(dl403.apiCalls, 1, `${dl403.name} calls API once`);
+  assert.match(dl403.headline || "", /v\d+\.\d+\.\d+/, `${dl403.name} keeps build-time version on HTTP 403`);
+  assert(isDirectAssets(dl403.buttons), `${dl403.name} keeps direct installer links on HTTP 403`);
+  assert.equal(dl403.hasChecksums, true, `${dl403.name} keeps SHA256SUMS link on HTTP 403`);
+}
+
+for (const home403 of [home403Zh, home403En]) {
+  assert.equal(home403.apiCalls, 1, `${home403.name} calls API once`);
+  assert.match(home403.homeVersionMeta || "", /v\d+\.\d+\.\d+/, `${home403.name} keeps version in hero meta on HTTP 403`);
+  assert.match(home403.homeDlSpec || "", /v\d+\.\d+\.\d+/, `${home403.name} keeps version in workbench spec on HTTP 403`);
+  assert(/aarch64\.dmg$/i.test(home403.homeHeroHref || ""), `${home403.name} keeps direct macOS DMG URL on hero CTA`);
+  assert(isDirectAssets(home403.homeButtons), `${home403.name} keeps direct installer links in workbench on HTTP 403`);
+}
+
+for (const noJsDl of [noJsDlZh, noJsDlEn]) {
+  assert.equal(noJsDl.apiCalls, 0, `${noJsDl.name} makes no API call without JS`);
+  assert.match(noJsDl.headline || "", /v\d+\.\d+\.\d+/, `${noJsDl.name} renders build-time version without JS`);
+  assert(isDirectAssets(noJsDl.buttons), `${noJsDl.name} renders direct installer links without JS`);
+}
+
+for (const noJsHome of [noJsHomeZh, noJsHomeEn]) {
+  assert.equal(noJsHome.apiCalls, 0, `${noJsHome.name} makes no API call without JS`);
+  assert.match(noJsHome.homeVersionMeta || "", /v\d+\.\d+\.\d+/, `${noJsHome.name} renders hero version without JS`);
+  assert(isDirectAssets(noJsHome.homeButtons), `${noJsHome.name} renders direct workbench installer links without JS`);
+}
+
+assert.equal(olderCache.apiCalls, 1, "older fresh cache must not suppress refresh past build-time version");
+assert(!olderCache.headline?.includes("v0.0.1"), "older cache must never downgrade build-time version");
+assert.match(olderCache.headline || "", /v\d+\.\d+\.\d+/, "older cache preserves build-time version on 403");
+assert(isDirectAssets(olderCache.buttons), "older cache preserves build-time direct links on 403");
+
 assert.equal(ready.apiCalls, 1);
-assert(ready.headline?.includes("v0.15.3"), "API refresh updates version headline");
+assert(ready.headline?.includes("v99.0.2"), "API refresh updates version headline");
 assert.equal(ready.buttons[0], "https://example.test/a.dmg");
 assert.equal(ready.recommendedTitles.length, 1);
 assert.equal(ready.recommendedTitles[0], "Crossbow for macOS");
@@ -424,7 +535,7 @@ assert.equal(ready.experimentalCards, 1, "Linux sits in the secondary experiment
 assert.equal(ready.experimentalPrimaryButtons, 0, "experimental Linux uses secondary CTA styling");
 assert.equal(ready.hasKnownLimitsLink, true, "experimental Linux links to known limitations");
 assert.equal(ready.hasCanonicalMatrixLink, true, "download page links to canonical platform matrix");
-assert(JSON.parse(ready.cachedRaw || "{}")?.info?.version === "v0.15.3", "release lookup populates 10-minute cache");
+assert(JSON.parse(ready.cachedRaw || "{}")?.info?.version === "v99.0.2", "release lookup populates 10-minute cache");
 
 assert.equal(linux.recommendedTitles.length, 1);
 assert.equal(linux.recommendedTitles[0], "Crossbow for Linux");
@@ -460,6 +571,15 @@ const allErrors = [
   ...fresh.errors,
   ...stale.errors,
   ...failed.errors,
+  ...api403Zh.errors,
+  ...api403En.errors,
+  ...home403Zh.errors,
+  ...home403En.errors,
+  ...noJsDlZh.errors,
+  ...noJsDlEn.errors,
+  ...noJsHomeZh.errors,
+  ...noJsHomeEn.errors,
+  ...olderCache.errors,
   ...ready.errors,
   ...linux.errors,
   ...ios.errors,
@@ -475,6 +595,8 @@ console.log(
     {
       base,
       fresh: fresh.name,
+      api403Zh: api403Zh.headline,
+      home403Zh: home403Zh.homeVersionMeta,
       ready: ready.headline,
       home: { apiCalls: home.apiCalls, requestedDarkInLight: home.requestedDarkInLight, darkShot: home.darkShot },
       homeOsDarkSiteLight: { theme: homeOsDarkSiteLight.theme, requestedDark: homeOsDarkSiteLight.requestedDark },
@@ -485,4 +607,4 @@ console.log(
     2,
   ),
 );
-console.log("verify-site-download 通过：零水合报错、iOS 排除、单次初始化、10 分钟缓存、零异主题预加载与 tabpanel 键盘可达性");
+console.log("verify-site-download 通过：403/禁用JS直链与版本号保留、零水合报错、iOS 排除、单次初始化、10 分钟缓存、零异主题预加载与 tabpanel 键盘可达性");

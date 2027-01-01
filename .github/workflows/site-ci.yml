@@ -46,6 +46,8 @@ jobs:
         run: pnpm --filter @crossbow/site exec astro check
       # astro build 之后 package.json 的 build 脚本还会跑 apps/site/tests。
       - run: pnpm --filter @crossbow/site build
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # verify 脚本驱动 runner 自带的 google-chrome，不下载浏览器。
       - name: verify-site-*.mjs
         run: |
