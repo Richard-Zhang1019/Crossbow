@@ -14,18 +14,19 @@ interface InnerProps {
 }
 
 interface InnerState {
-  error: Error | null;
+  failed: boolean;
   attempt: number;
 }
 
 class PageErrorBoundaryInner extends Component<InnerProps, InnerState> {
-  state: InnerState = { error: null, attempt: 0 };
+  state: InnerState = { failed: false, attempt: 0 };
 
-  static getDerivedStateFromError(error: Error): Partial<InnerState> {
-    return { error };
+  static getDerivedStateFromError(): Pick<InnerState, "failed"> {
+    // JavaScript can throw falsy values. The thrown value isn't the failure flag.
+    return { failed: true };
   }
 
-  componentDidCatch(error: Error, info: ErrorInfo) {
+  componentDidCatch(error: unknown, info: ErrorInfo) {
     const stack = info.componentStack?.trim();
     const detail = stack ? `${formatError(error)} | componentStack=${stack}` : formatError(error);
     reportDiagError(`page-render:${this.props.page}`, detail);
@@ -34,17 +35,17 @@ class PageErrorBoundaryInner extends Component<InnerProps, InnerState> {
   }
 
   componentDidUpdate(prevProps: InnerProps) {
-    if (this.state.error && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ error: null });
+    if (this.state.failed && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ failed: false });
     }
   }
 
   private reset = () => {
-    this.setState((prev) => ({ error: null, attempt: prev.attempt + 1 }));
+    this.setState((prev) => ({ failed: false, attempt: prev.attempt + 1 }));
   };
 
   render() {
-    if (this.state.error) {
+    if (this.state.failed) {
       return (
         <div className="cb-page-error">
           <EmptyState

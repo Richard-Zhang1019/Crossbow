@@ -7,7 +7,7 @@ import { launchBrowser, startVite, stubSource } from "./verify-lib.mjs";
 const vite = await startVite();
 const browser = await launchBrowser(true);
 
-async function newContext({ failTrafficSubscribe = false, failDiagFaultEvent = false, failNotifOps = false, crashStats = false } = {}) {
+async function newContext({ failTrafficSubscribe = false, failDiagFaultEvent = false, failNotifOps = false, crashStats = false, coreState = "Running" } = {}) {
   const context = await browser.newContext({ viewport: { width: 1120, height: 720 } });
   await context.route("**/*", (route) =>
     new URL(route.request().url()).origin === new URL(vite.url).origin
@@ -16,12 +16,13 @@ async function newContext({ failTrafficSubscribe = false, failDiagFaultEvent = f
   );
   await context.addInitScript(stubSource());
   await context.addInitScript(
-    ({ failTrafficSubscribe, failDiagFaultEvent, failNotifOps, crashStats }) => {
+    ({ failTrafficSubscribe, failDiagFaultEvent, failNotifOps, crashStats, coreState }) => {
       window.__eb = {
         failTrafficSubscribe,
         failDiagFaultEvent,
         failNotifOps,
         crashStats,
+        coreState,
         diagLogs: [],
       };
       const origInvoke = window.__TAURI_INTERNALS__.invoke;
@@ -41,7 +42,14 @@ async function newContext({ failTrafficSubscribe = false, failDiagFaultEvent = f
         return origInvoke(cmd, args);
       };
       window.__cb.setCommands({
+        core_status: () => ({ state: window.__eb.coreState }),
         subscribe_traffic: () => {
+          if (window.__eb.coreState !== "Running") throw new Error("Core is not running");
+          if (window.__eb.holdTrafficSubscribe) {
+            return new Promise((_resolve, reject) => {
+              window.__eb.failHeldTraffic = () => reject(new Error("stale subscription failure"));
+            });
+          }
           if (window.__eb.failTrafficSubscribe) {
             return Promise.reject(new Error("traffic ws down"));
           }
@@ -49,13 +57,21 @@ async function newContext({ failTrafficSubscribe = false, failDiagFaultEvent = f
         },
         sysproxy_fault_evidence: () => ({ current: null, previous: null }),
         traffic_stats_control: () => ({ paused: false, warning: null }),
-        traffic_stats: () =>
-          window.__eb.crashStats
-            ? { daily: "not-an-array", domains: [], nodes: [] }
-            : { daily: [], domains: [], nodes: [] },
+        traffic_stats: () => {
+          let daily = window.__eb.crashStats ? "not-an-array" : [];
+          if (window.__eb.crashStats === "falsy") {
+            daily = Object.assign([], { map() { throw null; } });
+          }
+          if (window.__eb.crashStats === "unprintable") {
+            const value = Object.create(null);
+            value.cycle = value;
+            daily = Object.assign([], { map() { throw value; } });
+          }
+          return { daily, domains: [], nodes: [] };
+        },
       });
     },
-    { failTrafficSubscribe, failDiagFaultEvent, failNotifOps, crashStats },
+    { failTrafficSubscribe, failDiagFaultEvent, failNotifOps, crashStats, coreState },
   );
   const page = await context.newPage();
   const pageErrors = [];
@@ -110,6 +126,24 @@ try {
     await context.close();
   }
 
+  // React can catch arbitrary thrown values, including ones diagnostics cannot stringify.
+  for (const crashStats of ["falsy", "unprintable"]) {
+    const { context, page } = await newContext({ crashStats });
+    await waitBoot(page);
+    await page.locator(".cb-primary-nav").getByRole("button", { name: "监测", exact: true }).click();
+    await page.locator(".cb-workspace-tabs").getByRole("button", { name: "统计", exact: true }).click();
+    await page.locator(".cb-page-error [role='alert']").waitFor({ timeout: 5000 });
+    await waitFor("non-Error render failure is logged", () =>
+      page.evaluate((expected) => window.__eb.diagLogs.some((line) =>
+        line.includes(`page-render:stats] ${expected}`),
+      ), crashStats === "falsy" ? "null" : "Unprintable error"),
+    );
+    await page.evaluate(() => { window.__eb.crashStats = false; });
+    await page.locator(".cb-page-error").getByRole("button", { name: "重新加载" }).click();
+    await page.locator(".cb-stats-page").waitFor();
+    await context.close();
+  }
+
   // 2. Home subscribe_traffic failure reports home-events error without false resolve;
   //    subsequent heal succeeds and resolves home-events.
   {
@@ -137,6 +171,48 @@ try {
       ),
     );
     assert.deepEqual(pageErrors, []);
+    await context.close();
+  }
+
+  // An intentional stop is not a failed subscription. Starting the core
+  // reconnects immediately; an older rejection cannot overwrite a newer success.
+  {
+    const { context, page } = await newContext({ coreState: "Stopped" });
+    await waitBoot(page);
+    const probe = () => page.evaluate(() => ({
+      attempts: window.__cb.calls.subscribe_traffic ?? 0,
+      resolved: (window.__cb.payloadLog.notification_resolve ?? [])
+        .filter((p) => p?.source === "home-events").length,
+      errors: (window.__cb.payloadLog.notification_publish ?? [])
+        .filter((p) => p?.notice?.source === "home-events"),
+    }));
+    assert.equal((await probe()).attempts, 0, "stopped core must not open controller streams");
+    await page.evaluate(() => {
+      window.__eb.coreState = "Running";
+      window.__cb.emit("core://status", { state: "Running" });
+    });
+    await waitFor("stream connects on core start", async () => (await probe()).resolved === 1);
+    await page.evaluate(() => {
+      window.__eb.holdTrafficSubscribe = true;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.waitForFunction(() => !!window.__eb.failHeldTraffic);
+    await page.evaluate(() => {
+      window.__eb.holdTrafficSubscribe = false;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor("newer subscription success", async () => (await probe()).resolved === 2);
+    await page.evaluate(() => new Promise((resolve) => {
+      window.__eb.failHeldTraffic();
+      setTimeout(resolve, 0);
+    }));
+    assert.deepEqual((await probe()).errors, [], "late failure must not undo newer success");
+    await page.evaluate(() => {
+      window.__eb.failTrafficSubscribe = true;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor("latest retry failure is actionable", async () => (await probe()).errors.length === 1);
+    assert.equal((await probe()).resolved, 2, "failed retry must not resolve the error");
     await context.close();
   }
 
@@ -177,13 +253,16 @@ try {
     const { context, page, pageErrors } = await newContext();
     await waitBoot(page);
     await page.evaluate(() => {
-      window.__cb.emit("core://status", "{not-json");
+      window.__cb.emit("core://status", "MARKER987");
     });
     await waitFor("malformed core://status logged", () =>
       page.evaluate(() =>
         window.__eb.diagLogs.some((line) => line.includes("ipc-event:core://status")),
       ),
     );
+    assert.equal(await page.evaluate(() =>
+      window.__eb.diagLogs.some((line) => line.includes("MARKER987")),
+    ), false, "parser errors must not write raw input to the diagnostic log");
     assert.deepEqual(pageErrors, []);
     await context.close();
   }

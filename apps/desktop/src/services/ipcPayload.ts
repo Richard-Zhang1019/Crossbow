@@ -25,8 +25,9 @@ export function parseEventPayload<T>(
           };
         }
         return { ok: true, value: parsed as T };
-      } catch (error) {
-        return { ok: false, error };
+      } catch {
+        // JSON.parse errors can quote the input, which must not reach diag_log.
+        return { ok: false, error: new SyntaxError("invalid JSON-quoted string payload") };
       }
     }
     return { ok: true, value: raw as T };
@@ -35,8 +36,8 @@ export function parseEventPayload<T>(
   if (typeof raw === "string") {
     try {
       return { ok: true, value: JSON.parse(raw) as T };
-    } catch (error) {
-      return { ok: false, error };
+    } catch {
+      return { ok: false, error: new SyntaxError("invalid JSON event payload") };
     }
   }
   return { ok: true, value: raw as T };

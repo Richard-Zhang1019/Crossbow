@@ -3,19 +3,20 @@
  * stack traces when available.
  */
 export function formatError(error: unknown): string {
-  if (error instanceof Error) {
-    return error.stack || `${error.name}: ${error.message}`;
-  }
-  if (typeof error === "string") {
-    return error;
-  }
   try {
+    if (error instanceof Error) return error.stack || `${error.name}: ${error.message}`;
+    if (typeof error === "string") return error;
     const serialized = JSON.stringify(error);
     if (serialized !== undefined) return serialized;
   } catch {
     // Fall back to String(error) for circular or non-serializable values.
   }
-  return String(error);
+  try {
+    return String(error);
+  } catch {
+    // Error reporting must not throw, including from componentDidCatch.
+    return "Unprintable error";
+  }
 }
 
 /**

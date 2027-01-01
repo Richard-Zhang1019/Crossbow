@@ -21,9 +21,10 @@ test("structured mode parses valid JSON strings and rejects malformed JSON strin
   assert.deepEqual(parseEventPayload("null", "structured"), { ok: true, value: null });
   assert.deepEqual(parseEventPayload("[1,2]", "structured"), { ok: true, value: [1, 2] });
 
-  const bad = parseEventPayload("{not-json", "structured");
+  const bad = parseEventPayload("fixture-987", "structured");
   assert.equal(bad.ok, false);
   assert.ok(bad.error instanceof SyntaxError);
+  assert.equal(bad.error.message, "invalid JSON event payload");
 });
 
 test("string mode accepts plain strings and empty string", () => {
@@ -37,8 +38,9 @@ test("string mode unwraps JSON-quoted string literals and rejects invalid quoted
   assert.deepEqual(parseEventPayload('""', "string"), { ok: true, value: "" });
   assert.deepEqual(parseEventPayload('"a\\"b"', "string"), { ok: true, value: 'a"b' });
 
-  const bad = parseEventPayload('"unterminated\\"', "string");
+  const bad = parseEventPayload('"fixture-987\\"', "string");
   assert.equal(bad.ok, false);
+  assert.equal(bad.error.message, "invalid JSON-quoted string payload");
 });
 
 test("string mode rejects non-string payloads", () => {
