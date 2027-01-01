@@ -1,3 +1,4 @@
+import { useAsyncGuard } from "@/hooks/useAsyncGuard";
 import { asLang, useT, type Lang, type TKey } from "@/i18n/i18n";
 import { createReadGate } from "@/lib/stateReliability";
 import {
@@ -17,7 +18,7 @@ import {
   type UiSettings,
   type UpdateState,
 } from "@/services/ipc";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 /** 保存设置的失败标题：多数是 settings.<key>，这几项的字典键与之不同。 */
 const SETTING_TITLE_KEYS = {
@@ -54,8 +55,8 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
   const [autoEnableSysproxy, setAutoEnableSysproxy] = useState(false);
   const [silentStart, setSilentStart] = useState(false);
   const [appVersion, setAppVersion] = useState<string>("…");
-  const [version, setVersion] = useState<string>("…");
   const [lang, setLangState] = useState<Lang>("zh");
+  const { isAlive } = useAsyncGuard();
   const [engineBin, setEngineBin] = useState<{
     engine: "mihomo" | "singbox";
     info: CoreBinaryInfo;
@@ -118,6 +119,7 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
     settingsErrors,
   );
   const consumedFocus = useRef<NavigationTarget | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run focus lookup when settings section changes
   useEffect(() => {
     const focusControl = focusTarget?.control;
     if (!focusControl || !settingsReady || consumedFocus.current === focusTarget) return;
@@ -142,7 +144,7 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
   const settingsGate = useRef(createReadGate());
   const dirtyPort = useRef(false);
   const latestTunEvent = useRef<boolean | null>(null);
-  const load = async () => {
+  const load = useCallback(async () => {
     const revision = settingsGate.current.begin("load");
     latestTunEvent.current = null;
     let failed = false;
@@ -150,6 +152,7 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
     const read = async <T>(key: string, task: () => Promise<T>, commit: (value: T) => void) => {
       const fieldRevision = settingsGate.current.begin(key);
       const current = () =>
+        isAlive() &&
         settingsGate.current.current("load", revision) &&
         settingsGate.current.current(key, fieldRevision);
       try {
@@ -216,7 +219,6 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
         }
         if (actualEngine === targetSelected) {
           setActualBin(info);
-          setVersion(info.version || t("settings.notInstalled"));
         }
       },
     );
@@ -226,28 +228,28 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
         () => ipc.coreBinaryInfoFor(actualEngine),
         (info) => {
           setActualBin(info);
-          setVersion(info.version || t("settings.notInstalled"));
         },
       );
     }
-    if (!settingsGate.current.current("load", revision)) return;
+    if (!isAlive() || !settingsGate.current.current("load", revision)) return;
     // 通用标题 + 各字段原始错误：只给一句话，用户无从判断是哪一项、为什么失败。
     if (failed) notify.error(problems.join("\n"), "settings-read", "settings.readFailed");
     else void notify.resolve("settings-read");
     void ipc
       .updateStateGet()
       .then((state) => {
-        if (!settingsGate.current.current("load", revision)) return;
+        if (!isAlive() || !settingsGate.current.current("load", revision)) return;
         setUpdateState(state);
         void notify.resolve("update-state-read");
       })
       .catch((e) => {
-        if (settingsGate.current.current("load", revision)) notify.error(e, "update-state-read");
+        if (isAlive() && settingsGate.current.current("load", revision))
+          notify.error(e, "update-state-read");
       });
     void ipc
       .getDnsSettings()
       .then((dns) => {
-        if (!settingsGate.current.current("load", revision)) return;
+        if (!isAlive() || !settingsGate.current.current("load", revision)) return;
         setDnsSummary({
           mode: dns.mode,
           count:
@@ -258,15 +260,18 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
         void notify.resolve("dns-settings-read");
       })
       .catch((e) => {
-        if (settingsGate.current.current("load", revision)) notify.error(e, "dns-settings-read");
+        if (isAlive() && settingsGate.current.current("load", revision))
+          notify.error(e, "dns-settings-read");
       });
-  };
+  }, [isAlive]);
+  const version = actualBin === null ? "…" : actualBin.version || t("settings.notInstalled");
 
   const actualEngine = engine?.engine ?? "mihomo";
   const selectedBin = engineBin?.engine === selectedEngine ? engineBin.info : null;
   const selectedMissing = selectedBin?.source === "missing";
   const selectedInstalled = selectedBin !== null && selectedBin.source !== "missing";
   const engineLabel = selectedEngine === "singbox" ? "sing-box" : "mihomo";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preflightNonce intentionally retriggers preflight check
   useEffect(() => {
     if (
       section !== "network" ||
@@ -293,7 +298,7 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
   }, [section, settingsReady, selectedInstalled, selectedEngine, actualEngine, preflightNonce]);
 
   useEffect(() => {
-    load();
+    void load();
     let alive = true;
     ipc
       .appVersion()
@@ -313,7 +318,7 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
       settingsGate.current.invalidate("load");
       engineBinReq.current++;
     };
-  }, []);
+  }, [load]);
 
   useEffect(() => {
     // A download started before this Settings page was mounted may finish here.
@@ -321,7 +326,7 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
       void load();
     }
     previouslyDownloading.current = downloadRunning;
-  }, [downloadRunning]);
+  }, [downloadRunning, load]);
 
   useEffect(() => {
     let alive = true;
@@ -376,11 +381,14 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
         titleKey:
           (SETTING_TITLE_KEYS as Partial<Record<string, TKey>>)[key] ?? (`settings.${key}` as TKey),
       });
-      if (result.ok) await commit();
-      else await load();
+      if (result.ok) {
+        if (isAlive()) await commit();
+      } else if (isAlive()) {
+        await load();
+      }
     } finally {
       saving.current.delete(key);
-      setSavingCount((count) => Math.max(0, count - 1));
+      if (isAlive()) setSavingCount((count) => Math.max(0, count - 1));
     }
   };
 
@@ -392,20 +400,23 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
     try {
       const version = await ipc.updateCheckNow();
       const state = await ipc.updateStateGet();
+      if (!isAlive()) return;
       setUpdateState(
         state ?? (version ? { version, notes: null, downloaded: false, progress: null } : null),
       );
       setUpdateChecked(true);
       void notify.resolve("update-check");
     } catch (error) {
-      notify.error(
-        String(error) === "UPDATE_CHECK_TIMEOUT" ? t("settings.updateTimeout") : error,
-        "update-check",
-        "settings.updateFailed",
-      );
+      if (isAlive()) {
+        notify.error(
+          String(error) === "UPDATE_CHECK_TIMEOUT" ? t("settings.updateTimeout") : error,
+          "update-check",
+          "settings.updateFailed",
+        );
+      }
     } finally {
       updateCheckInFlight.current = false;
-      setUpdateChecking(false);
+      if (isAlive()) setUpdateChecking(false);
     }
   };
 
@@ -441,6 +452,7 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
         t("settings.port"),
         () => ipc.setMixedPort(port),
         () => {
+          if (!isAlive()) return;
           setEngine((old) => (old ? { ...old, mixed_port: port } : old));
           dirtyPort.current = false;
           setEditingPort(false);
@@ -450,7 +462,7 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
       );
     } finally {
       portInFlight.current = false;
-      setPortBusy(false);
+      if (isAlive()) setPortBusy(false);
     }
   };
 

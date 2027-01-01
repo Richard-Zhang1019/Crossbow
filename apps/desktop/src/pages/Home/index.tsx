@@ -25,6 +25,7 @@ import { Icon } from "@/components/Icon";
 import { ConnectionFlow, ConnectionTrack } from "@/components/ConnectionFlow";
 
 import { cumulativeTotals, createReadGate } from "@/lib/stateReliability";
+import { useAsyncGuard } from "@/hooks/useAsyncGuard";
 import { useClipboardFeedback } from "@/hooks/useClipboardFeedback";
 import {
   formatTerminalProxyCommand,
@@ -65,6 +66,7 @@ export default function HomePage({
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [core, setCore] = useState<CoreStatus>({ state: "Stopped" });
+  const coreState = useRef<CoreStatus["state"]>("Stopped");
   const [proxy, setProxy] = useState<SysProxyStatus>({
     enabled: false,
     port: 0,
@@ -98,7 +100,7 @@ export default function HomePage({
   });
   const [connCount, setConnCount] = useState<number | null>(null);
   const [outbound, setOutbound] = useState<OutboundInfo | null>(null);
-  const mounted = useRef(true);
+  const { isAlive } = useAsyncGuard();
   const subscriptionGeneration = useRef(0);
   // 本页面实例在后端共享通道里的订阅方标识：traffic/connections 由
   // 概览与连接页共享，后端按订阅方登记与移除（#555），卸载只移除自己。
@@ -115,10 +117,28 @@ export default function HomePage({
       return next;
     });
   }, []);
-  const eventReceived = (key: string) => {
-    readGate.current.invalidate(key);
-    confirm(key);
-  };
+  const eventReceived = useCallback(
+    (key: string) => {
+      readGate.current.invalidate(key);
+      confirm(key);
+    },
+    [confirm],
+  );
+  const applyCoreStatus = useCallback(
+    (status: CoreStatus) => {
+      // Frames already in flight can arrive before React renders the stopped state.
+      coreState.current = status.state;
+      setCore(status);
+      if (status.state !== "Running") {
+        setLastTrafficAt(0);
+        setOutbound(null);
+        setConnCount(null);
+        // The controller is unavailable during stop or port handover.
+        eventReceived("outbound");
+      }
+    },
+    [eventReceived],
+  );
 
   // Conflict feedback shares the same queue and is deduplicated across polls.
   useEffect(() => {
@@ -201,27 +221,23 @@ export default function HomePage({
   }, []);
 
   const refresh = useCallback(async () => {
-    if (!mounted.current) return;
+    if (!isAlive()) return;
     const errors: { key: string; version: number; detail?: string }[] = [];
     const read = async <T,>(key: string, task: () => Promise<T>, commit: (value: T) => void) => {
       const version = readGate.current.begin(key);
       try {
         const value = await task();
-        if (!mounted.current || !readGate.current.current(key, version)) return;
+        if (!isAlive() || !readGate.current.current(key, version)) return;
         commit(value);
         confirm(key);
         return value;
       } catch (error) {
-        if (!mounted.current || !readGate.current.current(key, version)) return;
+        if (!isAlive() || !readGate.current.current(key, version)) return;
         errors.push({ key, version, detail: `${key}: ${String(error)}` });
         setReadErrors((old) => new Set([...old, key]));
       }
     };
-    const status = await read("core", ipc.coreStatus, setCore);
-    if (status && status.state !== "Running") {
-      readGate.current.invalidate("outbound");
-      confirm("outbound");
-    }
+    const status = await read("core", ipc.coreStatus, applyCoreStatus);
     await Promise.all([
       read("profiles", ipc.listProfiles, setProfiles),
       read("active", ipc.activeProfileId, setActiveId),
@@ -232,37 +248,33 @@ export default function HomePage({
       }),
       read("mode", ipc.coreMode, setMode),
       read("engine", ipc.getEngineConfig, setEngine),
-      status?.state === "Running"
+      status?.state === "Running" && coreState.current === "Running"
         ? read("outbound", ipc.currentOutbound, setOutbound)
         : Promise.resolve(),
     ]);
     // 通用标题 + 各字段的原始错误：只给一句话，用户无从判断是哪一项、为什么失败。
     const failedNow = errors.filter(({ key, version }) => readGate.current.current(key, version));
-    if (mounted.current && failedNow.length)
+    if (isAlive() && failedNow.length)
       notify.error(
         failedNow.map(({ detail }) => detail).join("\n"),
         "home-state-read",
         "home.stateReadFailed",
       );
-    else if (mounted.current) void notify.resolve("home-state-read");
-  }, [confirm]);
+    else if (isAlive()) void notify.resolve("home-state-read");
+  }, [applyCoreStatus, confirm, isAlive]);
 
   useEffect(() => {
     const generation = ++subscriptionGeneration.current;
     let active = true;
-    mounted.current = true;
     // #527 首屏数据就绪：首个 refresh 完成后撤启动骨架（index.html #cb-boot）。
     void refresh().finally(() => {
-      if (mounted.current) window.dispatchEvent(new CustomEvent("cb:boot-ready"));
+      if (isAlive()) window.dispatchEvent(new CustomEvent("cb:boot-ready"));
     });
     const un1 = ipc.onCoreStatus((status) => {
       if (!active) return;
       eventReceived("core");
-      setCore(status);
+      applyCoreStatus(status);
       if (status.state !== "Running") {
-        setLastTrafficAt(0);
-        // A controller is intentionally unavailable during stop/port handover.
-        eventReceived("outbound");
         const version = readGate.current.begin("tun");
         void ipc
           .tunStatus()
@@ -301,14 +313,14 @@ export default function HomePage({
       }
     });
     const un4 = ipc.onTraffic(({ up, down }) => {
-      if (!active || !mounted.current) return;
+      if (!active || !isAlive() || coreState.current !== "Running") return;
       if ((Number.isFinite(up) && up > 0) || (Number.isFinite(down) && down > 0)) {
         setLastTrafficAt(Date.now());
       }
       setRates((prev) => [...prev.slice(-(POINTS - 1)), { up, down }]);
     });
     const un5 = ipc.onConnections((s) => {
-      if (active && mounted.current) {
+      if (active && isAlive() && coreState.current === "Running") {
         setConnCount(s.total ?? s.truncated ?? s.rows.length);
         setTotals(cumulativeTotals(s));
       }
@@ -320,7 +332,7 @@ export default function HomePage({
     void ipc
       .trafficHistory()
       .then((history) => {
-        if (active && mounted.current && history.length > 0)
+        if (active && isAlive() && history.length > 0)
           setRates((live) => mergeRateHistory(history, live));
       })
       .catch(() => {});
@@ -344,7 +356,6 @@ export default function HomePage({
 
     return () => {
       active = false;
-      mounted.current = false;
       for (const un of [un1, un2, un3, un4, un5, untun]) unsubscribe(un);
       // React StrictMode immediately mounts this page again in development.
       // Wait for in-flight subscribe commands, then let the new generation
@@ -362,7 +373,7 @@ export default function HomePage({
           });
         });
     };
-  }, [refresh]);
+  }, [refresh, applyCoreStatus, confirm, eventReceived, isAlive, subscriber]);
 
   useEffect(() => {
     const changed = () => void refresh();
@@ -373,7 +384,7 @@ export default function HomePage({
     return subscriptionCleanup(ipc.onEngineChanged(() => void refresh()));
   }, [refresh]);
   useEffect(() => {
-    if (installNotice?.kind === "success") void refresh();
+    if (installNotice?.kind === "success" && installNotice.updatedAt >= 0) void refresh();
   }, [installNotice?.kind, installNotice?.updatedAt, refresh]);
 
   // 状态自愈：事件丢失或 WS 通道冻结（内核重启竞态，#111）最迟 30s 对齐
@@ -382,7 +393,7 @@ export default function HomePage({
   useEffect(() => {
     const heal = () => {
       // 页面在后台时不做定时对齐；回到前台立即补一次，不必等下一个拍点。
-      if (!mounted.current || document.hidden) return;
+      if (!isAlive() || document.hidden) return;
       void refresh();
       ipc.subscribeTraffic(subscriber).catch(() => {});
       ipc.subscribeConnections(subscriber).catch(() => {});
@@ -393,7 +404,7 @@ export default function HomePage({
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", heal);
     };
-  }, [refresh]);
+  }, [refresh, subscriber, isAlive]);
 
   const toggleProxy = async () => {
     if (busy) return;
@@ -404,8 +415,8 @@ export default function HomePage({
       // The command reports failure through the backend-owned notification.
     } finally {
       // 成功和失败都回读：失败后界面上必须是后端的真实状态，不能停在点击前的样子。
-      await refresh();
-      setBusy(false);
+      if (isAlive()) await refresh();
+      if (isAlive()) setBusy(false);
     }
   };
 
@@ -417,8 +428,8 @@ export default function HomePage({
     } catch {
       // setTun publishes its result in the backend.
     } finally {
-      await refresh();
-      setBusy(false);
+      if (isAlive()) await refresh();
+      if (isAlive()) setBusy(false);
     }
   };
 
@@ -439,8 +450,8 @@ export default function HomePage({
         });
       }
     } finally {
-      await refresh();
-      setBusy(false);
+      if (isAlive()) await refresh();
+      if (isAlive()) setBusy(false);
     }
   };
 
@@ -452,10 +463,10 @@ export default function HomePage({
   const running = core.state === "Running" || core.state === "Starting";
   const routingEnabled = proxy.enabled || tun.enabled;
   const needsProfile = known.has("active") && !readErrors.has("active") && !activeId;
-  const setProgress = (progress: NonNullable<SetupProgress>) => {
+  const setProgress = useCallback((progress: NonNullable<SetupProgress>) => {
     writeSetupProgress(progress);
     setSetupProgress(progress);
-  };
+  }, []);
   const handledSetupRequest = useRef<NavigationTarget | null>(null);
   useEffect(() => {
     if (needsProfile) setProgress("pending");
@@ -469,7 +480,7 @@ export default function HomePage({
         setProgress("pending");
       }
     }
-  }, [needsProfile, setupRequest, canControl, core.state]);
+  }, [needsProfile, setupRequest, canControl, core.state, setProgress]);
   const setupStep = needsProfile
     ? "import"
     : canControl && capabilities && !readErrors.has("engine") && engine
@@ -519,7 +530,7 @@ export default function HomePage({
               await ipc.coreStart();
             } catch (error) {
               // 只消费本次启动在实际绑定失败处给出的分类，不作迟到的端口探测。
-              if (mounted.current)
+              if (isAlive())
                 setPortConflict(isPortUnavailable(error, mixedPort) ? (mixedPort ?? null) : null);
               throw error;
             }
@@ -529,7 +540,7 @@ export default function HomePage({
         );
       } else {
         await listeners;
-        if (!mounted.current) return;
+        if (!isAlive()) return;
         const revision = connectionRevision.current;
         setVerification(null);
         const outcome = await notify.run(
@@ -539,15 +550,15 @@ export default function HomePage({
           undefined,
           { feedback: "error-only", titleKey: "setup.verifyAction" },
         );
-        if (!mounted.current || revision !== connectionRevision.current) return;
+        if (!isAlive() || revision !== connectionRevision.current) return;
         const reachable = outcome.ok && outcome.value.status === "ok";
         setVerification({ revision, profileId: activeId, reachable });
         if (reachable) setProgress("complete");
       }
     } catch (error) {
-      if (mounted.current) notify.error(error, "setup-verify");
+      if (isAlive()) notify.error(error, "setup-verify");
     } finally {
-      if (mounted.current) {
+      if (isAlive()) {
         if (operation !== "verify") await refresh();
         setSetupOperation(null);
         if (operation !== "verify") setBusy(false);

@@ -1,6 +1,7 @@
 import { Button, ButtonBase } from "@/components/Button";
 import "./SiteConnectivity.css";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useAsyncGuard } from "@/hooks/useAsyncGuard";
 import { ipc, type SiteResult } from "@/services/ipc";
 import { translate, useT } from "@/i18n/i18n";
 import { notify } from "@/notifications/service";
@@ -25,18 +26,23 @@ export default function SiteConnectivity({ contextKey }: { contextKey: string })
     >
   >({});
   const inFlight = useRef(false);
-  const mounted = useRef(false);
+  const { isAlive } = useAsyncGuard();
   const generation = useRef(0);
   const coreState = useRef<string | null>(null);
-  const invalidate = () => {
+  const prevContext = useRef(contextKey);
+  const invalidate = useCallback(() => {
     generation.current++;
     inFlight.current = false;
     setBusy(new Set());
     // Keep previous observations with their context; never present them as a fresh test.
-  };
-  useEffect(invalidate, [contextKey]);
+  }, []);
   useEffect(() => {
-    mounted.current = true;
+    if (prevContext.current !== contextKey) {
+      prevContext.current = contextKey;
+      invalidate();
+    }
+  }, [contextKey, invalidate]);
+  useEffect(() => {
     let receivedEvent = false;
     let alive = true;
     const receive = (status: { state: string }) => {
@@ -68,12 +74,11 @@ export default function SiteConnectivity({ contextKey }: { contextKey: string })
     );
     return () => {
       alive = false;
-      mounted.current = false;
       // 卸载后到达的测试结果不再属于任何上下文：递增代数，让它们被丢弃。
       generation.current++;
       cleanup();
     };
-  }, []);
+  }, [invalidate]);
 
   const test = async (ids: string[]) => {
     if (inFlight.current || !running) return;
@@ -84,9 +89,10 @@ export default function SiteConnectivity({ contextKey }: { contextKey: string })
     );
     const currentGeneration = generation.current;
     const failures: unknown[] = [];
-    const outbound = await ipc.currentOutbound().catch(() => null);
-    const outboundLabel = outbound?.chain.join(" → ") || outbound?.node || "—";
     try {
+      const outbound = await ipc.currentOutbound().catch(() => null);
+      if (!isAlive() || generation.current !== currentGeneration) return;
+      const outboundLabel = outbound?.chain.join(" → ") || outbound?.node || "—";
       await Promise.all(
         ids.map(async (id) => {
           let result: SiteResult;
@@ -102,7 +108,7 @@ export default function SiteConnectivity({ contextKey }: { contextKey: string })
               error: "network",
             };
           }
-          if (mounted.current && generation.current === currentGeneration) {
+          if (isAlive() && generation.current === currentGeneration) {
             setResults((current) => ({
               ...current,
               [id]: {
@@ -121,9 +127,9 @@ export default function SiteConnectivity({ contextKey }: { contextKey: string })
           return result;
         }),
       );
-      if (generation.current !== currentGeneration) return;
+      if (!isAlive() || generation.current !== currentGeneration) return;
       const after = await ipc.currentOutbound().catch(() => null);
-      if (generation.current !== currentGeneration) return;
+      if (!isAlive() || generation.current !== currentGeneration) return;
       if (outbound && after && JSON.stringify(outbound.chain) !== JSON.stringify(after.chain))
         setResults((current) =>
           Object.fromEntries(
@@ -142,7 +148,7 @@ export default function SiteConnectivity({ contextKey }: { contextKey: string })
     } finally {
       if (generation.current === currentGeneration) {
         inFlight.current = false;
-        if (mounted.current) setBusy(new Set());
+        if (isAlive()) setBusy(new Set());
       }
     }
   };

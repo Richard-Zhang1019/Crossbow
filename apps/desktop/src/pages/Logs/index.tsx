@@ -1,4 +1,6 @@
+import { useAsyncGuard, useLatest } from "@/hooks/useAsyncGuard";
 import { useClipboardFeedback } from "@/hooks/useClipboardFeedback";
+import { useTimeout } from "@/hooks/useTimers";
 import { Icon } from "@/components/Icon";
 import Modal from "@/components/Modal";
 import Select from "@/components/Select";
@@ -15,6 +17,13 @@ import "./Logs.css";
 import { LogHistory } from "./logHistory";
 import { parseLog, splitRule, normalizeLogLevel, type LogLevel } from "./logParse";
 import { LogReadingWindow } from "./logReading";
+import {
+  consumeSingBox,
+  flushExpiredSingBox,
+  MAX_SINGBOX_PENDING,
+  nextSingBoxFlushDelay,
+  type SbPending,
+} from "./singBoxLog";
 
 const MAX_LINES = 2000;
 const RENDER_TAIL = 500;
@@ -28,83 +37,8 @@ const LEVEL_LABEL: Record<LogLevel, string> = {
   error: "ERR",
 };
 
-const MAX_PENDING = 400;
-/** sing-box 行中间态强制成行窗口：seen 超过该毫秒数的 pending 视为已结束（#57）。 */
-const SINGBOX_LINE_TIMEOUT_MS = 3000;
 /** 读窗跟随判定：距底不足该像素视为在底部（#291 系列）。 */
 const AT_BOTTOM_THRESHOLD_PX = 40;
-
-/** sing-box（clash_api）同连接多行的中间态（以行首连接 id 关联）。 */
-interface SbPending {
-  type: string;
-  process: string;
-  source: string;
-  target: string;
-  outbound: string;
-  /** 首次出现时刻（ms），超时强制成行用 */
-  seen: number;
-}
-
-/** sing-box 日志消费：把 inbound/router/outbound 同连接多行聚合为一条
- *  mihomo 风格合成行（复用现有结构化渲染）；非 sing-box 格式或无法
- *  识别的组件行返回 false 走原始兜底。 */
-function consumeSingBox(
-  payload: string,
-  pending: Map<string, SbPending>,
-  out: LogEntry[],
-): boolean {
-  const m = /^\[(\d+)\s+\d+ms\]\s+([^:]+):\s+(.*)$/.exec(payload);
-  if (!m) return false;
-  const [, id, comp, msg] = m;
-  const tagOf = (c: string) => {
-    const s = c.indexOf("[");
-    return s >= 0 ? c.slice(s + 1, c.lastIndexOf("]")) : "";
-  };
-  const entry = (): SbPending => {
-    let e = pending.get(id);
-    if (!e) {
-      e = {
-        type: "",
-        process: "",
-        source: "",
-        target: "",
-        outbound: "",
-        seen: Date.now(),
-      };
-      pending.set(id, e);
-    }
-    return e;
-  };
-  if (comp.startsWith("inbound/")) {
-    const tag = tagOf(comp); // tun-in / mixed-in
-    const e = entry();
-    e.type = tag === "tun-in" ? "TUN" : tag === "mixed-in" ? "MIXED" : tag.toUpperCase();
-    const TO = "inbound connection to ";
-    const FROM = "inbound connection from ";
-    if (msg.startsWith(TO)) e.target = msg.slice(TO.length);
-    if (msg.startsWith(FROM)) e.source = msg.slice(FROM.length);
-    return true;
-  }
-  if (comp === "router" && msg.startsWith("found process path: ")) {
-    const rest = msg.slice("found process path: ".length);
-    const path = rest.split(", user:")[0]?.trim() ?? "";
-    entry().process = path.split("/").pop() ?? path;
-    return true;
-  }
-  if (comp.startsWith("outbound/") && msg.startsWith("outbound connection to ")) {
-    const e = entry();
-    e.outbound = tagOf(comp) || comp;
-    e.target = msg.slice("outbound connection to ".length);
-    const left = e.source ? `${e.source}(${e.process})` : `(${e.process})`;
-    out.push({
-      type: "info",
-      payload: `[${e.type || "TCP"}] ${left} --> ${e.target} match Match using ${e.outbound}`,
-    });
-    pending.delete(id);
-    return true;
-  }
-  return false;
-}
 
 const isDirect = (outbound: string) => /^direct$/i.test(outbound.trim());
 
@@ -134,8 +68,11 @@ export default function LogsPage() {
     null,
   );
   const { copied: copiedLine, copy } = useClipboardFeedback<LogEntry>("logs-copy");
+  const { isAlive } = useAsyncGuard();
+  const { schedule: scheduleFlush, cancel: cancelFlush } = useTimeout();
   // Keep the reading target still while new logs continue to arrive in the buffer.
   const [readingLines, setReadingLines] = useState<LogEntry[] | null>(null);
+  const readingLinesRef = useLatest(readingLines);
   const reading = useRef(new LogReadingWindow<LogEntry>());
   const latestLines = useRef(lines);
   latestLines.current = lines;
@@ -169,7 +106,7 @@ export default function LogsPage() {
     const next = reading.current.hold(kind, hold, latestLines.current);
     // 没有可释放的窗口（其他 hold 仍在或本就无窗）时丢弃锚点；
     // 真正进入冻结时保留，由释放路径消费。
-    if (next === null && readingLines === null) readingAnchor.current = null;
+    if (next === null && readingLinesRef.current === null) readingAnchor.current = null;
     setReadingLines(next);
   };
   const boxRef = useRef<HTMLDivElement>(null);
@@ -177,40 +114,49 @@ export default function LogsPage() {
   // sing-box 同连接多行聚合的中间态（跨批次保留，#57）
   const pendingRef = useRef(new Map<string, SbPending>());
 
-  const consumeEntries = useCallback((entries: LogEntry[]) => {
-    const out: LogEntry[] = [];
-    for (const e of entries) {
-      // sing-box（clash_api）日志：同连接多行聚合后再进表（#57）
-      if (!consumeSingBox(e.payload, pendingRef.current, out)) out.push(e);
-    }
-    // 超时成行：挂起超过 3s 的连接（outbound 先到/日志乱序等场景）
-    // 以已有部分信息强制成行，避免静默丢失；无目标也无出口的行
-    // （孤立 router 行等）不含连接信息，直接丢弃
-    const now = Date.now();
-    for (const [id, e] of [...pendingRef.current]) {
-      if (now - e.seen <= SINGBOX_LINE_TIMEOUT_MS) continue;
-      pendingRef.current.delete(id);
-      if (!e.target && !e.outbound) continue;
-      const left = e.source ? `${e.source}(${e.process})` : `(${e.process})`;
-      out.push({
-        type: "info",
-        payload: `[${e.type || "TCP"}] ${left} --> ${e.target || "?"} match Match using ${
-          e.outbound || "?"
-        }`,
-      });
-    }
-    // 防御：未凑齐 outbound 的连接积压过多时丢弃最旧的中间态
-    if (pendingRef.current.size > MAX_PENDING) {
-      const drop = pendingRef.current.size - MAX_PENDING;
-      for (const k of [...pendingRef.current.keys()].slice(0, drop)) {
-        pendingRef.current.delete(k);
-      }
-    }
+  const appendLines = useCallback((incoming: LogEntry[]) => {
+    if (incoming.length === 0) return;
     setLines((prev) => {
-      const next = [...prev, ...out];
+      const next = [...prev, ...incoming];
       return next.length > MAX_LINES ? next.slice(next.length - MAX_LINES) : next;
     });
   }, []);
+
+  const flushPendingRef = useRef<() => void>(() => {});
+  const flushPending = useCallback(() => {
+    if (!isAlive()) return;
+    const now = Date.now();
+    appendLines(flushExpiredSingBox(pendingRef.current, now));
+    const delay = nextSingBoxFlushDelay(pendingRef.current, now);
+    if (delay !== null) {
+      scheduleFlush(() => flushPendingRef.current(), delay);
+    }
+  }, [appendLines, isAlive, scheduleFlush]);
+  flushPendingRef.current = flushPending;
+
+  const consumeEntries = useCallback(
+    (entries: LogEntry[]) => {
+      const now = Date.now();
+      const out: LogEntry[] = [];
+      for (const e of entries) {
+        // sing-box（clash_api）日志：同连接多行聚合后再进表（#57）
+        if (!consumeSingBox(e.payload, pendingRef.current, out, now)) out.push(e);
+      }
+      out.push(...flushExpiredSingBox(pendingRef.current, now));
+      // 防御：未凑齐 outbound 的连接积压过多时丢弃最旧的中间态
+      if (pendingRef.current.size > MAX_SINGBOX_PENDING) {
+        const drop = pendingRef.current.size - MAX_SINGBOX_PENDING;
+        for (const k of [...pendingRef.current.keys()].slice(0, drop)) {
+          pendingRef.current.delete(k);
+        }
+      }
+      appendLines(out);
+      const delay = nextSingBoxFlushDelay(pendingRef.current, now);
+      if (delay === null) cancelFlush();
+      else scheduleFlush(() => flushPendingRef.current(), delay);
+    },
+    [appendLines, cancelFlush, scheduleFlush],
+  );
 
   useEffect(() => {
     const generation = ++subscriptionGeneration.current;
@@ -253,6 +199,7 @@ export default function LogsPage() {
         return ipc.subscribeLogs(subscriber).then((snapshot) => {
           if (!active) return;
           pendingRef.current.clear();
+          cancelFlush();
           setLines([]);
           consumeEntries(history.hydrate(snapshot));
           if (snapshot.generation >= statusGeneration.current) {
@@ -288,7 +235,7 @@ export default function LogsPage() {
           });
         });
     };
-  }, [consumeEntries]);
+  }, [consumeEntries, cancelFlush]);
 
   const clear = async () => {
     if (clearing || loading) return;
@@ -305,6 +252,7 @@ export default function LogsPage() {
     if (!pageActive.current || historyRef.current !== history) return;
     if (result.ok) {
       pendingRef.current.clear();
+      cancelFlush();
       setLines([]);
       setReadingLines(reading.current.clear());
       consumeEntries(history.hydrate(result.value));
@@ -315,6 +263,7 @@ export default function LogsPage() {
   };
 
   // Follow before paint; a post-paint scroll flashes the previous position on each batch.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-scroll to bottom when a new lines array arrives (length stays capped at MAX_LINES)
   useLayoutEffect(() => {
     const box = boxRef.current;
     if (!box) return;
@@ -363,21 +312,22 @@ export default function LogsPage() {
     try {
       await action();
     } catch (error) {
-      notify.error(error, "logs-export");
+      if (isAlive()) notify.error(error, "logs-export");
     } finally {
       exportFlight.current = false;
-      setExporting(false);
+      if (isAlive()) setExporting(false);
     }
   };
   const previewLogs = () =>
     withLogExport(async () => {
       const lines = filtered.map((line) => `[${line.type}] ${line.payload}`);
-      setExportPreview({ lines, text: await ipc.redactLogLines(lines) });
+      const text = await ipc.redactLogLines(lines);
+      if (isAlive()) setExportPreview({ lines, text });
     });
   const exportLogs = () =>
     withLogExport(async () => {
       if (exportPreview && (await ipc.exportLogLines(exportPreview.lines))) {
-        setExportPreview(null);
+        if (isAlive()) setExportPreview(null);
         void notify.resolve("logs-export");
       }
     });

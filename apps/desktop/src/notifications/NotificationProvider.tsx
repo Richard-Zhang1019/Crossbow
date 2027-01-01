@@ -118,8 +118,9 @@ function NotificationViewport() {
     },
     [],
   );
+  const hasVisible = !snapshot.historyOpen && (snapshot.active.length > 0 || leaving.length > 0);
   useEffect(() => {
-    if (!isNotificationWindow || !stack.current) return;
+    if (!isNotificationWindow || !hasVisible || !stack.current) return;
     const observer = new ResizeObserver(() => {
       void invoke("notification_resize", {
         height: stack.current!.scrollHeight + 32,
@@ -127,7 +128,7 @@ function NotificationViewport() {
     });
     observer.observe(stack.current);
     return () => observer.disconnect();
-  }, [snapshot.active.length, leaving.length]);
+  }, [hasVisible]);
   if (snapshot.historyOpen || (!snapshot.active.length && !leaving.length)) return null;
   return (
     <div
@@ -188,7 +189,13 @@ function NotificationCard({
         paused: hover.current || focused.current || expanded,
       }).catch(console.error);
   };
-  useEffect(pause, [expanded]);
+  useEffect(() => {
+    if (!inert)
+      void invoke("notification_pause", {
+        id: notice.id,
+        paused: hover.current || focused.current || expanded,
+      }).catch(console.error);
+  }, [expanded, inert, notice.id]);
   useEffect(
     () => () => {
       if (!inert)
@@ -608,9 +615,11 @@ export function NotificationWindow() {
 
 export function useNotificationNavigation(navigate: (page: string) => void) {
   const { navigateTo } = useContext(Context);
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
   useEffect(() => {
     if (!navigateTo) return;
-    navigate(navigateTo);
+    navigateRef.current(navigateTo);
     void invoke("notification_ack_navigation").catch(console.error);
   }, [navigateTo]);
 }

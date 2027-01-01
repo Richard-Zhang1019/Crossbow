@@ -5,6 +5,7 @@ import { Button, ButtonBase } from "@/components/Button";
 import { Icon } from "@/components/Icon";
 import Modal from "@/components/Modal";
 import NodeName from "@/components/NodeName";
+import { useAsyncGuard, useLatest } from "@/hooks/useAsyncGuard";
 import { notify } from "@/notifications/service";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fmtBytes } from "@/lib/format";
@@ -87,7 +88,7 @@ export default function StatsPage() {
   const [controlPending, setControlPending] = useState(false);
   const controlBusy = useRef(false);
   const controlRequest = useRef(0);
-  const mounted = useRef(true);
+  const { isAlive } = useAsyncGuard();
   const [clearing, setClearing] = useState(false);
   // 清除本地统计不可恢复：单点确认，其余开关类操作保持即时。
   const [confirmClear, setConfirmClear] = useState(false);
@@ -96,9 +97,17 @@ export default function StatsPage() {
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<string | null>(null);
   const request = useRef(0);
+  const daysRef = useLatest(days);
+  const resultRef = useLatest(result);
   const load = useCallback(
     async (silent = false) => {
-      if (controlBusy.current) return;
+      if (controlBusy.current) {
+        if (!silent) {
+          setLoading(true);
+          setFailed(false);
+        }
+        return;
+      }
       const id = ++request.current;
       if (!silent) {
         setLoading(true);
@@ -106,39 +115,38 @@ export default function StatsPage() {
       }
       try {
         const report = await ipc.trafficStats(days);
-        if (request.current !== id) return;
+        if (!isAlive() || request.current !== id) return;
         setResult({ days, report });
         setFailed(false);
         void notify.resolve("stats-load");
       } catch (error) {
-        if (request.current !== id) return;
+        if (!isAlive() || request.current !== id) return;
         setFailed(true);
         if (!silent) notify.error(error, "stats-load");
       } finally {
-        if (request.current === id) setLoading(false);
+        if (isAlive() && request.current === id) setLoading(false);
       }
     },
-    [days],
+    [days, isAlive],
   );
+  const loadRef = useLatest(load);
   const loadControl = useCallback(async () => {
     const id = ++controlRequest.current;
     try {
       const control = await ipc.trafficStatsControl();
-      if (controlRequest.current !== id) return;
+      if (!isAlive() || controlRequest.current !== id) return;
       setPaused(control.paused);
       if (control.warning) notify.error(control.warning, "stats-control");
       else void notify.resolve("stats-control");
     } catch (error) {
-      if (controlRequest.current !== id) return;
+      if (!isAlive() || controlRequest.current !== id) return;
       setPaused(null);
       notify.error(error, "stats-control");
     }
-  }, []);
+  }, [isAlive]);
   useEffect(() => {
-    mounted.current = true;
     void loadControl();
     return () => {
-      mounted.current = false;
       controlRequest.current++;
     };
   }, [loadControl]);
@@ -153,35 +161,42 @@ export default function StatsPage() {
       if (clear) {
         await ipc.clearTrafficStats();
         void notify.resolve("stats-clear");
-        if (!mounted.current) return;
+        if (!isAlive()) return;
         setSelected(null);
         setResult(null);
         await loadControl();
       } else {
         await ipc.setTrafficStatsPaused(!paused);
         void notify.resolve("stats-control");
-        if (!mounted.current) return;
+        if (!isAlive()) return;
         setPaused(!paused);
       }
     } catch (error) {
-      if (!mounted.current) return;
+      if (!isAlive()) return;
       notify.error(error, clear ? "stats-clear" : "stats-control");
       await loadControl();
     } finally {
       controlBusy.current = false;
-      if (mounted.current) {
+      if (isAlive()) {
         setControlPending(false);
         setClearing(false);
-        void load(true);
+        void loadRef.current(resultRef.current?.days === daysRef.current);
       }
     }
   };
   useEffect(() => {
     void load();
-    const timer = window.setInterval(() => void load(true), 30_000);
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void load(true);
+    }, 30_000);
+    const onVisible = () => {
+      if (!document.hidden) void load(true);
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       ++request.current;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [load]);
 
@@ -267,7 +282,7 @@ export default function StatsPage() {
             try {
               await changeControl(true);
             } finally {
-              if (mounted.current) setConfirmClear(false);
+              if (isAlive()) setConfirmClear(false);
             }
           }}
         >

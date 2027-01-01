@@ -16,6 +16,7 @@ import UserRules from "@/components/UserRules";
 import ProcessRules from "@/components/ProcessRules";
 import { translate, type TKey, useT } from "@/i18n/i18n";
 import Modal from "@/components/Modal";
+import { useAsyncGuard } from "@/hooks/useAsyncGuard";
 import { Icon } from "@/components/Icon";
 import PopoverPanel from "@/components/PopoverPanel";
 import SegmentedControl from "@/components/SegmentedControl";
@@ -58,12 +59,11 @@ export default function ProfilesPage({
   const [importPassword, setImportPassword] = useState("");
   const [pkgPreview, setPkgPreview] = useState<PackagePreview | null>(null);
   const packageOperation = useRef(false);
-  const mounted = useRef(false);
+  const pendingPasswordConsumed = useRef(false);
+  const { isAlive } = useAsyncGuard();
   const readRevision = useRef(0);
   useEffect(() => {
-    mounted.current = true;
     return () => {
-      mounted.current = false;
       ++readRevision.current;
     };
   }, []);
@@ -77,7 +77,10 @@ export default function ProfilesPage({
   useEffect(() => {
     if (importPasswordOpen)
       return () => {
-        void ipc.cancelPendingConfigPackage().catch(() => {});
+        if (!pendingPasswordConsumed.current) {
+          void ipc.cancelPendingConfigPackage().catch(() => {});
+        }
+        pendingPasswordConsumed.current = false;
       };
   }, [importPasswordOpen]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -91,14 +94,14 @@ export default function ProfilesPage({
   }, [focusProfileId, navigationRequest]);
 
   const refresh = useCallback(async () => {
-    if (!mounted.current) return;
+    if (!isAlive()) return;
     const revision = ++readRevision.current;
     const result = await readProfileSnapshot({
       listProfiles: ipc.listProfiles,
       activeProfileId: ipc.activeProfileId,
       profileStatuses: ipc.profileStatuses,
     });
-    if (!mounted.current || revision !== readRevision.current) return;
+    if (!isAlive() || revision !== readRevision.current) return;
     if (!result.ok) {
       notify.error(result.errors.join("; "), "profiles-read");
       return;
@@ -107,7 +110,7 @@ export default function ProfilesPage({
     setActiveId(result.snapshot.activeId);
     setStatuses(result.snapshot.statuses);
     void notify.resolve("profiles-read");
-  }, []);
+  }, [isAlive]);
 
   useEffect(() => {
     refresh();
@@ -144,14 +147,14 @@ export default function ProfilesPage({
           }
         }
         await refresh();
-        if (mounted.current && allSucceeded) setImporting(false);
+        if (isAlive() && allSucceeded) setImporting(false);
         return allSucceeded;
       } finally {
         importingFiles.current = false;
-        if (mounted.current) setBusy(null);
+        if (isAlive()) setBusy(null);
       }
     },
-    [refresh],
+    [refresh, isAlive],
   );
 
   useEffect(() => {
@@ -161,6 +164,7 @@ export default function ProfilesPage({
     let disposed = false;
     getCurrentWebview()
       .onDragDropEvent((event) => {
+        if (disposed) return;
         if (event.payload.type === "enter" || event.payload.type === "over") {
           setDragOver(true);
         } else if (event.payload.type === "leave") {
@@ -194,10 +198,10 @@ export default function ProfilesPage({
         titleKey: "profiles.title",
       });
       // 切换配置由后端的 profile://switched 事件通知各页（App 转发），这里不再重复发 DOM 事件。
-      if (!mounted.current) return;
+      if (!isAlive()) return;
       await refresh();
     } finally {
-      if (mounted.current) setBusy(null);
+      if (isAlive()) setBusy(null);
     }
   };
 
@@ -218,7 +222,7 @@ export default function ProfilesPage({
       notify.error(error, `pkg-${operation}`, titleKey);
     } finally {
       packageOperation.current = false;
-      if (mounted.current) setPkgBusy(null);
+      if (isAlive()) setPkgBusy(null);
     }
   };
   const exportPasswordReady =
@@ -228,7 +232,7 @@ export default function ProfilesPage({
       if (!exportPasswordReady) return;
       const saved = await ipc.exportConfigPackage(exportPassword);
       if (saved) {
-        if (mounted.current) {
+        if (isAlive()) {
           setExportingPackage(false);
           setExportPassword("");
           setExportPasswordConfirm("");
@@ -239,10 +243,11 @@ export default function ProfilesPage({
   const applyPreview = async (preview: PackagePreview | null) => {
     void notify.resolve("pkg-preview");
     if (!preview) return;
-    if (!mounted.current) {
+    if (!isAlive()) {
       await ipc.cancelConfigPackage(preview.id);
       return;
     }
+    pendingPasswordConsumed.current = true;
     setImportPasswordOpen(false);
     setImportPassword("");
     setPkgPreview(preview);
@@ -254,7 +259,10 @@ export default function ProfilesPage({
       } catch (error) {
         const code = error instanceof Error ? error.message : String(error);
         if (code === "pkg.errorPassword") {
-          if (mounted.current) setImportPasswordOpen(true);
+          if (isAlive()) {
+            pendingPasswordConsumed.current = false;
+            setImportPasswordOpen(true);
+          }
           return;
         }
         throw error;
@@ -274,7 +282,7 @@ export default function ProfilesPage({
       } finally {
         // The backend consumes the preview even if commit fails. Retry starts
         // with a fresh preview and current conflict counts.
-        if (mounted.current) setPkgPreview(null);
+        if (isAlive()) setPkgPreview(null);
       }
     });
   const closeExportPackage = () => {
@@ -286,9 +294,9 @@ export default function ProfilesPage({
   };
   const closeImportPassword = () => {
     if (packageOperation.current) return;
+    pendingPasswordConsumed.current = false;
     setImportPasswordOpen(false);
     setImportPassword("");
-    void ipc.cancelPendingConfigPackage().catch(() => {});
   };
   const closeImportPackage = () => {
     if (!packageOperation.current) setPkgPreview(null);
@@ -318,8 +326,7 @@ export default function ProfilesPage({
   }, [focusProfileId, selected?.id]);
   const importUrl = async () => {
     if (!canImport) return;
-    if ((await importProfiles([() => ipc.importProfileUrl(url.trim())])) && mounted.current)
-      setUrl("");
+    if ((await importProfiles([() => ipc.importProfileUrl(url.trim())])) && isAlive()) setUrl("");
   };
   return (
     <div className="cb-profiles-page">
@@ -708,7 +715,7 @@ export default function ProfilesPage({
             try {
               await run(`remove-${target.id}`, () => ipc.removeProfile(target.id));
             } finally {
-              if (mounted.current) setConfirmRemove(null);
+              if (isAlive()) setConfirmRemove(null);
             }
           }}
           closeDisabled={busy !== null}
