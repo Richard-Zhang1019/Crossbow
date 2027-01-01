@@ -70,7 +70,7 @@ export default function ProxiesPage() {
   const testContext = useRef<NodeDelayContext | null>(null);
   const currentGroups = useRef<GroupView[]>([]);
   const [selecting, setSelecting] = useState<string | null>(null);
-  const selectionInFlight = useRef(false);
+  const selectionPhase = useRef<"writing" | "refreshing" | null>(null);
   const snapshotRevision = useRef(0);
   const { isAlive } = useAsyncGuard();
 
@@ -159,7 +159,7 @@ export default function ProxiesPage() {
             nullRetries.current += 1;
             window.clearTimeout(retryTimer.current);
             retryTimer.current = window.setTimeout(() => {
-              if (!selectionInFlight.current) void load(true);
+              if (!selectionPhase.current) void load(true);
             }, NULL_RETRY_MS);
           } else to("error");
         }
@@ -179,7 +179,9 @@ export default function ProxiesPage() {
   useEffect(() => {
     void load();
     const un = ipc.onCoreStatus((s) => {
-      if (selectionInFlight.current) return;
+      // Suppress transient states during the mutation only. An event during
+      // readback must invalidate that snapshot even while selection stays locked.
+      if (selectionPhase.current === "writing") return;
       if (s.state !== "Running") updateSnapshot(null, []);
       void load(s.state !== "Running");
     });
@@ -199,7 +201,7 @@ export default function ProxiesPage() {
   }, [load, stopTest, updateSnapshot]);
 
   useInterval(() => {
-    if (!document.hidden && !selectionInFlight.current) void load(true);
+    if (!document.hidden && !selectionPhase.current) void load(true);
   }, 5000);
 
   const testNodes = async (name: string, nodeNames: string[]) => {
@@ -332,9 +334,9 @@ export default function ProxiesPage() {
   };
 
   const select = async (group: string, node: string) => {
-    if (selectionInFlight.current) return;
+    if (selectionPhase.current) return;
     window.clearTimeout(retryTimer.current);
-    selectionInFlight.current = true;
+    selectionPhase.current = "writing";
     ++snapshotRevision.current;
     setSelecting(`${group}:${node}`);
     try {
@@ -346,16 +348,17 @@ export default function ProxiesPage() {
         { feedback: "error-only", titleKey: "proxies.selectNode" },
       );
     } finally {
+      selectionPhase.current = "refreshing";
       if (isAlive()) await load();
-      selectionInFlight.current = false;
+      selectionPhase.current = null;
       if (isAlive()) setSelecting(null);
     }
   };
 
   const restoreAutomatic = async (group: string) => {
-    if (selectionInFlight.current) return;
+    if (selectionPhase.current) return;
     window.clearTimeout(retryTimer.current);
-    selectionInFlight.current = true;
+    selectionPhase.current = "writing";
     ++snapshotRevision.current;
     setSelecting(`${group}:restore`);
     try {
@@ -367,8 +370,9 @@ export default function ProxiesPage() {
         { feedback: "error-only", titleKey: "proxies.restoreAutomatic" },
       );
     } finally {
+      selectionPhase.current = "refreshing";
       if (isAlive()) await load();
-      selectionInFlight.current = false;
+      selectionPhase.current = null;
       if (isAlive()) setSelecting(null);
     }
   };

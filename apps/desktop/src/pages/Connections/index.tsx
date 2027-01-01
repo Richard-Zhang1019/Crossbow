@@ -82,8 +82,10 @@ export default function ConnectionsPage() {
     const unknownLabel = t("conn.unknownProcess");
     const clearedUnknown =
       unknownOnly && value.length < unknownLabel.length && unknownLabel.startsWith(value);
+    const next = clearedUnknown ? "" : value;
     setUnknownOnly(false);
-    setFilter(clearedUnknown ? "" : value);
+    setFilter(next);
+    if (!next) setDebouncedFilter(next);
     setLimit(CONN_DEFAULT_LIMIT);
   };
   const [paused, setPaused] = useState(false);
@@ -97,13 +99,10 @@ export default function ConnectionsPage() {
   const pausedRef = useRef(paused);
 
   useEffect(() => {
-    if (!filter) {
-      setDebouncedFilter("");
-      return;
-    }
+    if (filter === debouncedFilter) return;
     const timer = window.setTimeout(() => setDebouncedFilter(filter), 200);
     return () => window.clearTimeout(timer);
-  }, [filter]);
+  }, [debouncedFilter, filter]);
 
   useEffect(() => {
     let active = true;
@@ -143,13 +142,13 @@ export default function ConnectionsPage() {
   }, []);
 
   useEffect(() => {
+    // The filter edit resets the window and may leave the unknown-process view.
+    // Do not install those new options on the backend with the old search text.
+    if (filter !== debouncedFilter) return;
     const rev = ++queryRev.current;
     let active = true;
     void ipc
-      .queryConnections(
-        { filter: debouncedFilter, unknownProcessOnly: unknownOnly, sort, limit },
-        paused,
-      )
+      .queryConnections({ filter, unknownProcessOnly: unknownOnly, sort, limit }, paused)
       .then((result) => {
         if (!active || rev !== queryRev.current || !result) return;
         if (!paused) latest.current = result;
@@ -159,7 +158,7 @@ export default function ConnectionsPage() {
     return () => {
       active = false;
     };
-  }, [debouncedFilter, unknownOnly, sort, limit, paused]);
+  }, [debouncedFilter, filter, unknownOnly, sort, limit, paused]);
 
   const closeOne = async (id: string) => {
     try {
@@ -204,6 +203,8 @@ export default function ConnectionsPage() {
     const next = !pausedRef.current;
     pausedRef.current = next;
     if (!next) setSnapshot(latest.current);
+    // Freeze/resume at the click, not at the end of a pending search debounce.
+    setDebouncedFilter(filter);
     setPaused(next);
   };
 
@@ -347,8 +348,9 @@ export default function ConnectionsPage() {
                 agg={app}
                 onInspect={() => {
                   // 未知进程的行没有可匹配的进程名，只能用开关表示「只看这些」。
-                  editFilter(app.process);
-                  if (!app.process) setUnknownOnly(true);
+                  setFilter(app.process);
+                  setDebouncedFilter(app.process);
+                  setUnknownOnly(!app.process);
                   setLimit(CONN_DEFAULT_LIMIT);
                   setView("list");
                 }}

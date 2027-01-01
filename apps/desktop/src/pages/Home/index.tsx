@@ -66,6 +66,7 @@ export default function HomePage({
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [core, setCore] = useState<CoreStatus>({ state: "Stopped" });
+  const coreState = useRef<CoreStatus["state"]>("Stopped");
   const [proxy, setProxy] = useState<SysProxyStatus>({
     enabled: false,
     port: 0,
@@ -122,6 +123,21 @@ export default function HomePage({
       confirm(key);
     },
     [confirm],
+  );
+  const applyCoreStatus = useCallback(
+    (status: CoreStatus) => {
+      // Frames already in flight can arrive before React renders the stopped state.
+      coreState.current = status.state;
+      setCore(status);
+      if (status.state !== "Running") {
+        setLastTrafficAt(0);
+        setOutbound(null);
+        setConnCount(null);
+        // The controller is unavailable during stop or port handover.
+        eventReceived("outbound");
+      }
+    },
+    [eventReceived],
   );
 
   // Conflict feedback shares the same queue and is deduplicated across polls.
@@ -221,13 +237,7 @@ export default function HomePage({
         setReadErrors((old) => new Set([...old, key]));
       }
     };
-    const status = await read("core", ipc.coreStatus, setCore);
-    if (status && status.state !== "Running") {
-      readGate.current.invalidate("outbound");
-      setOutbound(null);
-      setConnCount(null);
-      confirm("outbound");
-    }
+    const status = await read("core", ipc.coreStatus, applyCoreStatus);
     await Promise.all([
       read("profiles", ipc.listProfiles, setProfiles),
       read("active", ipc.activeProfileId, setActiveId),
@@ -238,7 +248,7 @@ export default function HomePage({
       }),
       read("mode", ipc.coreMode, setMode),
       read("engine", ipc.getEngineConfig, setEngine),
-      status?.state === "Running"
+      status?.state === "Running" && coreState.current === "Running"
         ? read("outbound", ipc.currentOutbound, setOutbound)
         : Promise.resolve(),
     ]);
@@ -251,7 +261,7 @@ export default function HomePage({
         "home.stateReadFailed",
       );
     else if (isAlive()) void notify.resolve("home-state-read");
-  }, [confirm, isAlive]);
+  }, [applyCoreStatus, confirm, isAlive]);
 
   useEffect(() => {
     const generation = ++subscriptionGeneration.current;
@@ -263,13 +273,8 @@ export default function HomePage({
     const un1 = ipc.onCoreStatus((status) => {
       if (!active) return;
       eventReceived("core");
-      setCore(status);
+      applyCoreStatus(status);
       if (status.state !== "Running") {
-        setLastTrafficAt(0);
-        setOutbound(null);
-        setConnCount(null);
-        // A controller is intentionally unavailable during stop/port handover.
-        eventReceived("outbound");
         const version = readGate.current.begin("tun");
         void ipc
           .tunStatus()
@@ -308,14 +313,14 @@ export default function HomePage({
       }
     });
     const un4 = ipc.onTraffic(({ up, down }) => {
-      if (!active || !isAlive()) return;
+      if (!active || !isAlive() || coreState.current !== "Running") return;
       if ((Number.isFinite(up) && up > 0) || (Number.isFinite(down) && down > 0)) {
         setLastTrafficAt(Date.now());
       }
       setRates((prev) => [...prev.slice(-(POINTS - 1)), { up, down }]);
     });
     const un5 = ipc.onConnections((s) => {
-      if (active && isAlive()) {
+      if (active && isAlive() && coreState.current === "Running") {
         setConnCount(s.total ?? s.truncated ?? s.rows.length);
         setTotals(cumulativeTotals(s));
       }
@@ -368,7 +373,7 @@ export default function HomePage({
           });
         });
     };
-  }, [refresh, confirm, eventReceived, isAlive, subscriber]);
+  }, [refresh, applyCoreStatus, confirm, eventReceived, isAlive, subscriber]);
 
   useEffect(() => {
     const changed = () => void refresh();
