@@ -1,6 +1,9 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { reportDiagError } from "@/lib/diagLog";
+import type { NotificationNoticePayload, NotificationSnapshot } from "@/notifications/types";
+import { parseEventPayload, type PayloadMode } from "./ipcPayload";
 
 /** 与 Rust 侧对齐的类型。 */
 export type OverrideKind = "merge" | "script";
@@ -406,16 +409,20 @@ export interface CoreBinaryInfo {
   version: string;
 }
 
-/** 防御性解析：Tauri 事件载荷理论上是对象，若收到字符串则手动解析。 */
-function parsePayload<T>(raw: unknown): T {
-  if (typeof raw === "string") {
-    try {
-      return JSON.parse(raw) as T;
-    } catch {
-      return raw as T;
+/** 统一解析 Tauri 事件载荷；解析失败显式写入 diag_log，不再静默透传。 */
+function listenParsed<T>(
+  event: string,
+  cb: (payload: T) => void,
+  mode: PayloadMode = "structured",
+) {
+  return listen<unknown>(event, (e) => {
+    const parsed = parseEventPayload<T>(e.payload, mode);
+    if (!parsed.ok) {
+      reportDiagError(`ipc-event:${event}`, parsed.error);
+      return;
     }
-  }
-  return raw as T;
+    cb(parsed.value);
+  });
 }
 
 export interface CoexistFinding {
@@ -503,6 +510,24 @@ export interface CustomGroupStatus {
   resolutions: [string, GroupResolution][];
 }
 export const ipc = {
+  diagLog: (line: string) => invoke<void>("diag_log", { line }),
+  onNotifications: (cb: (snapshot: NotificationSnapshot) => void) =>
+    listenParsed<NotificationSnapshot>("app://notifications", cb),
+  notificationSnapshot: () => invoke<NotificationSnapshot>("notification_snapshot"),
+  notificationPublish: (notice: NotificationNoticePayload) =>
+    invoke<string>("notification_publish", { notice }),
+  notificationResolve: (source: string, code?: string) =>
+    invoke<void>("notification_resolve", code ? { source, code } : { source }),
+  notificationDismiss: (id: string) => invoke<void>("notification_dismiss", { id }),
+  notificationMarkRead: (id: string | null) => invoke<void>("notification_mark_read", { id }),
+  notificationPause: (id: string, paused: boolean) =>
+    invoke<void>("notification_pause", { id, paused }),
+  notificationAction: (action: string, id: string) =>
+    invoke<void>("notification_action", { action, id }),
+  notificationClearCompleted: () => invoke<number>("notification_clear_completed"),
+  notificationRestoreCompleted: () => invoke<void>("notification_restore_completed"),
+  notificationAckNavigation: () => invoke<void>("notification_ack_navigation"),
+  notificationResize: (height: number) => invoke<void>("notification_resize", { height }),
   customGroups: () => invoke<CustomGroupStatus>("custom_groups_get"),
   previewCustomGroup: (draft: CustomGroup, sourceContext: string) =>
     invoke<GroupResolution>("preview_custom_group", { draft, sourceContext }),
@@ -515,9 +540,7 @@ export const ipc = {
     invoke<ImportInspection>("inspect_profile_import", { content }),
   platformCapabilities: () => invoke<PlatformCapabilities>("platform_capabilities"),
   onUpdateState: (cb: (s: UpdateState | null) => void) =>
-    listen<UpdateState | null>("update://state", (e) =>
-      cb(parsePayload<UpdateState | null>(e.payload)),
-    ),
+    listenParsed<UpdateState | null>("update://state", cb),
   updateStateGet: () => invoke<UpdateState | null>("update_state_get"),
   updateSettingsGet: () =>
     invoke<{ auto_check: boolean; auto_download: boolean }>("update_settings_get"),
@@ -528,11 +551,10 @@ export const ipc = {
   updateStartDownload: () => invoke<void>("update_start_download"),
   updateInstall: () => invoke<void>("update_install"),
   coexistDetect: () => invoke<CoexistFinding[]>("coexist_detect"),
-  onGoto: (cb: (page: string) => void) =>
-    listen<string>("ui://goto", (e) => cb(parsePayload<string>(e.payload))),
+  onGoto: (cb: (page: string) => void) => listenParsed<string>("ui://goto", cb, "string"),
 
   onEngineChanged: (cb: (engine: string) => void) =>
-    listen<string>("engine://changed", (e) => cb(e.payload)),
+    listenParsed<string>("engine://changed", cb, "string"),
 
   listProfiles: () => invoke<Profile[]>("list_profiles"),
   activeProfileId: () => invoke<string | null>("active_profile_id"),
@@ -566,9 +588,8 @@ export const ipc = {
   coreBinaryInfoFor: (engine: "mihomo" | "singbox") =>
     invoke<CoreBinaryInfo>("core_binary_info_for", { engine }),
   onProfileUpdated: (cb: (id: string) => void) =>
-    listen<string>("profile://updated", (e) => cb(e.payload)),
-  onTunStatus: (cb: (enabled: boolean) => void) =>
-    listen<boolean>("tun://status", (e) => cb(e.payload)),
+    listenParsed<string>("profile://updated", cb, "string"),
+  onTunStatus: (cb: (enabled: boolean) => void) => listenParsed<boolean>("tun://status", cb),
   setActiveProfile: (id: string) => invoke<void>("set_active_profile", { id }),
   removeProfile: (id: string) => invoke<void>("remove_profile", { id }),
   coreStart: async () => {
@@ -665,9 +686,7 @@ export const ipc = {
   diagnosisDisableSysproxy: () => invoke<void>("diagnosis_disable_sysproxy"),
   onProxySelectionChanged: (cb: () => void) => listen("proxy://selection-changed", cb),
   onDiagnosisProgress: (cb: (p: DiagnosisProgress) => void) =>
-    listen<DiagnosisProgress>("diagnosis://progress", (e) =>
-      cb(parsePayload<DiagnosisProgress>(e.payload)),
-    ),
+    listenParsed<DiagnosisProgress>("diagnosis://progress", cb),
   diagnoseDns: (domain: string, recordType: "A" | "AAAA") =>
     invoke<DnsProbeResult>("diagnose_dns", { domain, recordType }),
   profileStatuses: () => invoke<ProfileStatus[]>("profile_statuses"),
@@ -701,24 +720,21 @@ export const ipc = {
   subscribeLogs: (subscriber: string) => invoke<LogSnapshot>("subscribe_logs", { subscriber }),
   clearLogs: () => invoke<LogSnapshot>("clear_logs"),
   unsubscribeLogs: (subscriber: string) => invoke<void>("unsubscribe_logs", { subscriber }),
-  onCoreStatus: (cb: (s: CoreStatus) => void) =>
-    listen<CoreStatus>("core://status", (e) => cb(e.payload)),
+  onCoreStatus: (cb: (s: CoreStatus) => void) => listenParsed<CoreStatus>("core://status", cb),
   onProfileSwitched: (cb: (id: string) => void) =>
-    listen<string>("profile://switched", (e) => cb(parsePayload<string>(e.payload))),
+    listenParsed<string>("profile://switched", cb, "string"),
   onSysproxyStatus: (cb: (s: SysProxyStatus) => void) =>
-    listen<SysProxyStatus>("sysproxy://status", (e) => cb(e.payload)),
-  onCoreMode: (cb: (m: CoreMode) => void) => listen<CoreMode>("core://mode", (e) => cb(e.payload)),
+    listenParsed<SysProxyStatus>("sysproxy://status", cb),
+  onCoreMode: (cb: (m: CoreMode) => void) => listenParsed<CoreMode>("core://mode", cb, "string"),
   onTraffic: (cb: (t: { up: number; down: number }) => void) =>
-    listen("traffic://data", (e) => cb(parsePayload<{ up: number; down: number }>(e.payload))),
+    listenParsed<{ up: number; down: number }>("traffic://data", cb),
   onConnections: (cb: (s: ConnSnapshot) => void) =>
-    listen("connections://data", (e) => cb(parsePayload<ConnSnapshot>(e.payload))),
+    listenParsed<ConnSnapshot>("connections://data", cb),
   onLogsStatus: (cb: (status: { connected: boolean; generation: number }) => void) =>
-    listen("logs://status", (e) =>
-      cb(parsePayload<{ connected: boolean; generation: number }>(e.payload)),
-    ),
+    listenParsed<{ connected: boolean; generation: number }>("logs://status", cb),
   onLogs: (cb: (entries: CachedLogEntry[]) => void) =>
-    listen("logs://data", (e) => cb(parsePayload<CachedLogEntry[]>(e.payload))),
+    listenParsed<CachedLogEntry[]>("logs://data", cb),
   onTheme: (cb: (t: UiSettings["theme"]) => void) =>
-    listen<UiSettings["theme"]>("ui://theme", (e) => cb(e.payload)),
-  onLang: (cb: (l: string) => void) => listen<string>("ui://lang", (e) => cb(e.payload)),
+    listenParsed<UiSettings["theme"]>("ui://theme", cb, "string"),
+  onLang: (cb: (l: string) => void) => listenParsed<string>("ui://lang", cb, "string"),
 };

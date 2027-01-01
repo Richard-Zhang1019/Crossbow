@@ -1,5 +1,7 @@
 import ProfileSwitcher from "@/components/ProfileSwitcher";
+import { PageErrorBoundary } from "@/components/PageErrorBoundary";
 import { UpdateEntry } from "@/components/UpdateEntry";
+import { reportDiagError } from "@/lib/diagLog";
 import { parseNavigation, type NavigationTarget } from "@/lib/workflow";
 import { subscriptionCleanup, subscribeAll } from "@/lib/unlisten";
 import { ButtonBase } from "@/components/Button";
@@ -23,10 +25,10 @@ import logoGlyph from "./assets/logo-glyph.png";
 export function dragWindow(e: React.MouseEvent) {
   if (e.button === 0) {
     e.preventDefault();
-    // 拖动被取消/失败无补救动作，静默（#562-8）
+    // 拖动被取消/失败无补救动作，记录诊断日志但不弹窗打扰（#562-8 / #987）
     getCurrentWindow()
       .startDragging()
-      .catch(() => {});
+      .catch((error) => reportDiagError("window-drag", error));
   }
 }
 import { ipc, type UiSettings, type PlatformCapabilities } from "@/services/ipc";
@@ -150,7 +152,9 @@ export default function App() {
       .then((value) => {
         if (active) setAppVersion(value);
       })
-      .catch(() => {});
+      .catch((error) => {
+        if (active) reportDiagError("app-version-read", error);
+      });
     return () => {
       active = false;
     };
@@ -394,40 +398,42 @@ export default function App() {
           />
         )}
         <div className={`cb-page-content cb-view-${page}`}>
-          {page === "home" && (
-            <HomePage
-              capabilities={capabilities}
-              connectionRevision={diagnosisRevision}
-              listeners={diagnosisListeners}
-              setupRequest={destination?.control === "cb-first-connection" ? destination : null}
-            />
-          )}
-          {page === "proxies" && <ProxiesPage />}
-          {page === "profiles" && (
-            <ProfilesPage
-              tab={configTab}
-              focusProfileId={destination?.profileId}
-              navigationRequest={destination}
-              onClearNavigation={() => setDestination(null)}
-            />
-          )}
-          {page === "connections" && <ConnectionsPage />}
-          {page === "stats" && <StatsPage />}
-          {page === "diagnostics" && (
-            <DiagnosticsPage
-              revision={diagnosisRevision}
-              listeners={diagnosisListeners}
-              appVersion={appVersion}
-            />
-          )}
-          {page === "logs" && <LogsPage />}
-          {page === "settings" && (
-            <SettingsPage
-              section={settingSection}
-              capabilities={capabilities}
-              focusTarget={destination}
-            />
-          )}
+          <PageErrorBoundary page={page} resetKey={`${page}:${settingSection}:${configTab}`}>
+            {page === "home" && (
+              <HomePage
+                capabilities={capabilities}
+                connectionRevision={diagnosisRevision}
+                listeners={diagnosisListeners}
+                setupRequest={destination?.control === "cb-first-connection" ? destination : null}
+              />
+            )}
+            {page === "proxies" && <ProxiesPage />}
+            {page === "profiles" && (
+              <ProfilesPage
+                tab={configTab}
+                focusProfileId={destination?.profileId}
+                navigationRequest={destination}
+                onClearNavigation={() => setDestination(null)}
+              />
+            )}
+            {page === "connections" && <ConnectionsPage />}
+            {page === "stats" && <StatsPage />}
+            {page === "diagnostics" && (
+              <DiagnosticsPage
+                revision={diagnosisRevision}
+                listeners={diagnosisListeners}
+                appVersion={appVersion}
+              />
+            )}
+            {page === "logs" && <LogsPage />}
+            {page === "settings" && (
+              <SettingsPage
+                section={settingSection}
+                capabilities={capabilities}
+                focusTarget={destination}
+              />
+            )}
+          </PageErrorBoundary>
         </div>
       </main>
       <footer className="cb-system-foot">

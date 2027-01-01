@@ -928,4 +928,8 @@ export const en = {
   "home.terminalProxyHint": "Choose and copy temporary proxy environment variables for your shell:",
   "settings.autostartOn": "Autostart enabled",
   "settings.autostartOff": "Autostart disabled",
+  "errorBoundary.title": "Page encountered an error",
+  "errorBoundary.description":
+    "This page failed to render and the error was recorded in the diagnostic log. Reload this page or switch to another page to continue.",
+  "errorBoundary.reload": "Reload page",
 } as const satisfies Record<string, string>;

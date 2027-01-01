@@ -1,47 +1,24 @@
 import { notificationDestination } from "@/lib/workflow";
-import { invoke } from "@tauri-apps/api/core";
+import { reportDiagError } from "@/lib/diagLog";
 import { currentLang, translate, type TKey } from "@/i18n/i18n";
 import { interpolate } from "@/lib/interpolate";
+import { ipc } from "@/services/ipc";
 import { isCoreRestartingError } from "./restart";
+import type {
+  Notification,
+  NotificationAction,
+  NotificationInput,
+  NotificationKind,
+  NotificationSnapshot,
+} from "./types";
 
-export type NotificationKind = "success" | "info" | "warning" | "error" | "progress";
-export type NotificationAction =
-  | "settings"
-  | "diagnostics"
-  | "logs"
-  | "profiles"
-  | "nodes"
-  | "continueSetup"
-  | "retryDownload"
-  | "retrySystemProxy";
-export interface Notification {
-  id: string;
-  kind: NotificationKind;
-  code: string;
-  title: string;
-  titleKey: string;
-  description: string;
-  details: string;
-  source: string;
-  operationId: string;
-  dedupeKey: string;
-  duration: number | null;
-  actions: NotificationAction[];
-  progress: number | null;
-  createdAt: number;
-  updatedAt: number;
-  readAt: number | null;
-  resolvedAt: number | null;
-  count: number;
-  dismissed: boolean;
-}
-export interface NotificationSnapshot {
-  revision: number;
-  active: Notification[];
-  history: Notification[];
-  navigateTo: string | null;
-}
-export type NotificationInput = Partial<Notification> & Pick<Notification, "kind">;
+export type {
+  Notification,
+  NotificationAction,
+  NotificationInput,
+  NotificationKind,
+  NotificationSnapshot,
+};
 
 const copy = {
   all: ["全部", "All"],
@@ -289,9 +266,8 @@ const pending = new Map<string, Promise<unknown>>();
 function enqueue(key: string, action: () => Promise<unknown>): Promise<unknown> {
   const previous = pending.get(key) ?? Promise.resolve();
   const next = previous
-    .catch(() => {})
-    .then(action)
-    .catch((error) => console.error("notification delivery failed", error));
+    .then(action, action)
+    .catch((error) => reportDiagError("notification-delivery", error));
   pending.set(key, next);
   void next.finally(() => {
     if (pending.get(key) === next) pending.delete(key);
@@ -302,22 +278,20 @@ function publish(input: NotificationInput): Promise<unknown> {
   // Serialize by source first so notify.resolve(source) shares the exact queue key.
   const key = input.source || input.dedupeKey || input.operationId || input.id || "notification";
   return enqueue(key, () =>
-    invoke("notification_publish", {
-      notice: {
-        id: "",
-        code: "",
-        title: "",
-        titleKey: "",
-        description: "",
-        details: "",
-        source: "ui",
-        operationId: "",
-        dedupeKey: "",
-        duration: null,
-        actions: [],
-        progress: null,
-        ...input,
-      },
+    ipc.notificationPublish({
+      id: "",
+      code: "",
+      title: "",
+      titleKey: "",
+      description: "",
+      details: "",
+      source: "ui",
+      operationId: "",
+      dedupeKey: "",
+      duration: null,
+      actions: [],
+      progress: null,
+      ...input,
     }),
   );
 }
@@ -345,13 +319,11 @@ export async function resolveRestartHints(): Promise<void> {
 
 export const notify = {
   resolve(source: string, code?: string) {
-    return enqueue(source, () =>
-      invoke("notification_resolve", code ? { source, code } : { source }),
-    );
+    return enqueue(source, () => ipc.notificationResolve(source, code));
   },
   publish,
   dismiss(operationId: string) {
-    return enqueue(operationId, () => invoke("notification_dismiss", { id: operationId }));
+    return enqueue(operationId, () => ipc.notificationDismiss(operationId));
   },
   start(source: string, title: string, description = "") {
     return publish({

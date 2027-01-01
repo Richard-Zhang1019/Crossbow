@@ -3,6 +3,7 @@ import { useClipboardFeedback } from "@/hooks/useClipboardFeedback";
 import { Icon } from "@/components/Icon";
 import { Button, ButtonBase } from "@/components/Button";
 import { notify, notificationText } from "@/notifications/service";
+import { formatError } from "@/lib/diagLog";
 import { useOperationNotice } from "@/notifications/NotificationProvider";
 import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import {
@@ -272,16 +273,28 @@ export default function DiagnosticsPage({
           }
         });
     };
-    for (const register of [ipc.onFaultEvidenceUpdated, ipc.onSysproxyStatus, ipc.onCoreStatus]) {
-      register(load)
-        .then((off) => {
+    void Promise.allSettled(
+      [ipc.onFaultEvidenceUpdated, ipc.onSysproxyStatus, ipc.onCoreStatus].map((register) =>
+        register(load).then((off) => {
           if (cancelled) off();
           else offs.push(off);
-        })
-        .catch((error) => {
-          if (!cancelled) notify.error(error, "diagnostics-fault");
-        });
-    }
+        }),
+      ),
+    ).then((results) => {
+      if (cancelled) return;
+      const failures = results.filter(
+        (result): result is PromiseRejectedResult => result.status === "rejected",
+      );
+      if (failures.length > 0) {
+        const reason =
+          failures.length === 1
+            ? failures[0].reason
+            : new Error(failures.map((f) => formatError(f.reason)).join("; "));
+        notify.error(reason, "diagnostics-fault-events");
+        return;
+      }
+      void notify.resolve("diagnostics-fault-events");
+    });
     load();
     window.addEventListener("focus", load);
     return () => {

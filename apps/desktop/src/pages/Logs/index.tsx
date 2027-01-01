@@ -9,6 +9,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { ButtonBase, Button } from "@/components/Button";
 import NodeName from "@/components/NodeName";
 import { notify } from "@/notifications/service";
+import { reportDiagError } from "@/lib/diagLog";
 import { unsubscribe } from "@/lib/unlisten";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ipc, type LogEntry } from "@/services/ipc";
@@ -184,7 +185,9 @@ export default function LogsPage() {
       .then((status) => {
         if (active && !receivedCoreEvent) setCoreRunning(status.state === "Running");
       })
-      .catch(() => {});
+      .catch((error) => {
+        if (active) reportDiagError("logs-core-status", error);
+      });
     // Listen first, then join the cache snapshot and in-flight events by sequence.
     const unlisten = ipc.onLogs((entries) => {
       if (active) consumeEntries(history.accept(entries));

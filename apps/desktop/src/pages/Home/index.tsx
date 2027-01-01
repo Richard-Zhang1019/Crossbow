@@ -19,6 +19,7 @@ import {
   type PlatformCapabilities,
 } from "@/services/ipc";
 import { fmtBytes } from "@/lib/format";
+import { formatError, reportDiagError } from "@/lib/diagLog";
 import { subscriptionCleanup, unsubscribe } from "@/lib/unlisten";
 import { useT } from "@/i18n/i18n";
 import { Icon } from "@/components/Icon";
@@ -102,6 +103,7 @@ export default function HomePage({
   const [outbound, setOutbound] = useState<OutboundInfo | null>(null);
   const { isAlive } = useAsyncGuard();
   const subscriptionGeneration = useRef(0);
+  const homeListenersReady = useRef(false);
   // 本页面实例在后端共享通道里的订阅方标识：traffic/connections 由
   // 概览与连接页共享，后端按订阅方登记与移除（#555），卸载只移除自己。
   const subscriber = useMemo(() => `home:${crypto.randomUUID()}`, []);
@@ -265,6 +267,7 @@ export default function HomePage({
 
   useEffect(() => {
     const generation = ++subscriptionGeneration.current;
+    homeListenersReady.current = false;
     let active = true;
     // #527 首屏数据就绪：首个 refresh 完成后撤启动骨架（index.html #cb-boot）。
     void refresh().finally(() => {
@@ -335,20 +338,35 @@ export default function HomePage({
         if (active && isAlive() && history.length > 0)
           setRates((live) => mergeRateHistory(history, live));
       })
-      .catch(() => {});
+      .catch((error) => {
+        if (active && isAlive()) reportDiagError("home-traffic-history", error);
+      });
 
     // Install event listeners before starting the streams so that the first
     // websocket frames after a TUN/core restart cannot race past the webview.
     const subscribe = Promise.all([un1, un2, un3, un4, un5, untun])
       .then(() => {
         if (!active || subscriptionGeneration.current !== generation) return;
+        homeListenersReady.current = true;
         return Promise.allSettled([
           ipc.subscribeTraffic(subscriber),
           ipc.subscribeConnections(subscriber),
         ]);
       })
-      .then(() => {
-        if (active) void notify.resolve("home-events");
+      .then((results) => {
+        if (!active || !results) return;
+        const failures = results.filter(
+          (result): result is PromiseRejectedResult => result.status === "rejected",
+        );
+        if (failures.length > 0) {
+          const reason =
+            failures.length === 1
+              ? failures[0].reason
+              : new Error(failures.map((f) => formatError(f.reason)).join("; "));
+          notify.error(reason, "home-events");
+          return;
+        }
+        void notify.resolve("home-events");
       })
       .catch((error) => {
         if (active) notify.error(error, "home-events");
@@ -356,6 +374,7 @@ export default function HomePage({
 
     return () => {
       active = false;
+      homeListenersReady.current = false;
       for (const un of [un1, un2, un3, un4, un5, untun]) unsubscribe(un);
       // React StrictMode immediately mounts this page again in development.
       // Wait for in-flight subscribe commands, then let the new generation
@@ -395,8 +414,23 @@ export default function HomePage({
       // 页面在后台时不做定时对齐；回到前台立即补一次，不必等下一个拍点。
       if (!isAlive() || document.hidden) return;
       void refresh();
-      ipc.subscribeTraffic(subscriber).catch(() => {});
-      ipc.subscribeConnections(subscriber).catch(() => {});
+      void Promise.allSettled([
+        ipc.subscribeTraffic(subscriber),
+        ipc.subscribeConnections(subscriber),
+      ]).then((results) => {
+        if (!isAlive()) return;
+        const failures = results.filter(
+          (result): result is PromiseRejectedResult => result.status === "rejected",
+        );
+        if (failures.length > 0) {
+          reportDiagError(
+            "home-heal-subscribe",
+            failures.map((f) => formatError(f.reason)).join("; "),
+          );
+          return;
+        }
+        if (homeListenersReady.current) void notify.resolve("home-events");
+      });
     };
     const timer = window.setInterval(heal, 30_000);
     document.addEventListener("visibilitychange", heal);
