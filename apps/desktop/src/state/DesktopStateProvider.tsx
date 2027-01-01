@@ -13,6 +13,7 @@ import { notify, resolveRestartHints } from "@/notifications/service";
 import {
   ipc,
   type CoreStatus,
+  type DiagnosisSnapshot,
   type EngineConfigView,
   type Profile,
   type UpdateState,
@@ -53,6 +54,8 @@ export interface DesktopStateValue {
   updateState: UpdateState | null;
   refreshUpdateState: (options?: RefreshOptions) => Promise<UpdateState | null>;
   commitUpdateState: (state: UpdateState | null) => void;
+  diagnosisReport: DiagnosisSnapshot | null;
+  setDiagnosisReport: (report: DiagnosisSnapshot | null) => void;
   listenersReady: Promise<void>;
   subscribeCoreStatus: (cb: CoreStatusListener) => () => void;
   subscribeTunStatus: (cb: (enabled: boolean) => void) => () => void;
@@ -81,6 +84,7 @@ export function DesktopStateProvider({ children }: { children: React.ReactNode }
   const [engineConfig, setEngineConfig] = useState<EngineConfigView | null>(null);
   const [tunStatus, setTunStatus] = useState<TunStatusView | null>(null);
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
+  const [diagnosisReport, setDiagnosisReport] = useState<DiagnosisSnapshot | null>(null);
 
   const alive = useRef(true);
   const [coreRead] = useState(createLatestRead<CoreStatus>);
@@ -353,6 +357,8 @@ export function DesktopStateProvider({ children }: { children: React.ReactNode }
       updateState,
       refreshUpdateState,
       commitUpdateState,
+      diagnosisReport,
+      setDiagnosisReport,
       listenersReady,
       subscribeCoreStatus,
       subscribeTunStatus,
@@ -376,6 +382,7 @@ export function DesktopStateProvider({ children }: { children: React.ReactNode }
       updateState,
       refreshUpdateState,
       commitUpdateState,
+      diagnosisReport,
       listenersReady,
       subscribeCoreStatus,
       subscribeTunStatus,

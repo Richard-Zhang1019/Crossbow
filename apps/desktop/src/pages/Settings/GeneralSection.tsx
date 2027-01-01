@@ -1,55 +1,33 @@
 import { ControlRow as Row, Switch } from "@/components/Controls";
 import Select from "@/components/Select";
-import { type Lang, setLang, useT } from "@/i18n/i18n";
-import { ipc, type PlatformCapabilities, type UiSettings } from "@/services/ipc";
+import { setLang, useT } from "@/i18n/i18n";
+import { ipc, type UiSettings } from "@/services/ipc";
+import { useSettingsContext } from "./SettingsContext";
 import { SettingsGroup } from "./SettingsGroup";
-import type { SaveSettingFn } from "./useSettingsState";
 
-export interface GeneralSectionProps {
-  capabilities: PlatformCapabilities | null;
-  theme: UiSettings["theme"];
-  setTheme: (theme: UiSettings["theme"]) => void;
-  lang: Lang;
-  setLangState: (lang: Lang) => void;
-  autostart: boolean;
-  setAutostart: (v: boolean) => void;
-  silentStart: boolean;
-  setSilentStart: (v: boolean) => void;
-  autoStartCore: boolean;
-  setAutoStartCore: (v: boolean) => void;
-  autoEnableSysproxy: boolean;
-  setAutoEnableSysproxy: (v: boolean) => void;
-  lightweight: boolean;
-  setLightweight: (v: boolean) => void;
-  deeplinkConfirm: boolean;
-  setDeeplinkConfirm: (v: boolean) => void;
-  activityReporting: boolean;
-  setActivityReporting: (v: boolean) => void;
-  saveSetting: SaveSettingFn;
-}
-
-export function GeneralSection({
-  capabilities,
-  theme,
-  setTheme,
-  lang,
-  setLangState,
-  autostart,
-  setAutostart,
-  silentStart,
-  setSilentStart,
-  autoStartCore,
-  setAutoStartCore,
-  autoEnableSysproxy,
-  setAutoEnableSysproxy,
-  lightweight,
-  setLightweight,
-  deeplinkConfirm,
-  setDeeplinkConfirm,
-  activityReporting,
-  setActivityReporting,
-  saveSetting,
-}: GeneralSectionProps) {
+export function GeneralSection() {
+  const {
+    capabilities,
+    theme,
+    setTheme,
+    lang,
+    setLangState,
+    autostart,
+    setAutostart,
+    silentStart,
+    setSilentStart,
+    autoStartCore,
+    setAutoStartCore,
+    autoEnableSysproxy,
+    setAutoEnableSysproxy,
+    lightweight,
+    setLightweight,
+    deeplinkConfirm,
+    setDeeplinkConfirm,
+    activityReporting,
+    setActivityReporting,
+    saveSetting,
+  } = useSettingsContext();
   const t = useT();
   return (
     <>

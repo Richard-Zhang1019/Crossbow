@@ -31,11 +31,8 @@ import {
   probeOk,
   remainingAge,
   shareText,
-  type DiagnosisSnapshot,
 } from "./report";
 import DnsCheck from "./DnsCheck";
-
-let previousReport: DiagnosisSnapshot | null = null;
 
 function faultTime(atMs: number) {
   return new Date(atMs).toLocaleString(currentLang() === "en" ? "en-US" : "zh-CN");
@@ -219,7 +216,11 @@ export default function DiagnosticsPage({
   appVersion: string;
 }) {
   const t = useT();
-  const [report, setReport] = useState(previousReport);
+  const {
+    subscribeCoreStatus,
+    diagnosisReport: report,
+    setDiagnosisReport: setReport,
+  } = useDesktopState();
   const [, refreshAge] = useState(0);
   const [progress, setProgress] = useState<CheckResult[]>([]);
   const [running, setRunning] = useState(false);
@@ -239,7 +240,6 @@ export default function DiagnosticsPage({
       : fixing?.fix === "start_core"
         ? t("diag.startingCore")
         : t("diag.switchingProxy");
-  const { subscribeCoreStatus } = useDesktopState();
   const fixingRef = useRef(false);
   const active = useRef(true);
   const runId = useRef<string | null>(null);
@@ -357,7 +357,6 @@ export default function DiagnosticsPage({
         return;
       }
       const snapshot = { ...result, completedAt: Date.now(), revision: runRevision };
-      previousReport = snapshot;
       setReport(snapshot);
       void notify.resolve("diagnostics-operation");
     } catch (error) {

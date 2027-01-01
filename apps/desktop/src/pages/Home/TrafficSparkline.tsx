@@ -1,15 +1,4 @@
-import { fmtBytes } from "@/lib/format";
 import { RATE_POINTS } from "./rateHistory";
-
-export function RateValue({ bytes }: { bytes: number }) {
-  const [value, unit] = fmtBytes(bytes).split(" ");
-  return (
-    <p>
-      <b>{value}</b>
-      <small>{unit}/s</small>
-    </p>
-  );
-}
 
 /** 120 秒同一时间轴；短历史留空，不拉伸已有样本。 */
 export function Sparkline({ rates }: { rates: { up: number; down: number }[] }) {

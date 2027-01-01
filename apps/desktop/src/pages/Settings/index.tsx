@@ -7,6 +7,7 @@ import { DnsSettingsCard } from "./DnsSettings";
 import { GeneralSection } from "./GeneralSection";
 import { NetworkSection } from "./NetworkSection";
 import { ProxyBypass } from "./ProxyBypass";
+import { SettingsProvider } from "./SettingsContext";
 import { useSettingsState } from "./useSettingsState";
 import "./Settings.css";
 
@@ -39,93 +40,11 @@ export default function SettingsPage({
         disabled={!s.settingsReady || s.savingCount > 0}
         aria-busy={s.savingCount > 0 || (!s.settingsReady && !s.settingsReadFailed)}
       >
-        {section === "network" && (
-          <NetworkSection
-            capabilities={capabilities}
-            engine={s.engine}
-            selectedEngine={s.selectedEngine}
-            actualEngine={s.actualEngine}
-            engineLabel={s.engineLabel}
-            selectedMissing={s.selectedMissing}
-            installBusy={s.installBusy}
-            downloadRunning={s.downloadRunning}
-            downloadStage={s.downloadStage}
-            engineBinFailed={s.engineBinFailed}
-            engineCheck={s.engineCheck}
-            actualBin={s.actualBin}
-            version={s.version}
-            engineTouched={s.engineTouched}
-            engineBinReq={s.engineBinReq}
-            installInFlight={s.installInFlight}
-            setSelectedEngine={s.setSelectedEngine}
-            setEngineBinFailed={s.setEngineBinFailed}
-            setEngineBin={s.setEngineBin}
-            setInstalling={s.setInstalling}
-            load={s.load}
-            saveSetting={s.saveSetting}
-            editingPort={s.editingPort}
-            setEditingPort={s.setEditingPort}
-            portDraft={s.portDraft}
-            setPortDraft={s.setPortDraft}
-            portInvalid={s.portInvalid}
-            setPortInvalid={s.setPortInvalid}
-            portBusy={s.portBusy}
-            dirtyPort={s.dirtyPort}
-            portEditButton={s.portEditButton}
-            applyPort={s.applyPort}
-            closePortEditor={s.closePortEditor}
-            isLinux={s.isLinux}
-            tun={s.tun}
-            saving={s.saving}
-            setSavingCount={s.setSavingCount}
-            dnsSummary={s.dnsSummary}
-            setBypassDrawerOpen={s.setBypassDrawerOpen}
-            setDnsDrawerOpen={s.setDnsDrawerOpen}
-          />
-        )}
-        {section === "general" && (
-          <GeneralSection
-            capabilities={capabilities}
-            theme={s.theme}
-            setTheme={s.setTheme}
-            lang={s.lang}
-            setLangState={s.setLangState}
-            autostart={s.autostart}
-            setAutostart={s.setAutostart}
-            silentStart={s.silentStart}
-            setSilentStart={s.setSilentStart}
-            autoStartCore={s.autoStartCore}
-            setAutoStartCore={s.setAutoStartCore}
-            autoEnableSysproxy={s.autoEnableSysproxy}
-            setAutoEnableSysproxy={s.setAutoEnableSysproxy}
-            lightweight={s.lightweight}
-            setLightweight={s.setLightweight}
-            deeplinkConfirm={s.deeplinkConfirm}
-            setDeeplinkConfirm={s.setDeeplinkConfirm}
-            activityReporting={s.activityReporting}
-            setActivityReporting={s.setActivityReporting}
-            saveSetting={s.saveSetting}
-          />
-        )}
-        {section === "app" && (
-          <AppSection
-            capabilities={capabilities}
-            logsSave={s.logsSave}
-            setLogsSave={s.setLogsSave}
-            logsRetention={s.logsRetention}
-            setLogsRetention={s.setLogsRetention}
-            appVersion={s.appVersion}
-            autoCheck={s.autoCheck}
-            setAutoCheck={s.setAutoCheck}
-            autoDownload={s.autoDownload}
-            setAutoDownload={s.setAutoDownload}
-            updateState={s.updateState}
-            updateChecked={s.updateChecked}
-            updateChecking={s.updateChecking}
-            runUpdateCheck={s.runUpdateCheck}
-            saveSetting={s.saveSetting}
-          />
-        )}
+        <SettingsProvider value={{ ...s, capabilities }}>
+          {section === "network" && <NetworkSection />}
+          {section === "general" && <GeneralSection />}
+          {section === "app" && <AppSection />}
+        </SettingsProvider>
       </fieldset>
       <Modal
         width={520}
