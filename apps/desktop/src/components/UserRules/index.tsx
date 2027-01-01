@@ -4,6 +4,15 @@ import { ipc, type UserRule, type UserRuleStatus } from "@/services/ipc";
 import { useT } from "@/i18n/i18n";
 import { ruleCandidate } from "@/lib/ruleCandidate";
 import { subscriptionCleanup } from "@/lib/unlisten";
+import {
+  closeDraftBaseline,
+  createDraftBaselineState,
+  dismissStaleWarning,
+  openDraftBaseline,
+  reconcileBackgroundSnapshot,
+  syncDraftBaseline,
+  type DraftBaselineState,
+} from "@/lib/draftBaseline";
 import { notify } from "@/notifications/service";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/Button";
@@ -17,30 +26,60 @@ export default function UserRules({ preset }: { preset?: string }) {
     alive = useRef(false),
     revision = useRef(0),
     pending = useRef(false),
-    draftBase = useRef<UserRule[] | null>(null);
+    latestStatus = useRef<UserRuleStatus | null>(null),
+    baselineRef = useRef<DraftBaselineState<UserRule>>(createDraftBaselineState());
   const [status, setStatus] = useState<UserRuleStatus | null>(null),
+    [baselineView, setBaselineView] =
+      useState<DraftBaselineState<UserRule>>(createDraftBaselineState),
     [failed, setFailed] = useState(false),
     [busy, setBusy] = useState(false),
     [draft, setDraft] = useState<UserRule | null>(null);
-  // draftBase always mirrors the last loaded server list: the stale-edit guard must
-  // compare against the newest state, not the list captured when the page mounted.
-  const load = useCallback(async () => {
-    const seq = ++revision.current;
-    try {
-      const next = await ipc.userRules();
-      if (alive.current && seq === revision.current) {
-        draftBase.current = next.rules;
-        setStatus(next);
-        setFailed(false);
-        void notify.resolve("user-rules-read");
-      }
-    } catch (e) {
-      if (alive.current && seq === revision.current) {
-        setFailed(true);
-        notify.error(e, "user-rules-read");
-      }
-    }
+  const updateBaseline = useCallback((next: DraftBaselineState<UserRule>) => {
+    baselineRef.current = next;
+    setBaselineView(next);
   }, []);
+  // Keep background refreshes from overwriting the open draft's optimistic-lock baseline (#985).
+  const load = useCallback(
+    async (options?: { syncBaseline?: boolean }) => {
+      const seq = ++revision.current;
+      try {
+        const next = await ipc.userRules();
+        if (alive.current && seq === revision.current) {
+          latestStatus.current = next;
+          setStatus(next);
+          setFailed(false);
+          void notify.resolve("user-rules-read");
+          if (options?.syncBaseline) {
+            updateBaseline(syncDraftBaseline(baselineRef.current, { items: next.rules }));
+            void notify.resolve("user-rules-stale");
+          } else {
+            const reconciled = reconcileBackgroundSnapshot(baselineRef.current, {
+              items: next.rules,
+            });
+            updateBaseline(reconciled.state);
+            if (reconciled.shouldNotify) {
+              void notify.publish({
+                kind: "warning",
+                code: "draft.stale",
+                titleKey: "ur.title",
+                source: "user-rules-stale",
+                operationId: "user-rules-stale",
+                dedupeKey: "user-rules-stale",
+              });
+            } else if (!reconciled.state.stale) {
+              void notify.resolve("user-rules-stale");
+            }
+          }
+        }
+      } catch (e) {
+        if (alive.current && seq === revision.current) {
+          setFailed(true);
+          notify.error(e, "user-rules-read");
+        }
+      }
+    },
+    [updateBaseline],
+  );
   useEffect(() => {
     alive.current = true;
     void load(); // 注册失败在注册当下就处理：卸载时才挂 catch 的话，组件还挂着的那段时间里是未处理的 rejection。
@@ -59,20 +98,34 @@ export default function UserRules({ preset }: { preset?: string }) {
       for (const cleanup of off) cleanup();
     };
   }, [load]);
+  const openDraft = useCallback(
+    (rule: UserRule) => {
+      const current = latestStatus.current;
+      updateBaseline(openDraftBaseline(current ? { items: current.rules } : null));
+      void notify.resolve("user-rules-stale");
+      setDraft(rule);
+    },
+    [updateBaseline],
+  );
+  const closeDraft = () => {
+    setDraft(null);
+    updateBaseline(closeDraftBaseline());
+    void notify.resolve("user-rules-stale");
+  };
+  const discardAndReload = () => {
+    closeDraft();
+    void load();
+  };
   useEffect(() => {
     if (preset)
-      setDraft({
+      openDraft({
         id: crypto.randomUUID(),
         ...ruleCandidate(preset),
         target: "DIRECT",
         enabled: true,
       });
-  }, [preset]);
-  const openDraft = (rule: UserRule) => {
-    draftBase.current = status?.rules ?? null;
-    setDraft(rule);
-  };
-  const change = async (rules: UserRule[], expected = status?.rules) => {
+  }, [preset, openDraft]);
+  const change = async (rules: UserRule[], expected = latestStatus.current?.rules) => {
     if (!status || !expected || pending.current || failed) return;
     pending.current = true;
     setBusy(true);
@@ -87,14 +140,14 @@ export default function UserRules({ preset }: { preset?: string }) {
         { feedback: "error-only", titleKey: "ur.title" },
       );
       saved = alive.current && result.ok;
-      if (saved) setDraft(null);
+      if (saved) closeDraft();
     } finally {
       pending.current = false;
       if (alive.current) setBusy(false);
     }
     // A rejected save is usually a stale list (another writer or a refresh landed
-    // mid-edit). Reload so the preserved draft can be retried instead of failing forever.
-    if (alive.current) await load();
+    // mid-edit). Reload and explicitly sync the baseline so the preserved draft can retry (#951).
+    if (alive.current) await load(saved ? undefined : { syncBaseline: true });
   };
   const move = (index: number, offset: number) => {
     if (!status) return;
@@ -201,21 +254,24 @@ export default function UserRules({ preset }: { preset?: string }) {
           open
           footer={
             <div className="cb-process-form-actions">
-              {status?.rules.some((r) => r.id === draft.id) && (
+              {(baselineView.baseline?.items ?? status?.rules ?? []).some(
+                (r) => r.id === draft.id,
+              ) && (
                 <Button
                   tone="danger"
                   disabled={busy}
-                  onClick={() =>
+                  onClick={() => {
+                    const expected = baselineRef.current.baseline?.items ?? status?.rules ?? [];
                     void change(
-                      (draftBase.current ?? status.rules).filter((r) => r.id !== draft.id),
-                      draftBase.current ?? status.rules,
-                    )
-                  }
+                      expected.filter((r) => r.id !== draft.id),
+                      expected,
+                    );
+                  }}
                 >
                   {t("pr.remove")}
                 </Button>
               )}
-              <Button disabled={busy} onClick={() => setDraft(null)}>
+              <Button disabled={busy} onClick={closeDraft}>
                 {t("pr.cancel")}
               </Button>
               <Button
@@ -238,7 +294,7 @@ export default function UserRules({ preset }: { preset?: string }) {
           closeDisabled={busy}
           title={t("ur.title")}
           onCancel={() => {
-            if (!pending.current) setDraft(null);
+            if (!pending.current) closeDraft();
           }}
         >
           <form
@@ -247,7 +303,7 @@ export default function UserRules({ preset }: { preset?: string }) {
             onSubmit={(e) => {
               e.preventDefault();
               if (status) {
-                const expected = draftBase.current ?? status.rules;
+                const expected = baselineRef.current.baseline?.items ?? status.rules;
                 const rules = expected.some((r) => r.id === draft.id)
                   ? expected.map((r) => (r.id === draft.id ? draft : r))
                   : [...expected, draft];
@@ -255,6 +311,24 @@ export default function UserRules({ preset }: { preset?: string }) {
               }
             }}
           >
+            {baselineView.stale && !baselineView.staleDismissed && (
+              <div className="cb-draft-stale" role="status">
+                <strong>{t("draft.staleTitle")}</strong>
+                <p>{t("draft.staleBody")}</p>
+                <div className="cb-draft-stale-actions">
+                  <Button size="small" disabled={busy} onClick={discardAndReload}>
+                    {t("draft.discardReload")}
+                  </Button>
+                  <Button
+                    size="small"
+                    disabled={busy}
+                    onClick={() => updateBaseline(dismissStaleWarning(baselineRef.current))}
+                  >
+                    {t("draft.continueEditing")}
+                  </Button>
+                </div>
+              </div>
+            )}
             <div className="cb-process-field">
               <label htmlFor="cb-user-rule-value">{t("ur.match")}</label>
               <Select

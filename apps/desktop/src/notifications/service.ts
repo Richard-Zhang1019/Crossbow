@@ -257,6 +257,11 @@ const copy = {
   ],
   "store.recovered": ["配置恢复结果", "Configuration recovery result"],
   "kernel.guard": ["Crossbow 内核守护", "Crossbow core guard"],
+  "draft.stale": ["数据已在别处更新", "Data updated elsewhere"],
+  "draft.stale.hint": [
+    "当前编辑基线已过期，保存将触发冲突校验而不会静默覆盖。",
+    "Your editing baseline is outdated. Saving will report a conflict instead of overwriting silently.",
+  ],
 } as const;
 /** 通知里可按当前语言解析的文案码：上面的 copy 表，或 i18n 字典里的键。 */
 export type NotificationCode = keyof typeof copy | TKey;

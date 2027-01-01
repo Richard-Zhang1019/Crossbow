@@ -96,6 +96,30 @@ try{
  await dialog.getByText('Retried',{exact:true}).waitFor();
  const removeNoticeCount=await page.evaluate(()=>(window.__cb.payloadLog.notification_publish||[]).filter(p=>(p.notice??p.input??p).source==='custom-groups-save').length);
  assert(removeNoticeCount>await page.evaluate(()=>window.__cb.groupFixture.noticesBeforeRemoveConflict),'failed remove must publish error notification');
+ // #985: background profile://updated refreshes list when idle, but freezes editing baseline
+ // and warns when a draft is open so saving triggers backend conflict instead of silent overwrite.
+ await page.evaluate(()=>{const f=window.__cb.groupFixture;f.fail=false;f.readFail=false;f.conflictOnce=false;f.staleNoticesBefore=(window.__cb.payloadLog.notification_publish||[]).filter(p=>(p.notice??p.input??p).source==='custom-groups-stale').length;f.groups=[{id:'g-base',profile_id:'p',name:'BaseGroup',kind:'select',membership:'explicit',members:['A'],filter:'',url:'https://www.gstatic.com/generate_204',interval:300,tolerance:50}];window.__cb.setCommands({custom_groups_set:({expected,groups})=>{f.saves++;f.lastExpected=structuredClone(expected);if(JSON.stringify(expected)!==JSON.stringify(f.groups))throw Error('Synthetic baseline conflict');f.groups=structuredClone(groups);}});});
+ await page.evaluate(()=>window.__cb.emit('profile://updated','p'));
+ await dialog.getByText('BaseGroup',{exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>(window.__cb.payloadLog.notification_publish||[]).filter(p=>(p.notice??p.input??p).source==='custom-groups-stale').length),await page.evaluate(()=>window.__cb.groupFixture.staleNoticesBefore),'idle background refresh must not emit stale draft warning');
+ await dialog.locator('.cb-custom-list-row').filter({hasText:'BaseGroup'}).getByRole('button',{name:'编辑',exact:true}).click();
+ await dialog.getByRole('textbox',{name:'组名',exact:true}).fill('BaseGroupEdited');
+ await dialog.locator('.cb-custom-preview').getByText('A',{exact:true}).waitFor();
+ await page.evaluate(()=>{const f=window.__cb.groupFixture;f.saveNoticesBeforeStale=(window.__cb.payloadLog.notification_publish||[]).filter(p=>(p.notice??p.input??p).source==='custom-groups-save').length;f.groups=[...f.groups,{id:'g-remote',profile_id:'p',name:'RemoteGroup',kind:'select',membership:'explicit',members:['B'],filter:'',url:'https://www.gstatic.com/generate_204',interval:300,tolerance:50}];window.__cb.emit('profile://updated','p');});
+ await dialog.locator('.cb-draft-stale').waitFor();
+ assert((await page.evaluate(()=>(window.__cb.payloadLog.notification_publish||[]).filter(p=>(p.notice??p.input??p).source==='custom-groups-stale').length))>await page.evaluate(()=>window.__cb.groupFixture.staleNoticesBefore),'background update during edit must publish stale warning notification');
+ await dialog.getByRole('button',{name:'继续编辑（保存时会冲突）',exact:true}).click();
+ assert.equal(await dialog.locator('.cb-draft-stale').count(),0,'continuing edit hides stale banner while keeping baseline frozen');
+ await dialog.getByRole('button',{name:'保存',exact:true}).click();
+ await page.waitForFunction(()=>(window.__cb.payloadLog.notification_publish||[]).filter(p=>(p.notice??p.input??p).source==='custom-groups-save').length>window.__cb.groupFixture.saveNoticesBeforeStale);
+ const cgExpectedLen=await page.evaluate(()=>window.__cb.groupFixture.lastExpected.length);
+ assert.equal(cgExpectedLen,1,'save must submit frozen editing baseline, not refreshed server list');
+ assert(await page.evaluate(()=>window.__cb.groupFixture.groups.some(g=>g.id==='g-remote')),'concurrent remote group must not be overwritten');
+ // Discard & reload closes editor and renders the updated backend list.
+ await page.evaluate(()=>{const f=window.__cb.groupFixture;f.groups=[...f.groups,{id:'g-remote-2',profile_id:'p',name:'RemoteGroup2',kind:'select',membership:'explicit',members:['B'],filter:'',url:'https://www.gstatic.com/generate_204',interval:300,tolerance:50}];window.__cb.emit('profile://updated','p');});
+ await dialog.locator('.cb-draft-stale').waitFor();
+ await dialog.getByRole('button',{name:'放弃草稿并重载',exact:true}).click();
+ await dialog.getByText('RemoteGroup2',{exact:true}).waitFor();
  assert.deepEqual(errors,[]);console.log('Custom group production checks passed');
  }
 }finally{await browser.close();await vite.close();}

@@ -13,6 +13,15 @@ import {
 import { notify } from "@/notifications/service";
 import { useT } from "@/i18n/i18n";
 import { subscriptionCleanup } from "@/lib/unlisten";
+import {
+  closeDraftBaseline,
+  createDraftBaselineState,
+  dismissStaleWarning,
+  openDraftBaseline,
+  reconcileBackgroundSnapshot,
+  syncDraftBaseline,
+  type DraftBaselineState,
+} from "@/lib/draftBaseline";
 import "../ProcessRules/ProcessRules.css";
 import "./CustomGroups.css";
 export default function CustomGroups({
@@ -26,38 +35,73 @@ export default function CustomGroups({
     alive = useRef(false),
     seq = useRef(0),
     pending = useRef(false),
-    baseline = useRef<CustomGroup[]>([]),
+    baselineRef = useRef<DraftBaselineState<CustomGroup>>(createDraftBaselineState()),
     readFailed = useRef(false),
     latestStatus = useRef<CustomGroupStatus | null>(null);
   const [status, setStatus] = useState<CustomGroupStatus | null>(null),
+    [baselineView, setBaselineView] =
+      useState<DraftBaselineState<CustomGroup>>(createDraftBaselineState),
     [draft, setDraft] = useState<CustomGroup | null>(null),
     [preview, setPreview] = useState<GroupResolution | null>(null),
     [checking, setChecking] = useState(false),
     [busy, setBusy] = useState(false),
     [failed, setFailed] = useState(false);
-  const load = useCallback(async (): Promise<CustomGroupStatus | null> => {
-    const id = ++seq.current;
-    try {
-      const result = await ipc.customGroups();
-      if (alive.current && id === seq.current) {
-        baseline.current = result.groups;
-        latestStatus.current = result;
-        readFailed.current = false;
-        setStatus(result);
-        setFailed(false);
-        void notify.resolve("custom-groups-read");
-      }
-      return readFailed.current ? null : latestStatus.current;
-    } catch (e) {
-      if (alive.current && id === seq.current) {
-        readFailed.current = true;
-        setFailed(true);
-        notify.error(e, "custom-groups-read");
-        return null;
-      }
-      return readFailed.current ? null : latestStatus.current;
-    }
+  const updateBaseline = useCallback((next: DraftBaselineState<CustomGroup>) => {
+    baselineRef.current = next;
+    setBaselineView(next);
   }, []);
+  const load = useCallback(
+    async (options?: { syncBaseline?: boolean }): Promise<CustomGroupStatus | null> => {
+      const id = ++seq.current;
+      try {
+        const result = await ipc.customGroups();
+        if (alive.current && id === seq.current) {
+          latestStatus.current = result;
+          readFailed.current = false;
+          setStatus(result);
+          setFailed(false);
+          void notify.resolve("custom-groups-read");
+          if (options?.syncBaseline) {
+            updateBaseline(
+              syncDraftBaseline(baselineRef.current, {
+                items: result.groups,
+                context: result.context,
+              }),
+            );
+            void notify.resolve("custom-groups-stale");
+          } else {
+            const reconciled = reconcileBackgroundSnapshot(baselineRef.current, {
+              items: result.groups,
+              context: result.context,
+            });
+            updateBaseline(reconciled.state);
+            if (reconciled.shouldNotify) {
+              void notify.publish({
+                kind: "warning",
+                code: "draft.stale",
+                titleKey: "cg.title",
+                source: "custom-groups-stale",
+                operationId: "custom-groups-stale",
+                dedupeKey: "custom-groups-stale",
+              });
+            } else if (!reconciled.state.stale) {
+              void notify.resolve("custom-groups-stale");
+            }
+          }
+        }
+        return readFailed.current ? null : latestStatus.current;
+      } catch (e) {
+        if (alive.current && id === seq.current) {
+          readFailed.current = true;
+          setFailed(true);
+          notify.error(e, "custom-groups-read");
+          return null;
+        }
+        return readFailed.current ? null : latestStatus.current;
+      }
+    },
+    [updateBaseline],
+  );
   useEffect(() => {
     alive.current = true;
     void load();
@@ -76,14 +120,15 @@ export default function CustomGroups({
       for (const cleanup of off) cleanup();
     };
   }, [load]);
+  const previewContext = baselineView.baseline?.context ?? status?.context;
   useEffect(() => {
     let current = true;
     setPreview(null);
-    if (!draft || !status) return;
+    if (!draft || !previewContext) return;
     setChecking(true);
     const timer = setTimeout(
       () =>
-        void ipc.previewCustomGroup(draft, status.context).then(
+        void ipc.previewCustomGroup(draft, previewContext).then(
           (p) => {
             if (current) {
               setPreview(p);
@@ -105,7 +150,7 @@ export default function CustomGroups({
       current = false;
       clearTimeout(timer);
     };
-  }, [draft, status?.context]);
+  }, [draft, previewContext]);
   // 数字输入在编辑期间保留原始文本：清空输入框不能立刻变成 0（Number("") 是 0），
   // 确实是一个数时才写进草稿；框里为空时禁止保存。
   const [numberText, setNumberText] = useState({ interval: "", tolerance: "" });
@@ -118,9 +163,22 @@ export default function CustomGroups({
   const numberBlank =
     draft?.kind === "url-test" && (!numberText.interval.trim() || !numberText.tolerance.trim());
   const open = (group: CustomGroup) => {
-    baseline.current = status?.groups ?? [];
+    const current = latestStatus.current;
+    updateBaseline(
+      openDraftBaseline(current ? { items: current.groups, context: current.context } : null),
+    );
+    void notify.resolve("custom-groups-stale");
     setNumberText({ interval: String(group.interval), tolerance: String(group.tolerance) });
     setDraft({ ...group, members: [...group.members] });
+  };
+  const closeDraft = () => {
+    setDraft(null);
+    updateBaseline(closeDraftBaseline());
+    void notify.resolve("custom-groups-stale");
+  };
+  const discardAndReload = () => {
+    closeDraft();
+    void load();
   };
   // 列表里只展示前几个成员，其余用 +N 收敛；完整名单放在 title 里，避免长列表挤走编辑入口。
   const memberText = (resolved?: GroupResolution) => {
@@ -139,31 +197,39 @@ export default function CustomGroups({
       (missing.length > shown.length ? ` +${missing.length - shown.length}` : "")
     );
   };
-  const save = async (groups: CustomGroup[], expected = baseline.current, removedId?: string) => {
+  const save = async (
+    groups: CustomGroup[],
+    expected?: CustomGroup[],
+    sourceContext?: string,
+    removedId?: string,
+  ) => {
     if (!status || pending.current || failed) return;
+    const activeBaseline = baselineRef.current.baseline;
+    const nextExpected = expected ?? activeBaseline?.items ?? status.groups;
+    const nextContext = sourceContext ?? activeBaseline?.context ?? status.context;
     pending.current = true;
     setBusy(true); // 编辑结果直接体现在列表里：成功不弹浮层，失败才报告。
     try {
       const result = await notify.run(
         "custom-groups-save",
         "",
-        () => ipc.setCustomGroups(expected, groups, status.context),
+        () => ipc.setCustomGroups(nextExpected, groups, nextContext),
         undefined,
         { feedback: "error-only", titleKey: "cg.title" },
       );
       if (alive.current) {
         if (result.ok) {
-          setDraft(null);
+          closeDraft();
           await load();
           if (alive.current) onChanged();
         } else {
-          const reloaded = await load();
+          const reloaded = await load({ syncBaseline: true });
           if (
             alive.current &&
             (!reloaded ||
               (removedId !== undefined && !reloaded.groups.some((g) => g.id === removedId)))
           ) {
-            setDraft(null);
+            closeDraft();
           }
         }
       }
@@ -177,22 +243,26 @@ export default function CustomGroups({
       footer={
         draft ? (
           <div className="cb-process-form-actions">
-            {status?.groups.some((g) => g.id === draft.id) && (
+            {(baselineView.baseline?.items ?? status?.groups ?? []).some(
+              (g) => g.id === draft.id,
+            ) && (
               <Button
                 tone="danger"
                 disabled={busy || failed}
-                onClick={() =>
+                onClick={() => {
+                  const expected = baselineRef.current.baseline?.items ?? status?.groups ?? [];
                   void save(
-                    baseline.current.filter((g) => g.id !== draft.id),
-                    baseline.current,
+                    expected.filter((g) => g.id !== draft.id),
+                    expected,
+                    undefined,
                     draft.id,
-                  )
-                }
+                  );
+                }}
               >
                 {t("pr.remove")}
               </Button>
             )}
-            <Button disabled={busy} onClick={() => setDraft(null)}>
+            <Button disabled={busy} onClick={closeDraft}>
               {t("pr.cancel")}
             </Button>
             <Button
@@ -221,7 +291,7 @@ export default function CustomGroups({
       title={t(draft ? "cg.editor" : "cg.title")}
       onCancel={() => {
         if (!pending.current) {
-          if (draft) setDraft(null);
+          if (draft) closeDraft();
           else onClose();
         }
       }}
@@ -239,14 +309,35 @@ export default function CustomGroups({
               preview &&
               draft.name.trim() &&
               !numberBlank
-            )
+            ) {
+              const expected = baselineRef.current.baseline?.items ?? status?.groups ?? [];
               void save(
-                baseline.current.some((g) => g.id === draft.id)
-                  ? baseline.current.map((g) => (g.id === draft.id ? draft : g))
-                  : [...baseline.current, draft],
+                expected.some((g) => g.id === draft.id)
+                  ? expected.map((g) => (g.id === draft.id ? draft : g))
+                  : [...expected, draft],
+                expected,
               );
+            }
           }}
         >
+          {baselineView.stale && !baselineView.staleDismissed && (
+            <div className="cb-draft-stale" role="status">
+              <strong>{t("draft.staleTitle")}</strong>
+              <p>{t("draft.staleBody")}</p>
+              <div className="cb-draft-stale-actions">
+                <Button size="small" disabled={busy} onClick={discardAndReload}>
+                  {t("draft.discardReload")}
+                </Button>
+                <Button
+                  size="small"
+                  disabled={busy}
+                  onClick={() => updateBaseline(dismissStaleWarning(baselineRef.current))}
+                >
+                  {t("draft.continueEditing")}
+                </Button>
+              </div>
+            </div>
+          )}
           <p className="cb-control-note">
             {t("cg.source")}:{" "}
             {status?.sources?.find(([id]) => id === draft.profile_id)?.[1] ??
