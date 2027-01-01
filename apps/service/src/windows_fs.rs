@@ -12,22 +12,11 @@ use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Security::Authorization::*;
 use windows_sys::Win32::Security::*;
 use windows_sys::Win32::Storage::FileSystem::*;
+use windows_sys::Win32::UI::Shell::{SHGetFolderPathW, CSIDL_COMMON_APPDATA, SHGFP_TYPE_CURRENT};
 
 static NEXT_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
-
-const UNTRUSTED_DIR_WRITE_MASK: u32 = FILE_WRITE_DATA
-    | FILE_APPEND_DATA
-    | FILE_WRITE_EA
-    | FILE_WRITE_ATTRIBUTES
-    | FILE_DELETE_CHILD
-    | DELETE
-    | WRITE_DAC
-    | WRITE_OWNER
-    | GENERIC_WRITE
-    | GENERIC_ALL
-    | STANDARD_RIGHTS_WRITE;
 
 pub(crate) struct Handle(pub(crate) HANDLE);
 // Owned kernel handles can safely move to worker threads.
@@ -63,6 +52,30 @@ pub(crate) fn text(s: &str) -> Vec<u16> {
 
 pub(crate) fn error() -> String {
     std::io::Error::last_os_error().to_string()
+}
+
+pub(crate) fn programdata_path() -> Result<PathBuf, String> {
+    let mut buffer = [0; MAX_PATH as usize];
+    let result = unsafe {
+        SHGetFolderPathW(
+            std::ptr::null_mut(),
+            CSIDL_COMMON_APPDATA as i32,
+            std::ptr::null_mut(),
+            SHGFP_TYPE_CURRENT as u32,
+            buffer.as_mut_ptr(),
+        )
+    };
+    if result < 0 {
+        return Err(format!("SHGetFolderPathW(ProgramData): {result:#x}"));
+    }
+    let len = buffer
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(buffer.len());
+    if len == 0 {
+        return Err("ProgramData path is empty".into());
+    }
+    Ok(PathBuf::from(OsString::from_wide(&buffer[..len])))
 }
 
 /// canonicalize() produces verbatim (\\?\) paths. Win32 security APIs and
@@ -265,7 +278,9 @@ pub(crate) fn apply_protected_dacl(
     expect_dir: bool,
 ) -> Result<(), String> {
     no_reparse(path)?;
-    let expected = normal_path(&path.canonicalize().map_err(|e| e.to_string())?);
+    // Keep the intended path as the comparison target. Canonicalizing it
+    // here could bless a newly redirected ancestor before opening the handle.
+    let expected = normal_path(path);
     let flags = if expect_dir {
         FILE_FLAG_BACKUP_SEMANTICS
     } else {
@@ -274,7 +289,7 @@ pub(crate) fn apply_protected_dacl(
     let handle = open_nofollow(
         &expected,
         WRITE_DAC | READ_CONTROL | FILE_READ_ATTRIBUTES,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
         OPEN_EXISTING,
         flags,
     )
@@ -516,7 +531,7 @@ fn is_trusted_sid(sid: PSID, sy_sid: &[u8], ba_sid: &[u8]) -> bool {
     }
 }
 
-pub(crate) fn verify_trusted_sy_ba_dir_handle(handle: HANDLE) -> Result<(), String> {
+fn verify_trusted_sy_ba_dir_handle(handle: HANDLE) -> Result<(), String> {
     verify_handle_no_reparse_and_type(handle, true)?;
     let mut owner: PSID = std::ptr::null_mut();
     let mut dacl: *mut ACL = std::ptr::null_mut();
@@ -574,24 +589,21 @@ pub(crate) fn verify_trusted_sy_ba_dir_handle(handle: HANDLE) -> Result<(), Stri
             return Err(format!("GetAce({idx}): {}", error()));
         }
         let header = unsafe { &*ace_ptr.cast::<ACE_HEADER>() };
-        if header.AceType == ACCESS_ALLOWED_ACE_TYPE {
-            let ace = unsafe { &*ace_ptr.cast::<ACCESS_ALLOWED_ACE>() };
-            let ace_sid = (&ace.SidStart as *const u32).cast_mut().cast::<c_void>();
-            if !is_trusted_sid(ace_sid, &sy_sid, &ba_sid)
-                && (ace.Mask & UNTRUSTED_DIR_WRITE_MASK) != 0
-            {
-                return Err("directory grants write rights to an untrusted SID".into());
-            }
+        if header.AceType != ACCESS_ALLOWED_ACE_TYPE {
+            return Err("unexpected ACE type on service-only directory".into());
+        }
+        let ace = unsafe { &*ace_ptr.cast::<ACCESS_ALLOWED_ACE>() };
+        let ace_sid = (&ace.SidStart as *const u32).cast_mut().cast::<c_void>();
+        if !is_trusted_sid(ace_sid, &sy_sid, &ba_sid) {
+            return Err("service-only directory grants access to an untrusted SID".into());
         }
     }
     Ok(())
 }
 
-pub(crate) fn ensure_trusted_programdata_dir(base: &Path, sddl: &str) -> Result<PathBuf, String> {
+fn ensure_trusted_programdata_dir(base: &Path, sddl: &str) -> Result<(Handle, PathBuf), String> {
     no_reparse(base)?;
-    let canon_base = normal_path(&base.canonicalize().map_err(|e| e.to_string())?);
     let dir = normal_path(&base.join("Crossbow"));
-    let expected = canon_base.join("Crossbow");
     let sd = parse_sddl_descriptor(sddl)?;
     let sa = SECURITY_ATTRIBUTES {
         nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
@@ -611,17 +623,17 @@ pub(crate) fn ensure_trusted_programdata_dir(base: &Path, sddl: &str) -> Result<
     let handle = open_nofollow(
         &dir,
         READ_CONTROL | FILE_READ_ATTRIBUTES,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
         OPEN_EXISTING,
         FILE_FLAG_BACKUP_SEMANTICS,
     )
     .map_err(|e| e.to_string())?;
     verify_trusted_sy_ba_dir_handle(handle.0)?;
     let final_dir = handle_final_path(handle.0)?;
-    if !same_path(&final_dir, &expected) {
+    if !same_path(&final_dir, &dir) {
         return Err("ProgramData\\Crossbow resolved outside expected path".into());
     }
-    Ok(final_dir)
+    Ok((handle, final_dir))
 }
 
 pub(crate) fn append_trusted_startup_log(
@@ -629,7 +641,7 @@ pub(crate) fn append_trusted_startup_log(
     sddl: &str,
     line: &str,
 ) -> Result<(), String> {
-    let dir = ensure_trusted_programdata_dir(base, sddl)?;
+    let (_dir_handle, dir) = ensure_trusted_programdata_dir(base, sddl)?;
     let log_path = dir.join("service-startup.log");
     let handle = open_nofollow(
         &log_path,
@@ -641,8 +653,12 @@ pub(crate) fn append_trusted_startup_log(
     .map_err(|e| e.to_string())?;
     verify_handle_no_reparse_and_type(handle.0, false)?;
     let final_log = handle_final_path(handle.0)?;
-    if !path_starts_with_ci(&final_log, &dir) {
+    if !same_path(&final_log, &log_path) {
         return Err("service-startup.log escaped trusted directory".into());
+    }
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(handle.0, &mut info) } == 0 || info.nNumberOfLinks != 1 {
+        return Err("service-startup.log must have exactly one link".into());
     }
     write_all_handle(handle.0, line.as_bytes())
 }

@@ -42,10 +42,10 @@ impl Drop for ProcAttrList {
 }
 
 impl ProcAttrList {
-    fn with_handle_list(handles: &[HANDLE]) -> Result<Self, String> {
+    fn new() -> Result<Self, String> {
         let mut size = 0usize;
         unsafe {
-            InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut size);
+            InitializeProcThreadAttributeList(std::ptr::null_mut(), 2, 0, &mut size);
         }
         if size == 0 {
             return Err(format!(
@@ -59,17 +59,21 @@ impl ProcAttrList {
             initialized: false,
         };
         if unsafe {
-            InitializeProcThreadAttributeList(list.buf.as_mut_ptr().cast(), 1, 0, &mut size)
+            InitializeProcThreadAttributeList(list.buf.as_mut_ptr().cast(), 2, 0, &mut size)
         } == 0
         {
             return Err(format!("InitializeProcThreadAttributeList: {}", error()));
         }
         list.initialized = true;
+        Ok(list)
+    }
+
+    fn set_handles(&mut self, attribute: u32, handles: &[HANDLE]) -> Result<(), String> {
         if unsafe {
             UpdateProcThreadAttribute(
-                list.buf.as_mut_ptr().cast(),
+                self.as_ptr(),
                 0,
-                PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                attribute as usize,
                 handles.as_ptr().cast(),
                 std::mem::size_of_val(handles),
                 std::ptr::null_mut(),
@@ -77,9 +81,12 @@ impl ProcAttrList {
             )
         } == 0
         {
-            return Err(format!("UpdateProcThreadAttribute: {}", error()));
+            return Err(format!(
+                "UpdateProcThreadAttribute({attribute:#x}): {}",
+                error()
+            ));
         }
-        Ok(list)
+        Ok(())
     }
 
     fn as_ptr(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
@@ -373,6 +380,12 @@ impl ManagedProcess {
     }
 
     #[cfg(test)]
+    pub(crate) fn is_in_job_for_test(&self) -> bool {
+        let mut in_job = 0;
+        (unsafe { IsProcessInJob(self.process.0, self.job.0, &mut in_job) }) != 0 && in_job != 0
+    }
+
+    #[cfg(test)]
     pub(crate) fn close_job_for_test(&mut self) {
         let dummy = Handle(std::ptr::null_mut());
         let old = std::mem::replace(&mut self.job, dummy);
@@ -422,7 +435,13 @@ fn spawn_with_restricted_token(
     if out_handle != nul_stdin.0 {
         inherit_handles.push(out_handle);
     }
-    let mut attr_list = ProcAttrList::with_handle_list(&inherit_handles)?;
+    // Assign the job during process creation. If the broker exits during
+    // CreateProcessAsUserW, there must never be an unowned suspended child.
+    let job = create_kill_on_close_job()?;
+    let jobs = [job.0];
+    let mut attr_list = ProcAttrList::new()?;
+    attr_list.set_handles(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &inherit_handles)?;
+    attr_list.set_handles(PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs)?;
 
     let mut si: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
     si.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
@@ -442,10 +461,7 @@ fn spawn_with_restricted_token(
             std::ptr::null(),
             std::ptr::null(),
             1,
-            CREATE_NO_WINDOW
-                | CREATE_SUSPENDED
-                | CREATE_UNICODE_ENVIRONMENT
-                | EXTENDED_STARTUPINFO_PRESENT,
+            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
             env_block.as_ptr().cast::<c_void>(),
             cwd_wide.as_ptr(),
             &si.StartupInfo,
@@ -456,30 +472,7 @@ fn spawn_with_restricted_token(
         return Err(format!("CreateProcessAsUserW: {}", error()));
     }
     let process = Handle(pi.hProcess);
-    let thread = Handle(pi.hThread);
-    let job = match create_kill_on_close_job() {
-        Ok(job) => job,
-        Err(err) => {
-            unsafe {
-                TerminateProcess(process.0, 1);
-            }
-            return Err(err);
-        }
-    };
-    if unsafe { AssignProcessToJobObject(job.0, process.0) } == 0 {
-        let err = format!("AssignProcessToJobObject: {}", error());
-        unsafe {
-            TerminateProcess(process.0, 1);
-        }
-        return Err(err);
-    }
-    if unsafe { ResumeThread(thread.0) } == u32::MAX {
-        let err = format!("ResumeThread: {}", error());
-        unsafe {
-            TerminateProcess(process.0, 1);
-        }
-        return Err(err);
-    }
+    let _thread = Handle(pi.hThread);
     Ok(ManagedProcess {
         job,
         process,

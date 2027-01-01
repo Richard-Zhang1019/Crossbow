@@ -92,17 +92,15 @@ fn report_status(state: u32, win32_exit_code: u32, service_exit_code: u32) {
 }
 
 fn log_startup_failure(code: u32, message: &str) {
-    let base = std::env::var_os("ProgramData")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
     let line = format!("{code}: {message}\r\n");
-    if let Err(err) = append_trusted_startup_log(&base, SERVICE_ONLY_DIR_SDDL, &line) {
+    let result = crate::windows_fs::programdata_path().and_then(|base| {
+        let sddl = format!("O:BA{SERVICE_ONLY_DIR_SDDL}");
+        append_trusted_startup_log(&base, &sddl, &line)
+    });
+    if let Err(err) = result {
         log_service_error(
             1004,
-            &format!(
-                "Refused to write startup log under {}: {err}",
-                base.join("Crossbow").display()
-            ),
+            &format!("Refused to write startup log under ProgramData\\Crossbow: {err}"),
         );
     }
 }
@@ -1003,6 +1001,10 @@ mod tests {
         )
         .unwrap();
         assert!(!proc.has_exited());
+        assert!(
+            proc.is_in_job_for_test(),
+            "child did not join the expected job"
+        );
         proc.close_job_for_test();
         assert!(
             proc.wait_for_exit_ms(5000),

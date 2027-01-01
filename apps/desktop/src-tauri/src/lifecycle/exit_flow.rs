@@ -664,11 +664,6 @@ pub(crate) fn show_fatal(msg: &str) {
         .show();
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-/// Windows：更新安装器以提权 token 重启应用；若 UAC 中选择了另一个
-/// 管理员账号，提权实例会读那个账号的 AppData，订阅等数据看似全丢（#252）。
-/// GUI 不需要管理员（TUN 由 LocalSystem 服务承载），发现被提权就用
-/// explorer.exe 派生交互用户会话的降权实例并退出。
 #[cfg(target_os = "windows")]
 mod deelevate_fs {
     use std::ffi::{c_void, OsStr, OsString};
@@ -681,22 +676,14 @@ mod deelevate_fs {
     use windows_sys::Win32::Security::Authorization::*;
     use windows_sys::Win32::Security::*;
     use windows_sys::Win32::Storage::FileSystem::*;
+    use windows_sys::Win32::UI::Shell::{
+        SHGetFolderPathW, CSIDL_COMMON_APPDATA, SHGFP_TYPE_CURRENT,
+    };
 
-    const SERVICE_ONLY_DIR_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+    const SERVICE_ONLY_DIR_SDDL: &str = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
     const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
-    const UNTRUSTED_DIR_WRITE_MASK: u32 = FILE_WRITE_DATA
-        | FILE_APPEND_DATA
-        | FILE_WRITE_EA
-        | FILE_WRITE_ATTRIBUTES
-        | FILE_DELETE_CHILD
-        | DELETE
-        | WRITE_DAC
-        | WRITE_OWNER
-        | GENERIC_WRITE
-        | GENERIC_ALL
-        | STANDARD_RIGHTS_WRITE;
 
-    struct Handle(HANDLE);
+    pub(super) struct Handle(HANDLE);
     impl Drop for Handle {
         fn drop(&mut self) {
             if !self.0.is_null() && self.0 != INVALID_HANDLE_VALUE {
@@ -720,6 +707,30 @@ mod deelevate_fs {
 
     fn wide(s: &OsStr) -> Vec<u16> {
         s.encode_wide().chain(Some(0)).collect()
+    }
+
+    pub(super) fn programdata_path() -> Result<PathBuf, String> {
+        let mut buffer = [0; MAX_PATH as usize];
+        let result = unsafe {
+            SHGetFolderPathW(
+                std::ptr::null_mut(),
+                CSIDL_COMMON_APPDATA as i32,
+                std::ptr::null_mut(),
+                SHGFP_TYPE_CURRENT as u32,
+                buffer.as_mut_ptr(),
+            )
+        };
+        if result < 0 {
+            return Err(format!("SHGetFolderPathW(ProgramData): {result:#x}"));
+        }
+        let len = buffer
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(buffer.len());
+        if len == 0 {
+            return Err("ProgramData path is empty".into());
+        }
+        Ok(PathBuf::from(OsString::from_wide(&buffer[..len])))
     }
 
     fn normal_path(path: &Path) -> PathBuf {
@@ -904,23 +915,20 @@ mod deelevate_fs {
                 return Err(std::io::Error::last_os_error().to_string());
             }
             let header = unsafe { &*ace_ptr.cast::<ACE_HEADER>() };
-            if header.AceType == ACCESS_ALLOWED_ACE_TYPE {
-                let ace = unsafe { &*ace_ptr.cast::<ACCESS_ALLOWED_ACE>() };
-                let ace_sid = (&ace.SidStart as *const u32).cast_mut().cast::<c_void>();
-                if !is_trusted_sid(ace_sid, &sy_sid, &ba_sid)
-                    && (ace.Mask & UNTRUSTED_DIR_WRITE_MASK) != 0
-                {
-                    return Err("directory grants write rights to untrusted SID".into());
-                }
+            if header.AceType != ACCESS_ALLOWED_ACE_TYPE {
+                return Err("unexpected ACE type on service-only directory".into());
+            }
+            let ace = unsafe { &*ace_ptr.cast::<ACCESS_ALLOWED_ACE>() };
+            let ace_sid = (&ace.SidStart as *const u32).cast_mut().cast::<c_void>();
+            if !is_trusted_sid(ace_sid, &sy_sid, &ba_sid) {
+                return Err("service-only directory grants access to an untrusted SID".into());
             }
         }
         Ok(())
     }
 
-    pub(super) fn ensure_trusted_deelevate_dir(base: &Path) -> Result<PathBuf, String> {
+    pub(super) fn ensure_trusted_deelevate_dir(base: &Path) -> Result<(Handle, PathBuf), String> {
         no_reparse_ancestors(base)?;
-        let expected =
-            normal_path(&base.canonicalize().map_err(|e| e.to_string())?).join("Crossbow");
         let dir = normal_path(&base.join("Crossbow"));
         let mut descriptor: *mut c_void = std::ptr::null_mut();
         let sddl = wide(OsStr::new(SERVICE_ONLY_DIR_SDDL));
@@ -951,17 +959,17 @@ mod deelevate_fs {
         let handle = open_nofollow(
             &dir,
             READ_CONTROL | FILE_READ_ATTRIBUTES,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
             OPEN_EXISTING,
             FILE_FLAG_BACKUP_SEMANTICS,
         )
         .map_err(|e| e.to_string())?;
         verify_dir_acl(handle.0)?;
         let final_dir = handle_final_path(handle.0)?;
-        if !same_path(&final_dir, &expected) {
+        if !same_path(&final_dir, &dir) {
             return Err("deelevate directory escaped expected path".into());
         }
-        Ok(final_dir)
+        Ok((handle, final_dir))
     }
 
     fn filetime_to_system_time(ft: FILETIME) -> Option<SystemTime> {
@@ -1079,6 +1087,10 @@ mod deelevate_fs {
     }
 }
 
+/// Windows：更新安装器以提权 token 重启应用；若 UAC 中选择了另一个
+/// 管理员账号，提权实例会读那个账号的 AppData，订阅等数据看似全丢（#252）。
+/// GUI 不需要管理员（TUN 由 LocalSystem 服务承载），发现被提权就用
+/// explorer.exe 派生交互用户会话的降权实例并退出。
 #[cfg(target_os = "windows")]
 pub(crate) fn deelevate_if_needed() {
     const SKIP_ENV: &str = "CROSSBOW_DEELEVATED";
@@ -1088,12 +1100,10 @@ pub(crate) fn deelevate_if_needed() {
     // explorer.exe 转交启动请求给常驻 shell 时环境变量不会传给目标进程
     // （UAC 关闭的机器上目标仍带完整管理员令牌），单靠 env 防循环会无限
     // 重启（#325）。改用受 SY/BA ACL 保护的 ProgramData 标记 + 时间窗兜底（#984）。
-    let marker_hint = deelevate_marker_path();
-    let Some(base) = marker_hint.parent().and_then(std::path::Path::parent) else {
-        return;
-    };
-    let dir = match deelevate_fs::ensure_trusted_deelevate_dir(base) {
-        Ok(dir) => dir,
+    let (_dir_handle, dir) = match deelevate_fs::programdata_path()
+        .and_then(|base| deelevate_fs::ensure_trusted_deelevate_dir(&base))
+    {
+        Ok(trusted) => trusted,
         Err(err) => {
             eprintln!("deelevate skipped: untrusted ProgramData directory: {err}");
             return;
@@ -1136,16 +1146,6 @@ pub(crate) fn deelevate_if_needed() {
     // explorer 派生失败（shell 未运行等）→ 回滚标记，继续提权运行，可用性优先。
     deelevate_fs::delete_marker_nofollow(&marker);
     eprintln!("deelevate relaunch failed; continuing elevated");
-}
-
-#[cfg(target_os = "windows")]
-pub(crate) fn deelevate_marker_path() -> std::path::PathBuf {
-    // %ProgramData%（跨账号共享可写）；环境变量缺失时回退默认路径。
-    std::env::var_os("ProgramData")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from("C:\\ProgramData"))
-        .join("Crossbow")
-        .join("deelevate.marker")
 }
 
 #[cfg(target_os = "windows")]
