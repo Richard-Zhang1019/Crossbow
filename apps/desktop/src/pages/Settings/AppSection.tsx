@@ -1,3 +1,5 @@
+import { useRef, useState } from "react";
+import { useAsyncGuard } from "@/hooks/useAsyncGuard";
 import { Button } from "@/components/Button";
 import { ControlRow as Row, Switch } from "@/components/Controls";
 import Select from "@/components/Select";
@@ -43,6 +45,22 @@ export function AppSection({
   saveSetting,
 }: AppSectionProps) {
   const t = useT();
+  const { isAlive } = useAsyncGuard();
+  const downloadInFlight = useRef(false);
+  const [downloadStarting, setDownloadStarting] = useState(false);
+  const startDownload = async () => {
+    if (downloadInFlight.current) return;
+    downloadInFlight.current = true;
+    setDownloadStarting(true);
+    try {
+      await ipc.updateStartDownload();
+    } catch (e) {
+      if (isAlive()) notify.error(e, "update-download");
+    } finally {
+      downloadInFlight.current = false;
+      if (isAlive()) setDownloadStarting(false);
+    }
+  };
   return (
     <>
       <SettingsGroup title={t("settings.logsSection")}>
@@ -184,10 +202,9 @@ export function AppSection({
               )}
               {updateState && !updateState.downloaded && !updateChecking && (
                 <Button
-                  disabled={updateState.progress !== null}
-                  onClick={() =>
-                    ipc.updateStartDownload().catch((e) => notify.error(e, "update-download"))
-                  }
+                  disabled={downloadStarting || updateState.progress !== null}
+                  loading={downloadStarting}
+                  onClick={() => void startDownload()}
                 >
                   {t("settings.updateDownload")}
                 </Button>

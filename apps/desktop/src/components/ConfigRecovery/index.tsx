@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useAsyncGuard } from "@/hooks/useAsyncGuard";
 import { Button } from "@/components/Button";
 import Modal from "@/components/Modal";
 import { ipc, type ConfigSnapshot } from "@/services/ipc";
@@ -11,34 +12,35 @@ export default function ConfigRecovery({
   onClose: () => void;
   onRestored: () => void;
 }) {
-  const t = useT(),
-    alive = useRef(true);
+  const t = useT();
+  const { isAlive } = useAsyncGuard();
+  const requestSeq = useRef(0);
   const [rows, setRows] = useState<ConfigSnapshot[]>([]),
     [phase, setPhase] = useState("loading"),
     [busyId, setBusyId] = useState<string | null>(null);
-  const load = async () => {
+  const load = useCallback(async () => {
+    const seq = ++requestSeq.current;
     setPhase("loading");
     try {
-      const rows = await ipc.configSnapshots();
-      if (alive.current) {
-        setRows(rows);
+      const nextRows = await ipc.configSnapshots();
+      if (isAlive() && requestSeq.current === seq) {
+        setRows(nextRows);
         setPhase("ready");
         void notify.resolve("snapshot-list");
       }
     } catch (e) {
-      if (alive.current) {
+      if (isAlive() && requestSeq.current === seq) {
         setPhase("error");
         notify.error(e, "snapshot-list");
       }
     }
-  };
+  }, [isAlive]);
   useEffect(() => {
-    alive.current = true;
     void load();
     return () => {
-      alive.current = false;
+      requestSeq.current++;
     };
-  }, []);
+  }, [load]);
   // 条 5（Ref #369）：恢复可逆（恢复前自动保留当前版本），不再二次确认——
   // 点「恢复」直接执行，进度与结果经通知反馈。
   const restore = async (row: ConfigSnapshot) => {
@@ -52,11 +54,13 @@ export default function ConfigRecovery({
       { titleKey: "backup.title", successCode: "backup.done" },
     );
     // 成功/失败都要释放 busy：漏掉成功分支会让对话框首次恢复成功即卡死（#556）。
-    if (r.ok) {
-      onRestored(); // 恢复触发内核重载，父级状态刷新
-      void load(); // 恢复前会自动生成新快照，列表就地刷新
+    if (isAlive()) {
+      if (r.ok) {
+        onRestored(); // 恢复触发内核重载，父级状态刷新
+        void load(); // 恢复前会自动生成新快照，列表就地刷新
+      }
+      setBusyId(null);
     }
-    setBusyId(null);
   };
   return (
     <Modal

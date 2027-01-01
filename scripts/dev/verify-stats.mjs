@@ -71,6 +71,22 @@ if(after){
  }));
  if(statsNotices.quietViolations!==0)throw Error('stats pause/resume/clear must not emit success/info notifications');
  if(statsNotices.resolvedControl<2||statsNotices.resolvedClear<2)throw Error('stats success paths must resolve stats-control and stats-clear');
+ // #986: switching date range while pause request is in flight must load the new range once pause settles.
+ await p.evaluate(report=>{
+  const f=window.__cb.statsSwitch={paused:false,pauseCalls:0};
+  window.__cb.setCommands({
+   traffic_stats:({days})=>days===30?{...report,domains:[{key:'thirty-day.example',up:1024,down:2048}]}:report,
+   traffic_stats_control:()=>({paused:f.paused}),
+   traffic_stats_set_paused:async({paused})=>{f.pauseCalls++;await new Promise(r=>setTimeout(r,200));f.paused=paused;},
+  });
+ },report);
+ await p.getByRole('button',{name:'刷新统计',exact:true}).click();
+ await p.getByText('youtube.com',{exact:true}).waitFor();
+ await p.getByRole('button',{name:'暂停记录',exact:true}).click();
+ await p.waitForFunction(()=>window.__cb.statsSwitch.pauseCalls===1);
+ await p.getByRole('radio',{name:'近 30 天',exact:true}).click();
+ await p.getByText('thirty-day.example',{exact:true}).waitFor();
+ if(!await p.getByRole('button',{name:'继续记录',exact:true}).isVisible())throw Error('pause state lost after range switch');
 }
 if(errors.length)throw Error(errors.join('\n'));console.log('Stats production preview passed: '+dir);
 }finally{await browser.close();await vite.close();}

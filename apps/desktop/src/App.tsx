@@ -240,6 +240,7 @@ export default function App() {
       window.dispatchEvent(new CustomEvent("cb:boot-ready"));
     }
   }, [page]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run focus lookup after target page or settings section mounts
   useEffect(() => {
     // Settings waits for its data and focuses the actual control, never the row.
     if (!destination || destination.page === "settings") return;
@@ -464,6 +465,7 @@ function WorkspaceTabs<T extends string>({
 
   const itemsKey = items.map(([id, label]) => `${id}:${label}`).join("|");
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure tab indicator when translated tab labels change
   useLayoutEffect(() => {
     const update = () => {
       const el = btnRefs.current[activeId];

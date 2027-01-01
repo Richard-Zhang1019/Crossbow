@@ -1,4 +1,5 @@
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useAsyncGuard } from "@/hooks/useAsyncGuard";
 import { Button } from "@/components/Button";
 import { ControlRow, Switch } from "@/components/Controls";
 import { IconAction } from "@/components/IconAction";
@@ -87,11 +88,12 @@ function LanAccess({
   const allowedIpsInputId = useId();
   const [addresses, setAddresses] = useState<LanAddress[] | null>(null);
   const [failed, setFailed] = useState(false);
-  const [revision, setRevision] = useState(0);
   const [showPassword, setShowPassword] = useState(false);
   const [disableModalOpen, setDisableModalOpen] = useState(false);
   const [editingCidrs, setEditingCidrs] = useState(false);
   const [cidrDraft, setCidrDraft] = useState(allowedIps.join("\n"));
+  const { isAlive } = useAsyncGuard();
+  const requestSeq = useRef(0);
   const { copied, copy } = useClipboardFeedback<string>("lan-address-copy");
 
   useEffect(() => {
@@ -100,35 +102,41 @@ function LanAccess({
     }
   }, [allowedIps, editingCidrs]);
 
-  const refresh = () => {
-    setAddresses(null);
-    setFailed(false);
-    setRevision((value) => value + 1);
-  };
+  const loadAddresses = useCallback(
+    (silent = false) => {
+      const seq = ++requestSeq.current;
+      if (!silent) {
+        setAddresses(null);
+        setFailed(false);
+      }
+      void ipc.lanAddresses().then(
+        (result) => {
+          if (!isAlive() || requestSeq.current !== seq) return;
+          setAddresses(result);
+          setFailed(false);
+          void notify.resolve("lan-addresses");
+        },
+        (error: unknown) => {
+          if (!isAlive() || requestSeq.current !== seq) return;
+          setFailed(true);
+          void notify.error(error, "lan-addresses", "settings.lanReadFailed");
+        },
+      );
+    },
+    [isAlive],
+  );
+
+  const refresh = () => loadAddresses(false);
 
   useEffect(() => {
-    let current = true;
-    void ipc.lanAddresses().then(
-      (result) => {
-        if (!current) return;
-        setAddresses(result);
-        void notify.resolve("lan-addresses");
-      },
-      (error: unknown) => {
-        if (!current) return;
-        setFailed(true);
-        void notify.error(error, "lan-addresses", "settings.lanReadFailed");
-      },
-    );
+    loadAddresses(false);
+    const onFocus = () => loadAddresses(true);
+    window.addEventListener("focus", onFocus);
     return () => {
-      current = false;
+      requestSeq.current++;
+      window.removeEventListener("focus", onFocus);
     };
-  }, [revision]);
-
-  useEffect(() => {
-    window.addEventListener("focus", refresh);
-    return () => window.removeEventListener("focus", refresh);
-  }, []);
+  }, [loadAddresses]);
 
   const loading = addresses === null && !failed;
   const hasAddresses = Boolean(addresses?.length);

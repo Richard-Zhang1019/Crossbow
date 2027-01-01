@@ -73,6 +73,7 @@ export function DnsSettingsCard({
   useEffect(() => {
     void load();
   }, [load]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: clear inline validation whenever draft fields or engine change
   useEffect(() => {
     setValidation(null);
   }, [mode, proxy, direct, bootstrap, engine]);

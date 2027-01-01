@@ -1,4 +1,5 @@
 import { IconAction } from "@/components/IconAction";
+import { useAsyncGuard, useLatest } from "@/hooks/useAsyncGuard";
 import { useClipboardFeedback } from "@/hooks/useClipboardFeedback";
 import SegmentedControl from "@/components/SegmentedControl";
 import { SearchField } from "@/components/Controls";
@@ -73,6 +74,7 @@ export default function ConnectionsPage() {
     clear: clearCopyFeedback,
   } = useClipboardFeedback<string>("connection-copy");
   const [filter, setFilter] = useState("");
+  const [debouncedFilter, setDebouncedFilter] = useState("");
   const [limit, setLimit] = useState(CONN_DEFAULT_LIMIT);
   // 「只看未知进程」：点击未知进程那一行进入。搜索框显示它的名字，编辑或清空即退出。
   const [unknownOnly, setUnknownOnly] = useState(false);
@@ -88,13 +90,22 @@ export default function ConnectionsPage() {
   const [view, setView] = useState<"list" | "apps">("list");
   const latest = useRef<ConnSnapshot>(snapshot);
   const queryRev = useRef(0);
-  const mountedRef = useRef(true);
+  const { isAlive } = useAsyncGuard();
+  const queryRef = useLatest({ filter, unknownProcessOnly: unknownOnly, sort, limit });
   // 暂停是纯本地 UI 态：订阅回调经 ref 读取，避免把它挂进订阅 effect——
   // 那会让每次暂停/恢复整套拆除重建后端 connections 通道（churn，#565）。
   const pausedRef = useRef(paused);
 
   useEffect(() => {
-    mountedRef.current = true;
+    if (!filter) {
+      setDebouncedFilter("");
+      return;
+    }
+    const timer = window.setTimeout(() => setDebouncedFilter(filter), 200);
+    return () => window.clearTimeout(timer);
+  }, [filter]);
+
+  useEffect(() => {
     let active = true;
     let streamErrored = false;
     const subscriber = `connections:${crypto.randomUUID()}`;
@@ -126,7 +137,6 @@ export default function ConnectionsPage() {
       });
     return () => {
       active = false;
-      mountedRef.current = false;
       unsubscribe(un);
       void subscribed.then(() => ipc.unsubscribeConnections(subscriber)).catch(() => {});
     };
@@ -136,7 +146,10 @@ export default function ConnectionsPage() {
     const rev = ++queryRev.current;
     let active = true;
     void ipc
-      .queryConnections({ filter, unknownProcessOnly: unknownOnly, sort, limit }, paused)
+      .queryConnections(
+        { filter: debouncedFilter, unknownProcessOnly: unknownOnly, sort, limit },
+        paused,
+      )
       .then((result) => {
         if (!active || rev !== queryRev.current || !result) return;
         if (!paused) latest.current = result;
@@ -146,11 +159,12 @@ export default function ConnectionsPage() {
     return () => {
       active = false;
     };
-  }, [filter, unknownOnly, sort, limit, paused]);
+  }, [debouncedFilter, unknownOnly, sort, limit, paused]);
 
   const closeOne = async (id: string) => {
     try {
       await ipc.closeConnection(id);
+      if (!isAlive()) return;
       // 乐观移除，并立即向后端同步最新窗口/总数；暂停期间同步更新
       // latest：恢复时不会把已断开的行闪回来（#565 / #950）。
       const prune = (s: ConnSnapshot): ConnSnapshot => {
@@ -173,19 +187,16 @@ export default function ConnectionsPage() {
       latest.current = prune(latest.current);
       const rev = ++queryRev.current;
       void ipc
-        .queryConnections(
-          { filter, unknownProcessOnly: unknownOnly, sort, limit },
-          pausedRef.current,
-        )
+        .queryConnections(queryRef.current, pausedRef.current)
         .then((result) => {
-          if (!mountedRef.current || rev !== queryRev.current || !result) return;
+          if (!isAlive() || rev !== queryRev.current || !result) return;
           if (!pausedRef.current) latest.current = result;
           setSnapshot(result);
         })
         .catch(() => {});
       void notify.resolve("connections-operation");
     } catch (e) {
-      notify.error(e, "connections-operation");
+      if (isAlive()) notify.error(e, "connections-operation");
     }
   };
 

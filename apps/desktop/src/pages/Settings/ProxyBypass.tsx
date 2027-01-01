@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useLatest } from "@/hooks/useAsyncGuard";
 import { Button } from "@/components/Button";
 import { ControlRow, Textarea } from "@/components/Controls";
 import { useT } from "@/i18n/i18n";
@@ -33,6 +34,7 @@ export function ProxyBypass({
   const mounted = useRef(true);
   const draftRef = useRef(draft);
   const lastSyncedRef = useRef(entries);
+  const entriesRef = useLatest(entries);
 
   draftRef.current = draft;
 
@@ -51,12 +53,12 @@ export function ProxyBypass({
   const entriesKey = formatLines(entries);
   useEffect(() => {
     const wasDirty = !equalBypassLists(parseBypassDraft(draftRef.current), lastSyncedRef.current);
-    lastSyncedRef.current = entries;
+    lastSyncedRef.current = entriesRef.current;
     if (!wasDirty) {
       setDraft(entriesKey);
       setValidation(null);
     }
-  }, [entriesKey]);
+  }, [entriesKey, entriesRef]);
 
   const commit = async (nextEntries: string[]) => {
     if (busy.current) return;

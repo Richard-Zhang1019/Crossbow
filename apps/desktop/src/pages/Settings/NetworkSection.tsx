@@ -1,4 +1,5 @@
 import { useState, type MutableRefObject, type RefObject } from "react";
+import { useAsyncGuard } from "@/hooks/useAsyncGuard";
 import { Button } from "@/components/Button";
 import { ControlRow as Row, Input, Switch } from "@/components/Controls";
 import Modal from "@/components/Modal";
@@ -101,6 +102,7 @@ export function NetworkSection({
   setDnsDrawerOpen,
 }: NetworkSectionProps) {
   const t = useT();
+  const { isAlive } = useAsyncGuard();
   const [revokeModalOpen, setRevokeModalOpen] = useState(false);
   const isMacos = !isLinux && /Mac|Macintosh/i.test(navigator.userAgent);
   return (
@@ -351,10 +353,10 @@ export function NetworkSection({
                   // The backend reports the error. Read the stored value below.
                 } finally {
                   try {
-                    await load();
+                    if (isAlive()) await load();
                   } finally {
                     saving.current.delete(key);
-                    setSavingCount((count) => Math.max(0, count - 1));
+                    if (isAlive()) setSavingCount((count) => Math.max(0, count - 1));
                   }
                 }
               }}

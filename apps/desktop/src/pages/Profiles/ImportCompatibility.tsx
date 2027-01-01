@@ -51,6 +51,7 @@ export default function ImportCompatibility({
       ),
     [onReady],
   );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: revision intentionally retriggers inspection when engine changes
   useEffect(() => {
     let current = true;
     onReady(false);
@@ -84,11 +85,12 @@ export default function ImportCompatibility({
       clearTimeout(timer);
     };
   }, [content, revision, onReady]);
+  const reportEngine = report?.engine;
   useEffect(() => {
-    if (!report) return;
+    if (!reportEngine) return;
     let current = true;
     setVersion("—");
-    void ipc.coreBinaryInfoFor(report.engine).then(
+    void ipc.coreBinaryInfoFor(reportEngine).then(
       (info) => {
         if (current) {
           setVersion(info.version || "—");
@@ -102,7 +104,7 @@ export default function ImportCompatibility({
     return () => {
       current = false;
     };
-  }, [report?.engine]);
+  }, [reportEngine]);
   return (
     <section
       className="cb-import-compatibility"

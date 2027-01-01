@@ -1,4 +1,5 @@
 import CustomGroups from "@/components/CustomGroups";
+import { useAsyncGuard } from "@/hooks/useAsyncGuard";
 import { useInterval } from "@/hooks/useTimers";
 import { SearchField } from "@/components/Controls";
 import { friendlyKind } from "@/layouts/layout";
@@ -71,6 +72,7 @@ export default function ProxiesPage() {
   const [selecting, setSelecting] = useState<string | null>(null);
   const selectionInFlight = useRef(false);
   const snapshotRevision = useRef(0);
+  const { isAlive } = useAsyncGuard();
 
   const stopTest = useCallback(() => {
     const task = activeTest.current;
@@ -177,8 +179,9 @@ export default function ProxiesPage() {
   useEffect(() => {
     void load();
     const un = ipc.onCoreStatus((s) => {
+      if (selectionInFlight.current) return;
       if (s.state !== "Running") updateSnapshot(null, []);
-      if (!selectionInFlight.current) void load(s.state !== "Running");
+      void load(s.state !== "Running");
     });
     const switched = () => {
       updateSnapshot(null, []);
@@ -220,19 +223,22 @@ export default function ProxiesPage() {
     const contextMatches = () =>
       testContext.current?.revision === context.revision &&
       testContext.current?.pid === context.pid;
-    const current = () => activeTest.current === task && !task.cancelled && contextMatches();
+    const current = () =>
+      isAlive() && activeTest.current === task && !task.cancelled && contextMatches();
     const isMember = (node: string) =>
       currentGroups.current.some((g) => g.name === name && g.nodes.some((n) => n.name === node));
     let errors = 0;
     const apply = (node: string, result: NodeDelayOutcome) => {
       task.pending.delete(node);
       const key = nodeTestKey(name, node);
-      setTestingNodes((old) => {
-        const next = new Set(old);
-        next.delete(key);
-        return next;
-      });
-      if (!isMember(node)) return;
+      if (isAlive()) {
+        setTestingNodes((old) => {
+          const next = new Set(old);
+          next.delete(key);
+          return next;
+        });
+      }
+      if (!isAlive() || !isMember(node)) return;
       if (result.class === "controller" || result.class === "failed" || result.class === "skipped")
         errors++;
       setResults((old) =>
@@ -292,9 +298,11 @@ export default function ProxiesPage() {
       }
       if (activeTest.current === task) {
         activeTest.current = null;
-        setTesting(null);
-        setCancelling(false);
-        setTestingNodes(new Set());
+        if (isAlive()) {
+          setTesting(null);
+          setCancelling(false);
+          setTestingNodes(new Set());
+        }
       }
     }
   };
@@ -338,9 +346,9 @@ export default function ProxiesPage() {
         { feedback: "error-only", titleKey: "proxies.selectNode" },
       );
     } finally {
-      await load();
+      if (isAlive()) await load();
       selectionInFlight.current = false;
-      setSelecting(null);
+      if (isAlive()) setSelecting(null);
     }
   };
 
@@ -359,9 +367,9 @@ export default function ProxiesPage() {
         { feedback: "error-only", titleKey: "proxies.restoreAutomatic" },
       );
     } finally {
-      await load();
+      if (isAlive()) await load();
       selectionInFlight.current = false;
-      setSelecting(null);
+      if (isAlive()) setSelecting(null);
     }
   };
 
