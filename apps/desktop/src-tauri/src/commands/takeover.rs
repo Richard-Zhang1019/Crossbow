@@ -498,11 +498,12 @@ fn tun_status_blocking(state: &AppState) -> TunStatus {
             store.data().engine.engine == crossbow_core::Engine::SingBox
         };
         let need = if is_singbox { "sing-box" } else { "mihomo" };
-        // 授权副本在 tun-binaries/<版本>/ 下（PR13），检查它的 setuid 位
+        // 就绪状态只针对当前引擎；撤销针对这个账号的所有授权副本。
         let ready = crate::network::tun::authorized_copy_exists(&state.data_dir, need);
         TunStatus {
             enabled,
             ready,
+            can_revoke: crate::network::tun::has_authorization_files(&state.data_dir),
             core_running: state.core().status() == CoreStatus::Running,
         }
     }
@@ -538,6 +539,30 @@ fn tun_status_blocking(state: &AppState) -> TunStatus {
 pub(crate) async fn set_tun(app: AppHandle, enable: bool) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         set_tun_blocking(&app, &app.state::<AppState>(), enable)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 撤销 macOS TUN 授权并清理系统级与遗留用户目录 setuid 副本（#983）。
+#[tauri::command]
+pub(crate) async fn revoke_tun_authorization(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        #[cfg(target_os = "macos")]
+        {
+            let result = crate::network::tun::revoke_authorization(&state);
+            let actual = effective_tun_enabled(&state);
+            let _ = app.emit("tun://status", actual);
+            refresh_tray(&app);
+            notifications::result(&app, "tun-revoke", "tray.tun", result.clone());
+            result
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = state;
+            Err("TUN authorization revocation is only used on macOS".into())
+        }
     })
     .await
     .map_err(|e| e.to_string())?

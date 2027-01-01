@@ -235,6 +235,9 @@ fn start_core_locked_checked(
                 rooted_core.set_callback(core_status_callback(state.app.clone()));
                 *state.core_slot.lock().unwrap_or_else(|e| e.into_inner()) = rooted_core;
             }
+            // Preserve the path of any adopted legacy core until its stop
+            // has been confirmed; recovery uses that path to identify it.
+            crate::network::tun::cleanup_legacy_user_tun_binaries(&state.data_dir, None);
             // Keep Crossbow's own system proxy active; only a third-party
             // proxy would divert proxy-aware apps away from this TUN core.
             if !state.sysproxy.status().enabled {
@@ -489,17 +492,25 @@ pub(crate) fn commit_config_change_locked(
         || before.engine.lan_auth_username != after.engine.lan_auth_username
         || before.engine.lan_auth_password != after.engine.lan_auth_password
         || before.engine.lan_allowed_ips != after.engine.lan_allowed_ips;
-    let plan = if crate::engine::config_transition::needs_new_process(
-        before.engine.engine,
-        after.engine.engine,
-        before.engine.mixed_port,
-        after.engine.mixed_port,
-        before.engine.allow_lan,
-        after.engine.allow_lan,
-        lan_security_changed,
-        before.engine.tun_enable,
-        after.engine.tun_enable,
-    ) {
+    // Older macOS releases could leave a privileged core running after turning
+    // TUN off. Never reload regular-mode config into such an adopted process.
+    #[cfg(target_os = "macos")]
+    let leaving_privileged_core = !after.engine.tun_enable
+        && crate::network::tun::is_tun_binary_path(&state.data_dir, &state.core().binary_path());
+    #[cfg(not(target_os = "macos"))]
+    let leaving_privileged_core = false;
+    let plan = if leaving_privileged_core
+        || crate::engine::config_transition::needs_new_process(
+            before.engine.engine,
+            after.engine.engine,
+            before.engine.mixed_port,
+            after.engine.mixed_port,
+            before.engine.allow_lan,
+            after.engine.allow_lan,
+            lan_security_changed,
+            before.engine.tun_enable,
+            after.engine.tun_enable,
+        ) {
         crate::engine::config_transition::plan_identity(live)
     } else {
         crate::engine::config_transition::plan_content(live)
@@ -894,6 +905,8 @@ pub(crate) struct TunStatus {
     pub(crate) enabled: bool,
     /// 内核二进制已 setuid root（可无感开 TUN）
     pub(crate) ready: bool,
+    #[cfg(target_os = "macos")]
+    pub(crate) can_revoke: bool,
     pub(crate) core_running: bool,
 }
 

@@ -261,6 +261,11 @@ fn apply_runtime_mihomo(base_yaml: &str, rt: &RuntimeConfig) -> Result<String, S
     }
     let patch_yaml = serde_yaml::to_string(&Value::Mapping(patch)).map_err(|e| e.to_string())?;
     let merged = apply_merge(base_yaml, &patch_yaml).map_err(|e| e.to_string())?;
+    let merged = if rt.tun_enable {
+        crate::privileged_policy::sanitize_privileged_mihomo(&merged)?
+    } else {
+        merged
+    };
     let merged = apply_mihomo_controller(merged, controller.as_ref(), &rt.controller_secret)?;
     let merged = apply_mihomo_lan_security(merged, rt)?;
     if rt.tun_enable {
@@ -620,7 +625,12 @@ fn apply_runtime_singbox(base_json: &str, rt: &RuntimeConfig) -> Result<String, 
             }
         }
     }
-    serde_json::to_string_pretty(&v).map_err(|e| e.to_string())
+    let rendered = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?;
+    if rt.tun_enable {
+        crate::privileged_policy::sanitize_privileged_singbox(&rendered)
+    } else {
+        Ok(rendered)
+    }
 }
 
 /// mihomo 日志级别 → sing-box（warning→warn，silent→disable）。
@@ -1615,6 +1625,76 @@ mod tun_tests {
                     username: "crossbow".into(),
                     password: "bad".into(),
                 }),
+                ..RuntimeConfig::default()
+            },
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn tun_enable_applies_privileged_whitelist_to_mihomo_and_singbox() {
+        let mihomo_out = apply_runtime(
+            "dns:\n  enable: true\n  listen: 0.0.0.0:53\ntls:\n  certificate: /etc/x.pem\nlisteners:\n  - name: bad\nproxies:\n  - name: t\n    type: trojan\n    ca: /etc/ssl/ca.pem\n    private-key: /etc/ssl/k.pem\nproxy-providers:\n  sub:\n    type: http\n    url: https://example.com/sub.yaml\n    path: /etc/passwd\nrules:\n  - MATCH,DIRECT\n",
+            &RuntimeConfig {
+                engine: Engine::Mihomo,
+                tun_enable: true,
+                ..RuntimeConfig::default()
+            },
+        )
+        .unwrap();
+        let doc: Value = serde_yaml::from_str(&mihomo_out).unwrap();
+        assert!(doc["dns"].get("listen").is_none());
+        assert!(doc.get("tls").is_none());
+        assert!(doc.get("listeners").is_none());
+        assert!(doc["proxies"][0].get("ca").is_none());
+        assert!(doc["proxies"][0].get("private-key").is_none());
+        assert!(doc["proxy-providers"]["sub"].get("path").is_none());
+
+        assert!(apply_runtime(
+            "rule-providers:\n  evil:\n    type: file\n    path: /etc/passwd\nrules:\n  - MATCH,DIRECT\n",
+            &RuntimeConfig {
+                engine: Engine::Mihomo,
+                tun_enable: true,
+                ..RuntimeConfig::default()
+            },
+        )
+        .is_err());
+
+        let sb_base = r#"{
+  "inbounds": [
+    { "type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 7897 },
+    { "type": "http", "tag": "extra", "listen": "0.0.0.0", "listen_port": 9999 }
+  ],
+  "outbounds": [{ "type": "vless", "tag": "v", "tls": { "certificate_path": "/etc/cert.pem" } }]
+}"#;
+        let sb_out = apply_runtime(
+            sb_base,
+            &RuntimeConfig {
+                engine: Engine::SingBox,
+                tun_enable: true,
+                ..RuntimeConfig::default()
+            },
+        )
+        .unwrap();
+        let sb_doc: serde_json::Value = serde_json::from_str(&sb_out).unwrap();
+        assert!(sb_doc["inbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["type"] != "http"));
+        assert!(sb_doc["outbounds"][0]["tls"]
+            .get("certificate_path")
+            .is_none());
+
+        let sb_bad = r#"{
+  "inbounds": [{ "type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 7897 }],
+  "route": { "rule_set": [{ "type": "local", "tag": "evil", "path": "/etc/passwd" }] }
+}"#;
+        assert!(apply_runtime(
+            sb_bad,
+            &RuntimeConfig {
+                engine: Engine::SingBox,
+                tun_enable: true,
                 ..RuntimeConfig::default()
             },
         )

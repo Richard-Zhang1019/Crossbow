@@ -781,6 +781,14 @@ export const en = {
   "settings.lan": "Allow LAN",
   "settings.tun": "TUN mode",
   "settings.tunState": "TUN authorization",
+  "settings.macosTunHint":
+    "Remove the TUN administrator authorization copies for this macOS account.",
+  "settings.macosTunRevoke": "Revoke authorization",
+  "settings.macosTunRevoked": "TUN authorization revoked",
+  "settings.macosTunRevokeTitle": "Revoke macOS TUN authorization?",
+  "settings.macosTunRevokeBody":
+    "This disables TUN mode and removes privileged core copies for this macOS account. Other accounts are unaffected. Enabling TUN again will prompt for administrator approval.",
+  "settings.macosTunRevokeConfirm": "Revoke",
   "settings.lanHint":
     "Any device that can reach this port can use the proxy. Enable it only on trusted networks and turn it off on public Wi‑Fi.",
   "settings.lanAddresses": "Local addresses",

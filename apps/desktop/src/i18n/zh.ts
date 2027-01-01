@@ -699,6 +699,13 @@ export const zh = {
   "settings.invalidPort": "端口需为 1024–65535 的整数",
   "settings.tun": "TUN 模式",
   "settings.tunState": "TUN 授权状态",
+  "settings.macosTunHint": "可移除当前 macOS 账号的 TUN 管理员授权副本。",
+  "settings.macosTunRevoke": "撤销授权",
+  "settings.macosTunRevoked": "已撤销 TUN 授权",
+  "settings.macosTunRevokeTitle": "确认撤销 macOS TUN 授权？",
+  "settings.macosTunRevokeBody":
+    "将关闭 TUN 模式并删除当前 macOS 账号的提权内核副本，不影响其他账号。下次开启 TUN 时需要重新获得管理员授权。",
+  "settings.macosTunRevokeConfirm": "撤销授权",
   "dns.mode": "DNS 解析",
   "dns.summaryInherit": "当前：沿用订阅配置",
   "dns.summaryCustom": "当前：自定义上游（{n} 条）",

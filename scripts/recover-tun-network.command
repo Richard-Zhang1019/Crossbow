@@ -7,6 +7,7 @@ FALLBACK_PORT="${CROSSBOW_FALLBACK_PORT:-7890}"
 FALLBACK_HOST="127.0.0.1"
 APP_BINARY="/Applications/Crossbow.app/Contents/MacOS/crossbow-desktop"
 TUN_DIRS=(
+  "/Library/Application Support/Crossbow/core/$(/usr/bin/id -u)"
   "$HOME/Library/Application Support/com.richard.crossbow/tun-binaries"
   "$HOME/Library/Application Support/com.crossbow.app/tun-binaries"
 )

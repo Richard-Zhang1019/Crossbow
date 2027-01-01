@@ -422,6 +422,7 @@ pub fn run() {
             set_engine,
             engine_preflight,
             set_tun,
+            revoke_tun_authorization,
             tun_status,
             set_linux_wireguard_coexist,
             diag_log,

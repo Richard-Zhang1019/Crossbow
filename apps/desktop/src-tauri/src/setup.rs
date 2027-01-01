@@ -111,6 +111,11 @@ pub(crate) fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::
     register_panic_recovery(move || panic_sysproxy.recover_on_panic());
     sysproxy.set_bypass(store.data().engine.proxy_bypass.clone());
     let adopted = core.adopt_external(restart_adopted_core_death(app.handle().clone()));
+    #[cfg(target_os = "macos")]
+    crate::network::tun::cleanup_legacy_user_tun_binaries(
+        &data_dir,
+        adopted.then_some(core.binary_path()).as_deref(),
+    );
     if !adopted {
         core.trim_startup_log();
         seal_idle_runtime_configs(&data_dir);

@@ -14,6 +14,7 @@ pub mod emoji;
 pub mod i18n;
 pub mod model;
 pub mod override_patch;
+pub mod privileged_policy;
 pub mod process_rules;
 pub mod remote_sanitize;
 pub mod render;
