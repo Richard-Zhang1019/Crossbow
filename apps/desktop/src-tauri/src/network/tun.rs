@@ -21,8 +21,8 @@ mod route_tests;
 #[path = "tun_routes.rs"]
 mod routes;
 
-pub use auth::{authorized_copy_exists, ensure_root_binary, is_setuid};
-pub(crate) use auth::{cleanup_legacy_user_tun_binaries, is_tun_binary_path, system_tun_root};
+pub use auth::{authorized_copy_exists, ensure_root_binary, has_authorization_files};
+pub(crate) use auth::{cleanup_legacy_user_tun_binaries, is_tun_binary_path, user_tun_root};
 pub(crate) use routes::diagnostic_capture_route;
 pub use routes::{has_native_ipv6, takeover_drift};
 
@@ -142,9 +142,17 @@ fn set_yaml_tun_enable(cfg: &str, enable: bool) -> Option<String> {
     serde_yaml::to_string(&doc).ok()
 }
 
+fn may_hot_toggle_tun(enable: bool, privileged: bool, scoped_and_managed: bool) -> bool {
+    if enable {
+        privileged && scoped_and_managed
+    } else {
+        !privileged
+    }
+}
+
 /// 自检不能触发新授权，预检必须发生在关闭 TUN 或停止内核之前。
 fn ensure_unattended_root(state: &AppState) -> Result<(), String> {
-    if !is_setuid(&state.core().binary_path()) {
+    if !auth::is_current_system_copy(&state.core().binary_path()) {
         return Err(crate::tr_msg(
             "TUN 内核需要重新授权，请手动操作 TUN 开关",
             "TUN core requires re-authorization; toggle TUN manually",
@@ -181,22 +189,25 @@ fn toggle_tun_locked(state: &AppState, enable: bool) -> Result<(), String> {
     };
     // 热切换优先（#23 关闭链路根治）：内核在跑、控制器可用且当前是
     // mihomo（sing-box 的 clash_api 不支持 tun 热更新）时，直接
-    // PATCH /configs 切换 tun——内核不重启，没有杀 root 内核/端口
-    // 交接/重启探测，毫秒级完成。关闭后内核继续以授权副本运行
-    // （非 TUN 模式），下次开 TUN 也可直接热开。
+    // PATCH /configs 切换 tun。关闭时不得保留一个以 root 运行的普通代理，
+    // 否则后续配置更新可能把未经过特权策略净化的配置重载到该进程。
     let core_binary = state.core().binary_path();
     let hot_capable = was_running
         && state.core().controller().is_some()
         && crate::engine::download::is_core_bin(&core_binary, "mihomo")
         // 热开启要求内核已是 root 授权副本，且缓存配置仍包含 Crossbow 托管 TUN/sniffer 段；
         // 普通内核或无 TUN 注入配置时回落重启链完整注入并拉起特权副本。
-        && (!enable
-            || (crate::network::tun::is_setuid(&core_binary)
+        && may_hot_toggle_tun(
+            enable,
+            auth::is_setuid(&core_binary) || is_tun_binary_path(&state.data_dir, &core_binary),
+            enable
+                && auth::is_current_system_copy(&core_binary)
                 && state
                     .core()
                     .current_config()
                     .as_deref()
-                    .is_some_and(has_managed_tun_config)));
+                    .is_some_and(has_managed_tun_config),
+        );
     if hot_capable {
         if let Some(handle) = state.core().controller() {
             let client = crate::engine::api::Controller::from_handle(&handle);
@@ -345,7 +356,11 @@ fn toggle_tun_locked(state: &AppState, enable: bool) -> Result<(), String> {
                 store.save().err().map(|e| e.to_string())
             };
             let recovery_error = (was_running || previous_proxy.enabled)
-                .then(|| crate::start_core_locked(state).err())
+                .then(|| {
+                    crate::start_core_locked(state)
+                        .and_then(|()| crate::wait_core_running(state))
+                        .err()
+                })
                 .flatten();
             let proxy_rollback_error = if previous_proxy.enabled && recovery_error.is_some() {
                 // A proxy pointing at a stopped core would leave the system
@@ -401,10 +416,25 @@ pub fn revoke_authorization(state: &AppState) -> Result<(), String> {
         } else {
             "mihomo"
         };
-        let unprivileged =
-            crate::engine::flow::ensure_unprivileged_core_binary(state, need, current)?;
-        if was_running && unprivileged.exists() {
-            let _ = crate::start_core_locked(state);
+        crate::engine::flow::ensure_unprivileged_core_binary(state, need, current)?;
+        if was_running {
+            if let Err(error) =
+                crate::start_core_locked(state).and_then(|()| crate::wait_core_running(state))
+            {
+                let _ = state.core().stop();
+                let restore = if state.sysproxy.status().enabled {
+                    state.sysproxy.disable()
+                } else {
+                    state.sysproxy.recover_tun_without_core()
+                };
+                return Err(match restore {
+                    Ok(()) => error,
+                    Err(restore) => crate::trf!(
+                        "{error}；恢复系统代理失败：{restore}",
+                        "{error}; failed to restore system proxy: {restore}"
+                    ),
+                });
+            }
         }
     }
     auth::revoke_authorized_copies(&state.data_dir)

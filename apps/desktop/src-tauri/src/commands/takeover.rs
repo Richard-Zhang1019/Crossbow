@@ -498,11 +498,12 @@ fn tun_status_blocking(state: &AppState) -> TunStatus {
             store.data().engine.engine == crossbow_core::Engine::SingBox
         };
         let need = if is_singbox { "sing-box" } else { "mihomo" };
-        // 授权副本在 tun-binaries/<版本>/ 下（PR13），检查它的 setuid 位
+        // 就绪状态只针对当前引擎；撤销针对这个账号的所有授权副本。
         let ready = crate::network::tun::authorized_copy_exists(&state.data_dir, need);
         TunStatus {
             enabled,
             ready,
+            can_revoke: crate::network::tun::has_authorization_files(&state.data_dir),
             core_running: state.core().status() == CoreStatus::Running,
         }
     }

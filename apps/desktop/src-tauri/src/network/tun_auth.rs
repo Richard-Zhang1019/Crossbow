@@ -11,9 +11,12 @@ pub(crate) fn system_tun_root() -> &'static Path {
     Path::new(SYSTEM_TUN_ROOT)
 }
 
-#[cfg(test)]
 pub(super) fn current_uid() -> u32 {
     unsafe { libc::geteuid() }
+}
+
+pub(crate) fn user_tun_root() -> PathBuf {
+    system_tun_root().join(current_uid().to_string())
 }
 
 pub(super) fn current_gid() -> u32 {
@@ -95,6 +98,10 @@ pub(crate) fn is_tun_binary_path(data_dir: &Path, path: &Path) -> bool {
     path_under_dir(system_tun_root(), path) || path_under_dir(&data_dir.join("tun-binaries"), path)
 }
 
+pub(super) fn is_current_system_copy(path: &Path) -> bool {
+    path.parent().and_then(Path::parent) == Some(user_tun_root().as_path()) && is_setuid(path)
+}
+
 fn safe_path_str(path: &Path) -> Result<&str, String> {
     let text = path.to_str().ok_or_else(|| {
         crate::tr_msg(
@@ -157,6 +164,7 @@ pub(super) struct TunTarget {
     source_sha256: String,
     app_root: PathBuf,
     core_dir: PathBuf,
+    user_dir: PathBuf,
     version_dir: PathBuf,
     target: PathBuf,
 }
@@ -247,13 +255,15 @@ pub(super) fn resolve_tun_target_in(
     let name = canonical_source.file_name().ok_or_else(|| {
         crate::tr_msg("内核路径缺少文件名", "Core path is missing a filename").to_string()
     })?;
-    let version_dir = core_dir.join(&version);
+    let user_dir = core_dir.join(current_uid().to_string());
+    let version_dir = user_dir.join(&version);
     let target = version_dir.join(name);
     Ok(TunTarget {
         source: canonical_source,
         source_sha256,
         app_root: app_root.to_path_buf(),
         core_dir: core_dir.to_path_buf(),
+        user_dir,
         version_dir,
         target,
     })
@@ -291,8 +301,9 @@ pub(super) fn build_authorize_script_for_uid(
     root_uid: u32,
     owner_gid: u32,
 ) -> Result<String, String> {
+    let user_dir = core_dir.join(current_uid().to_string());
     if core_dir.parent() != Some(app_root)
-        || version_dir.parent() != Some(core_dir)
+        || version_dir.parent() != Some(user_dir.as_path())
         || target.parent() != Some(version_dir)
     {
         return Err(crate::tr_msg(
@@ -304,6 +315,7 @@ pub(super) fn build_authorize_script_for_uid(
     let src = crate::engine::manager::shell_quote(safe_path_str(source)?);
     let app_dir = crate::engine::manager::shell_quote(safe_path_str(app_root)?);
     let root_dir = crate::engine::manager::shell_quote(safe_path_str(core_dir)?);
+    let user_dir = crate::engine::manager::shell_quote(safe_path_str(&user_dir)?);
     let ver_dir = crate::engine::manager::shell_quote(safe_path_str(version_dir)?);
     let dst = crate::engine::manager::shell_quote(safe_path_str(target)?);
     validate_sha256_hex(expected_sha256)?;
@@ -323,6 +335,12 @@ pub(super) fn build_authorize_script_for_uid(
     } else {
         ":"
     };
+    let app_chown_core = if root_uid == 0 {
+        "/usr/sbin/chown -- 0:0 \"$core_dir\""
+    } else {
+        ":"
+    };
+    let owner_uid = current_uid();
     Ok(format!(
         "set -eu\n\
 umask 022\n\
@@ -331,32 +349,47 @@ unset PERL5OPT PERL5LIB PERLLIB ENV BASH_ENV IFS\n\
 src={src}\n\
 app_dir={app_dir}\n\
 core_dir={root_dir}\n\
+user_dir={user_dir}\n\
 ver_dir={ver_dir}\n\
 target={dst}\n\
 expected={expected}\n\
 root_uid={root_uid}\n\
 owner_gid={owner_gid}\n\
+owner_name=$(/usr/bin/id -un {owner_uid})\n\
 parent_dir=$(/usr/bin/dirname -- \"$app_dir\")\n\
+[ ! -L \"$parent_dir\" ] || exit 1\n\
 [ \"$(/usr/bin/stat -f '%HT:%u' -- \"$parent_dir\")\" = \"Directory:$root_uid\" ] || exit 1\n\
+parent_mode=$(/usr/bin/stat -f '%Lp' -- \"$parent_dir\")\n\
+[ \"$((0$parent_mode & 022))\" -eq 0 ] || exit 1\n\
 [ ! -L \"$app_dir\" ] || exit 1\n\
 if [ ! -e \"$app_dir\" ]; then\n\
   /bin/mkdir -m 0755 -- \"$app_dir\"\n\
+  /bin/chmod -N \"$app_dir\"\n\
   {app_chown}\n\
 fi\n\
 [ \"$(/usr/bin/stat -f '%HT:%u:%Lp' -- \"$app_dir\")\" = \"Directory:$root_uid:755\" ] || exit 1\n\
 [ ! -L \"$core_dir\" ] || exit 1\n\
 if [ ! -e \"$core_dir\" ]; then\n\
-  /bin/mkdir -m 0750 -- \"$core_dir\"\n\
-  {dir_chown} \"$core_dir\"\n\
+  /bin/mkdir -m 0755 -- \"$core_dir\"\n\
+  /bin/chmod -N \"$core_dir\"\n\
+  {app_chown_core}\n\
 fi\n\
-[ \"$(/usr/bin/stat -f '%HT:%u:%Lp' -- \"$core_dir\")\" = \"Directory:$root_uid:750\" ] || exit 1\n\
+[ \"$(/usr/bin/stat -f '%HT:%u:%Lp' -- \"$core_dir\")\" = \"Directory:$root_uid:755\" ] || exit 1\n\
+[ ! -L \"$user_dir\" ] || exit 1\n\
+if [ ! -e \"$user_dir\" ]; then\n\
+  /bin/mkdir -m 0700 -- \"$user_dir\"\n\
+fi\n\
+[ \"$(/usr/bin/stat -f '%HT:%u:%Lp' -- \"$user_dir\")\" = \"Directory:$root_uid:700\" ] || exit 1\n\
+# Reset inherited ACLs to grant only this macOS account access to its binaries.\n\
+/bin/chmod -N \"$user_dir\"\n\
+/bin/chmod +a \"user:$owner_name allow list,search\" \"$user_dir\"\n\
 [ ! -L \"$ver_dir\" ] || exit 1\n\
 if [ ! -e \"$ver_dir\" ]; then\n\
   /bin/mkdir -m 0750 -- \"$ver_dir\"\n\
   {dir_chown} \"$ver_dir\"\n\
 fi\n\
 [ \"$(/usr/bin/stat -f '%HT:%u:%Lp' -- \"$ver_dir\")\" = \"Directory:$root_uid:750\" ] || exit 1\n\
-stage=$(/usr/bin/mktemp -d \"$core_dir/.stage.XXXXXX\")\n\
+stage=$(/usr/bin/mktemp -d \"$user_dir/.stage.XXXXXX\")\n\
 trap '/bin/rm -rf -- \"$stage\"' EXIT\n\
 trap 'exit 130' INT\n\
 trap 'exit 143' TERM\n\
@@ -368,16 +401,18 @@ trap 'exit 129' HUP\n\
 [ -f \"$stage/core\" ] || exit 1\n\
 actual=$(/usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/shasum -a 256 < \"$stage/core\" | /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/awk '{{print $1}}')\n\
 [ \"$actual\" = \"$expected\" ] || exit 1\n\
+/bin/chmod -N \"$stage/core\"\n\
 {root_mode_cmd}\n\
 [ \"$(/usr/bin/stat -f '%HT:%u:%Lp' -- \"$app_dir\")\" = \"Directory:$root_uid:755\" ] || exit 1\n\
-[ \"$(/usr/bin/stat -f '%HT:%u:%Lp' -- \"$core_dir\")\" = \"Directory:$root_uid:750\" ] || exit 1\n\
+[ \"$(/usr/bin/stat -f '%HT:%u:%Lp' -- \"$core_dir\")\" = \"Directory:$root_uid:755\" ] || exit 1\n\
+[ \"$(/usr/bin/stat -f '%HT:%u:%Lp' -- \"$user_dir\")\" = \"Directory:$root_uid:700\" ] || exit 1\n\
 [ \"$(/usr/bin/stat -f '%HT:%u:%Lp' -- \"$ver_dir\")\" = \"Directory:$root_uid:750\" ] || exit 1\n\
 [ ! -L \"$target\" ] || exit 1\n\
 [ ! -d \"$target\" ] || exit 1\n\
 /bin/mv -f -- \"$stage/core\" \"$target\"\n\
 [ ! -L \"$target\" ] || exit 1\n\
 [ -f \"$target\" ] || exit 1\n\
-for old in \"$core_dir\"/*; do\n\
+for old in \"$user_dir\"/*; do\n\
   [ -e \"$old\" ] || [ -L \"$old\" ] || continue\n\
   [ \"$old\" = \"$ver_dir\" ] && continue\n\
   [ ! -L \"$old\" ] || continue\n\
@@ -405,20 +440,24 @@ pub(super) fn build_revoke_script_for_uid(
     }
     let app_dir = crate::engine::manager::shell_quote(safe_path_str(app_root)?);
     let root_dir = crate::engine::manager::shell_quote(safe_path_str(core_dir)?);
+    let user_dir = crate::engine::manager::shell_quote(safe_path_str(
+        &core_dir.join(current_uid().to_string()),
+    )?);
     Ok(format!(
         "set -eu\n\
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin\n\
 app_dir={app_dir}\n\
 core_dir={root_dir}\n\
+user_dir={user_dir}\n\
 expected_uid={expected_uid}\n\
 [ ! -L \"$app_dir\" ] || exit 1\n\
+[ ! -e \"$app_dir\" ] || [ \"$(/usr/bin/stat -f '%HT:%u:%Lp' -- \"$app_dir\")\" = \"Directory:$expected_uid:755\" ] || exit 1\n\
 [ ! -L \"$core_dir\" ] || exit 1\n\
-if [ -e \"$core_dir\" ]; then\n\
-  [ \"$(/usr/bin/stat -f '%HT:%u' -- \"$core_dir\")\" = \"Directory:$expected_uid\" ] || exit 1\n\
-  /bin/rm -rf -- \"$core_dir\"\n\
-fi\n\
-if [ -d \"$app_dir\" ]; then\n\
-  /bin/rmdir -- \"$app_dir\" 2>/dev/null || true\n\
+[ ! -e \"$core_dir\" ] || [ \"$(/usr/bin/stat -f '%HT:%u:%Lp' -- \"$core_dir\")\" = \"Directory:$expected_uid:755\" ] || exit 1\n\
+[ ! -L \"$user_dir\" ] || exit 1\n\
+if [ -e \"$user_dir\" ]; then\n\
+  [ \"$(/usr/bin/stat -f '%HT:%u:%Lp' -- \"$user_dir\")\" = \"Directory:$expected_uid:700\" ] || exit 1\n\
+  /bin/rm -rf -- \"$user_dir\"\n\
 fi"
     ))
 }
@@ -433,10 +472,12 @@ pub fn cleanup_legacy_user_tun_binaries(data_dir: &Path, keep_binary: Option<&Pa
     if meta.file_type().is_symlink() || !meta.is_dir() {
         return;
     }
-    let keep_version_dir = keep_binary
+    // The adopted descriptor may spell data_dir differently (e.g. through a symlink).
+    let keep_version_name = keep_binary
         .filter(|p| path_under_dir(&legacy_dir, p))
-        .and_then(Path::parent);
-    if keep_version_dir.is_none() {
+        .and_then(Path::parent)
+        .and_then(Path::file_name);
+    if keep_version_name.is_none() {
         if let Err(error) = std::fs::remove_dir_all(&legacy_dir) {
             eprintln!(
                 "tun: failed to remove legacy user tun-binaries {}: {error}",
@@ -453,7 +494,10 @@ pub fn cleanup_legacy_user_tun_binaries(data_dir: &Path, keep_binary: Option<&Pa
         let Ok(kind) = entry.file_type() else {
             continue;
         };
-        if keep_version_dir == Some(version_dir.as_path()) || kind.is_symlink() || !kind.is_dir() {
+        if keep_version_name == Some(entry.file_name().as_os_str())
+            || kind.is_symlink()
+            || !kind.is_dir()
+        {
             continue;
         }
         if let Err(error) = std::fs::remove_dir_all(&version_dir) {
@@ -465,7 +509,7 @@ pub fn cleanup_legacy_user_tun_binaries(data_dir: &Path, keep_binary: Option<&Pa
     }
 }
 
-/// 确保 TUN 目标内核位于 root 持有的 `/Library/Application Support/Crossbow/core/<版本>/`（`04750` 且 SHA-256 一致）。
+/// 确保 TUN 内核位于 root 持有、限当前账号访问的系统目录（`04750` 且 SHA-256 一致）。
 pub fn ensure_root_binary(state: &AppState, source: &Path) -> Result<PathBuf, String> {
     let plan = resolve_tun_target(&state.data_dir, source)?;
     let gid = current_gid();
@@ -481,7 +525,8 @@ pub fn ensure_root_binary(state: &AppState, source: &Path) -> Result<PathBuf, St
     }
 
     let already_valid = is_root_owned_dir(&plan.app_root, None, 0o755)
-        && is_root_owned_dir(&plan.core_dir, Some(gid), 0o750)
+        && is_root_owned_dir(&plan.core_dir, Some(0), 0o755)
+        && is_root_owned_dir(&plan.user_dir, None, 0o700)
         && is_root_owned_dir(&plan.version_dir, Some(gid), 0o750)
         && is_setuid(&plan.target)
         && sha256_file_nofollow(&plan.target).is_ok_and(|hash| hash == plan.source_sha256);
@@ -509,7 +554,8 @@ pub fn ensure_root_binary(state: &AppState, source: &Path) -> Result<PathBuf, St
             ));
         }
         if !is_root_owned_dir(&plan.app_root, None, 0o755)
-            || !is_root_owned_dir(&plan.core_dir, Some(gid), 0o750)
+            || !is_root_owned_dir(&plan.core_dir, Some(0), 0o755)
+            || !is_root_owned_dir(&plan.user_dir, None, 0o700)
             || !is_root_owned_dir(&plan.version_dir, Some(gid), 0o750)
         {
             return Err(crate::tr_msg(
@@ -534,7 +580,6 @@ pub fn ensure_root_binary(state: &AppState, source: &Path) -> Result<PathBuf, St
             .into());
         }
     }
-    cleanup_legacy_user_tun_binaries(&state.data_dir, None);
     Ok(plan.target)
 }
 
@@ -546,12 +591,14 @@ pub(super) fn authorized_copy_exists_in(
     need: &str,
 ) -> bool {
     let bin_name = crate::engine::download::core_bin_file(need);
+    let user_dir = core_dir.join(current_uid().to_string());
     if !is_owned_dir_mode(app_root, expected_uid, None, 0o755)
-        || !is_owned_dir_mode(core_dir, expected_uid, Some(expected_gid), 0o750)
+        || !is_owned_dir_mode(core_dir, expected_uid, None, 0o755)
+        || !is_owned_dir_mode(&user_dir, expected_uid, None, 0o700)
     {
         return false;
     }
-    let Ok(versions) = std::fs::read_dir(core_dir) else {
+    let Ok(versions) = std::fs::read_dir(user_dir) else {
         return false;
     };
     for version in versions.flatten() {
@@ -583,15 +630,40 @@ pub fn authorized_copy_exists(_data_dir: &std::path::Path, need: &str) -> bool {
     )
 }
 
+pub fn has_authorization_files(data_dir: &Path) -> bool {
+    [user_tun_root(), data_dir.join("tun-binaries")]
+        .iter()
+        .any(|path| !path_is_missing(path))
+}
+
+fn path_is_missing(path: &Path) -> bool {
+    path.symlink_metadata()
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// 撤销系统级 TUN 授权副本并清理遗留的用户目录副本。
 pub fn revoke_authorized_copies(data_dir: &Path) -> Result<(), String> {
+    revoke_system_copies()?;
     cleanup_legacy_user_tun_binaries(data_dir, None);
-    let core_dir = system_tun_root();
-    if std::fs::symlink_metadata(core_dir).is_err() {
+    if path_is_missing(&data_dir.join("tun-binaries")) {
         return Ok(());
     }
+    Err(crate::tr_msg(
+        "遗留用户目录中的 TUN 授权副本未能清理",
+        "Legacy TUN authorization copies could not be removed from the user directory",
+    )
+    .into())
+}
+
+fn revoke_system_copies() -> Result<(), String> {
+    let user_dir = user_tun_root();
+    match user_dir.symlink_metadata() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.to_string()),
+        Ok(_) => {}
+    }
     crate::lifecycle::authorization::require_interactive()?;
-    let script = build_revoke_script(Path::new(SYSTEM_TUN_APP_ROOT), core_dir)?;
+    let script = build_revoke_script(Path::new(SYSTEM_TUN_APP_ROOT), system_tun_root())?;
     let applescript = crate::engine::manager::privileged_shell_script(&script);
     let out = crate::process::command("/usr/bin/osascript")
         .args(["-e", &applescript])
@@ -604,12 +676,13 @@ pub fn revoke_authorized_copies(data_dir: &Path) -> Result<(), String> {
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    if std::fs::symlink_metadata(core_dir).is_ok() {
-        return Err(crate::tr_msg(
-            "撤销后系统 TUN 目录仍然存在",
-            "System TUN directory still exists after revocation",
+    match user_dir.symlink_metadata() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+        Ok(_) => Err(crate::tr_msg(
+            "撤销后当前账号的系统 TUN 目录仍然存在",
+            "System TUN directory for this account still exists after revocation",
         )
-        .into());
+        .into()),
     }
-    Ok(())
 }

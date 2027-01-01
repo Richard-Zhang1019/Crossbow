@@ -227,6 +227,15 @@ fn set_yaml_tun_enable_flips_flag_and_preserves_managed_fields() {
 }
 
 #[test]
+fn tun_hot_toggle_does_not_leave_privileged_core_running_with_tun_disabled() {
+    assert!(!may_hot_toggle_tun(false, true, true));
+    assert!(!may_hot_toggle_tun(false, true, false));
+    assert!(may_hot_toggle_tun(false, false, false));
+    assert!(!may_hot_toggle_tun(true, true, false));
+    assert!(may_hot_toggle_tun(true, true, true));
+}
+
+#[test]
 fn root_setuid_mode_requires_root_regular_non_world_executable_file() {
     assert!(is_root_setuid_mode(false, true, 0, 20, 20, 0o104750));
     assert!(is_root_setuid_mode(false, true, 0, 20, 20, 0o104550));
@@ -274,10 +283,12 @@ fn authorized_copy_exists_rejects_symlinks_loose_dirs_and_non_root_copies() {
     let dir = tempfile::tempdir().unwrap();
     let app_root = dir.path().join("Crossbow");
     let core_dir = app_root.join("core");
-    let version_dir = core_dir.join("v1");
+    let user_dir = core_dir.join(current_uid().to_string());
+    let version_dir = user_dir.join("v1");
     std::fs::create_dir_all(&version_dir).unwrap();
     std::fs::set_permissions(&app_root, std::fs::Permissions::from_mode(0o755)).unwrap();
-    std::fs::set_permissions(&core_dir, std::fs::Permissions::from_mode(0o750)).unwrap();
+    std::fs::set_permissions(&core_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(&user_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::set_permissions(&version_dir, std::fs::Permissions::from_mode(0o750)).unwrap();
     let copy = version_dir.join("mihomo");
     std::fs::write(&copy, b"core").unwrap();
@@ -303,8 +314,8 @@ fn authorized_copy_exists_rejects_symlinks_loose_dirs_and_non_root_copies() {
         "mihomo"
     ));
 
-    // Loose 0755 core_dir is rejected.
-    std::fs::set_permissions(&core_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Loose per-account permissions are rejected.
+    std::fs::set_permissions(&user_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert!(!authorized_copy_exists_in(
         &app_root,
         &core_dir,
@@ -352,7 +363,7 @@ fn authorize_script_escapes_special_paths_and_compiles_with_osacompile() {
     let src = weird_dir.join("bin/mihomo");
     let app_root = weird_dir.join("Crossbow");
     let core_dir = app_root.join("core");
-    let ver_dir = core_dir.join("v1_19_32");
+    let ver_dir = core_dir.join(current_uid().to_string()).join("v1_19_32");
     let target = ver_dir.join("mihomo");
     let digest = "a".repeat(64);
 
@@ -458,7 +469,8 @@ fn authorize_and_revoke_scripts_enforce_root_dir_staging_sha256_and_symlinks_und
 
     let app_root = root_space.join("Crossbow");
     let core_dir = app_root.join("core");
-    let version_dir = core_dir.join("v1_19_32");
+    let user_dir = core_dir.join(current_uid().to_string());
+    let version_dir = user_dir.join("v1_19_32");
     let target = version_dir.join("mihomo");
 
     let uid = current_uid();
@@ -476,7 +488,8 @@ fn authorize_and_revoke_scripts_enforce_root_dir_staging_sha256_and_symlinks_und
     )
     .unwrap();
     assert!(prod_script.contains("root_uid=0"));
-    assert!(prod_script.contains("/usr/bin/mktemp -d \"$core_dir/.stage.XXXXXX\""));
+    assert!(prod_script.contains("/usr/bin/mktemp -d \"$user_dir/.stage.XXXXXX\""));
+    assert!(prod_script.contains("/bin/chmod -N \"$stage/core\""));
     assert!(prod_script.contains("/usr/sbin/chown -- \"0:$owner_gid\" \"$stage/core\""));
     assert!(prod_script.contains("/bin/chmod -- 4750 \"$stage/core\""));
 
@@ -492,6 +505,17 @@ fn authorize_and_revoke_scripts_enforce_root_dir_staging_sha256_and_symlinks_und
     )
     .unwrap();
 
+    // A root-owned parent is insufficient if group members can change entries.
+    std::fs::set_permissions(&root_space, std::fs::Permissions::from_mode(0o775)).unwrap();
+    assert!(!std::process::Command::new("/bin/sh")
+        .args(["-c", &valid_script])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert!(!app_root.exists());
+    std::fs::set_permissions(&root_space, std::fs::Permissions::from_mode(0o755)).unwrap();
+
     // 1. Fresh install creates root hierarchy, stages inside core_dir, checks SHA-256, and writes binary.
     let res = std::process::Command::new("/bin/sh")
         .env("PERL5OPT", "-e'die \"poisoned\"'")
@@ -506,7 +530,20 @@ fn authorize_and_revoke_scripts_enforce_root_dir_staging_sha256_and_symlinks_und
     assert!(!pwned.exists(), "shell injection executed!");
     assert_eq!(std::fs::read(&target).unwrap(), b"real-mihomo-payload");
     assert!(is_owned_dir_mode(&app_root, uid, None, 0o755));
-    assert!(is_owned_dir_mode(&core_dir, uid, None, 0o750));
+    assert!(is_owned_dir_mode(&core_dir, uid, None, 0o755));
+    assert!(is_owned_dir_mode(&user_dir, uid, None, 0o700));
+    let acl = std::process::Command::new("/bin/ls")
+        .arg("-lde")
+        .arg(&user_dir)
+        .output()
+        .unwrap();
+    let acl_text = String::from_utf8_lossy(&acl.stdout);
+    let entries: Vec<_> = acl_text.lines().skip(1).collect();
+    assert_eq!(entries.len(), 1, "{acl_text}");
+    assert!(
+        entries[0].contains("user:") && entries[0].ends_with("allow list,search"),
+        "{acl_text}"
+    );
     assert!(is_owned_dir_mode(&version_dir, uid, None, 0o750));
     assert_eq!(
         std::fs::symlink_metadata(&target)
@@ -518,7 +555,11 @@ fn authorize_and_revoke_scripts_enforce_root_dir_staging_sha256_and_symlinks_und
     );
 
     // 2. Upgrading to v2 removes older stale version dir while preserving v2.
-    let v2_dir = core_dir.join("v1_20_0");
+    let other_account = core_dir.join((uid + 1).to_string());
+    std::fs::create_dir(&other_account).unwrap();
+    let other_marker = other_account.join("keep");
+    std::fs::write(&other_marker, b"other account").unwrap();
+    let v2_dir = user_dir.join("v1_20_0");
     let v2_target = v2_dir.join("mihomo");
     let upgrade_script = build_authorize_script_for_uid(
         &src, &app_root, &core_dir, &v2_dir, &v2_target, &digest, uid, gid,
@@ -531,6 +572,7 @@ fn authorize_and_revoke_scripts_enforce_root_dir_staging_sha256_and_symlinks_und
     assert!(up_res.status.success());
     assert!(v2_target.exists());
     assert!(!version_dir.exists(), "stale version dir should be removed");
+    assert!(other_marker.exists());
 
     // 3. Loose 0777 version_dir fails non-zero and is never chmodded.
     std::fs::set_permissions(&v2_dir, std::fs::Permissions::from_mode(0o777)).unwrap();
@@ -549,8 +591,7 @@ fn authorize_and_revoke_scripts_enforce_root_dir_staging_sha256_and_symlinks_und
     );
     std::fs::set_permissions(&v2_dir, std::fs::Permissions::from_mode(0o750)).unwrap();
 
-    // 4. Mismatched SHA-256 fails without overwriting target.
-    std::fs::remove_file(&v2_target).unwrap();
+    // 4. Mismatched SHA-256 leaves the previous binary and removes staging.
     let wrong_digest = "0".repeat(64);
     let bad_hash_script = build_authorize_script_for_uid(
         &src,
@@ -569,11 +610,16 @@ fn authorize_and_revoke_scripts_enforce_root_dir_staging_sha256_and_symlinks_und
         .unwrap()
         .status
         .success());
-    assert!(!v2_target.exists());
+    assert_eq!(std::fs::read(&v2_target).unwrap(), b"real-mihomo-payload");
+    assert!(!std::fs::read_dir(&user_dir)
+        .unwrap()
+        .flatten()
+        .any(|entry| entry.file_name().to_string_lossy().starts_with(".stage.")));
 
     // 5. Symlink at target fails and leaves decoy untouched.
     let decoy = base.path().join("decoy");
     std::fs::write(&decoy, b"untouched").unwrap();
+    std::fs::remove_file(&v2_target).unwrap();
     std::os::unix::fs::symlink(&decoy, &v2_target).unwrap();
     assert!(!std::process::Command::new("/bin/sh")
         .args(["-c", &upgrade_script])
@@ -599,20 +645,20 @@ fn authorize_and_revoke_scripts_enforce_root_dir_staging_sha256_and_symlinks_und
         .success());
     assert!(!v2_target.exists());
 
-    // 7. Revoke script rejects symlinked core_dir and removes real core_dir + empty app_root.
+    // 7. Revocation removes only this account's directory.
     let revoke_script = build_revoke_script_for_uid(&app_root, &core_dir, uid).unwrap();
     let rev_res = std::process::Command::new("/bin/sh")
         .args(["-c", &revoke_script])
         .output()
         .unwrap();
     assert!(rev_res.status.success());
-    assert!(!core_dir.exists());
-    assert!(!app_root.exists());
+    assert!(!user_dir.exists());
+    assert!(other_marker.exists());
 
     let outside = base.path().join("outside");
     std::fs::create_dir(&outside).unwrap();
     std::fs::write(outside.join("keep"), b"safe").unwrap();
-    std::fs::create_dir(&app_root).unwrap();
+    std::fs::rename(&core_dir, app_root.join("retained-core")).unwrap();
     std::os::unix::fs::symlink(&outside, &core_dir).unwrap();
     assert!(!std::process::Command::new("/bin/sh")
         .args(["-c", &revoke_script])
@@ -722,7 +768,13 @@ fn cleanup_legacy_user_tun_binaries_preserves_active_and_skips_symlinks() {
     std::os::unix::fs::symlink(&outside_dir, &symlink_ver).unwrap();
 
     // Preserving active adopted binary keeps only v2 and removes v1.
-    cleanup_legacy_user_tun_binaries(data_dir, Some(&current_bin));
+    let alias_dir = tempfile::tempdir().unwrap();
+    let data_alias = alias_dir.path().join("data");
+    std::os::unix::fs::symlink(data_dir, &data_alias).unwrap();
+    cleanup_legacy_user_tun_binaries(
+        &data_alias,
+        Some(&std::fs::canonicalize(&current_bin).unwrap()),
+    );
     assert!(!stale_dir.exists());
     assert!(current_bin.exists());
     assert!(std::fs::symlink_metadata(&symlink_ver)

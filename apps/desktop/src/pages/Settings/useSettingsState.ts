@@ -77,7 +77,7 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
   const selectedEngineRef = useRef<"mihomo" | "singbox">("mihomo");
   const engineTouched = useRef(false);
   selectedEngineRef.current = selectedEngine;
-  const [tun, setTun] = useState<{ enabled: boolean; ready: boolean } | null>(null);
+  const [tun, setTun] = useState<Awaited<ReturnType<typeof ipc.tunStatus>> | null>(null);
   const isLinux = navigator.userAgent.includes("Linux");
   const [logsSave, setLogsSave] = useState(true);
   const [logsRetention, setLogsRetention] = useState(7);
@@ -190,9 +190,10 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
       }),
       read("activity", ipc.getActivityReporting, setActivityReporting),
       read("autostart", ipc.autostartStatus, setAutostart),
-      read("tun", ipc.tunStatus, (value) =>
-        setTun({ ...value, enabled: latestTunEvent.current ?? value.enabled }),
-      ),
+      read("tun", ipc.tunStatus, (value) => {
+        const enabled = latestTunEvent.current ?? value.enabled;
+        setTun({ ...value, enabled, canRevoke: value.canRevoke || enabled });
+      }),
       read("logs", ipc.logsSettings, (lg) => {
         setLogsSave(lg.save_enabled);
         setLogsRetention(lg.retention_days);
@@ -327,7 +328,15 @@ export function useSettingsState(section: SettingsSection, focusTarget: Navigati
     const un = ipc.onTunStatus((enabled) => {
       if (!alive) return;
       latestTunEvent.current = enabled;
-      setTun((current) => ({ enabled, ready: current?.ready ?? false }));
+      // The event only updates running state; readiness and revocation also
+      // depend on copies left by other engines or a previous session.
+      setTun((current) => ({
+        ready: false,
+        coreRunning: false,
+        ...current,
+        enabled,
+        canRevoke: current?.canRevoke || enabled,
+      }));
     });
     const cleanup = subscriptionCleanup(un);
     return () => {

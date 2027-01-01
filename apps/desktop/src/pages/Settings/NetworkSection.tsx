@@ -50,7 +50,7 @@ export interface NetworkSectionProps {
   applyPort: () => Promise<void>;
   closePortEditor: () => void;
   isLinux: boolean;
-  tun: { enabled: boolean; ready: boolean } | null;
+  tun: { enabled: boolean; ready: boolean; canRevoke?: boolean } | null;
   saving: MutableRefObject<Set<string>>;
   setSavingCount: (fn: (count: number) => number) => void;
   dnsSummary: { mode: "inherit" | "custom"; count: number };
@@ -313,7 +313,7 @@ export function NetworkSection({
             )}
           </div>
         </Row>
-        {isMacos && capabilities?.tun && tun?.ready && (
+        {isMacos && capabilities?.tun && tun?.canRevoke && (
           <Row label={t("settings.tunState")} hint={t("settings.macosTunHint")}>
             <Button size="small" tone="danger" onClick={() => setRevokeModalOpen(true)}>
               {t("settings.macosTunRevoke")}
