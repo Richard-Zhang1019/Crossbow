@@ -32,7 +32,14 @@ try{
  await page.evaluate(()=>{window.__cb.groupFixture.groups=window.__cb.groupFixture.groups.slice(0,1);});
  await dialog.getByRole('button',{name:'刷新',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('.cb-custom-list-row').length===1);
 
- await dialog.getByRole('button',{name:'编辑',exact:true}).click();await page.evaluate(()=>window.__cb.groupFixture.changed=true);await dialog.getByRole('textbox',{name:'组名',exact:true}).fill('Personal updated');await dialog.locator('.cb-custom-preview').getByText('Source changed; reload',{exact:false}).waitFor();assert(await dialog.getByRole('button',{name:'保存',exact:true}).isDisabled());await dialog.getByRole('button',{name:'取消',exact:true}).click();
+ await dialog.getByRole('button',{name:'编辑',exact:true}).click();await page.evaluate(()=>window.__cb.groupFixture.changed=true);await dialog.getByRole('textbox',{name:'组名',exact:true}).fill('Personal updated');await dialog.locator('.cb-custom-preview').getByText('Source changed; reload',{exact:false}).waitFor();assert(await dialog.getByRole('button',{name:'保存',exact:true}).isDisabled());
+ await page.evaluate(()=>window.__cb.emit('profile://switched','p'));
+ await dialog.locator('.cb-draft-stale').waitFor();
+ assert(await dialog.getByRole('button',{name:'保存',exact:true}).isDisabled(),'a changed source cannot reuse a preview from the original source');
+ await page.evaluate(()=>{window.__cb.groupFixture.changed=false;window.__cb.emit('profile://switched','p');});
+ await dialog.locator('.cb-custom-preview').getByText('A',{exact:true}).waitFor();
+ assert(!(await dialog.getByRole('button',{name:'保存',exact:true}).isDisabled()),'restoring the original source should rerun preview and re-enable Save');
+ await dialog.getByRole('button',{name:'取消',exact:true}).click();
  await page.evaluate(()=>{window.__cb.groupFixture.changed=false;window.__cb.emit('ui://lang','en');window.__cb.emit('ui://theme','dark');});await page.setViewportSize({width:880,height:560});await dialog.getByRole('button',{name:'Edit',exact:true}).click();await dialog.getByRole('textbox',{name:'Group name',exact:true}).waitFor();await dialog.locator('.cb-custom-preview').getByText('A',{exact:true}).waitFor();await page.screenshot({path:out+'/dark-small.png'});await dialog.getByRole('combobox').first().click();await page.getByRole('option',{name:'URL test',exact:true}).click();await dialog.getByRole('textbox',{name:'Test URL',exact:true}).waitFor();await dialog.locator('.cb-custom-preview').getByText('A',{exact:true}).waitFor();await page.screenshot({path:out+'/auto-small.png'});await dialog.getByRole('button',{name:'Save',exact:true}).scrollIntoViewIfNeeded();assert(await dialog.getByRole('button',{name:'Save',exact:true}).isVisible());await page.screenshot({path:out+'/auto-small-bottom.png'});assert(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth));await dialog.getByRole('button',{name:'Cancel',exact:true}).click();await dialog.getByRole('button',{name:'Edit',exact:true}).waitFor();
  assert.deepEqual(await rowBorders(),[0],'深色最小窗口列表也不显示尾线');
  await dialog.locator('.cb-custom-help summary').click();await page.screenshot({path:out+'/list-dark-small.png'});
@@ -52,7 +59,7 @@ try{
  await dialog.getByRole('button',{name:'保存',exact:true}).click();
  await dialog.getByRole('button',{name:'编辑',exact:true}).waitFor();
  assert.equal(await dialog.locator('.cb-custom-warn').count(),0);
- // #951: failed save must reload backend baseline so retry succeeds against latest state,
+ // #951: failed save reloads, and an unrelated addition permits a safe retry,
  // and reload failure must close editor into retry state without showing stale rows.
  await page.evaluate(()=>{const f=window.__cb.groupFixture;f.fail=false;f.readFail=false;f.conflictOnce=true;f.groups=[{id:'base',profile_id:'p',name:'Base',kind:'select',membership:'explicit',members:['A'],filter:'',url:'https://www.gstatic.com/generate_204',interval:300,tolerance:50}];window.__cb.setCommands({custom_groups_get:()=>{f.reads++;if(f.readFail)throw Error('Synthetic read failed');const c=['A','B'];return {groups:structuredClone(f.groups),sources:[['p','Synthetic source']],profile_id:'p',profile_name:'Synthetic source',candidates:c,context:'source',error:null,resolutions:f.groups.map(g=>[g.id,{members:g.membership==='filter'?c.filter(n=>n.toLowerCase().includes(g.filter.toLowerCase())):g.members,missing:[],error:null}])};},preview_custom_group:({draft})=>{const c=['A','B'];const members=draft.membership==='filter'?c.filter(n=>n.toLowerCase().includes(draft.filter.toLowerCase())):draft.members;return {members,missing:[],error:!draft.name?'Name required':!members.length?'No concrete nodes':null};},custom_groups_set:({expected,groups})=>{f.saves++;if(f.conflictOnce){f.conflictOnce=false;f.groups=[...f.groups,{id:'synced',profile_id:'p',name:'BackendSynced',kind:'select',membership:'explicit',members:['B'],filter:'',url:'https://www.gstatic.com/generate_204',interval:300,tolerance:50}];throw Error('Synthetic conflict');}if(f.fail)throw Error('Synthetic save failed');if(JSON.stringify(expected)!==JSON.stringify(f.groups))throw Error('Stale expected baseline');f.groups=structuredClone(groups);}});});
  await dialog.getByRole('button',{name:'刷新',exact:true}).click();
@@ -96,6 +103,37 @@ try{
  await dialog.getByText('Retried',{exact:true}).waitFor();
  const removeNoticeCount=await page.evaluate(()=>(window.__cb.payloadLog.notification_publish||[]).filter(p=>(p.notice??p.input??p).source==='custom-groups-save').length);
  assert(removeNoticeCount>await page.evaluate(()=>window.__cb.groupFixture.noticesBeforeRemoveConflict),'failed remove must publish error notification');
+ // #985: background profile://updated refreshes list when idle, but freezes editing baseline
+ // and warns when a draft is open so saving triggers backend conflict instead of silent overwrite.
+ await page.evaluate(()=>{const f=window.__cb.groupFixture;f.fail=false;f.readFail=false;f.conflictOnce=false;f.staleNoticesBefore=(window.__cb.payloadLog.notification_publish||[]).filter(p=>(p.notice??p.input??p).source==='custom-groups-stale').length;f.groups=[{id:'g-base',profile_id:'p',name:'BaseGroup',kind:'select',membership:'explicit',members:['A'],filter:'',url:'https://www.gstatic.com/generate_204',interval:300,tolerance:50}];window.__cb.setCommands({custom_groups_set:({expected,groups})=>{f.saves++;f.lastExpected=structuredClone(expected);if(JSON.stringify(expected)!==JSON.stringify(f.groups))throw Error('Synthetic baseline conflict');f.groups=structuredClone(groups);}});});
+ await page.evaluate(()=>window.__cb.emit('profile://updated','p'));
+ await dialog.getByText('BaseGroup',{exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>(window.__cb.payloadLog.notification_publish||[]).filter(p=>(p.notice??p.input??p).source==='custom-groups-stale').length),await page.evaluate(()=>window.__cb.groupFixture.staleNoticesBefore),'idle background refresh must not emit stale draft warning');
+ await dialog.locator('.cb-custom-list-row').filter({hasText:'BaseGroup'}).getByRole('button',{name:'编辑',exact:true}).click();
+ await dialog.getByRole('textbox',{name:'组名',exact:true}).fill('BaseGroupEdited');
+ await dialog.locator('.cb-custom-preview').getByText('A',{exact:true}).waitFor();
+ await page.evaluate(()=>{const f=window.__cb.groupFixture;f.saveNoticesBeforeStale=(window.__cb.payloadLog.notification_publish||[]).filter(p=>(p.notice??p.input??p).source==='custom-groups-save').length;f.groups=[{...f.groups[0],name:'Remote edit to BaseGroup'},{id:'g-remote',profile_id:'p',name:'RemoteGroup',kind:'select',membership:'explicit',members:['B'],filter:'',url:'https://www.gstatic.com/generate_204',interval:300,tolerance:50}];window.__cb.emit('profile://updated','p');});
+ await dialog.locator('.cb-draft-stale').waitFor();
+ assert((await page.evaluate(()=>(window.__cb.payloadLog.notification_publish||[]).filter(p=>(p.notice??p.input??p).source==='custom-groups-stale').length))>await page.evaluate(()=>window.__cb.groupFixture.staleNoticesBefore),'background update during edit must publish stale warning notification');
+ await dialog.getByRole('button',{name:'继续编辑（保存时会冲突）',exact:true}).click();
+ assert.equal(await dialog.locator('.cb-draft-stale').count(),0,'continuing edit hides stale banner while keeping baseline frozen');
+ await dialog.getByRole('button',{name:'保存',exact:true}).click();
+ await page.waitForFunction(()=>(window.__cb.payloadLog.notification_publish||[]).filter(p=>(p.notice??p.input??p).source==='custom-groups-save').length>window.__cb.groupFixture.saveNoticesBeforeStale);
+ const cgExpectedLen=await page.evaluate(()=>window.__cb.groupFixture.lastExpected.length);
+ assert.equal(cgExpectedLen,1,'save must submit frozen editing baseline, not refreshed server list');
+ assert(await page.evaluate(()=>window.__cb.groupFixture.groups.some(g=>g.id==='g-remote')),'concurrent remote group must not be overwritten');
+ const saves=await page.evaluate(()=>window.__cb.groupFixture.saves);
+ await dialog.getByRole('button',{name:'保存',exact:true}).click();
+ await page.waitForFunction(count=>window.__cb.groupFixture.saves>count,saves);
+ assert.equal(await page.evaluate(()=>window.__cb.groupFixture.lastExpected[0]?.name),'BaseGroup','retry must still expect the original version of the edited group');
+ assert.equal(await page.evaluate(()=>window.__cb.groupFixture.groups[0].name),'Remote edit to BaseGroup','retry must not overwrite edits to the same group');
+ await dialog.locator('.cb-draft-stale').waitFor();
+ await page.screenshot({path:out+'/stale-after-retry.png'});
+ // Discard & reload closes editor and renders the updated backend list.
+ await page.evaluate(()=>{const f=window.__cb.groupFixture;f.groups=[...f.groups,{id:'g-remote-2',profile_id:'p',name:'RemoteGroup2',kind:'select',membership:'explicit',members:['B'],filter:'',url:'https://www.gstatic.com/generate_204',interval:300,tolerance:50}];window.__cb.emit('profile://updated','p');});
+ await dialog.locator('.cb-draft-stale').waitFor();
+ await dialog.getByRole('button',{name:'放弃草稿并重载',exact:true}).click();
+ await dialog.getByText('RemoteGroup2',{exact:true}).waitFor();
  assert.deepEqual(errors,[]);console.log('Custom group production checks passed');
  }
 }finally{await browser.close();await vite.close();}

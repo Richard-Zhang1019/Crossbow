@@ -580,6 +580,11 @@ export const en = {
   "cg.missingSkipped": "Skipped {n} missing node(s): {nodes}",
   "cg.removeMissing": "Remove missing",
   "cg.activeMembers": "Available members",
+  "draft.staleTitle": "Data updated elsewhere",
+  "draft.staleBody":
+    "This draft is based on an earlier version. Saving will report a conflict instead of overwriting silently.",
+  "draft.discardReload": "Discard & reload",
+  "draft.continueEditing": "Keep editing (will conflict on save)",
   "proxies.refresh": "Refresh",
   "proxies.testing": "testing…",
   "proxies.testNode": "Click to test this node",
