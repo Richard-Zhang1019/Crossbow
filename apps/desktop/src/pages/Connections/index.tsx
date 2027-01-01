@@ -21,6 +21,7 @@ import PopoverPanel from "@/components/PopoverPanel";
 import NodeName from "@/components/NodeName";
 import { nodeNameText } from "@/components/NodeName/nodeFlags";
 import { notify } from "@/notifications/service";
+import { reportDiagError } from "@/lib/diagLog";
 import { useEffect, useMemo, useRef, useState } from "react";
 import VirtualList from "@/components/VirtualList";
 import { fmtBytes, fmtDuration } from "@/lib/format";
@@ -92,6 +93,7 @@ export default function ConnectionsPage() {
   const [view, setView] = useState<"list" | "apps">("list");
   const latest = useRef<ConnSnapshot>(snapshot);
   const queryRev = useRef(0);
+  const queryErrored = useRef(false);
   const { isAlive } = useAsyncGuard();
   const queryRef = useLatest({ filter, unknownProcessOnly: unknownOnly, sort, limit });
   // 暂停是纯本地 UI 态：订阅回调经 ref 读取，避免把它挂进订阅 effect——
@@ -150,11 +152,20 @@ export default function ConnectionsPage() {
     void ipc
       .queryConnections({ filter, unknownProcessOnly: unknownOnly, sort, limit }, paused)
       .then((result) => {
-        if (!active || rev !== queryRev.current || !result) return;
+        if (!active || rev !== queryRev.current) return;
+        if (queryErrored.current) {
+          queryErrored.current = false;
+          void notify.resolve("connections-query");
+        }
+        if (!result) return;
         if (!paused) latest.current = result;
         setSnapshot(result);
       })
-      .catch(() => {});
+      .catch((error) => {
+        if (!active || rev !== queryRev.current) return;
+        queryErrored.current = true;
+        notify.error(error, "connections-query");
+      });
     return () => {
       active = false;
     };
@@ -192,7 +203,9 @@ export default function ConnectionsPage() {
           if (!pausedRef.current) latest.current = result;
           setSnapshot(result);
         })
-        .catch(() => {});
+        .catch((error) => {
+          if (isAlive()) reportDiagError("connections-close-refresh", error);
+        });
       void notify.resolve("connections-operation");
     } catch (e) {
       if (isAlive()) notify.error(e, "connections-operation");

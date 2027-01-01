@@ -875,4 +875,8 @@ export const zh = {
   "home.terminalProxyHint": "选择并复制适用于当前 Shell 的临时代理环境变量：",
   "settings.autostartOn": "已开启自启",
   "settings.autostartOff": "已关闭自启",
+  "errorBoundary.title": "页面出错",
+  "errorBoundary.description":
+    "当前页面渲染失败，已记录诊断日志。可重新加载此页面，或切换到其他页面继续使用。",
+  "errorBoundary.reload": "重新加载",
 } as const satisfies Record<string, string>;

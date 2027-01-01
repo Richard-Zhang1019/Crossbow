@@ -7,6 +7,7 @@ import "./Proxies.css";
 import NodeName from "@/components/NodeName";
 import { nodeNameText } from "@/components/NodeName/nodeFlags";
 import { notify } from "@/notifications/service";
+import { reportDiagError } from "@/lib/diagLog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, ButtonBase } from "@/components/Button";
 import { ipc, type NodeDelayOutcome, type NodeDelayContext, type GroupView } from "@/services/ipc";
@@ -296,7 +297,9 @@ export default function ProxiesPage() {
     } finally {
       if (task.id && !task.ended) {
         task.ended = true;
-        await ipc.endNodeDelayTest(task.id).catch(() => {});
+        await ipc
+          .endNodeDelayTest(task.id)
+          .catch((error) => reportDiagError("proxies-end-delay-test", error));
       }
       if (activeTest.current === task) {
         activeTest.current = null;

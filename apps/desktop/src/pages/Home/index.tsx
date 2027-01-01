@@ -6,7 +6,7 @@ import NodeName from "@/components/NodeName";
 import { nodeNameText } from "@/components/NodeName/nodeFlags";
 import { notify } from "@/notifications/service";
 import { useOperationNotice } from "@/notifications/NotificationProvider";
-import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import {
   CORE_MODES,
   ipc,
@@ -19,6 +19,7 @@ import {
   type PlatformCapabilities,
 } from "@/services/ipc";
 import { fmtBytes } from "@/lib/format";
+import { formatError, reportDiagError } from "@/lib/diagLog";
 import { subscriptionCleanup, unsubscribe } from "@/lib/unlisten";
 import { useT } from "@/i18n/i18n";
 import { Icon } from "@/components/Icon";
@@ -101,10 +102,7 @@ export default function HomePage({
   const [connCount, setConnCount] = useState<number | null>(null);
   const [outbound, setOutbound] = useState<OutboundInfo | null>(null);
   const { isAlive } = useAsyncGuard();
-  const subscriptionGeneration = useRef(0);
-  // 本页面实例在后端共享通道里的订阅方标识：traffic/connections 由
-  // 概览与连接页共享，后端按订阅方登记与移除（#555），卸载只移除自己。
-  const subscriber = useMemo(() => `home:${crypto.randomUUID()}`, []);
+  const refreshStreams = useRef<(() => void) | null>(null);
 
   const readGate = useRef(createReadGate());
   const [known, setKnown] = useState<Set<string>>(new Set());
@@ -127,6 +125,7 @@ export default function HomePage({
   const applyCoreStatus = useCallback(
     (status: CoreStatus) => {
       // Frames already in flight can arrive before React renders the stopped state.
+      const stateChanged = coreState.current !== status.state;
       coreState.current = status.state;
       setCore(status);
       if (status.state !== "Running") {
@@ -136,6 +135,7 @@ export default function HomePage({
         // The controller is unavailable during stop or port handover.
         eventReceived("outbound");
       }
+      if (stateChanged) refreshStreams.current?.();
     },
     [eventReceived],
   );
@@ -264,8 +264,33 @@ export default function HomePage({
   }, [applyCoreStatus, confirm, isAlive]);
 
   useEffect(() => {
-    const generation = ++subscriptionGeneration.current;
+    // Each listener setup owns its backend subscriptions (#555), even during StrictMode replay.
+    const subscriber = `home:${crypto.randomUUID()}`;
+    const pending = new Set<Promise<void>>();
     let active = true;
+    let listenersReady = false;
+    let streamRevision = 0;
+    const subscribeStreams = () => {
+      const revision = ++streamRevision;
+      if (!active || !listenersReady || coreState.current !== "Running") return;
+      const attempt = Promise.allSettled([
+        ipc.subscribeTraffic(subscriber),
+        ipc.subscribeConnections(subscriber),
+      ]).then((results) => {
+        if (!active || revision !== streamRevision) return;
+        const failures = results.filter(
+          (result): result is PromiseRejectedResult => result.status === "rejected",
+        );
+        if (failures.length > 0) {
+          notify.error(failures.map((f) => formatError(f.reason)).join("; "), "home-events");
+        } else {
+          void notify.resolve("home-events");
+        }
+      });
+      pending.add(attempt);
+      void attempt.then(() => pending.delete(attempt));
+    };
+    refreshStreams.current = subscribeStreams;
     // #527 首屏数据就绪：首个 refresh 完成后撤启动骨架（index.html #cb-boot）。
     void refresh().finally(() => {
       if (isAlive()) window.dispatchEvent(new CustomEvent("cb:boot-ready"));
@@ -335,20 +360,17 @@ export default function HomePage({
         if (active && isAlive() && history.length > 0)
           setRates((live) => mergeRateHistory(history, live));
       })
-      .catch(() => {});
+      .catch((error) => {
+        if (active && isAlive()) reportDiagError("home-traffic-history", error);
+      });
 
     // Install event listeners before starting the streams so that the first
     // websocket frames after a TUN/core restart cannot race past the webview.
-    const subscribe = Promise.all([un1, un2, un3, un4, un5, untun])
+    void Promise.all([un1, un2, un3, un4, un5, untun])
       .then(() => {
-        if (!active || subscriptionGeneration.current !== generation) return;
-        return Promise.allSettled([
-          ipc.subscribeTraffic(subscriber),
-          ipc.subscribeConnections(subscriber),
-        ]);
-      })
-      .then(() => {
-        if (active) void notify.resolve("home-events");
+        if (!active) return;
+        listenersReady = true;
+        subscribeStreams();
       })
       .catch((error) => {
         if (active) notify.error(error, "home-events");
@@ -356,24 +378,15 @@ export default function HomePage({
 
     return () => {
       active = false;
+      refreshStreams.current = null;
       for (const un of [un1, un2, un3, un4, un5, untun]) unsubscribe(un);
-      // React StrictMode immediately mounts this page again in development.
-      // Wait for in-flight subscribe commands, then let the new generation
-      // decide whether the backend streams should remain active.
-      // 守卫只覆盖本页自身的重挂载：跨页（连接页已订阅同一通道）时
-      // 后端按订阅方集合移除（release），晚到的退订不会误杀别人的流（#555）。
-      void subscribe
-        .catch(() => {})
-        .finally(() => {
-          queueMicrotask(() => {
-            if (subscriptionGeneration.current === generation) {
-              ipc.unsubscribeTraffic(subscriber).catch(() => {});
-              ipc.unsubscribeConnections(subscriber).catch(() => {});
-            }
-          });
-        });
+      // Wait for all attempts before releasing; a late subscribe can register this owner.
+      void Promise.allSettled(pending).then(() => {
+        void ipc.unsubscribeTraffic(subscriber).catch(() => {});
+        void ipc.unsubscribeConnections(subscriber).catch(() => {});
+      });
     };
-  }, [refresh, applyCoreStatus, confirm, eventReceived, isAlive, subscriber]);
+  }, [refresh, applyCoreStatus, confirm, eventReceived, isAlive]);
 
   useEffect(() => {
     const changed = () => void refresh();
@@ -391,20 +404,24 @@ export default function HomePage({
   // 一次。重订借后端替换语义——新读线程以当前 port/secret 顶替旧通道，
   // 冻结在死端口上的旧读线程随之退场。
   useEffect(() => {
+    let active = true;
     const heal = () => {
       // 页面在后台时不做定时对齐；回到前台立即补一次，不必等下一个拍点。
       if (!isAlive() || document.hidden) return;
-      void refresh();
-      ipc.subscribeTraffic(subscriber).catch(() => {});
-      ipc.subscribeConnections(subscriber).catch(() => {});
+      const wasRunning = coreState.current === "Running";
+      void refresh().then(() => {
+        // The status handler already subscribes when a read discovers a start.
+        if (active && wasRunning) refreshStreams.current?.();
+      });
     };
     const timer = window.setInterval(heal, 30_000);
     document.addEventListener("visibilitychange", heal);
     return () => {
+      active = false;
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", heal);
     };
-  }, [refresh, subscriber, isAlive]);
+  }, [refresh, isAlive]);
 
   const toggleProxy = async () => {
     if (busy) return;

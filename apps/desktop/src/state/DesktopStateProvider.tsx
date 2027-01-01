@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { subscribeAll, subscriptionCleanup, unsubscribe } from "@/lib/unlisten";
+import { reportDiagError } from "@/lib/diagLog";
 import { notify, resolveRestartHints } from "@/notifications/service";
 import {
   ipc,
@@ -64,8 +65,8 @@ export function DesktopStateProvider({ children }: { children: React.ReactNode }
     try {
       const status = await ipc.coreStatus();
       if (alive.current) setCoreStatus(status);
-    } catch {
-      /* 页面各自按需处理瞬时读取失败 */
+    } catch (error) {
+      if (alive.current) reportDiagError("desktop-state-core-status", error);
     }
   }, []);
 
@@ -100,8 +101,8 @@ export function DesktopStateProvider({ children }: { children: React.ReactNode }
     try {
       const tun = await ipc.tunStatus();
       if (alive.current) setTunStatus(tun);
-    } catch {
-      /* 暂无消费者；读取失败保留上一次值 */
+    } catch (error) {
+      if (alive.current) reportDiagError("desktop-state-tun-status", error);
     }
   }, []);
 
@@ -118,7 +119,9 @@ export function DesktopStateProvider({ children }: { children: React.ReactNode }
       .then((status) => {
         if (mounted && !receivedCore) setCoreStatus(status);
       })
-      .catch(() => {});
+      .catch((error) => {
+        if (mounted) reportDiagError("desktop-state-core-init", error);
+      });
 
     let receivedUpdate = false;
     const unUpdate = ipc.onUpdateState((state) => {
@@ -130,7 +133,9 @@ export function DesktopStateProvider({ children }: { children: React.ReactNode }
       .then((state) => {
         if (mounted && !receivedUpdate) setUpdateState(state);
       })
-      .catch(() => {});
+      .catch((error) => {
+        if (mounted) reportDiagError("desktop-state-update-init", error);
+      });
 
     return () => {
       mounted = false;

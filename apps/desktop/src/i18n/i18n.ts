@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ipc } from "@/services/ipc";
+import { reportDiagError } from "@/lib/diagLog";
 import { asLang, type Lang } from "@/lib/lang";
 import { interpolate } from "@/lib/interpolate";
 import { zh } from "./zh";
@@ -75,8 +76,10 @@ export function initLang() {
   ipc
     .getUiSettings()
     .then((u) => setLang(asLang(u.lang)))
-    .catch(() => {}); // 读取失败保持默认语言，设置页可再改
+    .catch((error) => reportDiagError("i18n-init-settings", error)); // 读取失败保持默认语言，设置页可再改
   // 应用生命周期监听：模块单例存活期间永不退订（有意为之）；
   // 注册失败则语言固定为默认，避免未处理 rejection（#562-7）
-  ipc.onLang((l) => setLang(asLang(l))).catch(() => {});
+  ipc
+    .onLang((l) => setLang(asLang(l)))
+    .catch((error) => reportDiagError("i18n-lang-listener", error));
 }

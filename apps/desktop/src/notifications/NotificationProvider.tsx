@@ -2,8 +2,7 @@ import { ButtonBase, Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import PopoverPanel from "@/components/PopoverPanel";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { reportDiagError } from "@/lib/diagLog";
 import { currentLang, initLang, translate, useT } from "@/i18n/i18n";
 import { subscriptionCleanup } from "@/lib/unlisten";
 import { ProgressRing } from "@/components/ProgressRing";
@@ -44,16 +43,17 @@ export function NotificationProvider({ children }: { children?: ReactNode }) {
     };
     // Listen before requesting the snapshot to avoid dropping a background
     // result while the main webview is being recreated.
-    void listen<NotificationSnapshot>("app://notifications", (event) => receive(event.payload))
+    void ipc
+      .onNotifications((next) => receive(next))
       .then(async (unlisten) => {
         if (disposed) {
           unlisten();
           return;
         }
         off = unlisten;
-        receive(await invoke<NotificationSnapshot>("notification_snapshot"));
+        receive(await ipc.notificationSnapshot());
       })
-      .catch((error) => console.error("notification initialization", error));
+      .catch((error) => reportDiagError("notification-init", error));
     return () => {
       disposed = true;
       off?.();
@@ -83,7 +83,10 @@ function NotificationViewport() {
       // Only dismiss presentation; opening history never cancels a task or
       // resolves a problem. No backend "center open" flag can outlive the view.
       snapshot.active.forEach(
-        (notice) => void invoke("notification_dismiss", { id: notice.id }).catch(console.error),
+        (notice) =>
+          void ipc
+            .notificationDismiss(notice.id)
+            .catch((error) => reportDiagError("notification-dismiss", error)),
       );
       previous.current = [];
       setLeaving([]);
@@ -122,9 +125,9 @@ function NotificationViewport() {
   useEffect(() => {
     if (!isNotificationWindow || !hasVisible || !stack.current) return;
     const observer = new ResizeObserver(() => {
-      void invoke("notification_resize", {
-        height: stack.current!.scrollHeight + 32,
-      }).catch(console.error);
+      void ipc
+        .notificationResize(stack.current!.scrollHeight + 32)
+        .catch((error) => reportDiagError("notification-resize", error));
     });
     observer.observe(stack.current);
     return () => observer.disconnect();
@@ -184,25 +187,22 @@ function NotificationCard({
   const focused = useRef(false);
   const pause = () => {
     if (!inert)
-      void invoke("notification_pause", {
-        id: notice.id,
-        paused: hover.current || focused.current || expanded,
-      }).catch(console.error);
+      void ipc
+        .notificationPause(notice.id, hover.current || focused.current || expanded)
+        .catch((error) => reportDiagError("notification-pause", error));
   };
   useEffect(() => {
     if (!inert)
-      void invoke("notification_pause", {
-        id: notice.id,
-        paused: hover.current || focused.current || expanded,
-      }).catch(console.error);
+      void ipc
+        .notificationPause(notice.id, hover.current || focused.current || expanded)
+        .catch((error) => reportDiagError("notification-pause", error));
   }, [expanded, inert, notice.id]);
   useEffect(
     () => () => {
       if (!inert)
-        void invoke("notification_pause", {
-          id: notice.id,
-          paused: false,
-        }).catch(console.error);
+        void ipc
+          .notificationPause(notice.id, false)
+          .catch((error) => reportDiagError("notification-pause", error));
     },
     [notice.id, inert],
   );
@@ -282,7 +282,9 @@ function NotificationCard({
               key={action}
               tabIndex={inert ? -1 : undefined}
               onClick={() =>
-                void invoke("notification_action", { action, id: notice.id }).catch(console.error)
+                void ipc
+                  .notificationAction(action, notice.id)
+                  .catch((error) => reportDiagError("notification-action", error))
               }
             >
               {text(action)}
@@ -318,7 +320,11 @@ function NotificationCard({
         className="cb-notification-close"
         aria-label={text("close")}
         tabIndex={inert ? -1 : undefined}
-        onClick={() => void invoke("notification_dismiss", { id: notice.id }).catch(console.error)}
+        onClick={() =>
+          void ipc
+            .notificationDismiss(notice.id)
+            .catch((error) => reportDiagError("notification-dismiss", error))
+        }
       >
         ×
       </ButtonBase>
@@ -340,11 +346,16 @@ function HistoryRow({ notice, onAction }: { notice: Notification; onAction: () =
   const description = resolved
     ? text("resolvedHint")
     : noticeDescription(notice, text, translate, notificationHint);
-  const read = () => void invoke("notification_mark_read", { id: notice.id }).catch(console.error);
+  const read = () =>
+    void ipc
+      .notificationMarkRead(notice.id)
+      .catch((error) => reportDiagError("notification-mark-read", error));
   const act = (action: string) => {
     read();
     onAction();
-    void invoke("notification_action", { action, id: notice.id }).catch(console.error);
+    void ipc
+      .notificationAction(action, notice.id)
+      .catch((error) => reportDiagError("notification-action", error));
   };
   const actions = resolved ? [] : notice.actions;
   const detailsId = `history-details-${notice.id}`;
@@ -501,7 +512,9 @@ export function NotificationHistory() {
               <ButtonBase
                 disabled={!unread}
                 onClick={() =>
-                  void invoke("notification_mark_read", { id: null }).catch(console.error)
+                  void ipc
+                    .notificationMarkRead(null)
+                    .catch((error) => reportDiagError("notification-mark-read", error))
                 }
               >
                 {text("markRead")}
@@ -533,7 +546,7 @@ export function NotificationHistory() {
                     onClick={async () => {
                       setClearing(true);
                       try {
-                        await invoke("notification_restore_completed");
+                        await ipc.notificationRestoreCompleted();
                         setCleared(0);
                         window.clearTimeout(undoTimer.current);
                       } catch (error) {
@@ -555,7 +568,7 @@ export function NotificationHistory() {
                     onClick={async () => {
                       setClearing(true);
                       try {
-                        const count = await invoke<number>("notification_clear_completed");
+                        const count = await ipc.notificationClearCompleted();
                         setCleared(count);
                         window.clearTimeout(undoTimer.current);
                         undoTimer.current = window.setTimeout(() => setCleared(0), 10000);
@@ -589,20 +602,24 @@ export function NotificationWindow() {
           (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches),
       );
     let alive = true;
-    // 独立通知窗：主题读取失败保持系统默认即可，无需打扰（#562-5）
+    // 独立通知窗：主题读取失败保持系统默认即可，但写入诊断日志（#562-5 / #987）
     void ipc
       .getUiSettings()
       .then((settings) => {
         if (alive) apply(settings.theme);
       })
-      .catch(() => {});
+      .catch((error) => {
+        if (alive) reportDiagError("notification-window-theme", error);
+      });
     const cleanup = subscriptionCleanup(ipc.onTheme(apply));
     const media = matchMedia("(prefers-color-scheme: dark)");
     const changed = () =>
       void ipc
         .getUiSettings()
         .then((settings) => apply(settings.theme))
-        .catch(() => {});
+        .catch((error) => {
+          if (alive) reportDiagError("notification-window-theme", error);
+        });
     media.addEventListener("change", changed);
     return () => {
       alive = false;
@@ -620,7 +637,9 @@ export function useNotificationNavigation(navigate: (page: string) => void) {
   useEffect(() => {
     if (!navigateTo) return;
     navigateRef.current(navigateTo);
-    void invoke("notification_ack_navigation").catch(console.error);
+    void ipc
+      .notificationAckNavigation()
+      .catch((error) => reportDiagError("notification-ack-navigation", error));
   }, [navigateTo]);
 }
 

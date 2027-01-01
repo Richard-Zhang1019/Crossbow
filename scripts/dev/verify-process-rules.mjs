@@ -145,7 +145,8 @@ try {
     window.__cb.failSave = false;
     window.__cb.failRead = false;
   });
-  await page.evaluate(() => window.__cb.emit("profile://updated", null));
+  // The backend uses an empty string for invalidation without a profile ID.
+  await page.evaluate(() => window.__cb.emit("profile://updated", ""));
   await page.getByText("OldApp", { exact: true }).waitFor();
   await page.evaluate(() => {
     window.__cb.readsBeforeFailedRemove = window.__cb.readRequests;
