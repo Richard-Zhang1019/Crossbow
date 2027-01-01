@@ -79,7 +79,6 @@ export default function HomePage({
   const mixedPort = engine?.mixed_port;
   const core: CoreStatus = coreStatus ?? { state: "Stopped" };
   const coreState = useRef<CoreStatus["state"]>(core.state);
-  coreState.current = core.state;
   const [proxy, setProxy] = useState<SysProxyStatus>({
     enabled: false,
     port: 0,
@@ -232,7 +231,7 @@ export default function HomePage({
   }, []);
 
   const refresh = useCallback(
-    async (force = false) => {
+    async (force = false, join?: "profiles" | "engine") => {
       if (!isAlive()) return;
       const errors: { key: string; version: number; detail?: string }[] = [];
       const opts = { joinInFlight: !force, throwOnError: true } as const;
@@ -271,7 +270,7 @@ export default function HomePage({
         }),
         read(
           "profiles",
-          () => refreshProfiles(opts),
+          () => refreshProfiles({ ...opts, joinInFlight: !force || join === "profiles" }),
           () => {},
           ["active"],
         ),
@@ -286,7 +285,7 @@ export default function HomePage({
         read("mode", ipc.coreMode, setMode),
         read(
           "engine",
-          () => refreshEngineConfig(opts),
+          () => refreshEngineConfig({ ...opts, joinInFlight: !force || join === "engine" }),
           () => {},
         ),
       ]);
@@ -343,10 +342,11 @@ export default function HomePage({
     void refresh().finally(() => {
       if (isAlive()) window.dispatchEvent(new CustomEvent("cb:boot-ready"));
     });
-    const offCore = subscribeCoreStatus((status) => {
+    const offCore = subscribeCoreStatus((status, source) => {
       if (!active) return;
-      eventReceived("core");
+      if (source === "event") eventReceived("core");
       applyCoreStatus(status);
+      if (source === "read") return;
       if (status.state !== "Running") {
         const version = readGate.current.begin("tun");
         void refreshTunStatus({ throwOnError: true })
@@ -443,11 +443,11 @@ export default function HomePage({
   ]);
 
   useEffect(
-    () => subscribeProfileSwitched(() => void refresh(true)),
+    () => subscribeProfileSwitched(() => void refresh(true, "profiles")),
     [subscribeProfileSwitched, refresh],
   );
   useEffect(
-    () => subscribeEngineChanged(() => void refresh(true)),
+    () => subscribeEngineChanged(() => void refresh(true, "engine")),
     [subscribeEngineChanged, refresh],
   );
   useEffect(() => {

@@ -25,6 +25,13 @@ try {
     window.__TAURI_INTERNALS__.invoke = (cmd, args = {}) => {
       if (cmd === "plugin:event|listen" && args?.event) {
         window.__su.listenCounts[args.event] = (window.__su.listenCounts[args.event] ?? 0) + 1;
+        if (
+          args.event === "core://status" &&
+          sessionStorage.getItem("test-retry-core") === "1" &&
+          window.__su.listenCounts[args.event] <= 2
+        ) {
+          return Promise.reject(new Error("synthetic core listener registration failure"));
+        }
         window.__su.activeListeners[args.event] = (window.__su.activeListeners[args.event] ?? 0) + 1;
       }
       if (cmd === "plugin:event|unlisten" && args?.event) {
@@ -135,7 +142,7 @@ try {
     window.__su.engineCfg = { ...window.__su.engineCfg, mixed_port: 8899 };
     window.__cb.emit("engine://changed", "mihomo");
   });
-  await page.waitForTimeout(200);
+  await page.locator(".cb-system-foot", { hasText: ":8899" }).waitFor();
   const binAfterPort = await page.evaluate(() => window.__cb.calls.core_binary_info_for ?? 0);
   assert.equal(binAfterPort, binBefore, "mixed_port change alone must not re-query core_binary_info_for");
 
@@ -146,19 +153,57 @@ try {
   });
   await page.locator(".cb-system-foot", { hasText: "sing-box 1.14.2" }).waitFor();
 
-  // 4. Stopping core while on Logs immediately clears connected status.
+  // 4. An in-flight old engine read cannot replace a newer snapshot.
   await nav.getByRole("button", { name: "监测", exact: true }).click();
   await tabs.getByRole("button", { name: "日志", exact: true }).click();
   await page.locator(".cb-view-logs").waitFor();
   await page.evaluate(() => {
+    const cb = window.__cb;
+    const su = window.__su;
+    cb.setCommands({
+      get_engine_config: () => new Promise((resolve) => {
+        su.finishOldEngine = () => resolve({ ...su.engineCfg, engine: "mihomo", mixed_port: 7788 });
+      }),
+    });
+    cb.emit("engine://changed", "mihomo");
+  });
+  await page.waitForFunction(() => !!window.__su.finishOldEngine);
+  await page.evaluate(() => {
+    window.__su.engineCfg = { ...window.__su.engineCfg, mixed_port: 9900 };
+    window.__cb.setCommands({ get_engine_config: () => window.__su.engineCfg });
+    window.__cb.emit("engine://changed", "singbox");
+  });
+  const footer = page.locator(".cb-system-foot");
+  await footer.filter({ hasText: ":9900" }).waitFor();
+  await page.evaluate(() => new Promise((resolve) => {
+    window.__su.finishOldEngine();
+    requestAnimationFrame(() => requestAnimationFrame(resolve));
+  }));
+  assert.match(await footer.innerText(), /sing-box 1\.14\.2.*:9900/);
+
+  // 5. Stopping core while on Logs immediately updates the shared core state.
+  await page.evaluate(() => {
     window.__cb.emit("core://status", { state: "Stopped" });
   });
-  await page.locator(".cb-system-foot", { hasText: "已停止" }).waitFor();
+  await footer.filter({ hasText: "已停止" }).waitFor();
+
+  // 6. The one global listener still recovers from a transient registration failure.
+  await page.evaluate(() => sessionStorage.setItem("test-retry-core", "1"));
+  await page.reload();
+  await page.waitForFunction(
+    () => window.__su.activeListeners["core://status"] === 1 &&
+      window.__su.listenCounts["core://status"] >= 3,
+    null,
+    { timeout: 8000 },
+  );
+  await footer.filter({ hasText: ":7897" }).waitFor();
+  await page.evaluate(() => window.__cb.emit("core://status", { state: "Stopped" }));
+  await footer.filter({ hasText: "已停止" }).waitFor();
 
   assert.deepEqual(await page.evaluate(() => window.__cb.unknown), []);
   assert.deepEqual(pageErrors, []);
   await context.close();
-  console.log("verify-state-unification 通过：启动 IPC 去重、全局监听单例、engine 依赖收窄、Logs 联动正常");
+  console.log("verify-state-unification 通过：启动去重、监听单例和重试、内核配置乱序保护、Logs 联动");
 } finally {
   await browser.close();
   await vite.close();
