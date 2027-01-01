@@ -12,7 +12,7 @@ import {
 } from "@/services/ipc";
 import { notify } from "@/notifications/service";
 import { useT } from "@/i18n/i18n";
-import { subscriptionCleanup } from "@/lib/unlisten";
+import { useDesktopState } from "@/state/DesktopStateProvider";
 import {
   closeDraftBaseline,
   createDraftBaselineState,
@@ -32,6 +32,8 @@ export default function CustomGroups({
   onChanged: () => void;
 }) {
   const t = useT(),
+    { subscribeProfileSwitched, subscribeProfileUpdated, subscribeEngineChanged } =
+      useDesktopState(),
     alive = useRef(false),
     seq = useRef(0),
     pending = useRef(false),
@@ -97,20 +99,16 @@ export default function CustomGroups({
     alive.current = true;
     void load();
     const off = [
-      ipc.onProfileSwitched(() => void load()),
-      ipc.onProfileUpdated(() => void load()),
-      ipc.onEngineChanged(() => void load()),
-    ].map((p) =>
-      subscriptionCleanup(p, (e) => {
-        if (alive.current) notify.error(e, "custom-groups-listener");
-      }),
-    );
+      subscribeProfileSwitched(() => void load()),
+      subscribeProfileUpdated(() => void load()),
+      subscribeEngineChanged(() => void load()),
+    ];
     return () => {
       alive.current = false;
       seq.current++;
       for (const cleanup of off) cleanup();
     };
-  }, [load]);
+  }, [load, subscribeProfileSwitched, subscribeProfileUpdated, subscribeEngineChanged]);
   const previewContext = baselineView.baseline?.context;
   const previewSourceCurrent = previewContext === status?.context;
   useEffect(() => {

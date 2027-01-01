@@ -5,8 +5,8 @@ import { Input, Textarea } from "@/components/Controls";
 import type { NavigationTarget } from "@/lib/workflow";
 import ConfigRecovery from "@/components/ConfigRecovery";
 import { Button, ButtonBase } from "@/components/Button";
-import { subscriptionCleanup } from "@/lib/unlisten";
 import { notify } from "@/notifications/service";
+import { useDesktopState } from "@/state/DesktopStateProvider";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ipc, type PackagePreview, type Profile, type ProfileStatus } from "@/services/ipc";
@@ -36,6 +36,7 @@ export default function ProfilesPage({
   onClearNavigation?: () => void;
 }) {
   const t = useT();
+  const { notifyProfileSwitched, subscribeProfileUpdated } = useDesktopState();
   const [ruleKind, setRuleKind] = useState<"user" | "process" | "rulesets">("user");
   const [recovering, setRecovering] = useState(false);
   const [creatingOverride, setCreatingOverride] = useState(false);
@@ -117,10 +118,10 @@ export default function ProfilesPage({
   }, [refresh]);
 
   // 后台调度器完成自动更新后刷新列表
-  useEffect(() => {
-    const un = ipc.onProfileUpdated(() => refresh());
-    return subscriptionCleanup(un);
-  }, [refresh]);
+  useEffect(
+    () => subscribeProfileUpdated(() => void refresh()),
+    [subscribeProfileUpdated, refresh],
+  );
 
   const importProfiles = useCallback(
     async (tasks: Array<() => Promise<Profile>>) => {
@@ -143,7 +144,7 @@ export default function ProfilesPage({
           if (!result.ok) allSucceeded = false;
           else if (previous === null) {
             writeSetupProgress("pending");
-            window.dispatchEvent(new CustomEvent("cb:profile-switched"));
+            notifyProfileSwitched();
           }
         }
         await refresh();
@@ -154,7 +155,7 @@ export default function ProfilesPage({
         if (isAlive()) setBusy(null);
       }
     },
-    [refresh, isAlive],
+    [refresh, isAlive, notifyProfileSwitched],
   );
 
   useEffect(() => {

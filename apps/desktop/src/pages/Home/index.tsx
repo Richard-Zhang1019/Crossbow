@@ -6,21 +6,20 @@ import NodeName from "@/components/NodeName";
 import { nodeNameText } from "@/components/NodeName/nodeFlags";
 import { notify } from "@/notifications/service";
 import { useOperationNotice } from "@/notifications/NotificationProvider";
+import { useDesktopState } from "@/state/DesktopStateProvider";
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import {
   CORE_MODES,
   ipc,
   type CoreMode,
   type CoreStatus,
-  type EngineConfigView,
   type OutboundInfo,
-  type Profile,
   type SysProxyStatus,
   type PlatformCapabilities,
 } from "@/services/ipc";
 import { fmtBytes } from "@/lib/format";
 import { formatError, reportDiagError } from "@/lib/diagLog";
-import { subscriptionCleanup, unsubscribe } from "@/lib/unlisten";
+import { unsubscribe } from "@/lib/unlisten";
 import { useT } from "@/i18n/i18n";
 import { Icon } from "@/components/Icon";
 import { ConnectionFlow, ConnectionTrack } from "@/components/ConnectionFlow";
@@ -62,21 +61,34 @@ export default function HomePage({
 }) {
   const t = useT();
   const explicitProxy = capabilities !== null && !capabilities.system_proxy;
-  const [engine, setEngine] = useState<EngineConfigView | null>(null);
+  const {
+    coreStatus,
+    profiles,
+    activeProfileId: activeId,
+    engineConfig: engine,
+    tunStatus,
+    refreshCoreStatus,
+    refreshProfiles,
+    refreshEngineConfig,
+    refreshTunStatus,
+    subscribeCoreStatus,
+    subscribeTunStatus,
+    subscribeEngineChanged,
+    subscribeProfileSwitched,
+  } = useDesktopState();
   const mixedPort = engine?.mixed_port;
-  const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [core, setCore] = useState<CoreStatus>({ state: "Stopped" });
-  const coreState = useRef<CoreStatus["state"]>("Stopped");
+  const core: CoreStatus = coreStatus ?? { state: "Stopped" };
+  const coreState = useRef<CoreStatus["state"]>(core.state);
+  coreState.current = core.state;
   const [proxy, setProxy] = useState<SysProxyStatus>({
     enabled: false,
     port: 0,
   });
-  const [tun, setTun] = useState({
+  const tun = tunStatus ?? {
     enabled: false,
     ready: false,
     coreRunning: false,
-  });
+  };
   const [mode, setMode] = useState<CoreMode>("rule");
   const [busy, setBusy] = useState(false);
   const [shell, setShell] = useState<TerminalShell>(() => readPreferredShell());
@@ -127,7 +139,6 @@ export default function HomePage({
       // Frames already in flight can arrive before React renders the stopped state.
       const stateChanged = coreState.current !== status.state;
       coreState.current = status.state;
-      setCore(status);
       if (status.state !== "Running") {
         setLastTrafficAt(0);
         setOutbound(null);
@@ -220,48 +231,85 @@ export default function HomePage({
     };
   }, []);
 
-  const refresh = useCallback(async () => {
-    if (!isAlive()) return;
-    const errors: { key: string; version: number; detail?: string }[] = [];
-    const read = async <T,>(key: string, task: () => Promise<T>, commit: (value: T) => void) => {
-      const version = readGate.current.begin(key);
-      try {
-        const value = await task();
-        if (!isAlive() || !readGate.current.current(key, version)) return;
-        commit(value);
-        confirm(key);
-        return value;
-      } catch (error) {
-        if (!isAlive() || !readGate.current.current(key, version)) return;
-        errors.push({ key, version, detail: `${key}: ${String(error)}` });
-        setReadErrors((old) => new Set([...old, key]));
-      }
-    };
-    const status = await read("core", ipc.coreStatus, applyCoreStatus);
-    await Promise.all([
-      read("profiles", ipc.listProfiles, setProfiles),
-      read("active", ipc.activeProfileId, setActiveId),
-      read("proxy", ipc.sysproxyStatus, setProxy),
-      read("tun", ipc.tunStatus, (value) => {
-        setTun(value);
-        void notify.resolve("tun-state-read");
-      }),
-      read("mode", ipc.coreMode, setMode),
-      read("engine", ipc.getEngineConfig, setEngine),
-      status?.state === "Running" && coreState.current === "Running"
-        ? read("outbound", ipc.currentOutbound, setOutbound)
-        : Promise.resolve(),
-    ]);
-    // 通用标题 + 各字段的原始错误：只给一句话，用户无从判断是哪一项、为什么失败。
-    const failedNow = errors.filter(({ key, version }) => readGate.current.current(key, version));
-    if (isAlive() && failedNow.length)
-      notify.error(
-        failedNow.map(({ detail }) => detail).join("\n"),
-        "home-state-read",
-        "home.stateReadFailed",
+  const refresh = useCallback(
+    async (force = false) => {
+      if (!isAlive()) return;
+      const errors: { key: string; version: number; detail?: string }[] = [];
+      const opts = { joinInFlight: !force, throwOnError: true } as const;
+      const read = async <T,>(
+        key: string,
+        task: () => Promise<T>,
+        commit: (value: T) => void,
+        mirrorKeys: readonly string[] = [],
+      ) => {
+        const version = readGate.current.begin(key);
+        try {
+          const value = await task();
+          if (!isAlive() || !readGate.current.current(key, version)) return;
+          commit(value);
+          confirm(key);
+          for (const extra of mirrorKeys) confirm(extra);
+          return value;
+        } catch (error) {
+          if (!isAlive() || !readGate.current.current(key, version)) return;
+          errors.push({ key, version, detail: `${key}: ${String(error)}` });
+          setReadErrors((old) => new Set([...old, key, ...mirrorKeys]));
+        }
+      };
+      const coreTask = read(
+        "core",
+        () => refreshCoreStatus(opts),
+        (value) => {
+          if (value) applyCoreStatus(value);
+        },
       );
-    else if (isAlive()) void notify.resolve("home-state-read");
-  }, [applyCoreStatus, confirm, isAlive]);
+      await Promise.all([
+        coreTask.then(async (status) => {
+          if (status?.state === "Running" && coreState.current === "Running") {
+            await read("outbound", ipc.currentOutbound, setOutbound);
+          }
+        }),
+        read(
+          "profiles",
+          () => refreshProfiles(opts),
+          () => {},
+          ["active"],
+        ),
+        read("proxy", ipc.sysproxyStatus, setProxy),
+        read(
+          "tun",
+          () => refreshTunStatus(opts),
+          () => {
+            void notify.resolve("tun-state-read");
+          },
+        ),
+        read("mode", ipc.coreMode, setMode),
+        read(
+          "engine",
+          () => refreshEngineConfig(opts),
+          () => {},
+        ),
+      ]);
+      // 通用标题 + 各字段的原始错误：只给一句话，用户无从判断是哪一项、为什么失败。
+      const failedNow = errors.filter(({ key, version }) => readGate.current.current(key, version));
+      if (isAlive() && failedNow.length)
+        notify.error(
+          failedNow.map(({ detail }) => detail).join("\n"),
+          "home-state-read",
+          "home.stateReadFailed",
+        );
+      else if (isAlive()) void notify.resolve("home-state-read");
+    },
+    [
+      applyCoreStatus,
+      confirm,
+      isAlive,
+      refreshCoreStatus,
+      refreshProfiles,
+      refreshTunStatus,
+      refreshEngineConfig,
+    ],
+  );
 
   useEffect(() => {
     // Each listener setup owns its backend subscriptions (#555), even during StrictMode replay.
@@ -295,17 +343,15 @@ export default function HomePage({
     void refresh().finally(() => {
       if (isAlive()) window.dispatchEvent(new CustomEvent("cb:boot-ready"));
     });
-    const un1 = ipc.onCoreStatus((status) => {
+    const offCore = subscribeCoreStatus((status) => {
       if (!active) return;
       eventReceived("core");
       applyCoreStatus(status);
       if (status.state !== "Running") {
         const version = readGate.current.begin("tun");
-        void ipc
-          .tunStatus()
+        void refreshTunStatus({ throwOnError: true })
           .then((value) => {
-            if (active && readGate.current.current("tun", version)) {
-              setTun(value);
+            if (active && value && readGate.current.current("tun", version)) {
               confirm("tun");
               void notify.resolve("tun-state-read");
             }
@@ -316,7 +362,7 @@ export default function HomePage({
           });
       } else {
         // Running already refreshes tunStatus inside refresh(); skip duplicate begin("tun") race.
-        void refresh();
+        void refresh(true);
       }
     });
     const un2 = ipc.onSysproxyStatus((value) => {
@@ -325,11 +371,8 @@ export default function HomePage({
         setProxy(value);
       }
     });
-    const untun = ipc.onTunStatus((enabled) => {
-      if (active) {
-        eventReceived("tun");
-        setTun((current) => ({ ...current, enabled }));
-      }
+    const offTun = subscribeTunStatus(() => {
+      if (active) eventReceived("tun");
     });
     const un3 = ipc.onCoreMode((value) => {
       if (active) {
@@ -366,7 +409,7 @@ export default function HomePage({
 
     // Install event listeners before starting the streams so that the first
     // websocket frames after a TUN/core restart cannot race past the webview.
-    void Promise.all([un1, un2, un3, un4, un5, untun])
+    void Promise.all([un2, un3, un4, un5])
       .then(() => {
         if (!active) return;
         listenersReady = true;
@@ -379,25 +422,36 @@ export default function HomePage({
     return () => {
       active = false;
       refreshStreams.current = null;
-      for (const un of [un1, un2, un3, un4, un5, untun]) unsubscribe(un);
+      offCore();
+      offTun();
+      for (const un of [un2, un3, un4, un5]) unsubscribe(un);
       // Wait for all attempts before releasing; a late subscribe can register this owner.
       void Promise.allSettled(pending).then(() => {
         void ipc.unsubscribeTraffic(subscriber).catch(() => {});
         void ipc.unsubscribeConnections(subscriber).catch(() => {});
       });
     };
-  }, [refresh, applyCoreStatus, confirm, eventReceived, isAlive]);
+  }, [
+    refresh,
+    applyCoreStatus,
+    confirm,
+    eventReceived,
+    isAlive,
+    refreshTunStatus,
+    subscribeCoreStatus,
+    subscribeTunStatus,
+  ]);
 
+  useEffect(
+    () => subscribeProfileSwitched(() => void refresh(true)),
+    [subscribeProfileSwitched, refresh],
+  );
+  useEffect(
+    () => subscribeEngineChanged(() => void refresh(true)),
+    [subscribeEngineChanged, refresh],
+  );
   useEffect(() => {
-    const changed = () => void refresh();
-    window.addEventListener("cb:profile-switched", changed);
-    return () => window.removeEventListener("cb:profile-switched", changed);
-  }, [refresh]);
-  useEffect(() => {
-    return subscriptionCleanup(ipc.onEngineChanged(() => void refresh()));
-  }, [refresh]);
-  useEffect(() => {
-    if (installNotice?.kind === "success" && installNotice.updatedAt >= 0) void refresh();
+    if (installNotice?.kind === "success" && installNotice.updatedAt >= 0) void refresh(true);
   }, [installNotice?.kind, installNotice?.updatedAt, refresh]);
 
   // 状态自愈：事件丢失或 WS 通道冻结（内核重启竞态，#111）最迟 30s 对齐
@@ -409,7 +463,7 @@ export default function HomePage({
       // 页面在后台时不做定时对齐；回到前台立即补一次，不必等下一个拍点。
       if (!isAlive() || document.hidden) return;
       const wasRunning = coreState.current === "Running";
-      void refresh().then(() => {
+      void refresh(true).then(() => {
         // The status handler already subscribes when a read discovers a start.
         if (active && wasRunning) refreshStreams.current?.();
       });
@@ -432,7 +486,7 @@ export default function HomePage({
       // The command reports failure through the backend-owned notification.
     } finally {
       // 成功和失败都回读：失败后界面上必须是后端的真实状态，不能停在点击前的样子。
-      if (isAlive()) await refresh();
+      if (isAlive()) await refresh(true);
       if (isAlive()) setBusy(false);
     }
   };
@@ -445,7 +499,7 @@ export default function HomePage({
     } catch {
       // setTun publishes its result in the backend.
     } finally {
-      if (isAlive()) await refresh();
+      if (isAlive()) await refresh(true);
       if (isAlive()) setBusy(false);
     }
   };
@@ -467,7 +521,7 @@ export default function HomePage({
         });
       }
     } finally {
-      if (isAlive()) await refresh();
+      if (isAlive()) await refresh(true);
       if (isAlive()) setBusy(false);
     }
   };
@@ -576,7 +630,7 @@ export default function HomePage({
       if (isAlive()) notify.error(error, "setup-verify");
     } finally {
       if (isAlive()) {
-        if (operation !== "verify") await refresh();
+        if (operation !== "verify") await refresh(true);
         setSetupOperation(null);
         if (operation !== "verify") setBusy(false);
       }
@@ -721,7 +775,7 @@ export default function HomePage({
               <p role={readErrors.size ? "status" : undefined}>{statusHint}</p>
             )}
             {readErrors.size > 0 && (
-              <Button size="small" onClick={() => void refresh()}>
+              <Button size="small" onClick={() => void refresh(true)}>
                 {t("home.retryState")}
               </Button>
             )}

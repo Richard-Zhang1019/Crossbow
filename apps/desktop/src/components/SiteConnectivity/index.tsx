@@ -5,7 +5,7 @@ import { useAsyncGuard } from "@/hooks/useAsyncGuard";
 import { ipc, type SiteResult } from "@/services/ipc";
 import { translate, useT } from "@/i18n/i18n";
 import { notify } from "@/notifications/service";
-import { subscriptionCleanup } from "@/lib/unlisten";
+import { useDesktopState } from "@/state/DesktopStateProvider";
 import { ProgressRing } from "@/components/ProgressRing";
 
 const SITES = [
@@ -17,7 +17,8 @@ const SITES = [
 
 export default function SiteConnectivity({ contextKey }: { contextKey: string }) {
   const t = useT();
-  const [running, setRunning] = useState(false);
+  const { coreStatus, refreshCoreStatus, subscribeCoreStatus } = useDesktopState();
+  const [running, setRunning] = useState(coreStatus?.state === "Running");
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [results, setResults] = useState<
     Record<
@@ -42,6 +43,17 @@ export default function SiteConnectivity({ contextKey }: { contextKey: string })
       invalidate();
     }
   }, [contextKey, invalidate]);
+  const coreStatusRef = useRef(coreStatus);
+  coreStatusRef.current = coreStatus;
+  useEffect(() => {
+    if (!coreStatus) return;
+    if (coreState.current !== coreStatus.state) {
+      coreState.current = coreStatus.state;
+      invalidate();
+    }
+    setRunning(coreStatus.state === "Running");
+    void notify.resolve("sites-core-state");
+  }, [coreStatus, invalidate]);
   useEffect(() => {
     let receivedEvent = false;
     let alive = true;
@@ -53,32 +65,28 @@ export default function SiteConnectivity({ contextKey }: { contextKey: string })
       }
       setRunning(status.state === "Running");
     };
-    void ipc
-      .coreStatus()
-      .then((status) => {
-        if (!alive) return;
-        if (!receivedEvent) receive(status);
-        void notify.resolve("sites-core-state");
-      })
-      .catch((error) => {
-        if (alive) notify.error(error, "sites-core-state");
-      });
-    const cleanup = subscriptionCleanup(
-      ipc.onCoreStatus((status) => {
-        receivedEvent = true;
-        receive(status);
-      }),
-      (error) => {
-        if (alive) notify.error(error, "sites-core-listener");
-      },
-    );
+    const offCore = subscribeCoreStatus((status) => {
+      receivedEvent = true;
+      receive(status);
+    });
+    if (!coreStatusRef.current) {
+      void refreshCoreStatus({ joinInFlight: true, throwOnError: true })
+        .then((status) => {
+          if (!alive || !status) return;
+          if (!receivedEvent) receive(status);
+          void notify.resolve("sites-core-state");
+        })
+        .catch((error) => {
+          if (alive) notify.error(error, "sites-core-state");
+        });
+    }
     return () => {
       alive = false;
       // 卸载后到达的测试结果不再属于任何上下文：递增代数，让它们被丢弃。
       generation.current++;
-      cleanup();
+      offCore();
     };
-  }, [invalidate]);
+  }, [invalidate, refreshCoreStatus, subscribeCoreStatus]);
 
   const test = async (ids: string[]) => {
     if (inFlight.current || !running) return;

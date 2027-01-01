@@ -9,7 +9,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { ButtonBase, Button } from "@/components/Button";
 import NodeName from "@/components/NodeName";
 import { notify } from "@/notifications/service";
-import { reportDiagError } from "@/lib/diagLog";
+import { useDesktopState } from "@/state/DesktopStateProvider";
 import { unsubscribe } from "@/lib/unlisten";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ipc, type LogEntry } from "@/services/ipc";
@@ -55,7 +55,8 @@ export default function LogsPage() {
   });
   const [keyword, setKeyword] = useState("");
   const [connected, setConnected] = useState(false);
-  const [coreRunning, setCoreRunning] = useState(false);
+  const { coreStatus } = useDesktopState();
+  const coreRunning = coreStatus?.state === "Running";
   const [loading, setLoading] = useState(true);
   const [clearing, setClearing] = useState(false);
   const historyRef = useRef(new LogHistory());
@@ -160,6 +161,10 @@ export default function LogsPage() {
   );
 
   useEffect(() => {
+    if (coreStatus && coreStatus.state !== "Running") setConnected(false);
+  }, [coreStatus]);
+
+  useEffect(() => {
     const generation = ++subscriptionGeneration.current;
     let active = true;
     pageActive.current = true;
@@ -173,21 +178,6 @@ export default function LogsPage() {
         setConnected(status.connected);
       }
     });
-    let receivedCoreEvent = false;
-    const uncore = ipc.onCoreStatus((status) => {
-      if (!active) return;
-      receivedCoreEvent = true;
-      setCoreRunning(status.state === "Running");
-      if (status.state !== "Running") setConnected(false);
-    });
-    void uncore
-      .then(() => ipc.coreStatus())
-      .then((status) => {
-        if (active && !receivedCoreEvent) setCoreRunning(status.state === "Running");
-      })
-      .catch((error) => {
-        if (active) reportDiagError("logs-core-status", error);
-      });
     // Listen first, then join the cache snapshot and in-flight events by sequence.
     const unlisten = ipc.onLogs((entries) => {
       if (active) consumeEntries(history.accept(entries));
@@ -196,7 +186,7 @@ export default function LogsPage() {
     // StrictMode runs setup → cleanup → setup in development. Waiting for the
     // listener avoids losing the first batch; the generation guard prevents a
     // stale setup from subscribing after the page has already been replaced.
-    const subscribe = Promise.all([unlisten, unstatus, uncore])
+    const subscribe = Promise.all([unlisten, unstatus])
       .then(() => {
         if (!active || subscriptionGeneration.current !== generation) return;
         return ipc.subscribeLogs(subscriber).then((snapshot) => {
@@ -224,7 +214,7 @@ export default function LogsPage() {
       active = false;
       pageActive.current = false;
       setConnected(false);
-      for (const pending of [unlisten, unstatus, uncore]) unsubscribe(pending);
+      for (const pending of [unlisten, unstatus]) unsubscribe(pending);
       // Delay unsubscription until any in-flight subscribe has settled. A
       // StrictMode remount advances the generation synchronously and keeps the
       // replacement subscription alive.

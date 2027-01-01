@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ipc, type UserRule, type UserRuleStatus } from "@/services/ipc";
 import { useT } from "@/i18n/i18n";
 import { ruleCandidate } from "@/lib/ruleCandidate";
-import { subscriptionCleanup } from "@/lib/unlisten";
+import { useDesktopState } from "@/state/DesktopStateProvider";
 import {
   closeDraftBaseline,
   createDraftBaselineState,
@@ -23,6 +23,8 @@ import "../ProcessRules/ProcessRules.css";
 import "./UserRules.css";
 export default function UserRules({ preset }: { preset?: string }) {
   const t = useT(),
+    { subscribeProfileSwitched, subscribeProfileUpdated, subscribeEngineChanged } =
+      useDesktopState(),
     alive = useRef(false),
     revision = useRef(0),
     pending = useRef(false),
@@ -80,22 +82,18 @@ export default function UserRules({ preset }: { preset?: string }) {
   );
   useEffect(() => {
     alive.current = true;
-    void load(); // 注册失败在注册当下就处理：卸载时才挂 catch 的话，组件还挂着的那段时间里是未处理的 rejection。
+    void load();
     const off = [
-      ipc.onProfileSwitched(() => void load()),
-      ipc.onProfileUpdated(() => void load()),
-      ipc.onEngineChanged(() => void load()),
-    ].map((p) =>
-      subscriptionCleanup(p, (e) => {
-        if (alive.current) notify.error(e, "user-rules-listener");
-      }),
-    );
+      subscribeProfileSwitched(() => void load()),
+      subscribeProfileUpdated(() => void load()),
+      subscribeEngineChanged(() => void load()),
+    ];
     return () => {
       alive.current = false;
       revision.current++;
       for (const cleanup of off) cleanup();
     };
-  }, [load]);
+  }, [load, subscribeProfileSwitched, subscribeProfileUpdated, subscribeEngineChanged]);
   const openDraft = useCallback(
     (rule: UserRule, source: UserRuleStatus | null) => {
       openDraftId.current = rule.id;

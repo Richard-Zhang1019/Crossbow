@@ -7,8 +7,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { subscribeAll, subscriptionCleanup, unsubscribe } from "@/lib/unlisten";
 import { reportDiagError } from "@/lib/diagLog";
+import { subscriptionCleanup } from "@/lib/unlisten";
 import { notify, resolveRestartHints } from "@/notifications/service";
 import {
   ipc,
@@ -21,25 +21,53 @@ import {
 export interface TunStatusView {
   enabled: boolean;
   ready: boolean;
+  canRevoke?: boolean;
   coreRunning: boolean;
+}
+
+export interface RefreshOptions {
+  joinInFlight?: boolean;
+  throwOnError?: boolean;
+}
+
+export interface ProfilesSnapshot {
+  profiles: Profile[];
+  activeProfileId: string | null;
 }
 
 export interface DesktopStateValue {
   coreStatus: CoreStatus | null;
-  refreshCoreStatus: () => Promise<void>;
+  refreshCoreStatus: (options?: RefreshOptions) => Promise<CoreStatus | null>;
   profiles: Profile[];
   activeProfileId: string | null;
   profilesLoaded: boolean;
   profilesError: unknown | null;
-  refreshProfiles: () => Promise<void>;
+  refreshProfiles: (options?: RefreshOptions) => Promise<ProfilesSnapshot | null>;
   engineConfig: EngineConfigView | null;
-  refreshEngineConfig: () => Promise<void>;
+  refreshEngineConfig: (options?: RefreshOptions) => Promise<EngineConfigView | null>;
   tunStatus: TunStatusView | null;
-  refreshTunStatus: () => Promise<void>;
+  refreshTunStatus: (options?: RefreshOptions) => Promise<TunStatusView | null>;
   updateState: UpdateState | null;
+  refreshUpdateState: (options?: RefreshOptions) => Promise<UpdateState | null>;
+  commitUpdateState: (state: UpdateState | null) => void;
+  listenersReady: Promise<void>;
+  subscribeCoreStatus: (cb: (status: CoreStatus) => void) => () => void;
+  subscribeTunStatus: (cb: (enabled: boolean) => void) => () => void;
+  subscribeEngineChanged: (cb: (engine: string) => void) => () => void;
+  subscribeProfileSwitched: (cb: (id: string) => void) => () => void;
+  subscribeProfileUpdated: (cb: (id: string) => void) => () => void;
+  notifyProfileSwitched: (id?: string) => void;
 }
 
 const DesktopStateContext = createContext<DesktopStateValue | null>(null);
+
+function addSubscriber<T>(setRef: React.MutableRefObject<Set<T>>, cb: T): () => void {
+  const set = setRef.current;
+  set.add(cb);
+  return () => {
+    set.delete(cb);
+  };
+}
 
 export function DesktopStateProvider({ children }: { children: React.ReactNode }) {
   const [coreStatus, setCoreStatus] = useState<CoreStatus | null>(null);
@@ -53,6 +81,31 @@ export function DesktopStateProvider({ children }: { children: React.ReactNode }
 
   const alive = useRef(true);
   const profileRev = useRef(0);
+  const coreEventRev = useRef(0);
+  const tunEventRev = useRef(0);
+  const latestTunEvent = useRef<boolean | null>(null);
+  const updateEventRev = useRef(0);
+
+  const coreInFlight = useRef<Promise<CoreStatus> | null>(null);
+  const profilesInFlight = useRef<Promise<ProfilesSnapshot> | null>(null);
+  const engineInFlight = useRef<Promise<EngineConfigView> | null>(null);
+  const tunInFlight = useRef<Promise<TunStatusView> | null>(null);
+  const updateInFlight = useRef<Promise<UpdateState | null> | null>(null);
+
+  const coreStatusListeners = useRef(new Set<(status: CoreStatus) => void>());
+  const tunStatusListeners = useRef(new Set<(enabled: boolean) => void>());
+  const engineChangedListeners = useRef(new Set<(engine: string) => void>());
+  const profileSwitchedListeners = useRef(new Set<(id: string) => void>());
+  const profileUpdatedListeners = useRef(new Set<(id: string) => void>());
+
+  const resolveListenersReady = useRef<(() => void) | null>(null);
+  const listenersReadyRef = useRef<Promise<void> | null>(null);
+  if (!listenersReadyRef.current) {
+    listenersReadyRef.current = new Promise<void>((resolve) => {
+      resolveListenersReady.current = resolve;
+    });
+  }
+  const listenersReady = listenersReadyRef.current;
 
   useEffect(() => {
     alive.current = true;
@@ -61,115 +114,259 @@ export function DesktopStateProvider({ children }: { children: React.ReactNode }
     };
   }, []);
 
-  const refreshCoreStatus = useCallback(async () => {
-    try {
-      const status = await ipc.coreStatus();
-      if (alive.current) setCoreStatus(status);
-    } catch (error) {
-      if (alive.current) reportDiagError("desktop-state-core-status", error);
-    }
+  const refreshCoreStatus = useCallback(
+    async ({ joinInFlight = false, throwOnError = false }: RefreshOptions = {}) => {
+      const existing = joinInFlight ? coreInFlight.current : null;
+      const eventRev = coreEventRev.current;
+      const task = existing ?? ipc.coreStatus();
+      if (!existing) {
+        coreInFlight.current = task;
+        const clear = () => {
+          if (coreInFlight.current === task) coreInFlight.current = null;
+        };
+        void task.then(clear, clear);
+      }
+      try {
+        const status = await task;
+        if (alive.current && coreEventRev.current === eventRev) {
+          setCoreStatus(status);
+        }
+        return status;
+      } catch (error) {
+        if (throwOnError) throw error;
+        if (alive.current) reportDiagError("desktop-state-core-status", error);
+        return null;
+      }
+    },
+    [],
+  );
+
+  const refreshProfiles = useCallback(
+    async ({ joinInFlight = false, throwOnError = false }: RefreshOptions = {}) => {
+      const existing = joinInFlight ? profilesInFlight.current : null;
+      const rev = existing ? profileRev.current : ++profileRev.current;
+      const task =
+        existing ??
+        Promise.all([ipc.listProfiles(), ipc.activeProfileId()]).then(([rows, id]) => ({
+          profiles: rows,
+          activeProfileId: id,
+        }));
+      if (!existing) {
+        profilesInFlight.current = task;
+        const clear = () => {
+          if (profilesInFlight.current === task) profilesInFlight.current = null;
+        };
+        void task.then(clear, clear);
+      }
+      try {
+        const snapshot = await task;
+        if (alive.current && (existing || rev === profileRev.current)) {
+          setProfiles(snapshot.profiles);
+          setActiveProfileId(snapshot.activeProfileId);
+          setProfilesError(null);
+          setProfilesLoaded(true);
+          void notify.resolve("profile-switch-read");
+        }
+        return snapshot;
+      } catch (error) {
+        if (alive.current && (existing || rev === profileRev.current)) {
+          setProfilesError(error);
+          setProfilesLoaded(true);
+          notify.error(error, "profile-switch-read");
+        }
+        if (throwOnError) throw error;
+        return null;
+      }
+    },
+    [],
+  );
+
+  const refreshEngineConfig = useCallback(
+    async ({ joinInFlight = false, throwOnError = false }: RefreshOptions = {}) => {
+      const existing = joinInFlight ? engineInFlight.current : null;
+      const task = existing ?? ipc.getEngineConfig();
+      if (!existing) {
+        engineInFlight.current = task;
+        const clear = () => {
+          if (engineInFlight.current === task) engineInFlight.current = null;
+        };
+        void task.then(clear, clear);
+      }
+      try {
+        const cfg = await task;
+        if (alive.current) setEngineConfig(cfg);
+        return cfg;
+      } catch (error) {
+        if (throwOnError) throw error;
+        if (alive.current) notify.error(error, "app-engine-read");
+        return null;
+      }
+    },
+    [],
+  );
+
+  const refreshTunStatus = useCallback(
+    async ({ joinInFlight = false, throwOnError = false }: RefreshOptions = {}) => {
+      const existing = joinInFlight ? tunInFlight.current : null;
+      const eventRev = tunEventRev.current;
+      const task = existing ?? ipc.tunStatus();
+      if (!existing) {
+        tunInFlight.current = task;
+        const clear = () => {
+          if (tunInFlight.current === task) tunInFlight.current = null;
+        };
+        void task.then(clear, clear);
+      }
+      try {
+        const tun = await task;
+        const next: TunStatusView =
+          tunEventRev.current !== eventRev && latestTunEvent.current !== null
+            ? {
+                ...tun,
+                enabled: latestTunEvent.current,
+                canRevoke: tun.canRevoke || latestTunEvent.current,
+              }
+            : tun;
+        if (alive.current) setTunStatus(next);
+        return next;
+      } catch (error) {
+        if (throwOnError) throw error;
+        if (alive.current) reportDiagError("desktop-state-tun-status", error);
+        return null;
+      }
+    },
+    [],
+  );
+
+  const refreshUpdateState = useCallback(
+    async ({ joinInFlight = false, throwOnError = false }: RefreshOptions = {}) => {
+      const existing = joinInFlight ? updateInFlight.current : null;
+      const eventRev = updateEventRev.current;
+      const task = existing ?? ipc.updateStateGet();
+      if (!existing) {
+        updateInFlight.current = task;
+        const clear = () => {
+          if (updateInFlight.current === task) updateInFlight.current = null;
+        };
+        void task.then(clear, clear);
+      }
+      try {
+        const state = await task;
+        if (alive.current && updateEventRev.current === eventRev) {
+          setUpdateState(state);
+        }
+        return state;
+      } catch (error) {
+        if (throwOnError) throw error;
+        if (alive.current) reportDiagError("desktop-state-update-init", error);
+        return null;
+      }
+    },
+    [],
+  );
+
+  const commitUpdateState = useCallback((state: UpdateState | null) => {
+    updateEventRev.current += 1;
+    setUpdateState(state);
   }, []);
 
-  const refreshProfiles = useCallback(async () => {
-    const rev = ++profileRev.current;
-    try {
-      const [rows, id] = await Promise.all([ipc.listProfiles(), ipc.activeProfileId()]);
-      if (!alive.current || rev !== profileRev.current) return;
-      setProfiles(rows);
-      setActiveProfileId(id);
-      setProfilesError(null);
-      setProfilesLoaded(true);
-      void notify.resolve("profile-switch-read");
-    } catch (err) {
-      if (!alive.current || rev !== profileRev.current) return;
-      setProfilesError(err);
-      setProfilesLoaded(true);
-      notify.error(err, "profile-switch-read");
-    }
-  }, []);
+  const subscribeCoreStatus = useCallback(
+    (cb: (status: CoreStatus) => void) => addSubscriber(coreStatusListeners, cb),
+    [],
+  );
+  const subscribeTunStatus = useCallback(
+    (cb: (enabled: boolean) => void) => addSubscriber(tunStatusListeners, cb),
+    [],
+  );
+  const subscribeEngineChanged = useCallback(
+    (cb: (engine: string) => void) => addSubscriber(engineChangedListeners, cb),
+    [],
+  );
+  const subscribeProfileSwitched = useCallback(
+    (cb: (id: string) => void) => addSubscriber(profileSwitchedListeners, cb),
+    [],
+  );
+  const subscribeProfileUpdated = useCallback(
+    (cb: (id: string) => void) => addSubscriber(profileUpdatedListeners, cb),
+    [],
+  );
 
-  const refreshEngineConfig = useCallback(async () => {
-    try {
-      const cfg = await ipc.getEngineConfig();
-      if (alive.current) setEngineConfig(cfg);
-    } catch (err) {
-      notify.error(err, "app-engine-read");
-    }
-  }, []);
-
-  const refreshTunStatus = useCallback(async () => {
-    try {
-      const tun = await ipc.tunStatus();
-      if (alive.current) setTunStatus(tun);
-    } catch (error) {
-      if (alive.current) reportDiagError("desktop-state-tun-status", error);
-    }
-  }, []);
+  const notifyProfileSwitched = useCallback(
+    (id = "") => {
+      void refreshProfiles();
+      for (const cb of [...profileSwitchedListeners.current]) cb(id);
+    },
+    [refreshProfiles],
+  );
 
   useEffect(() => {
     let mounted = true;
-    let receivedCore = false;
     const unCore = ipc.onCoreStatus((status) => {
-      receivedCore = true;
+      if (!mounted) return;
+      coreEventRev.current += 1;
       if (status.state === "Running") void resolveRestartHints();
-      if (mounted) setCoreStatus(status);
+      setCoreStatus(status);
+      for (const cb of [...coreStatusListeners.current]) cb(status);
     });
-    void unCore
-      .then(() => ipc.coreStatus())
-      .then((status) => {
-        if (mounted && !receivedCore) setCoreStatus(status);
-      })
-      .catch((error) => {
-        if (mounted) reportDiagError("desktop-state-core-init", error);
-      });
-
-    let receivedUpdate = false;
     const unUpdate = ipc.onUpdateState((state) => {
-      receivedUpdate = true;
-      if (mounted) setUpdateState(state);
+      if (!mounted) return;
+      updateEventRev.current += 1;
+      setUpdateState(state);
     });
-    void unUpdate
-      .then(() => ipc.updateStateGet())
-      .then((state) => {
-        if (mounted && !receivedUpdate) setUpdateState(state);
-      })
-      .catch((error) => {
-        if (mounted) reportDiagError("desktop-state-update-init", error);
-      });
+    const unSwitched = ipc.onProfileSwitched((id) => {
+      if (!mounted) return;
+      void refreshProfiles();
+      for (const cb of [...profileSwitchedListeners.current]) cb(id);
+    });
+    const unUpdated = ipc.onProfileUpdated((id) => {
+      if (!mounted) return;
+      void refreshProfiles();
+      for (const cb of [...profileUpdatedListeners.current]) cb(id);
+    });
+    const unEngine = ipc.onEngineChanged((engine) => {
+      if (!mounted) return;
+      void refreshEngineConfig();
+      for (const cb of [...engineChangedListeners.current]) cb(engine);
+    });
+    const unTun = ipc.onTunStatus((enabled) => {
+      if (!mounted) return;
+      tunEventRev.current += 1;
+      latestTunEvent.current = enabled;
+      setTunStatus((current) => ({
+        ready: false,
+        coreRunning: false,
+        ...current,
+        enabled,
+        canRevoke: current?.canRevoke || enabled,
+      }));
+      for (const cb of [...tunStatusListeners.current]) cb(enabled);
+      void refreshTunStatus();
+    });
+
+    const cleanups = [unCore, unUpdate, unSwitched, unUpdated, unEngine, unTun].map((p) =>
+      subscriptionCleanup(p),
+    );
+    void Promise.allSettled([unCore, unUpdate, unSwitched, unUpdated, unEngine, unTun]).then(() => {
+      resolveListenersReady.current?.();
+    });
+
+    void refreshCoreStatus({ joinInFlight: true });
+    void refreshUpdateState({ joinInFlight: true });
+    void refreshProfiles({ joinInFlight: true });
+    void refreshEngineConfig({ joinInFlight: true });
+    void refreshTunStatus({ joinInFlight: true });
 
     return () => {
       mounted = false;
-      unsubscribe(unCore);
-      unsubscribe(unUpdate);
+      for (const cleanup of cleanups) cleanup();
     };
-  }, []);
-
-  useEffect(() => {
-    void refreshProfiles();
-    const group = subscribeAll([
-      () =>
-        ipc.onProfileSwitched(() => {
-          window.dispatchEvent(new CustomEvent("cb:profile-switched"));
-        }),
-      () => ipc.onProfileUpdated(() => void refreshProfiles()),
-    ]);
-    const onSwitched = () => void refreshProfiles();
-    window.addEventListener("cb:profile-switched", onSwitched);
-    return () => {
-      window.removeEventListener("cb:profile-switched", onSwitched);
-      group.cancel();
-    };
-  }, [refreshProfiles]);
-
-  useEffect(() => {
-    void refreshEngineConfig();
-    return subscriptionCleanup(ipc.onEngineChanged(() => void refreshEngineConfig()));
-  }, [refreshEngineConfig]);
-
-  useEffect(() => {
-    void refreshTunStatus();
-    return subscriptionCleanup(ipc.onTunStatus(() => void refreshTunStatus()));
-  }, [refreshTunStatus]);
+  }, [
+    refreshCoreStatus,
+    refreshUpdateState,
+    refreshProfiles,
+    refreshEngineConfig,
+    refreshTunStatus,
+  ]);
 
   const value = useMemo<DesktopStateValue>(
     () => ({
@@ -185,6 +382,15 @@ export function DesktopStateProvider({ children }: { children: React.ReactNode }
       tunStatus,
       refreshTunStatus,
       updateState,
+      refreshUpdateState,
+      commitUpdateState,
+      listenersReady,
+      subscribeCoreStatus,
+      subscribeTunStatus,
+      subscribeEngineChanged,
+      subscribeProfileSwitched,
+      subscribeProfileUpdated,
+      notifyProfileSwitched,
     }),
     [
       coreStatus,
@@ -199,6 +405,15 @@ export function DesktopStateProvider({ children }: { children: React.ReactNode }
       tunStatus,
       refreshTunStatus,
       updateState,
+      refreshUpdateState,
+      commitUpdateState,
+      listenersReady,
+      subscribeCoreStatus,
+      subscribeTunStatus,
+      subscribeEngineChanged,
+      subscribeProfileSwitched,
+      subscribeProfileUpdated,
+      notifyProfileSwitched,
     ],
   );
 

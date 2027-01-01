@@ -18,7 +18,7 @@ import SiteConnectivity from "@/components/SiteConnectivity";
 import { Icon } from "@/components/Icon";
 import Modal from "@/components/Modal";
 import { navigateTo } from "@/lib/workflow";
-import { subscriptionCleanup } from "@/lib/unlisten";
+import { useDesktopState } from "@/state/DesktopStateProvider";
 import { nodeDelayValue, runNodeDelayQueue, type NodeDelayDisplay } from "./nodeDelay";
 import {
   NULL_RETRY_MS,
@@ -74,6 +74,7 @@ export default function ProxiesPage() {
   const selectionPhase = useRef<"writing" | "refreshing" | null>(null);
   const snapshotRevision = useRef(0);
   const { isAlive } = useAsyncGuard();
+  const { subscribeCoreStatus, subscribeProfileSwitched } = useDesktopState();
 
   const stopTest = useCallback(() => {
     const task = activeTest.current;
@@ -179,27 +180,25 @@ export default function ProxiesPage() {
 
   useEffect(() => {
     void load();
-    const un = ipc.onCoreStatus((s) => {
+    const offCore = subscribeCoreStatus((s) => {
       // Suppress transient states during the mutation only. An event during
       // readback must invalidate that snapshot even while selection stays locked.
       if (selectionPhase.current === "writing") return;
       if (s.state !== "Running") updateSnapshot(null, []);
       void load(s.state !== "Running");
     });
-    const switched = () => {
+    const offProfile = subscribeProfileSwitched(() => {
       updateSnapshot(null, []);
       void load();
-    };
-    window.addEventListener("cb:profile-switched", switched);
-    const cleanup = subscriptionCleanup(un);
+    });
     return () => {
-      window.removeEventListener("cb:profile-switched", switched);
+      offCore();
+      offProfile();
       window.clearTimeout(retryTimer.current);
       ++snapshotRevision.current;
       stopTest();
-      cleanup();
     };
-  }, [load, stopTest, updateSnapshot]);
+  }, [load, stopTest, updateSnapshot, subscribeCoreStatus, subscribeProfileSwitched]);
 
   useInterval(() => {
     if (!document.hidden && !selectionPhase.current) void load(true);

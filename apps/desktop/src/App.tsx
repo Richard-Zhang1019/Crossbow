@@ -16,8 +16,14 @@ import StatsPage from "@/pages/Stats";
 import DiagnosticsPage from "@/pages/Diagnostics";
 import LogsPage from "@/pages/Logs";
 import SettingsPage from "@/pages/Settings";
-import { initLang, useT } from "@/i18n/i18n";
+import { asLang, initLang, setLang, useT } from "@/i18n/i18n";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { ipc, type UiSettings, type PlatformCapabilities } from "@/services/ipc";
+import { useDesktopState } from "@/state/DesktopStateProvider";
+import {
+  NotificationHistory,
+  useNotificationNavigation,
+} from "@/notifications/NotificationProvider";
 import logoGlyph from "./assets/logo-glyph.png";
 
 /** Overlay 标题栏拖拽：显式 startDragging（data-tauri-drag-region 在
@@ -31,12 +37,6 @@ export function dragWindow(e: React.MouseEvent) {
       .catch((error) => reportDiagError("window-drag", error));
   }
 }
-import { ipc, type UiSettings, type PlatformCapabilities } from "@/services/ipc";
-import { useDesktopState } from "@/state/DesktopStateProvider";
-import {
-  NotificationHistory,
-  useNotificationNavigation,
-} from "@/notifications/NotificationProvider";
 
 const PAGES = [
   "home",
@@ -96,13 +96,24 @@ export default function App() {
     initialPageFromLocation() === "settings" ? "app" : "general",
   );
   const [configTab, setConfigTab] = useState<"sources" | "rules" | "overrides">("sources");
-  const { coreStatus, profiles, activeProfileId, engineConfig } = useDesktopState();
+  const {
+    coreStatus,
+    profiles,
+    activeProfileId,
+    engineConfig,
+    listenersReady,
+    subscribeCoreStatus,
+    subscribeTunStatus,
+    subscribeProfileSwitched,
+  } = useDesktopState();
+  const currentEngine = engineConfig?.engine;
   const profileName = profiles.find((p) => p.id === activeProfileId)?.name ?? "";
   const mixedPort = engineConfig?.mixed_port ?? null;
   const [appVersion, setAppVersion] = useState("");
   const [coreLabel, setCoreLabel] = useState<string>("");
   const [capabilities, setCapabilities] = useState<PlatformCapabilities | null>(null);
   const diagnosisRevision = useRef(0);
+  const uiSettingsInFlight = useRef<Promise<UiSettings> | null>(null);
   const [diagnosisListeners, setDiagnosisListeners] = useState<Promise<void> | null>(null);
   const [, setDiagnosisRevision] = useState(0);
 
@@ -113,22 +124,25 @@ export default function App() {
       diagnosisRevision.current += 1;
       setDiagnosisRevision(diagnosisRevision.current);
     };
+    const offCore = subscribeCoreStatus(invalidate);
+    const offTun = subscribeTunStatus(invalidate);
+    const offProfile = subscribeProfileSwitched(invalidate);
     // 首页「验证连接」和诊断检查都等这个 ready：它不能是 rejected 的 Promise，
     // 否则一次订阅失败会让两者到重启前都不可用（#753）。失败的订阅在组内重试。
     const group = subscribeAll([
-      () => ipc.onCoreStatus(invalidate),
       () => ipc.onSysproxyStatus(invalidate),
-      () => ipc.onTunStatus(invalidate),
-      () => ipc.onProfileSwitched(invalidate),
       () => ipc.onProxySelectionChanged(invalidate),
       () => ipc.onCoreMode(invalidate),
     ]);
-    setDiagnosisListeners(group.ready);
+    setDiagnosisListeners(Promise.all([listenersReady, group.ready]).then(() => {}));
     return () => {
       active = false;
+      offCore();
+      offTun();
+      offProfile();
       group.cancel();
     };
-  }, []);
+  }, [listenersReady, subscribeCoreStatus, subscribeTunStatus, subscribeProfileSwitched]);
 
   useEffect(() => {
     let active = true;
@@ -161,22 +175,22 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!engineConfig) return;
+    if (!currentEngine) return;
     let active = true;
     ipc
-      .coreBinaryInfoFor(engineConfig.engine)
+      .coreBinaryInfoFor(currentEngine)
       .then((info) => {
         if (!active) return;
         void notify.resolve("app-engine-read");
         setCoreLabel(
-          `${engineConfig.engine === "singbox" ? "sing-box" : "mihomo"} ${shortVersion(info?.version)}`,
+          `${currentEngine === "singbox" ? "sing-box" : "mihomo"} ${shortVersion(info?.version)}`,
         );
       })
       .catch((error) => notify.error(error, "app-engine-read"));
     return () => {
       active = false;
     };
-  }, [engineConfig]);
+  }, [currentEngine]);
 
   // 托盘「发现新版本」等入口跳转设置页
   useEffect(() => {
@@ -191,15 +205,24 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    initLang();
+    initLang({ skipRead: true });
     let currentTheme: UiSettings["theme"] = "system";
     const updateTheme = (theme: UiSettings["theme"]) => {
       currentTheme = theme;
       applyTheme(theme);
     };
-    ipc
-      .getUiSettings()
+    const existing = uiSettingsInFlight.current;
+    const task = existing ?? ipc.getUiSettings();
+    if (!existing) {
+      uiSettingsInFlight.current = task;
+      const clear = () => {
+        if (uiSettingsInFlight.current === task) uiSettingsInFlight.current = null;
+      };
+      void task.then(clear, clear);
+    }
+    task
       .then((u) => {
+        setLang(asLang(u.lang));
         void notify.resolve("app-ui-settings-read");
         updateTheme(u.theme);
       })
