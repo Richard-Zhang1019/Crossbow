@@ -1,6 +1,7 @@
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
 !define CROSSBOW_UPGRADE_HELPER "${__FILEDIR__}\prepare-upgrade.ps1"
+!define CROSSBOW_SECURITY_HELPER "${__FILEDIR__}\secure-install.ps1"
 Var CrossbowReplacingFiles
 
 ; Tauri's template does not define this callback. Its File instructions can
@@ -11,26 +12,28 @@ Function .onInstFailed
   ${EndIf}
 FunctionEnd
 
-!macro NSIS_HOOK_PREINSTALL
-  ; A LocalSystem service must never execute out of a user-writable directory.
-  ; Instead of restricting the install to Program Files, harden ACLs on the
-  ; chosen path: strip inherited ACEs and grant SYSTEM/Administrators full
-  ; control, Users read-execute only. Files installed afterwards inherit
-  ; these ACEs, so the service binaries stay tamper-proof on any NTFS path.
-  ; Well-known SIDs keep this locale-independent.
-  CreateDirectory "$INSTDIR"
-  nsExec::ExecToStack 'icacls.exe "$INSTDIR" /reset /T /Q /C'
-  Pop $0
-  Pop $1
-  nsExec::ExecToStack 'icacls.exe "$INSTDIR" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX'
+!macro CrossbowSecureInstall Phase
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$PLUGINSDIR\secure-install.ps1" -InstallDir "$INSTDIR" -Phase ${Phase}'
   Pop $0
   Pop $1
   ${If} $0 != 0
-    ; icacls fails on volumes without ACL support (exFAT/FAT32).
-    MessageBox MB_ICONSTOP "The installation path must be on an NTFS volume so the CrossbowService binaries cannot be modified by unprivileged users. Please choose a different path." /SD IDOK
-    SetErrorLevel 101
+    DetailPrint "$1"
+    MessageBox MB_ICONSTOP "Cannot secure Crossbow service files: $1$\r$\nUse a trusted NTFS installation folder and rerun the installer as administrator." /SD IDOK
+    SetErrorLevel 109
     Abort
   ${EndIf}
+  ${If} $1 != ""
+    DetailPrint "$1"
+  ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_PREINSTALL
+  ; Protect the install directory before Tauri opens any destination file.
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File "/oname=$PLUGINSDIR\secure-install.ps1" "${CROSSBOW_SECURITY_HELPER}"
+  !insertmacro CrossbowSecureInstall BeforeFiles
+  SetOutPath "$INSTDIR"
   ; The built-in check may return before Windows releases the image mapping.
   ; Close only the app registered against this installation, then verify files
   ; can be opened exclusively before Tauri's first File instruction truncates them.
@@ -60,6 +63,9 @@ FunctionEnd
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  ; A failed ACL update is fatal even for a silent install: never register or
+  ; start a LocalSystem service until all required files have been secured.
+  !insertmacro CrossbowSecureInstall BeforeService
   ; Backslash-quoted inner quotes are for sc.exe's Windows argv parser, while
   ; outer quotes keep the complete image path (including spaces) in one argument.
   nsExec::ExecToStack '"$SYSDIR\sc.exe" create CrossbowService binPath= "\"$INSTDIR\crossbow-service.exe\"" start= auto obj= LocalSystem DisplayName= "Crossbow Service"'

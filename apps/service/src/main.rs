@@ -15,6 +15,10 @@ mod linux_peer;
 mod policy;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+mod windows_fs;
+#[cfg(windows)]
+mod windows_process;
 
 #[cfg(windows)]
 fn main() {

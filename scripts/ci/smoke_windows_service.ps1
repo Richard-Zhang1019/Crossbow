@@ -30,6 +30,59 @@ function Show-ServiceFailure {
 }
 try {
     try { Install-Crossbow } catch { Show-ServiceFailure; throw }
+    # Verify installer ACL hardening and absence of reparse points (#984).
+    $installDir = Join-Path $env:ProgramFiles 'Crossbow'
+    $runtimeDir = Join-Path $installDir 'service-runtime'
+    $programDataDir = Join-Path $env:ProgramData 'Crossbow'
+    foreach ($dir in @($installDir, $runtimeDir, $programDataDir)) {
+        if (-not (Test-Path -LiteralPath $dir)) { throw "Expected directory missing: $dir" }
+        $attr = [IO.File]::GetAttributes($dir)
+        if ($attr -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse point detected: $dir" }
+        $acl = Get-Acl -LiteralPath $dir
+        if (-not $acl.AreAccessRulesProtected) { throw "DACL inheritance not disabled: $dir" }
+    }
+    $writeRights = [Security.AccessControl.FileSystemRights]'Write,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership'
+    $criticalFiles = 'crossbow-desktop.exe', 'crossbow-service.exe', 'mihomo.exe', 'wintun.dll'
+    $trustedSids = 'S-1-5-18', 'S-1-5-32-544'
+    foreach ($path in @($installDir) + @($criticalFiles | ForEach-Object { Join-Path $installDir $_ })) {
+        $acl = Get-Acl -LiteralPath $path
+        if (-not $acl.AreAccessRulesProtected) { throw "DACL inheritance not disabled: $path" }
+        if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trustedSids) {
+            throw "Unexpected owner on $path"
+        }
+        foreach ($rule in $acl.Access) {
+            if ($rule.AccessControlType -ne 'Allow') { continue }
+            $sid = $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+            if ($sid -notin $trustedSids -and ($rule.FileSystemRights -band $writeRights)) {
+                throw "Unexpected write rights for $sid on $path"
+            }
+        }
+    }
+    foreach ($restrictedDir in @($runtimeDir, $programDataDir)) {
+        $acl = Get-Acl -LiteralPath $restrictedDir
+        if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trustedSids) {
+            throw "Unexpected owner on $restrictedDir"
+        }
+        foreach ($rule in $acl.Access) {
+            if ($rule.AccessControlType -ne 'Allow') { continue }
+            $sid = $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+            if ($sid -notin $trustedSids) {
+                throw "Unexpected ACE SID $sid on $restrictedDir"
+            }
+        }
+    }
+    # The post-file gate must fail if even one required file was not installed.
+    # Exercise it in an empty service-owned directory, without modifying SCM.
+    $probeDir = Join-Path $runtimeDir ('acl-probe-' + [Guid]::NewGuid().ToString('N'))
+    $securityHelper = (Resolve-Path apps/desktop/src-tauri/windows/secure-install.ps1).Path
+    try {
+        $result = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $securityHelper -InstallDir $probeDir -Phase BeforeService 2>&1
+        if ($LASTEXITCODE -ne 1 -or ($result | Out-String) -notmatch 'Required regular file is missing') {
+            throw "Expected missing-file rejection from installer ACL gate: $result"
+        }
+    } finally {
+        if (Test-Path -LiteralPath $probeDir) { Remove-Item -LiteralPath $probeDir -Recurse -Force }
+    }
     # Exercise the same command builder as the broker, with canonical Windows
     # paths and the installed core. Config validation only; no TUN or listeners.
     $previousCoreBin = $env:CROSSBOW_CORE_BIN

@@ -5,7 +5,10 @@
 ## 服务定位与运行身份
 
 - `CrossbowService` 由安装器以 `LocalSystem` 注册，仅用于托管同安装目录下的 `mihomo.exe`，使普通交互用户在开启 TUN 时无需重复提权弹窗。
-- 服务启动时通过 `restrict_write_acl` 对安装目录及 `crossbow-service.exe`、`mihomo.exe`、`wintun.dll`、`crossbow-desktop.exe` 施加受保护 DACL：`SYSTEM`（`SY`）与 `Administrators`（`BA`）完全控制，普通用户（`BU`）仅只读可执行（`FRFX`）。
+- 安装器在写入安装文件前检查安装路径及上级目录，并锁定安装目录和 `service-runtime`；注册或启动服务前验证必需文件并收紧它们的 DACL。安装目录和关键文件允许 `SY`/`BA` 完全控制、`BU` 只读和执行；`service-runtime` 仅限 `SY`/`BA`。安装位置必须是可信 NTFS 路径；任何必需检查或加固失败都会中止安装（静默安装亦然）。
+- 托管内核仍使用 `LocalSystem` 身份，但不再使用完整令牌：`CreateRestrictedToken(DISABLE_MAX_PRIVILEGE)` 剥离特权（保留 `SeChangeNotifyPrivilege` 以及 Wintun/IP Helper 所需的组 SID），完整性从 `System` 降到 `High`。这不是独立低权账户或沙箱。通过 `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` 只继承标准句柄；通过 `PROC_THREAD_ATTRIBUTE_JOB_LIST` 在创建进程时加入 `KILL_ON_JOB_CLOSE` Job，服务退出时内核随之退出。
+- 服务的 ACL 更新、日志截断和删除使用经过类型及 reparse point 校验的句柄。配置与资源写入使用受保护运行目录中的临时文件并经 `MoveFileExW(MOVEFILE_REPLACE_EXISTING)` 原子替换。
+- `service-startup.log` 和 `deelevate.marker` 使用 Windows 的系统 ProgramData 路径，不依赖进程环境变量。服务与桌面端在打开文件前检查 `Crossbow` 子目录的属主、受保护 DACL 和 reparse 属性。不可信的旧诊断目录不会被安装器接管，也不会挡住应用升级；运行时不会写入该目录，服务仍通过 Event Log 报错（`1004`），桌面端跳过降权标记。
 
 ## 谁能连接（准入边界与设计取舍）
 
