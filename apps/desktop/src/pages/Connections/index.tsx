@@ -36,6 +36,7 @@ import {
 import "./Connections.css";
 
 const ROW_H = 48;
+const APP_ROW_H = 44;
 /** 连接详情的字段名：键集合与 connectionDetails 一一对应，缺项在编译期报错。 */
 const DETAIL_LABELS = {
   Target: "col.target",
@@ -55,8 +56,7 @@ function detailFields(row: ConnRow) {
 // 末列「操作」：单轨放 ⋯ 触发下拉菜单（规则/断开收进菜单，行内不放两个
 // 直露按钮）。grid 每子元素占一轨，轨道数必须与行内子元素数一致，
 // 否则多出的子元素会落到隐式第二行掉出 48px 行高（#573/#588）。
-const CONNECTION_COLUMNS = "minmax(190px,2fr) 100px minmax(160px,1.2fr) 120px 80px 80px 60px 44px";
-const PROCESS_COLUMNS = "minmax(200px,1.6fr) 90px 100px 100px 90px";
+// 列模板由 Connections.css 管理，窄窗口隐藏次要列并固定操作列在右侧。
 
 /** 连接页：列表 / 按进程聚合双视图（内核 connections WS → Rust 节流聚合）。 */
 export default function ConnectionsPage() {
@@ -293,25 +293,21 @@ export default function ConnectionsPage() {
         </Button>
       </header>
 
-      <div className="cb-card cb-connection-table">
+      <div className="cb-card cb-connection-table" data-view={view}>
         {view === "list" ? (
           <VirtualList
             items={rows}
             rowHeight={ROW_H}
-            minWidth={1010}
             header={
-              <div
-                className="cb-th cb-table-row"
-                style={{ gridTemplateColumns: CONNECTION_COLUMNS }}
-              >
+              <div className="cb-th cb-table-row cb-connection-columns">
                 <span>{t("col.target")}</span>
                 <span>{t("col.rule")}</span>
                 <span>{t("col.chains")}</span>
                 <span>{t("col.process")}</span>
-                <span className="text-right">{t("col.up")}</span>
-                <span className="text-right">{t("col.down")}</span>
-                <span className="text-right">{t("col.elapsed")}</span>
-                <span>{t("col.actions")}</span>
+                <span className="cb-conn-metric cb-conn-col-secondary">{t("col.up")}</span>
+                <span className="cb-conn-metric">{t("col.down")}</span>
+                <span className="cb-conn-metric cb-conn-col-secondary">{t("col.elapsed")}</span>
+                <span className="cb-conn-actions-col">{t("col.actions")}</span>
               </div>
             }
             empty={
@@ -338,15 +334,14 @@ export default function ConnectionsPage() {
         ) : (
           <VirtualList
             items={apps}
-            rowHeight={44}
-            minWidth={650}
+            rowHeight={APP_ROW_H}
             header={
-              <div className="cb-th cb-table-row" style={{ gridTemplateColumns: PROCESS_COLUMNS }}>
+              <div className="cb-th cb-table-row cb-app-columns">
                 <span>{t("col.process")}</span>
-                <span className="text-right">{t("conn.connCount")}</span>
-                <span className="text-right">{t("col.up")}</span>
-                <span className="text-right">{t("col.down")}</span>
-                <span className="text-right">{t("col.elapsed")}</span>
+                <span className="cb-conn-metric">{t("conn.connCount")}</span>
+                <span className="cb-conn-metric">{t("col.up")}</span>
+                <span className="cb-conn-metric">{t("col.down")}</span>
+                <span className="cb-conn-metric">{t("col.elapsed")}</span>
               </div>
             }
             empty={
@@ -434,7 +429,7 @@ export default function ConnectionsPage() {
                   {t("pr.fromConnection")}
                 </Button>
               )}
-              <span role="status" style={{ marginInlineStart: "auto" }}>
+              <span role="status" className="cb-connection-copy-status">
                 {copied ? t("workflow.copied") : ""}
               </span>
               <Button
@@ -513,20 +508,15 @@ function Row({
   const t = useT();
   return (
     <div
-      className="cb-table-row cb-selectable cb-mono cb-connection-row"
+      className="cb-table-row cb-selectable cb-mono cb-connection-row cb-connection-columns"
       onClick={(e) => {
         if (!(e.target as Element).closest("button") && !window.getSelection()?.toString())
           onInspect();
       }}
-      style={{
-        height: ROW_H,
-        gridTemplateColumns: CONNECTION_COLUMNS,
-        fontSize: "var(--cb-type-body)",
-        color: "var(--cb-text-dim)",
-      }}
+      style={{ height: ROW_H }}
     >
       <ButtonBase
-        className="cb-connection-row-trigger truncate"
+        className="cb-connection-row-trigger cb-truncate"
         title={row.host}
         aria-label={`${t("conn.details")} ${row.host}`}
         onClick={() => {
@@ -536,56 +526,60 @@ function Row({
         {row.network && <span className="cb-connection-net">{row.network.toUpperCase()}</span>}
         {row.host}
       </ButtonBase>
-      <span className="truncate" title={row.rule}>
+      <span className="cb-truncate" title={row.rule}>
         {row.rule}
       </span>
-      <span className="truncate" title={nodeNameText(row.chains)}>
+      <span className="cb-conn-chain-cell" title={nodeNameText(row.chains)}>
         <span className="cb-conn-chain-pill" data-direct={row.chains === "DIRECT" || undefined}>
-          <NodeName name={row.chains} />
+          <span className="cb-truncate">
+            <NodeName name={row.chains} />
+          </span>
         </span>
       </span>
-      <span className="cb-conn-process truncate">
+      <span className="cb-conn-process" title={row.process || undefined}>
         <ProcessAvatar name={row.process} size={14} />
-        {row.process}
+        <span className="cb-truncate">{row.process}</span>
       </span>
-      <span className="text-right">{fmtBytes(row.up)}</span>
-      <span className="text-right">{fmtBytes(row.down)}</span>
-      <span className="text-right">{fmtDuration(row.elapsed_ms)}</span>
-      <PopoverPanel
-        label={t("col.actions")}
-        className="cb-row-menu-panel"
-        trigger={
-          <ButtonBase className="cb-row-actions-trigger" aria-label={t("col.actions")}>
-            ⋯
-          </ButtonBase>
-        }
-      >
-        {(close) => (
-          <div className="cb-row-menu">
-            {/* 没有进程名的连接建不了进程规则，不提供这个入口。 */}
-            {row.process && (
+      <span className="cb-conn-metric cb-conn-col-secondary">{fmtBytes(row.up)}</span>
+      <span className="cb-conn-metric">{fmtBytes(row.down)}</span>
+      <span className="cb-conn-metric cb-conn-col-secondary">{fmtDuration(row.elapsed_ms)}</span>
+      <div className="cb-conn-actions-col">
+        <PopoverPanel
+          label={t("col.actions")}
+          className="cb-row-menu-panel"
+          trigger={
+            <ButtonBase className="cb-row-actions-trigger" aria-label={t("col.actions")}>
+              ⋯
+            </ButtonBase>
+          }
+        >
+          {(close) => (
+            <div className="cb-row-menu">
+              {/* 没有进程名的连接建不了进程规则，不提供这个入口。 */}
+              {row.process && (
+                <ButtonBase
+                  className="cb-row-menu-item"
+                  onClick={() => {
+                    close();
+                    onRule(row.process);
+                  }}
+                >
+                  {t("conn.rule")}
+                </ButtonBase>
+              )}
               <ButtonBase
-                className="cb-row-menu-item"
+                className="cb-row-menu-item cb-row-menu-item-danger"
                 onClick={() => {
                   close();
-                  onRule(row.process);
+                  onClose();
                 }}
               >
-                {t("conn.rule")}
+                {t("conn.close")}
               </ButtonBase>
-            )}
-            <ButtonBase
-              className="cb-row-menu-item cb-row-menu-item-danger"
-              onClick={() => {
-                close();
-                onClose();
-              }}
-            >
-              {t("conn.close")}
-            </ButtonBase>
-          </div>
-        )}
-      </PopoverPanel>
+            </div>
+          )}
+        </PopoverPanel>
+      </div>
     </div>
   );
 }
@@ -594,41 +588,22 @@ function Row({
 
 function AppRow({ agg, onInspect }: { agg: ProcessAgg; onInspect: () => void }) {
   const t = useT();
+  const processLabel = agg.process.trim() ? agg.process : t("conn.unknownProcess");
   return (
     <ButtonBase
       onClick={onInspect}
       title={t("conn.inspectHint")}
-      className="cb-table-row cb-app-row w-full text-left"
-      style={{
-        height: 44,
-        gridTemplateColumns: PROCESS_COLUMNS,
-      }}
+      className="cb-table-row cb-app-row cb-app-columns"
+      style={{ height: APP_ROW_H }}
     >
-      <span className="cb-app-process truncate">
+      <span className="cb-app-process" title={processLabel}>
         <ProcessAvatar name={agg.process} size={22} />
-        <span
-          className="cb-selectable truncate text-[var(--cb-type-secondary)]"
-          style={{ color: "var(--cb-text)" }}
-        >
-          {agg.process.trim() ? agg.process : t("conn.unknownProcess")}
-        </span>
+        <span className="cb-selectable cb-truncate cb-app-process-name">{processLabel}</span>
       </span>
-      <span
-        className="cb-mono text-right text-[var(--cb-type-compat-11_5)]"
-        style={{ color: "var(--cb-text-dim)" }}
-      >
-        {agg.count}
-      </span>
-      <span className="cb-mono text-right text-[var(--cb-type-compat-11_5)]">
-        {fmtBytes(agg.up)}
-      </span>
-      <span className="cb-mono text-right text-[var(--cb-type-compat-11_5)]">
-        {fmtBytes(agg.down)}
-      </span>
-      <span
-        className="cb-mono text-right text-[var(--cb-type-compat-11_5)]"
-        style={{ color: "var(--cb-faint)" }}
-      >
+      <span className="cb-mono cb-app-metric cb-app-metric-dim">{agg.count}</span>
+      <span className="cb-mono cb-app-metric">{fmtBytes(agg.up)}</span>
+      <span className="cb-mono cb-app-metric">{fmtBytes(agg.down)}</span>
+      <span className="cb-mono cb-app-metric cb-app-metric-faint">
         {fmtDuration(agg.maxElapsed)}
       </span>
     </ButtonBase>

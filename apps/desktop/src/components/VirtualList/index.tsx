@@ -20,12 +20,16 @@ export default function VirtualList<T>({
   const heading = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ height: 0, header: 0 });
   const [scrollTop, setScrollTop] = useState(0);
+  const [scrollRight, setScrollRight] = useState(false);
   useLayoutEffect(() => {
-    const measure = () =>
+    const measure = () => {
+      const el = viewport.current;
       setSize({
-        height: viewport.current?.clientHeight ?? 0,
+        height: el?.clientHeight ?? 0,
         header: heading.current?.offsetHeight ?? 0,
       });
+      setScrollRight(el ? el.scrollWidth - el.clientWidth - el.scrollLeft > 1 : false);
+    };
     const observer = new ResizeObserver(measure);
     if (viewport.current) observer.observe(viewport.current);
     if (heading.current) observer.observe(heading.current);
@@ -41,9 +45,14 @@ export default function VirtualList<T>({
     <div
       ref={viewport}
       className="cb-table-viewport"
-      onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+      data-scroll-right={scrollRight || undefined}
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        setScrollTop(el.scrollTop);
+        setScrollRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 1);
+      }}
     >
-      <div style={{ minWidth, minHeight: "100%" }}>
+      <div style={minWidth > 0 ? { minWidth, minHeight: "100%" } : { minHeight: "100%" }}>
         {header && (
           <div ref={heading} className="cb-table-heading">
             {header}

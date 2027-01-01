@@ -23,6 +23,7 @@
   --cb-on-primary: #fff;
   --cb-floating: #fff;
   --cb-overlay: rgba(30, 36, 48, 0.2);
+  --cb-shadow-sticky-left: -8px 0 12px -8px rgba(30, 36, 48, 0.14);
   --cb-mono: "SF Mono", ui-monospace, Menlo, monospace;
   /* #429 z-index 刻度：值与历史层叠序一致（1<90<100<110），主题无关 */
   --z-content: 1;
@@ -60,6 +61,7 @@
   --cb-on-primary: #20232b;
   --cb-floating: #2a2e36;
   --cb-overlay: rgba(8, 10, 15, 0.5);
+  --cb-shadow-sticky-left: -8px 0 12px -8px rgba(0, 0, 0, 0.42);
 }
 
 /* #639 foundations extracted without changing existing geometry or paint. */
