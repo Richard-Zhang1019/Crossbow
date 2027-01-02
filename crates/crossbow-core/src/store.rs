@@ -190,6 +190,7 @@ impl Store {
     pub fn open(dir: &Path) -> Result<Self> {
         crate::secure_write::ensure_private_dir(dir)?;
         let _lock = StoreLock::acquire(dir)?;
+        let _ = crate::secret_store::migrate_fallback_key_to_keyring(dir);
         let path = dir.join("store.json");
         let present = match crate::secure_write::ensure_private(&path) {
             Ok(()) => true,
@@ -211,10 +212,16 @@ impl Store {
             Err(error) => return Err(error.into()),
         }
         if present {
-            let raw = fs::read(&path)?;
-            match Self::load_protected(dir, &raw) {
+            let raw = crate::secure_write::read_regular_nofollow(&path)?;
+            match Self::load_protected_migration(dir, &raw) {
                 Ok(data) => {
-                    Self::rewrite_legacy_secret_files(dir, &path)?;
+                    // This is the primary store we have already loaded and
+                    // validated. Do not apply a secondary-file size cap to it.
+                    if !crate::secret_store::is_sealed(&raw) {
+                        let sealed = crate::secret_store::seal(dir, &raw)?;
+                        crate::secure_write::write_private_atomic(&path, &sealed)?;
+                    }
+                    Self::rewrite_legacy_secret_copies(dir);
                     return Ok(Self {
                         path,
                         data,
@@ -230,7 +237,7 @@ impl Store {
         let mut recovered = None;
         for snapshot in Self::snapshots_valid_sorted(dir)? {
             let raw = fs::read(&snapshot)?;
-            match Self::load_protected(dir, &raw) {
+            match Self::load_protected_migration(dir, &raw) {
                 Ok(data) => {
                     recovered = Some((
                         data,
@@ -289,7 +296,7 @@ impl Store {
             ),
         };
         Self::write_sealed(dir, &path, &data)?;
-        Self::rewrite_legacy_secret_files(dir, &path)?;
+        Self::rewrite_legacy_secret_copies(dir);
         Ok(Self {
             path,
             data,
@@ -358,13 +365,14 @@ impl Store {
         Self::load_bytes(raw.as_bytes())
     }
 
+    fn load_protected_migration(dir: &Path, raw: &[u8]) -> Result<StoreSchema> {
+        let plain = crate::secret_store::decode_with_legacy_plaintext(dir, raw)?;
+        Self::load_bytes(&plain)
+    }
+
     fn load_protected(dir: &Path, raw: &[u8]) -> Result<StoreSchema> {
-        if crate::secret_store::is_sealed(raw) {
-            let plain = crate::secret_store::unseal(dir, raw)?;
-            Self::load_bytes(&plain)
-        } else {
-            Self::load_bytes(raw)
-        }
+        let plain = crate::secret_store::decode(dir, raw)?;
+        Self::load_bytes(&plain)
     }
 
     fn write_sealed(dir: &Path, path: &Path, data: &StoreSchema) -> Result<()> {
@@ -375,8 +383,7 @@ impl Store {
 
     /// Rewrite leftover plaintext copies after a successful load. A decrypt
     /// failure never reaches this path, so user files stay untouched.
-    fn rewrite_legacy_secret_files(dir: &Path, primary: &Path) -> Result<()> {
-        Self::seal_file_if_plaintext(dir, primary)?;
+    fn rewrite_legacy_secret_copies(dir: &Path) {
         if let Ok(snapshots) = Self::snapshots_valid_sorted(dir) {
             for snapshot in snapshots {
                 let _ = Self::seal_file_if_plaintext(dir, &snapshot);
@@ -391,20 +398,15 @@ impl Store {
                 }
             }
         }
-        Ok(())
     }
 
     fn seal_file_if_plaintext(dir: &Path, path: &Path) -> Result<()> {
-        let raw = match fs::read(path) {
-            Ok(raw) => raw,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error.into()),
-        };
-        if raw.is_empty() || crate::secret_store::is_sealed(&raw) {
-            return Ok(());
-        }
-        let sealed = crate::secret_store::seal(dir, &raw)?;
-        crate::secure_write::write_private_atomic(path, &sealed).map_err(Error::Io)
+        crate::secret_store::seal_file_if_plaintext_with_purpose(
+            dir,
+            path,
+            crate::secret_store::SealPurpose::Store,
+        )
+        .map(|_| ())
     }
 
     fn load_bytes(raw: &[u8]) -> Result<StoreSchema> {
@@ -625,6 +627,30 @@ mod tests {
     }
 
     #[test]
+    fn open_handles_primary_store_beyond_secondary_file_limit() {
+        let dir = tmp_dir();
+        let path = dir.path().join("store.json");
+        let mut plain = serde_json::to_vec(&StoreSchema {
+            active_profile: Some("p1".into()),
+            ..StoreSchema::default()
+        })
+        .unwrap();
+        // The primary store can aggregate multiple individually bounded profiles.
+        plain.resize(16 * 1024 * 1024 + 1, b' ');
+        crate::secure_write::write_private_atomic(&path, &plain).unwrap();
+        drop(plain);
+
+        let migrated = Store::open(dir.path()).unwrap();
+        assert_eq!(migrated.data().active_profile.as_deref(), Some("p1"));
+        let sealed = fs::read(&path).unwrap();
+        assert!(crate::secret_store::is_sealed_v2(&sealed));
+
+        let reopened = Store::open(dir.path()).unwrap();
+        assert_eq!(reopened.data().active_profile.as_deref(), Some("p1"));
+        assert_eq!(fs::read(path).unwrap(), sealed);
+    }
+
+    #[test]
     fn save_keeps_snapshots_and_caps_count() {
         let dir = tmp_dir();
         let mut store = Store::open(dir.path()).unwrap();
@@ -723,7 +749,9 @@ mod tests {
                 .filter_map(|e| e.ok())
                 .filter(|e| {
                     let name = e.file_name();
-                    name != LOCK_FILE_NAME && name != crate::secret_store::KEY_FILE
+                    name != LOCK_FILE_NAME
+                        && name != crate::secret_store::KEY_FILE
+                        && name != crate::secret_store::KEY_ID_FILE
                 })
                 .count();
             assert_eq!(visible, 2);
@@ -1253,6 +1281,36 @@ mod transaction_tests {
         assert!(matches!(err, Error::Secret(_)));
         assert_eq!(fs::read(&path).unwrap(), before);
         assert!(!key_file.exists());
+    }
+
+    #[test]
+    fn legacy_v1_sealed_store_loads_and_upgrades_to_v2_on_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = br#"{"schema_version":2,"profiles":[{"id":"p1","name":"p1","kind":"remote","url":"https://example.invalid/sub?token=v1-secret","content":"password: x"}],"overrides":[],"active_profile":"p1"}"#;
+        let legacy = crate::secret_store::seal_v1_for_tests(dir.path(), plain).unwrap();
+        assert!(crate::secret_store::is_sealed(&legacy));
+        assert!(!crate::secret_store::is_sealed_v2(&legacy));
+        crate::secure_write::write_private_atomic(&dir.path().join("store.json"), &legacy).unwrap();
+
+        let mut store = Store::open(dir.path()).unwrap();
+        assert_eq!(store.data().active_profile.as_deref(), Some("p1"));
+        assert_eq!(
+            store.data().profiles[0].url.as_deref(),
+            Some("https://example.invalid/sub?token=v1-secret")
+        );
+        store.save().unwrap();
+        let upgraded = fs::read(dir.path().join("store.json")).unwrap();
+        assert!(crate::secret_store::is_sealed_v2(&upgraded));
+        let reopened = Store::open(dir.path()).unwrap();
+        assert_eq!(
+            reopened.data().profiles[0].url.as_deref(),
+            Some("https://example.invalid/sub?token=v1-secret")
+        );
+        // Plaintext downgrade is rejected by strict load_protected / decode.
+        assert!(matches!(
+            Store::load_protected(dir.path(), plain),
+            Err(Error::Secret(_))
+        ));
     }
 
     #[test]

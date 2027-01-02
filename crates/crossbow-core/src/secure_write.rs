@@ -14,15 +14,18 @@
 //! - Permission migration uses no-follow handles and only changes owned paths.
 //!   Tests inject failures; they do not simulate actual power loss.
 
-#[cfg(unix)]
-use std::fs::File;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+
+#[cfg(windows)]
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
 
 /// 故障注入步骤（#596 验收：注入创建、写入、sync、替换各阶段失败）。
 /// 生产路径 `step_gate` 恒 Ok，零开销。
@@ -221,6 +224,216 @@ pub fn write_private_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+fn open_regular_nofollow_read(path: &Path) -> io::Result<(File, fs::Metadata)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected a regular file",
+            ));
+        }
+        Ok((file, meta))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        let meta = file.metadata()?;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "reparse points are not allowed",
+            ));
+        }
+        if !meta.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected a regular file",
+            ));
+        }
+        Ok((file, meta))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        if !path.symlink_metadata()?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected a regular file",
+            ));
+        }
+        let file = OpenOptions::new().read(true).open(path)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected a regular file",
+            ));
+        }
+        Ok((file, meta))
+    }
+}
+
+fn read_file_bounded(file: File, meta: &fs::Metadata, max_bytes: u64) -> io::Result<Vec<u8>> {
+    if meta.len() > max_bytes {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("file exceeds {max_bytes} bytes limit"),
+        ));
+    }
+    let mut buf = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)?;
+    if buf.len() as u64 > max_bytes {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("file exceeds {max_bytes} bytes limit"),
+        ));
+    }
+    Ok(buf)
+}
+
+/// Read a primary store without applying the secondary-file size limit.
+pub(crate) fn read_regular_nofollow(path: &Path) -> io::Result<Vec<u8>> {
+    let (mut file, _) = open_regular_nofollow_read(path)?;
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf)?;
+    Ok(buf)
+}
+
+/// Read up to `max_bytes` from a regular file without following symlinks or
+/// Windows reparse points, and without blocking on FIFOs.
+pub fn read_bounded_regular_nofollow(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
+    let (file, meta) = open_regular_nofollow_read(path)?;
+    read_file_bounded(file, &meta, max_bytes)
+}
+
+/// Read a private file strictly: rejects symlinks/reparse points, non-regular
+/// files, oversized files, and (on Unix) wrong owner or any mode other than 0600.
+pub fn read_private_file_strict(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
+    let (file, meta) = open_regular_nofollow_read(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let euid = unsafe { libc::geteuid() };
+        if meta.uid() != euid {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "private file is not owned by the current user",
+            ));
+        }
+        let mode = meta.permissions().mode() & 0o7777;
+        if mode != 0o600 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("private file permissions {mode:04o} are too permissive; expected 0600"),
+            ));
+        }
+    }
+    read_file_bounded(file, &meta, max_bytes)
+}
+
+/// Zero-overwrite (up to 1 MiB), sync, and remove a regular file without
+/// following symlinks or Windows reparse points. Refuses multiply linked files
+/// on Unix so overwriting one name cannot erase data at another name.
+pub fn secure_remove_regular_nofollow(path: &Path) -> io::Result<()> {
+    match path.symlink_metadata() {
+        Ok(meta) => {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "reparse points are not allowed",
+                    ));
+                }
+            }
+            if !meta.is_file() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "expected a regular file",
+                ));
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    }
+
+    let mut file = {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(path)?
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            OpenOptions::new()
+                .write(true)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(path)?
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            OpenOptions::new().write(true).open(path)?
+        }
+    };
+    let meta = file.metadata()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "reparse points are not allowed",
+            ));
+        }
+    }
+    if !meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "expected a regular file",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() != 1 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected a file with exactly one hard link",
+            ));
+        }
+    }
+    let zeros = [0u8; 4096];
+    let mut remaining = meta.len().min(1024 * 1024);
+    while remaining > 0 {
+        let chunk = remaining.min(zeros.len() as u64) as usize;
+        file.write_all(&zeros[..chunk])?;
+        remaining -= chunk as u64;
+    }
+    file.sync_all()?;
+    drop(file);
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 /// Tighten an existing regular file without following symlinks.
@@ -430,6 +643,65 @@ mod tests {
         // 符号链接目标未被触碰（不跟随）
         assert_eq!(mode(&target), 0o644);
         assert_eq!(fs::read(&target).unwrap(), b"x");
+    }
+
+    #[test]
+    fn strict_read_rejects_symlink_loose_mode_fifo_and_oversize() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("good.key");
+        write_private_atomic(&good, b"0123456789abcdef0123456789abcdef").unwrap();
+        assert_eq!(
+            read_private_file_strict(&good, 32).unwrap(),
+            b"0123456789abcdef0123456789abcdef"
+        );
+        assert_eq!(
+            read_private_file_strict(&good, 16).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+
+        let link = dir.path().join("link.key");
+        std::os::unix::fs::symlink(&good, &link).unwrap();
+        assert!(read_private_file_strict(&link, 32).is_err());
+        assert!(read_bounded_regular_nofollow(&link, 32).is_err());
+
+        let loose = dir.path().join("loose.key");
+        fs::write(&loose, b"0123456789abcdef0123456789abcdef").unwrap();
+        fs::set_permissions(&loose, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(
+            read_private_file_strict(&loose, 32).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        // Non-strict bounded read still allows regular files with loose perms.
+        assert_eq!(read_bounded_regular_nofollow(&loose, 32).unwrap().len(), 32);
+
+        let fifo = dir.path().join("fifo.key");
+        let c_path = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        let rc = unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) };
+        assert_eq!(rc, 0);
+        assert!(read_private_file_strict(&fifo, 32).is_err());
+        assert!(read_bounded_regular_nofollow(&fifo, 32).is_err());
+    }
+
+    #[test]
+    fn secure_remove_rejects_links_and_deletes_regular_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("secret.txt");
+        write_private_atomic(&target, b"super-secret-bytes").unwrap();
+        let link = dir.path().join("link.txt");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(secure_remove_regular_nofollow(&link).is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"super-secret-bytes");
+
+        let hard_link = dir.path().join("other-name.txt");
+        fs::hard_link(&target, &hard_link).unwrap();
+        assert!(secure_remove_regular_nofollow(&target).is_err());
+        assert_eq!(fs::read(&hard_link).unwrap(), b"super-secret-bytes");
+        fs::remove_file(hard_link).unwrap();
+
+        secure_remove_regular_nofollow(&target).unwrap();
+        assert!(!target.exists());
+        // Missing file is a no-op.
+        secure_remove_regular_nofollow(&target).unwrap();
     }
 }
 
