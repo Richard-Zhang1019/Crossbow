@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use crossbow_core::Store;
 #[cfg(not(target_os = "macos"))]
 use tauri::tray::TrayIconBuilder;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tauri_plugin_deep_link::DeepLinkExt as _;
 
 use crate::engine::bridge::WsHub;
@@ -192,6 +192,9 @@ pub(crate) fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::
         node_delay_slots: tokio::sync::Semaphore::new(NODE_DELAY_CONCURRENCY),
         store: Mutex::new(store),
         package_session: Mutex::new(crate::workflow::PackageSession::default()),
+        pending_profile_imports: Mutex::new(
+            crate::commands::profiles::PendingProfileImports::default(),
+        ),
         core_slot: Mutex::new(core),
         core_op: Mutex::new(()),
         core_install_op: tauri::async_runtime::Mutex::new(()),
@@ -380,6 +383,18 @@ pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowE
     }
     if window.label() != "main" {
         return;
+    }
+    if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+        if !paths.is_empty() {
+            if let Some(state) = window.app_handle().try_state::<AppState>() {
+                let result = state
+                    .pending_profile_imports
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .issue(paths.iter().cloned());
+                let _ = window.emit("profile://drop-tokens", result);
+            }
+        }
     }
     #[cfg(windows)]
     if let tauri::WindowEvent::ThemeChanged(theme) = event {

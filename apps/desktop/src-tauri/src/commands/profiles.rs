@@ -347,11 +347,106 @@ fn update_profile_blocking(
     Ok(profile)
 }
 
-/// 导入本地配置文件（文件选择器与拖拽导入共用）。
+const MAX_PENDING_IMPORTS: usize = 64;
+const PENDING_IMPORT_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+
+struct PendingImportEntry {
+    path: PathBuf,
+    issued_at: std::time::Instant,
+    seq: u64,
+}
+
+#[derive(Default)]
+pub(crate) struct PendingProfileImports {
+    entries: std::collections::HashMap<String, PendingImportEntry>,
+    next_seq: u64,
+}
+
+impl PendingProfileImports {
+    fn purge_expired(&mut self, now: std::time::Instant) {
+        self.entries
+            .retain(|_, entry| now.duration_since(entry.issued_at) < PENDING_IMPORT_TTL);
+    }
+
+    pub(crate) fn issue(
+        &mut self,
+        paths: impl IntoIterator<Item = PathBuf, IntoIter: ExactSizeIterator>,
+    ) -> Result<Vec<String>, String> {
+        let paths = paths.into_iter();
+        if paths.len() > MAX_PENDING_IMPORTS {
+            return Err(trf!(
+                "每次最多导入 {} 个配置文件，请分批导入",
+                "You can import up to {} profile files at a time; import them in smaller batches",
+                MAX_PENDING_IMPORTS
+            ));
+        }
+        let now = std::time::Instant::now();
+        self.purge_expired(now);
+        let mut tokens = Vec::with_capacity(paths.len());
+        for path in paths {
+            while self.entries.len() >= MAX_PENDING_IMPORTS {
+                if let Some(oldest) = self
+                    .entries
+                    .iter()
+                    .min_by_key(|(_, e)| (e.issued_at, e.seq))
+                    .map(|(k, _)| k.clone())
+                {
+                    self.entries.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
+            let seq = self.next_seq;
+            self.next_seq = self.next_seq.wrapping_add(1);
+            let token = uuid::Uuid::new_v4().to_string();
+            self.entries.insert(
+                token.clone(),
+                PendingImportEntry {
+                    path,
+                    issued_at: now,
+                    seq,
+                },
+            );
+            tokens.push(token);
+        }
+        Ok(tokens)
+    }
+
+    pub(crate) fn take(&mut self, token: &str) -> Option<PathBuf> {
+        self.purge_expired(std::time::Instant::now());
+        self.entries.remove(token).map(|entry| entry.path)
+    }
+}
+
+/// 通过系统文件选择器挑选配置文件并签发一次性导入令牌（前端不接触路径）。
 #[tauri::command]
-pub(crate) async fn import_profile_file(app: AppHandle, path: String) -> Result<Profile, String> {
+pub(crate) async fn pick_profile_files(app: AppHandle) -> Result<Vec<String>, String> {
+    let Some(files) = rfd::AsyncFileDialog::new()
+        .add_filter("Profile", &["yaml", "yml", "json", "txt", "conf"])
+        .pick_files()
+        .await
+    else {
+        return Ok(Vec::new());
+    };
+    let paths: Vec<PathBuf> = files.into_iter().map(|f| f.path().to_owned()).collect();
     tauri::async_runtime::spawn_blocking(move || {
-        import_profile_file_blocking(&app, &app.state::<AppState>(), path)
+        let state = app.state::<AppState>();
+        let tokens = state
+            .pending_profile_imports
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .issue(paths);
+        tokens
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 消费 Rust 侧签发的一次性令牌并导入对应本地配置文件。
+#[tauri::command]
+pub(crate) async fn import_profile_token(app: AppHandle, token: String) -> Result<Profile, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        import_profile_token_blocking(&app, &app.state::<AppState>(), token)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -359,26 +454,34 @@ pub(crate) async fn import_profile_file(app: AppHandle, path: String) -> Result<
 
 const MAX_PROFILE_FILE_BYTES: usize = crossbow_core::subscription::MAX_SUBSCRIPTION_BYTES;
 
+fn display_file_name(path: &std::path::Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| tr_msg("本地文件", "local file").into())
+}
+
 fn read_profile_file(path: &std::path::Path) -> Result<String, String> {
     use crate::platform::fs_perms::{read_bounded_regular_file, BoundedReadError};
+    let label = display_file_name(path);
     let bytes =
         read_bounded_regular_file(path, MAX_PROFILE_FILE_BYTES).map_err(|err| match err {
             BoundedReadError::TooLarge => trf!(
                 "配置文件过大，超过 8 MiB 上限：{}",
                 "Profile file exceeds 8 MiB limit: {}",
-                path.display()
+                label
             ),
             BoundedReadError::Read => trf!(
                 "读取文件失败 {}：请确认目标是普通文件",
                 "Failed to read file {}: target must be a readable regular file",
-                path.display()
+                label
             ),
         })?;
     String::from_utf8(bytes).map_err(|_| {
         trf!(
             "配置文件不是有效的 UTF-8 文本：{}",
             "Profile file is not valid UTF-8 text: {}",
-            path.display()
+            label
         )
     })
 }
@@ -398,14 +501,27 @@ fn emit_import_profile_events(app: &AppHandle, state: &AppState, id: &str) {
     }
 }
 
-fn import_profile_file_blocking(
+fn import_profile_token_blocking(
     app: &AppHandle,
     state: &AppState,
-    path: String,
+    token: String,
 ) -> Result<Profile, String> {
-    let content = read_profile_file(std::path::Path::new(&path))?;
-    let profile = import_content_blocking(state, profile_name_from_path(&path), content)
-        .map_err(|e| format!("{path}: {e}"))?;
+    let path = state
+        .pending_profile_imports
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take(&token)
+        .ok_or_else(|| {
+            tr_msg(
+                "导入令牌无效或已过期，请重新选择或拖入文件",
+                "Import token is invalid or expired; please select or drop the file again",
+            )
+            .to_string()
+        })?;
+    let label = display_file_name(&path);
+    let content = read_profile_file(&path)?;
+    let profile = import_content_blocking(state, profile_name_from_path(&label), content)
+        .map_err(|e| format!("{label}: {e}"))?;
     refresh_tray(app);
     emit_import_profile_events(app, state, &profile.id);
     Ok(profile)
@@ -850,13 +966,56 @@ mod removal_switch_tests {
             .unwrap()
             .set_len(MAX_PROFILE_FILE_BYTES as u64 + 1)
             .unwrap();
-        assert!(read_profile_file(&large).is_err());
+        let err = read_profile_file(&large).unwrap_err();
+        assert!(!err.contains(&dir.path().to_string_lossy().to_string()));
+        assert!(err.contains("too-big.yaml"));
 
         let non_utf8 = dir.path().join("bin.yaml");
         std::fs::write(&non_utf8, [0xff, 0xfe, 0xfd]).unwrap();
-        assert!(read_profile_file(&non_utf8).is_err());
+        let err = read_profile_file(&non_utf8).unwrap_err();
+        assert!(!err.contains(&dir.path().to_string_lossy().to_string()));
+        assert!(err.contains("bin.yaml"));
 
         assert!(read_profile_file(dir.path()).is_err());
+    }
+
+    #[test]
+    fn pending_profile_imports_are_single_use_expiring_and_bounded() {
+        let mut store = PendingProfileImports::default();
+        assert!(store.take("/etc/passwd").is_none());
+
+        let tokens = store.issue([PathBuf::from("/secret/dir/a.yaml")]).unwrap();
+        assert_eq!(tokens.len(), 1);
+        assert_eq!(
+            store.take(&tokens[0]),
+            Some(PathBuf::from("/secret/dir/a.yaml"))
+        );
+        assert!(store.take(&tokens[0]).is_none(), "token must be single-use");
+
+        // Expired token is rejected.
+        let expired = store.issue([PathBuf::from("/secret/old.yaml")]).unwrap()[0].clone();
+        store.entries.get_mut(&expired).unwrap().issued_at =
+            std::time::Instant::now() - PENDING_IMPORT_TTL - std::time::Duration::from_secs(1);
+        assert!(store.take(&expired).is_none());
+
+        // An oversized request must not issue already-invalid tokens or
+        // affect a previously issued token.
+        let first = store.issue([PathBuf::from("first.yaml")]).unwrap();
+        assert!(store
+            .issue((0..MAX_PENDING_IMPORTS + 1).map(|i| PathBuf::from(format!("{i}.yaml"))))
+            .is_err());
+        assert_eq!(store.entries.len(), 1);
+        assert!(store.entries.contains_key(&first[0]));
+
+        // A batch within the limit can evict older entries, never its own.
+        let batch = store
+            .issue((0..MAX_PENDING_IMPORTS).map(|i| PathBuf::from(format!("{i}.yaml"))))
+            .unwrap();
+        assert_eq!(store.entries.len(), MAX_PENDING_IMPORTS);
+        assert!(store.take(&first[0]).is_none());
+        for token in batch {
+            assert!(store.take(&token).is_some());
+        }
     }
 
     #[test]

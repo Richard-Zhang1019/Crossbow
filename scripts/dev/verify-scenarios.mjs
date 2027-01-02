@@ -849,10 +849,24 @@ async function scenarioConnectionPause(page) {
     }, prevReadResolves),
   );
 
-  await page.evaluate(() => window.__cb.setCommands({
-    import_profile_content: () => new Promise(resolve => { window.__cb.completeImport = resolve; }),
-  }));
-  await page.locator('input[type="file"]').setInputFiles({ name: "sample.yaml", mimeType: "text/plain", buffer: Buffer.from("proxies: []") });
+  const importCallsBefore = await page.evaluate(() => {
+    window.__cb.setCommands({
+      import_profile_token: () => new Promise(resolve => { window.__cb.completeImport = resolve; }),
+    });
+    window.__cb.emit("profile://drop-tokens", { Err: "Too many files for one import" });
+    return (window.__cb.payloadLog.import_profile_token ?? []).length;
+  });
+  await eventually(page, "拖拽批次被拒绝时显示通知", () =>
+    page.evaluate(() => (window.__cb.payloadLog.notification_publish ?? []).some(
+      (p) => p?.notice?.source === "profile-file-import" &&
+        p.notice.details?.includes("Too many files for one import"),
+    )),
+  );
+  assert(
+    await page.evaluate(() => (window.__cb.payloadLog.import_profile_token ?? []).length) === importCallsBefore,
+    "拖拽批次被拒绝后不得消费任何令牌",
+  );
+  await page.evaluate(() => window.__cb.emit("profile://drop-tokens", { Ok: ["tok-verify-1"] }));
   await eventually(page, "导入操作挂起", () => page.evaluate(() => !!window.__cb.completeImport));
   await gotoNav(page, "节点", ".cb-view-proxies");
   await gotoNav(page, "配置", ".cb-view-profiles");

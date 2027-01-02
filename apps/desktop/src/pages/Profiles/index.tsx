@@ -84,7 +84,6 @@ export default function ProfilesPage({
         pendingPasswordConsumed.current = false;
       };
   }, [importPasswordOpen]);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const importingFiles = useRef(false);
   useEffect(() => {
     if (focusProfileId) setSelectedId(focusProfileId);
@@ -161,23 +160,40 @@ export default function ProfilesPage({
   useEffect(() => {
     // 拖入文件按订阅导入，只在「订阅」标签页生效：规则 / 覆写页里拖文件不应被当成订阅。
     if (tab !== "sources") return;
-    let un: (() => void) | undefined;
+    let unDrag: (() => void) | undefined;
+    let unDrop: (() => void) | undefined;
     let disposed = false;
     getCurrentWebview()
       .onDragDropEvent((event) => {
         if (disposed) return;
         if (event.payload.type === "enter" || event.payload.type === "over") {
           setDragOver(true);
-        } else if (event.payload.type === "leave") {
+        } else if (event.payload.type === "leave" || event.payload.type === "drop") {
           setDragOver(false);
-        } else if (event.payload.type === "drop") {
-          setDragOver(false);
-          void importProfiles(event.payload.paths.map((path) => () => ipc.importProfileFile(path)));
         }
       })
       .then((u) => {
         if (disposed) u();
-        else un = u;
+        else unDrag = u;
+      })
+      .catch((error) => {
+        if (!disposed) notify.error(error, "profile-file-import");
+      });
+    // 拖拽文件路径由 Rust WindowEvent::DragDrop 签发一次性令牌，前端不再接触路径。
+    ipc
+      .onProfileDropTokens((result) => {
+        if (disposed) return;
+        setDragOver(false);
+        if (!result || typeof result !== "object") return;
+        if ("Err" in result && typeof result.Err === "string") {
+          notify.error(result.Err, "profile-file-import");
+        } else if ("Ok" in result && Array.isArray(result.Ok) && result.Ok.length > 0) {
+          void importProfiles(result.Ok.map((token) => () => ipc.importProfileToken(token)));
+        }
+      })
+      .then((u) => {
+        if (disposed) u();
+        else unDrop = u;
       })
       .catch((error) => {
         if (!disposed) notify.error(error, "profile-file-import");
@@ -185,7 +201,8 @@ export default function ProfilesPage({
     return () => {
       disposed = true;
       setDragOver(false);
-      un?.();
+      unDrag?.();
+      unDrop?.();
     };
   }, [importProfiles, tab]);
 
@@ -302,15 +319,15 @@ export default function ProfilesPage({
   const closeImportPackage = () => {
     if (!packageOperation.current) setPkgPreview(null);
   };
-  const chosenFiles = (files: FileList | null) => {
-    if (!files?.length) return;
-    void importProfiles(
-      Array.from(
-        files,
-        (file) => async () =>
-          ipc.importProfileContent(file.name.replace(/\.[^.]+$/, ""), await file.text()),
-      ),
-    );
+  const pickProfileFiles = async () => {
+    if (importingFiles.current) return;
+    try {
+      const tokens = await ipc.pickProfileFiles();
+      if (!isAlive() || !tokens.length) return;
+      void importProfiles(tokens.map((token) => () => ipc.importProfileToken(token)));
+    } catch (error) {
+      if (isAlive()) notify.error(error, "profile-file-import");
+    }
   };
 
   const selected =
@@ -591,17 +608,6 @@ export default function ProfilesPage({
           </p>
         </Modal>
       )}
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".yaml,.yml,.txt,.conf"
-        multiple
-        hidden
-        onChange={(e) => {
-          void chosenFiles(e.target.files);
-          e.target.value = "";
-        }}
-      />
       {tab === "sources" && dragOver && (
         <div className="cb-drop-indicator">{t("profiles.dropHint")}</div>
       )}
@@ -732,7 +738,7 @@ export default function ProfilesPage({
           open
           footer={
             <div className="actions">
-              <Button disabled={busy !== null} onClick={() => fileInputRef.current?.click()}>
+              <Button disabled={busy !== null} onClick={() => void pickProfileFiles()}>
                 {t("profiles.importFile")}
               </Button>
               <Button

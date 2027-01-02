@@ -98,15 +98,13 @@ pub fn run_script(script: &str, config: &str) -> Result<String, ScriptError> {
     run_script_with_timeout(script, config, WORKER_TIMEOUT)
 }
 
-pub(crate) fn run_script_with_timeout(
-    script: &str,
-    config: &str,
-    timeout: Duration,
-) -> Result<String, ScriptError> {
-    if timeout.is_zero() {
-        return Err(ScriptError::Timeout);
-    }
+fn build_worker_command() -> Result<Command, ScriptError> {
     let mut command = Command::new(std::env::current_exe().map_err(|_| ScriptError::Worker)?);
+    command.env_clear();
+    #[cfg(windows)]
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        command.env("SystemRoot", root);
+    }
     #[cfg(not(test))]
     command.arg(WORKER_ARG);
     #[cfg(test)]
@@ -117,6 +115,18 @@ pub(crate) fn run_script_with_timeout(
         "--nocapture",
         "--test-threads=1",
     ]);
+    Ok(command)
+}
+
+pub(crate) fn run_script_with_timeout(
+    script: &str,
+    config: &str,
+    timeout: Duration,
+) -> Result<String, ScriptError> {
+    if timeout.is_zero() {
+        return Err(ScriptError::Timeout);
+    }
+    let command = build_worker_command()?;
     run_with_command(command, script, config, timeout)
 }
 
@@ -301,8 +311,11 @@ fn evaluate(script: &str, config_yaml: &str) -> Result<String, ScriptError> {
     let limits = ctx.runtime_limits_mut();
     limits.set_loop_iteration_limit(LOOP_LIMIT);
     limits.set_recursion_limit(RECURSION_LIMIT);
+    let json_literal = serde_json::to_string(&json_in)?
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029");
     let src = format!(
-        "JSON.stringify((function(){{\n{script}\nreturn main(JSON.parse({json_in:?}));\n}})())"
+        "JSON.stringify((function(){{\n{script}\nreturn main(JSON.parse({json_literal}));\n}})())"
     );
     let result = ctx
         .eval(Source::from_bytes(src.as_bytes()))
@@ -358,15 +371,7 @@ mod tests {
     const BASIC: &str = "function main(c) { c['mixed-port'] = 7899; return c; }";
 
     fn worker_command() -> Command {
-        let mut command = Command::new(std::env::current_exe().unwrap());
-        command.args([
-            "--exact",
-            "script_override::tests::worker_process",
-            "--ignored",
-            "--nocapture",
-            "--test-threads=1",
-        ]);
-        command
+        build_worker_command().unwrap()
     }
 
     // Test harness entry only; the parent still runs the production transport,
@@ -380,6 +385,16 @@ mod tests {
             Ok("hang") => {
                 std::thread::sleep(Duration::from_secs(30));
                 std::process::exit(0);
+            }
+            Ok("assert_clean_env") => {
+                let clean = std::env::var_os("CROSSBOW_SECRET_SENTINEL").is_none()
+                    && std::env::var_os("HOME").is_none()
+                    && std::env::var_os("USERPROFILE").is_none();
+                if clean {
+                    script_worker_entry();
+                } else {
+                    std::process::exit(23);
+                }
             }
             _ => script_worker_entry(),
         }
@@ -577,5 +592,26 @@ mod tests {
             parse_worker_output(&format!("{FRAME}{{\"ok\":false,\"kind\":\"budget\"}}")),
             Err(ScriptError::Budget)
         ));
+    }
+
+    #[test]
+    fn worker_command_clears_inherited_environment() {
+        std::env::set_var("CROSSBOW_SECRET_SENTINEL", "must-not-leak");
+        let mut command = worker_command();
+        command.env("CROSSBOW_TEST_WORKER_MODE", "assert_clean_env");
+        let out = run_with_command(command, BASIC, "mixed-port: 7890\n", WORKER_TIMEOUT).unwrap();
+        assert!(out.contains("mixed-port: 7899"));
+    }
+
+    #[test]
+    fn json_literal_handles_special_unicode_and_separators() {
+        let yaml = "note: \"quote\\\\slash\\n🇭🇰\\u2028line\\u2029sep\"\nproxies: []\n";
+        let out = run_script("function main(c) { return c; }", yaml).unwrap();
+        let val: serde_yaml::Value = serde_yaml::from_str(&out).unwrap();
+        let note = val["note"].as_str().unwrap();
+        assert!(note.contains("quote\\slash"));
+        assert!(note.contains("🇭🇰"));
+        assert!(note.contains('\u{2028}'));
+        assert!(note.contains('\u{2029}'));
     }
 }
