@@ -27,6 +27,7 @@ const INSTALL_FILE_SDDL: &str = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FRFX;;;BU)";
 const SERVICE_ONLY_DIR_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 const PIPE_SDDL: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)";
 const MAX_PIPE_INSTANCES: u32 = 8;
+const PIPE_BUFFER_SIZE: u32 = 64 * 1024;
 const MAX_UNAUTHORIZED_GRACE: usize = 2;
 static STOP: AtomicBool = AtomicBool::new(false);
 static STATUS: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
@@ -286,10 +287,55 @@ impl Managed {
     }
 }
 
+enum CoreState {
+    Idle,
+    Starting { owner: String },
+    Running(Managed),
+    Stopping { owner: String },
+}
+
+impl CoreState {
+    fn begin_start(&mut self, owner: &str) -> Result<(), &'static str> {
+        match self {
+            Self::Running(c) if c.owner != owner => return Err("core belongs to another user"),
+            Self::Starting { owner: current } | Self::Stopping { owner: current }
+                if current != owner =>
+            {
+                return Err("core belongs to another user");
+            }
+            Self::Running(_) => return Err("core already running"),
+            Self::Starting { .. } => return Err("core start already in progress"),
+            Self::Stopping { .. } => return Err("core is stopping"),
+            Self::Idle => {}
+        }
+        *self = Self::Starting {
+            owner: owner.to_owned(),
+        };
+        Ok(())
+    }
+}
+
 struct Broker {
     dir: PathBuf,
     runtime: PathBuf,
-    child: Option<Managed>,
+    state: CoreState,
+}
+
+struct StartGuard<'a> {
+    broker: &'a Mutex<Broker>,
+    armed: bool,
+}
+
+impl Drop for StartGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            if let Ok(mut guard) = self.broker.lock() {
+                if matches!(guard.state, CoreState::Starting { .. }) {
+                    guard.state = CoreState::Idle;
+                }
+            }
+        }
+    }
 }
 
 struct BrokerInitError {
@@ -343,162 +389,239 @@ impl Broker {
         Ok(Self {
             dir,
             runtime,
-            child: None,
+            state: CoreState::Idle,
         })
     }
 
     fn reap(&mut self) {
-        if let Some(managed) = self.child.as_ref() {
-            if managed.core.has_exited() {
-                if let Some(managed) = self.child.take() {
-                    managed.cleanup_files();
-                }
+        let exited =
+            matches!(&self.state, CoreState::Running(managed) if managed.core.has_exited());
+        if exited {
+            if let CoreState::Running(managed) = std::mem::replace(&mut self.state, CoreState::Idle)
+            {
+                managed.cleanup_files();
             }
         }
     }
 
     fn stop(&mut self) {
-        if let Some(mut managed) = self.child.take() {
-            managed.core.terminate_and_wait();
-            managed.cleanup_files();
+        if matches!(self.state, CoreState::Running(_)) {
+            if let CoreState::Running(mut managed) =
+                std::mem::replace(&mut self.state, CoreState::Idle)
+            {
+                managed.core.terminate_and_wait();
+                managed.cleanup_files();
+            }
         }
     }
+}
 
-    fn handle_authorized(
-        &mut self,
-        pipe: HANDLE,
-        request: &serde_json::Value,
-    ) -> Result<serde_json::Value, String> {
-        let impersonation = Impersonation::enter(pipe)?;
-        let owner = sid()?;
-        self.reap();
-        if self.child.as_ref().is_some_and(|c| c.owner != owner) {
-            return Err("core belongs to another user".into());
-        }
-        match request.get("cmd").and_then(|c| c.as_str()) {
-            Some("status") => Ok(serde_json::json!({
-                "ok": true,
-                "running": self.child.is_some(),
-                "pid": self.child.as_ref().map(|c| c.core.pid()),
-            })),
-            Some("stop") => {
-                let had = self.child.is_some();
-                drop(impersonation);
-                self.stop();
-                if had {
-                    Ok(serde_json::json!({"ok": true}))
-                } else {
-                    Err("no core".into())
+fn handle_authorized(
+    broker: &Mutex<Broker>,
+    pipe: HANDLE,
+    request: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let impersonation = Impersonation::enter(pipe)?;
+    let owner = sid()?;
+    match request.get("cmd").and_then(|c| c.as_str()) {
+        Some("status") => {
+            drop(impersonation);
+            let mut guard = broker.lock().map_err(|_| "service state poisoned")?;
+            guard.reap();
+            match &guard.state {
+                CoreState::Running(c) if c.owner != owner => {
+                    Err("core belongs to another user".into())
                 }
+                CoreState::Starting { owner: o } | CoreState::Stopping { owner: o }
+                    if o != &owner =>
+                {
+                    Err("core belongs to another user".into())
+                }
+                CoreState::Running(c) => Ok(serde_json::json!({
+                    "ok": true,
+                    "running": true,
+                    "starting": false,
+                    "pid": c.core.pid(),
+                })),
+                CoreState::Starting { .. } => Ok(serde_json::json!({
+                    "ok": true,
+                    "running": false,
+                    "starting": true,
+                    "pid": null,
+                })),
+                CoreState::Stopping { .. } => Ok(serde_json::json!({
+                    "ok": true,
+                    "running": false,
+                    "starting": false,
+                    "stopping": true,
+                    "pid": null,
+                })),
+                CoreState::Idle => Ok(serde_json::json!({
+                    "ok": true,
+                    "running": false,
+                    "starting": false,
+                    "pid": null,
+                })),
             }
-            Some("start") => {
-                if self.child.is_some() {
-                    return Err("core already running".into());
-                }
-                let field = |key| {
-                    request
-                        .get(key)
-                        .and_then(|v| v.as_str())
-                        .map(PathBuf::from)
-                        .ok_or_else(|| format!("missing {key}"))
-                };
-                let binary = field("binary")?.canonicalize().map_err(|e| e.to_string())?;
-                let allowed_raw = self.dir.join(MIHOMO_BIN);
-                no_reparse(&allowed_raw)?;
-                no_reparse(&self.dir.join("wintun.dll"))?;
-                let allowed = allowed_raw.canonicalize().map_err(|e| e.to_string())?;
-                if !same_path(&binary, &allowed) {
-                    return Err(format!("only the installed {MIHOMO_BIN} is allowed"));
-                }
-
-                let source = field("config")?;
-                let base = source.parent().ok_or("invalid config path")?;
-                let bytes = read_limited_nofollow(&source, crate::policy::MAX_CONFIG)?;
-                let sanitized = crate::policy::parse_and_sanitize(&bytes)?;
-                let mut paths = sanitized.provider_paths.clone();
-                paths.extend(
-                    [
-                        "GeoIP.dat",
-                        "GeoSite.dat",
-                        "geoip.metadb",
-                        "geosite.db",
-                        "country.mmdb",
-                        "Country.mmdb",
-                        "ASN.mmdb",
-                    ]
-                    .map(str::to_string),
-                );
-                paths.sort();
-                paths.dedup();
-                let mut assets = Vec::new();
-                let mut total = 0usize;
-                for path in paths {
-                    let input = base.join(&path);
-                    match std::fs::symlink_metadata(&input) {
-                        Ok(_) => {
-                            let bytes = read_limited_nofollow(&input, crate::policy::MAX_ASSET)?;
-                            total += bytes.len();
-                            if total > 128 * 1024 * 1024 {
-                                return Err("provider assets too large".into());
-                            }
-                            assets.push((path, bytes));
+        }
+        Some("stop") => {
+            drop(impersonation);
+            let managed = {
+                let mut guard = broker.lock().map_err(|_| "service state poisoned")?;
+                guard.reap();
+                match &guard.state {
+                    CoreState::Running(c) if c.owner != owner => {
+                        return Err("core belongs to another user".into());
+                    }
+                    CoreState::Starting { owner: o } | CoreState::Stopping { owner: o }
+                        if o != &owner =>
+                    {
+                        return Err("core belongs to another user".into());
+                    }
+                    CoreState::Starting { .. } => {
+                        return Err("core is starting".into());
+                    }
+                    CoreState::Stopping { .. } => {
+                        return Err("core is stopping".into());
+                    }
+                    CoreState::Idle => {
+                        return Err("no core".into());
+                    }
+                    CoreState::Running(_) => {
+                        let stopping = CoreState::Stopping { owner };
+                        match std::mem::replace(&mut guard.state, stopping) {
+                            CoreState::Running(m) => m,
+                            _ => return Err("no core".into()),
                         }
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(e) => return Err(e.to_string()),
                     }
                 }
-                // The supplied path is opened and truncated via a non-reparse handle
-                // while impersonating the caller, never as SYSTEM.
-                let log_path = field("log")?;
-                let log = open_truncated_log_nofollow(&log_path)?;
-                drop(impersonation);
-
-                let internal_port = crate::controller_proxy::reserve_internal_port(&[
-                    sanitized.mixed_port,
-                    sanitized.client_controller.port(),
-                ])?;
-                let internal_addr = internal_port.addr();
-                let internal_secret = crate::controller_proxy::generate_secret()?;
-                let client_controller = sanitized.client_controller;
-                let client_secret = sanitized.client_secret.clone();
-                let proxy = crate::controller_proxy::ControllerProxy::start(
-                    client_controller,
-                    client_secret,
-                    internal_addr,
-                    internal_secret.clone(),
-                )?;
-                let yaml = sanitized.into_yaml_with_controller(internal_addr, &internal_secret)?;
-
-                // A second Windows account must not inherit another user's
-                // provider/cache data or controller configuration.
-                let runtime = self.runtime.join(&owner);
-                ensure_dir_no_reparse(&self.runtime, &runtime)?;
-                restrict_service_only_acl(&runtime)?;
-                for (path, bytes) in assets {
-                    write_service_file(&runtime, &path, &bytes)?;
-                }
-                let config = write_service_file(&runtime, "runtime.yaml", yaml.as_bytes())?;
-                drop(internal_port);
-                let core = match crate::windows_process::spawn_restricted_core(
-                    &allowed, &runtime, &config, log.0,
-                ) {
-                    Ok(core) => core,
-                    Err(e) => {
-                        let _ = delete_file_nofollow(&config);
-                        return Err(e);
-                    }
-                };
-                let pid = core.pid();
-                self.child = Some(Managed {
-                    core,
-                    owner,
-                    runtime_config: config,
-                    _proxy: proxy,
-                });
-                Ok(serde_json::json!({"ok": true, "pid": pid}))
-            }
-            _ => Err("unknown command".into()),
+            };
+            // Keep the reservation until the process, runtime config and proxy
+            // are gone; the next start may reuse all three resources.
+            let mut managed = managed;
+            managed.core.terminate_and_wait();
+            managed.cleanup_files();
+            drop(managed);
+            broker.lock().map_err(|_| "service state poisoned")?.state = CoreState::Idle;
+            Ok(serde_json::json!({"ok": true}))
         }
+        Some("start") => {
+            let (dir, runtime_root) = {
+                let mut guard = broker.lock().map_err(|_| "service state poisoned")?;
+                guard.reap();
+                guard.state.begin_start(&owner)?;
+                (guard.dir.clone(), guard.runtime.clone())
+            };
+            let mut start_guard = StartGuard {
+                broker,
+                armed: true,
+            };
+
+            let field = |key| {
+                request
+                    .get(key)
+                    .and_then(|v| v.as_str())
+                    .map(PathBuf::from)
+                    .ok_or_else(|| format!("missing {key}"))
+            };
+            let binary = field("binary")?.canonicalize().map_err(|e| e.to_string())?;
+            let allowed_raw = dir.join(MIHOMO_BIN);
+            no_reparse(&allowed_raw)?;
+            no_reparse(&dir.join("wintun.dll"))?;
+            let allowed = allowed_raw.canonicalize().map_err(|e| e.to_string())?;
+            if !same_path(&binary, &allowed) {
+                return Err(format!("only the installed {MIHOMO_BIN} is allowed"));
+            }
+
+            let source = field("config")?;
+            let base = source.parent().ok_or("invalid config path")?;
+            let bytes = read_limited_nofollow(&source, crate::policy::MAX_CONFIG)?;
+            let sanitized = crate::policy::parse_and_sanitize(&bytes)?;
+            let mut paths = sanitized.provider_paths.clone();
+            paths.extend(
+                [
+                    "GeoIP.dat",
+                    "GeoSite.dat",
+                    "geoip.metadb",
+                    "geosite.db",
+                    "country.mmdb",
+                    "Country.mmdb",
+                    "ASN.mmdb",
+                ]
+                .map(str::to_string),
+            );
+            paths.sort();
+            paths.dedup();
+            let mut assets = Vec::new();
+            let mut total = 0usize;
+            for path in paths {
+                let input = base.join(&path);
+                match std::fs::symlink_metadata(&input) {
+                    Ok(_) => {
+                        let bytes = read_limited_nofollow(&input, crate::policy::MAX_ASSET)?;
+                        total += bytes.len();
+                        if total > 128 * 1024 * 1024 {
+                            return Err("provider assets too large".into());
+                        }
+                        assets.push((path, bytes));
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+            // The supplied path is opened and truncated via a non-reparse handle
+            // while impersonating the caller, never as SYSTEM.
+            let log_path = field("log")?;
+            let log = open_truncated_log_nofollow(&log_path)?;
+            drop(impersonation);
+
+            let internal_port = crate::controller_proxy::reserve_internal_port(&[
+                sanitized.mixed_port,
+                sanitized.client_controller.port(),
+            ])?;
+            let internal_addr = internal_port.addr();
+            let internal_secret = crate::controller_proxy::generate_secret()?;
+            let client_controller = sanitized.client_controller;
+            let client_secret = sanitized.client_secret.clone();
+            let proxy = crate::controller_proxy::ControllerProxy::start(
+                client_controller,
+                client_secret,
+                internal_addr,
+                internal_secret.clone(),
+            )?;
+            let yaml = sanitized.into_yaml_with_controller(internal_addr, &internal_secret)?;
+
+            // A second Windows account must not inherit another user's
+            // provider/cache data or controller configuration.
+            let runtime = runtime_root.join(&owner);
+            ensure_dir_no_reparse(&runtime_root, &runtime)?;
+            restrict_service_only_acl(&runtime)?;
+            for (path, bytes) in assets {
+                write_service_file(&runtime, &path, &bytes)?;
+            }
+            let config = write_service_file(&runtime, "runtime.yaml", yaml.as_bytes())?;
+            drop(internal_port);
+            let core = match crate::windows_process::spawn_restricted_core(
+                &allowed, &runtime, &config, log.0,
+            ) {
+                Ok(core) => core,
+                Err(e) => {
+                    let _ = delete_file_nofollow(&config);
+                    return Err(e);
+                }
+            };
+            let pid = core.pid();
+            let mut guard = broker.lock().map_err(|_| "service state poisoned")?;
+            guard.state = CoreState::Running(Managed {
+                core,
+                owner,
+                runtime_config: config,
+                _proxy: proxy,
+            });
+            start_guard.armed = false;
+            Ok(serde_json::json!({"ok": true, "pid": pid}))
+        }
+        _ => Err("unknown command".into()),
     }
 }
 
@@ -526,8 +649,8 @@ fn serve(broker: Arc<Mutex<Broker>>, expected_gui: PathBuf) -> Result<(), String
                 open_mode,
                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
                 MAX_PIPE_INSTANCES,
-                8192,
-                8192,
+                PIPE_BUFFER_SIZE,
+                PIPE_BUFFER_SIZE,
                 0,
                 &attributes,
             )
@@ -676,8 +799,7 @@ fn serve_one(
         let line = read_line(pipe, 4096, Duration::from_secs(5))?;
         let request: serde_json::Value =
             serde_json::from_slice(&line).map_err(|_| "invalid request")?;
-        let mut broker = broker.lock().map_err(|_| "service state poisoned")?;
-        broker.handle_authorized(pipe, &request)
+        handle_authorized(broker, pipe, &request)
     })()
     .unwrap_or_else(|error| serde_json::json!({"ok": false, "error": error}));
 
@@ -691,25 +813,67 @@ fn serve_one(
 fn read_line(pipe: HANDLE, limit: usize, timeout: Duration) -> Result<Vec<u8>, String> {
     let deadline = Instant::now() + timeout;
     let mut line = Vec::new();
+    let mut buf = [0u8; 4096];
+    let mut backoff_ms = 1u64;
     loop {
         if STOP.load(Ordering::SeqCst) || Instant::now() >= deadline {
             return Err("service pipe timeout".into());
         }
-        let mut byte = 0u8;
-        let mut read = 0;
-        let ok = unsafe { ReadFile(pipe, &mut byte, 1, &mut read, std::ptr::null_mut()) };
-        if ok != 0 && read == 1 {
-            if byte == b'\n' {
-                return Ok(line);
+        let max_peek = buf.len().min(limit.saturating_sub(line.len()) + 1);
+        let mut peeked = 0u32;
+        let mut avail = 0u32;
+        let ok = unsafe {
+            PeekNamedPipe(
+                pipe,
+                buf.as_mut_ptr().cast(),
+                max_peek as u32,
+                &mut peeked,
+                &mut avail,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            if unsafe { GetLastError() } == ERROR_NO_DATA {
+                std::thread::sleep(Duration::from_millis(backoff_ms));
+                backoff_ms = (backoff_ms * 2).min(5);
+                continue;
             }
-            if line.len() >= limit {
-                return Err("request too large".into());
-            }
-            line.push(byte);
-        } else if unsafe { GetLastError() } == ERROR_NO_DATA || (ok != 0 && read == 0) {
-            std::thread::sleep(Duration::from_millis(10));
-        } else {
             return Err(error());
+        }
+        if peeked == 0 {
+            std::thread::sleep(Duration::from_millis(backoff_ms));
+            backoff_ms = (backoff_ms * 2).min(5);
+            continue;
+        }
+        backoff_ms = 1;
+        let slice = &buf[..peeked as usize];
+        let nl = slice.iter().position(|&b| b == b'\n');
+        let to_read = nl.map_or(slice.len(), |idx| idx + 1);
+        let payload_len = nl.unwrap_or(slice.len());
+        if line.len().saturating_add(payload_len) > limit {
+            return Err("request too large".into());
+        }
+        let mut read = 0u32;
+        let ok = unsafe {
+            ReadFile(
+                pipe,
+                buf.as_mut_ptr(),
+                to_read as u32,
+                &mut read,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(error());
+        }
+        let got = &buf[..read as usize];
+        if let Some(idx) = got.iter().position(|&b| b == b'\n') {
+            line.extend_from_slice(&got[..idx]);
+            return Ok(line);
+        }
+        line.extend_from_slice(got);
+        if line.len() > limit {
+            return Err("request too large".into());
         }
     }
 }
@@ -1018,5 +1182,47 @@ mod tests {
             proc.wait_for_exit_ms(5000),
             "child survived Job Object close"
         );
+    }
+
+    #[test]
+    fn stopping_blocks_start_until_cleanup_releases_the_slot() {
+        let owner = "S-1-5-21-1";
+        let mut state = CoreState::Stopping {
+            owner: owner.into(),
+        };
+        assert_eq!(state.begin_start(owner), Err("core is stopping"));
+        assert_eq!(
+            state.begin_start("S-1-5-21-2"),
+            Err("core belongs to another user")
+        );
+        assert!(matches!(state, CoreState::Stopping { .. }));
+
+        state = CoreState::Idle;
+        assert_eq!(state.begin_start(owner), Ok(()));
+        assert!(matches!(state, CoreState::Starting { owner: current } if current == owner));
+    }
+
+    #[test]
+    fn start_guard_keeps_status_nonblocking_and_resets_to_idle_on_drop() {
+        let scratch = AclScratch::new();
+        let broker = Mutex::new(Broker {
+            dir: scratch.canon_root.clone(),
+            runtime: scratch.canon_root.clone(),
+            state: CoreState::Starting {
+                owner: "S-1-5-21-1".into(),
+            },
+        });
+        {
+            let guard = StartGuard {
+                broker: &broker,
+                armed: true,
+            };
+            let lock = broker.try_lock().unwrap();
+            assert!(matches!(lock.state, CoreState::Starting { .. }));
+            drop(lock);
+            drop(guard);
+        }
+        let lock = broker.lock().unwrap();
+        assert!(matches!(lock.state, CoreState::Idle));
     }
 }

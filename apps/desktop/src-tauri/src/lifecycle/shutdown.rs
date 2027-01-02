@@ -105,44 +105,43 @@ impl ExitState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
-    /// 授权取消时监听仍在，重试成功后才可放行退出。
+    /// 授权取消时不停止内核，重试成功后才释放会话并放行退出。
     #[test]
-    fn failed_restore_keeps_listener_and_allows_retry() {
+    fn failed_restore_keeps_core_running_and_allows_retry() {
         let exit = ExitState::default();
-        let listener = RefCell::new(Some(std::net::TcpListener::bind("127.0.0.1:0").unwrap()));
-        let address = listener.borrow().as_ref().unwrap().local_addr().unwrap();
+        let core_running = Cell::new(true);
+        let session_released = Cell::new(false);
+        let stop = || {
+            assert!(core_running.replace(false), "不能重复停止内核");
+            Ok(())
+        };
+        let release_session = || {
+            assert!(!core_running.get(), "必须先停止内核");
+            session_released.set(true);
+        };
         assert!(exit.begin());
         assert!(exit
             .finish(
                 false,
                 || Err("authorization cancelled".into()),
-                || {
-                    listener.borrow_mut().take();
-                    Ok(())
-                },
-                || panic!("恢复失败不能释放会话"),
+                stop,
+                release_session,
             )
             .is_err());
-        assert!(std::net::TcpStream::connect(address).is_ok());
+        assert!(core_running.get());
+        assert!(!session_released.get());
         assert!(!exit.ready());
         assert!(!exit.begin(), "错误结果交付完成前不能开始另一轮退出");
         exit.cancel();
         assert!(exit.ensure_open().is_ok());
         assert!(exit.begin());
-        exit.finish(
-            false,
-            || Ok(()),
-            || {
-                listener.borrow_mut().take();
-                Ok(())
-            },
-            || {},
-        )
-        .unwrap();
+        exit.finish(false, || Ok(()), stop, release_session)
+            .unwrap();
         assert!(exit.ready());
-        assert!(std::net::TcpStream::connect(address).is_err());
+        assert!(!core_running.get());
+        assert!(session_released.get());
     }
 
     /// 重复退出只产生一次准备，且恢复必须先于停止。

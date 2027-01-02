@@ -62,7 +62,7 @@ class BuildDownloadsTests(unittest.TestCase):
             self.assertEqual(build_desktop.main(), 1)
         self.assertEqual(spawn.call_count, 3)
 
-    def test_macos_dmg_failure_retries_only_bundling(self):
+    def test_macos_dmg_failure_retries_both_bundles_without_rebuilding(self):
         failure = 'failed to bundle project: error running bundle_dmg.sh\n'
         with patch.object(build_desktop.sys, 'platform', 'darwin'), \
              patch.object(build_desktop.subprocess, 'Popen', side_effect=[
@@ -75,7 +75,7 @@ class BuildDownloadsTests(unittest.TestCase):
         self.assertEqual(first[1:3], ['tauri', 'build'])
         self.assertIn('--verbose', first)
         self.assertEqual(retry[1:], ['tauri', 'bundle', '--config',
-                                    'tauri.ci.conf.json', '--bundles', 'dmg', '--verbose'])
+                                    'tauri.ci.conf.json', '--bundles', 'app,dmg', '--verbose'])
         diagnostics.assert_called_once()
 
     def test_repeated_dmg_failure_returns_last_failure(self):

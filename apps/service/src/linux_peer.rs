@@ -142,6 +142,63 @@ pub fn parse_proc_status_uids(status: &str) -> Result<(u32, u32), String> {
     Err("missing Uid line in /proc status".into())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub struct CallerExeInfo {
+    pub path: std::path::PathBuf,
+    pub uid: u32,
+    pub mode: u32,
+    pub is_file: bool,
+    pub nlink: u64,
+    pub dev: u64,
+    pub ino: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub struct InstalledDesktopExe {
+    pub dev: u64,
+    pub ino: u64,
+}
+
+/// Validates the authorizing caller's executable against basic tamper guards.
+/// When a root-owned installed desktop binary exists at `/usr/lib/crossbow/crossbow-desktop`,
+/// strictly pins the caller to that exact `(dev, ino)`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn validate_caller_exe(
+    owner_uid: u32,
+    exe: &CallerExeInfo,
+    installed_desktop: Option<InstalledDesktopExe>,
+) -> Result<(), String> {
+    if !exe.is_file || exe.nlink == 0 {
+        return Err("授权调用程序必须是已落盘的普通文件".into());
+    }
+    if exe.mode & 0o111 == 0 {
+        return Err("授权调用程序必须具有可执行权限".into());
+    }
+    if exe.mode & 0o022 != 0 {
+        return Err("授权调用程序不能被同组或其他用户写入".into());
+    }
+    let path_str = exe.path.to_string_lossy();
+    if path_str.ends_with(" (deleted)")
+        || path_str.starts_with("memfd:")
+        || ["/tmp/", "/var/tmp/", "/dev/shm/", "/run/shm/"]
+            .iter()
+            .any(|prefix| path_str.starts_with(prefix))
+    {
+        return Err("拒绝来自临时目录或已删除/内存文件的授权请求".into());
+    }
+    if exe.uid != 0 && exe.uid != owner_uid {
+        return Err("授权调用程序属主异常".into());
+    }
+    if let Some(installed) = installed_desktop {
+        if exe.uid != 0 || exe.dev != installed.dev || exe.ino != installed.ino {
+            return Err("授权调用程序必须是已安装的 Crossbow 桌面程序".into());
+        }
+    }
+    Ok(())
+}
+
 /// Resolves the Polkit-authorized caller PID from `--authorize`.
 /// Standard `pkexec` uses `execv` so `immediate_ppid` is directly owned by `owner_uid`.
 /// If a parent wrapper left a root `pkexec` process in between, walks one hop to its parent.
@@ -419,5 +476,93 @@ mod tests {
             |_| Ok(1),
         )
         .is_err());
+    }
+
+    #[test]
+    fn validates_caller_executable_policy_and_installed_desktop_pin() {
+        let base = CallerExeInfo {
+            path: PathBuf::from("/usr/lib/crossbow/crossbow-desktop"),
+            uid: 0,
+            mode: 0o755,
+            is_file: true,
+            nlink: 1,
+            dev: 2050,
+            ino: 123456,
+        };
+        let pin = InstalledDesktopExe {
+            dev: 2050,
+            ino: 123456,
+        };
+
+        assert!(validate_caller_exe(1000, &base, Some(pin)).is_ok());
+        assert!(validate_caller_exe(1000, &base, None).is_ok());
+
+        // Portable tarball user-owned non-writable exe allowed only when no root desktop pin exists.
+        let portable = CallerExeInfo {
+            path: PathBuf::from("/home/user/Crossbow/crossbow-desktop"),
+            uid: 1000,
+            ..base.clone()
+        };
+        assert!(validate_caller_exe(1000, &portable, None).is_ok());
+        assert!(validate_caller_exe(1000, &portable, Some(pin)).is_err());
+
+        // Mismatched root binary rejected when installed desktop pin exists.
+        let other_root = CallerExeInfo {
+            ino: 999,
+            ..base.clone()
+        };
+        assert!(validate_caller_exe(1000, &other_root, Some(pin)).is_err());
+
+        for bad in [
+            CallerExeInfo {
+                is_file: false,
+                ..base.clone()
+            },
+            CallerExeInfo {
+                nlink: 0,
+                ..base.clone()
+            },
+            CallerExeInfo {
+                mode: 0o644,
+                ..base.clone()
+            },
+            CallerExeInfo {
+                mode: 0o775,
+                ..base.clone()
+            },
+            CallerExeInfo {
+                mode: 0o757,
+                ..base.clone()
+            },
+            CallerExeInfo {
+                uid: 1001,
+                ..base.clone()
+            },
+            CallerExeInfo {
+                path: PathBuf::from("/tmp/evil"),
+                ..base.clone()
+            },
+            CallerExeInfo {
+                path: PathBuf::from("/var/tmp/evil"),
+                ..base.clone()
+            },
+            CallerExeInfo {
+                path: PathBuf::from("/dev/shm/evil"),
+                ..base.clone()
+            },
+            CallerExeInfo {
+                path: PathBuf::from("/usr/bin/app (deleted)"),
+                ..base.clone()
+            },
+            CallerExeInfo {
+                path: PathBuf::from("memfd:evil"),
+                ..base.clone()
+            },
+        ] {
+            assert!(
+                validate_caller_exe(1000, &bad, None).is_err(),
+                "expected reject for {bad:?}"
+            );
+        }
     }
 }
