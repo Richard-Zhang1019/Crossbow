@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -365,12 +366,12 @@ class SecurityAuditWorkflowTest(unittest.TestCase):
         self.assertNotIn('>/dev/null 2>&1', probe_script)
 
         cases = [
-            (0, '', 0, 'status=enabled', False),
-            (1, 'gh: Dependency graph is not enabled on this repository (HTTP 403)', 0, 'status=disabled', True),
-            (1, 'gh: API rate limit exceeded (HTTP 403)', 1, '', False),
-            (1, 'gh: Bad Gateway (HTTP 502)', 1, '', False),
+            (0, '', 0, False),
+            (1, 'gh: Dependency graph is not enabled on this repository (HTTP 403)', 1, True),
+            (1, 'gh: API rate limit exceeded (HTTP 403)', 1, True),
+            (1, 'gh: Bad Gateway (HTTP 502)', 1, True),
         ]
-        for gh_exit, gh_stderr, expected_exit, expected_output, expect_warning in cases:
+        for gh_exit, gh_stderr, expected_exit, expect_error in cases:
             with self.subTest(gh_exit=gh_exit, gh_stderr=gh_stderr):
                 with tempfile.TemporaryDirectory() as directory:
                     root = Path(directory)
@@ -402,14 +403,54 @@ class SecurityAuditWorkflowTest(unittest.TestCase):
                         capture_output=True,
                     )
                     self.assertEqual(res.returncode, expected_exit, msg=res.stdout + res.stderr)
-                    if expected_output:
-                        self.assertIn(expected_output, gh_out.read_text(encoding='utf-8'))
-                    if expect_warning:
-                        self.assertIn('::warning::', res.stdout)
-                        self.assertIn('Dependency review skipped', gh_sum.read_text(encoding='utf-8'))
-                    if expected_exit != 0:
+                    if expect_error:
                         self.assertIn('::error::', res.stdout)
-                        self.assertEqual(gh_out.read_text(encoding='utf-8'), '')
+                        self.assertIn('Dependency review failed', gh_sum.read_text(encoding='utf-8'))
+
+    def test_security_audit_workflow_is_blocking(self):
+        audit_text = SECURITY_AUDIT_WORKFLOW.read_text(encoding='utf-8')
+        self.assertNotIn('continue-on-error: true', audit_text)
+        self.assertIn('check_security_advisories.py validate-allowlist', audit_text)
+        self.assertIn('check_security_advisories.py cargo', audit_text)
+        self.assertIn('check_security_advisories.py pnpm', audit_text)
+        self.assertIn('check_security_advisories.py" go', audit_text)
+
+    def test_workflows_pin_all_remote_actions_to_full_sha(self):
+        workflows = sorted((Path(__file__).resolve().parents[3] / '.github/workflows').glob('*.yml'))
+        self.assertGreaterEqual(len(workflows), 8)
+        unpinned = []
+        for wf in workflows:
+            for lineno, line in enumerate(wf.read_text(encoding='utf-8').splitlines(), 1):
+                match = re.search(r'uses:\s+([^\s#]+)', line)
+                if not match:
+                    continue
+                ref = match.group(1)
+                if ref.startswith('./'):
+                    continue
+                if not re.fullmatch(r'[^@]+@[0-9a-f]{40}', ref):
+                    unpinned.append(f'{wf.name}:{lineno}:{ref}')
+        self.assertEqual(unpinned, [])
+
+    def test_release_workflow_requires_updater_key_password(self):
+        release_text = RELEASE_WORKFLOW.read_text(encoding='utf-8')
+        self.assertNotIn('TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""', release_text)
+        self.assertIn("'TAURI_SIGNING_PRIVATE_KEY_PASSWORD'", release_text)
+        self.assertGreaterEqual(
+            release_text.count('TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}'),
+            3,
+        )
+
+    def test_site_deploy_scopes_write_permissions_to_deploy_job(self):
+        wf = (Path(__file__).resolve().parents[3] / '.github/workflows/site-deploy.yml').read_text(encoding='utf-8')
+        top_part, jobs_part = wf.split('\njobs:\n', 1)
+        top_perms = top_part.split('\npermissions:\n', 1)[1].split('\nconcurrency:\n', 1)[0]
+        self.assertIn('contents: read', top_perms)
+        self.assertNotIn('pages: write', top_perms)
+        self.assertNotIn('id-token: write', top_perms)
+        self.assertNotIn('actions: write', top_perms)
+        self.assertIn('pages: write', jobs_part)
+        self.assertIn('id-token: write', jobs_part)
+        self.assertIn('actions: write', jobs_part)
 
 
 class AptInstallScriptTest(unittest.TestCase):

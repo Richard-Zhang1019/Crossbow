@@ -7,7 +7,8 @@ name: release
 # 所需 Secrets：
 #   APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID      —— 公证（Apple ID + App 专用密码）
 #   APPLE_CERTIFICATE / APPLE_CERTIFICATE_PASSWORD —— Developer ID 证书 .p12（base64）
-#   TAURI_SIGNING_PRIVATE_KEY                      —— 更新器签名私钥（~/.tauri/crossbow.key 内容）
+#   TAURI_SIGNING_PRIVATE_KEY                      —— 更新器签名私钥（~/.tauri/crossbow.key 内容，需带口令保护）
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD             —— 更新器签名私钥口令（必填，不允许空口令）
 #   NETLIFY_BUILD_HOOK（可选）                      —— 发版后触发 Netlify 官网重建（#990）
 on:
   push:
@@ -41,10 +42,18 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           python3 - <<'PYCODE'
           import os, re
-          required = ['APPLE_CERTIFICATE', 'APPLE_ID', 'APPLE_PASSWORD', 'APPLE_TEAM_ID', 'TAURI_SIGNING_PRIVATE_KEY']
+          required = [
+              'APPLE_CERTIFICATE',
+              'APPLE_ID',
+              'APPLE_PASSWORD',
+              'APPLE_TEAM_ID',
+              'TAURI_SIGNING_PRIVATE_KEY',
+              'TAURI_SIGNING_PRIVATE_KEY_PASSWORD',
+          ]
           missing = [key for key in required if not os.environ.get(key)]
           for key in missing:
               print(f'::error::Missing release secret: {key}')
@@ -53,11 +62,11 @@ jobs:
           if missing:
               raise SystemExit(1)
           PYCODE
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.version || github.ref }}
           fetch-depth: 0
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - id: tag
@@ -91,7 +100,7 @@ jobs:
     env:
       VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.preflight.outputs.commit }}
           fetch-depth: 0
@@ -104,7 +113,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 9
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
@@ -164,7 +173,7 @@ jobs:
         working-directory: apps/desktop
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # 仅签名所在步骤可见，不经 GITHUB_ENV 跨步骤传播
           WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
         run: pnpm tauri build --verbose
@@ -184,7 +193,7 @@ jobs:
           if (-not (Test-Path "target/release/bundle/nsis/*.sig" -ErrorAction SilentlyContinue) -and -not (Get-ChildItem target/release/bundle/nsis -Filter *.sig)) { throw "missing updater signature" }
 
       - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-release-${{ env.VERSION }}
           path: |
@@ -201,7 +210,7 @@ jobs:
     env:
       VERSION: ${{ inputs.version || github.ref_name }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.preflight.outputs.commit }}
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
@@ -212,7 +221,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         with:
           version: 9
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
@@ -228,7 +237,7 @@ jobs:
         run: pnpm tauri build --no-bundle --config '{"bundle":{"createUpdaterArtifacts":false}}'
       - name: Package and verify Linux archive
         run: python3 scripts/ci/package_linux.py --tag "$VERSION"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-release-${{ env.VERSION }}
           path: dist-linux/Crossbow_*_linux_x86_64.tar.gz
@@ -244,7 +253,7 @@ jobs:
     env:
       VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.preflight.outputs.commit }}
 
@@ -256,12 +265,12 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 9
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Download and verify mihomo sidecar
@@ -285,7 +294,7 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: pnpm tauri build
 
       # tauri 只公证 .app；DMG 单独公证 + 装订（离线安装也有有效票据）
@@ -300,7 +309,7 @@ jobs:
         run: bash scripts/ci/verify_macos_release.sh
 
       - name: Upload macOS artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-release-${{ env.VERSION }}
           path: dist-macos/*
@@ -309,7 +318,7 @@ jobs:
 
       - name: Upload failure diagnostics
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-diagnostics-${{ env.VERSION }}
           path: target/ci-diagnostics/
@@ -326,29 +335,29 @@ jobs:
     env:
       VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.preflight.outputs.commit }}
           fetch-depth: 0
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
       - name: Download macOS artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: macos-release-${{ env.VERSION }}
           path: dist-macos/
 
       - name: Download Windows artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-release-${{ env.VERSION }}
           path: dist-windows/
 
       - name: Download Linux artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: linux-release-${{ env.VERSION }}
           path: dist-linux/
@@ -482,7 +491,7 @@ jobs:
           )
 
       - name: Upload verified release assets
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified-release-${{ env.VERSION }}
           path: dist-release/*

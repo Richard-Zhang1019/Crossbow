@@ -8,6 +8,8 @@ on:
       - apps/ios/TunnelCore/go.mod
       - apps/ios/TunnelCore/go.sum
       - .github/workflows/security-audit.yml
+      - .github/security-audit-ignore.json
+      - scripts/ci/check_security_advisories.py
   schedule:
     - cron: "0 4 * * 1"
   workflow_dispatch:
@@ -27,42 +29,40 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check dependency graph
-        id: graph
         env:
           GH_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          if err=$(gh api "repos/${GITHUB_REPOSITORY}/dependency-graph/compare/${BASE_SHA}...${HEAD_SHA}" 2>&1 >/dev/null); then
-            echo "status=enabled" >> "$GITHUB_OUTPUT"
-          else
+          if ! err=$(gh api "repos/${GITHUB_REPOSITORY}/dependency-graph/compare/${BASE_SHA}...${HEAD_SHA}" 2>&1 >/dev/null); then
             err_line=$(printf '%s' "$err" | tr '\r\n' ' ')
-            if grep -Eiq 'dependency graph|dependency review|not enabled|not supported|advanced security' <<< "$err" && ! grep -Eiq 'rate limit' <<< "$err"; then
-              echo "status=disabled" >> "$GITHUB_OUTPUT"
-              echo "::warning::Dependency Graph compare API is unavailable (${err_line}); skipping dependency-review."
-              echo "Dependency review skipped: repository Dependency Graph compare API is unavailable." >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "::error::Dependency Graph compare API check failed unexpectedly: ${err_line}"
-              exit 1
-            fi
+            echo "::error::Dependency Graph compare API check failed: ${err_line}"
+            echo "Dependency review failed: repository Dependency Graph compare API is unavailable or disabled." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           fi
-      - uses: actions/dependency-review-action@v5
-        if: steps.graph.outputs.status == 'enabled'
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
 
   audits:
-    name: Advisory audit report
-    if: github.event_name != 'pull_request'
+    name: Security vulnerability audits
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Validate advisory allowlist
+        run: |
+          python3 scripts/ci/check_security_advisories.py validate-allowlist \
+            --allowlist .github/security-audit-ignore.json
 
       - name: Rust advisory audit
-        continue-on-error: true
         run: |
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
@@ -77,44 +77,47 @@ jobs:
             echo "::error::cargo-audit binary not found in archive"
             exit 1
           fi
-          if ! "$audit_bin" audit; then
-            echo "cargo audit found advisories (see job log); review before the next release." >> "$GITHUB_STEP_SUMMARY"
-          fi
+          report="$tmp/cargo-audit.json"
+          "$audit_bin" audit --json > "$report" || true
+          test -s "$report"
+          python3 scripts/ci/check_security_advisories.py cargo \
+            --input "$report" \
+            --allowlist .github/security-audit-ignore.json \
+            --summary "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
       - name: Core asset digest check (vs GitHub release metadata)
-        continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          if ! python3 scripts/ci/check_core_assets.py --online; then
-            echo "Pinned core SHA-256 differs from the published release digest (see job log); fix engine/download.rs and scripts/ci/download_sidecar.py." >> "$GITHUB_STEP_SUMMARY"
-          fi
+        run: python3 scripts/ci/check_core_assets.py --online
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 9
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: pnpm production audit
-        continue-on-error: true
         run: |
-          if ! pnpm audit --prod --audit-level=high; then
-            echo "pnpm audit found high/critical advisories (see job log)." >> "$GITHUB_STEP_SUMMARY"
-          fi
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          report="$tmp/pnpm-audit.json"
+          pnpm audit --prod --json > "$report" || true
+          test -s "$report"
+          python3 scripts/ci/check_security_advisories.py pnpm \
+            --input "$report" \
+            --allowlist .github/security-audit-ignore.json \
+            --summary "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: apps/ios/TunnelCore/go.mod
           cache-dependency-path: apps/ios/TunnelCore/go.sum
       - name: Go vulnerability check (TunnelCore)
-        continue-on-error: true
         run: |
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           tags="$(sed -n 's/.*-tags=\([^ ]*\).*/\1/p' "$GITHUB_WORKSPACE/scripts/ios/build-core.sh")"
           if [ -z "$tags" ]; then
@@ -130,7 +133,13 @@ jobs:
           status=$?
           set -e
           if [ "$status" -eq 3 ]; then
-            echo "govulncheck found vulnerabilities in TunnelCore (see job log)." >> "$GITHUB_STEP_SUMMARY"
+            report="$tmp/govulncheck.json"
+            GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 govulncheck -tags "$tags" -json ./... > "$report" || true
+            test -s "$report"
+            python3 "$GITHUB_WORKSPACE/scripts/ci/check_security_advisories.py" go \
+              --input "$report" \
+              --allowlist "$GITHUB_WORKSPACE/.github/security-audit-ignore.json" \
+              --summary "$GITHUB_STEP_SUMMARY"
           elif [ "$status" -ne 0 ]; then
             echo "::error::govulncheck failed to scan TunnelCore (exit ${status})"
             echo "govulncheck failed to scan TunnelCore (exit ${status}; see job log)." >> "$GITHUB_STEP_SUMMARY"
@@ -140,5 +149,5 @@ jobs:
       - name: Explain report semantics
         if: always()
         run: |
-          echo "This weekly report is advisory and does not fail the workflow." >> "$GITHUB_STEP_SUMMARY"
-          echo "When the repository dependency graph is enabled, dependency file changes are gated by dependency-review; otherwise this report is advisory." >> "$GITHUB_STEP_SUMMARY"
+          echo "High/critical advisories (and reachable Go vulnerabilities) block CI unless explicitly listed with a reason and future expiry date in .github/security-audit-ignore.json." >> "$GITHUB_STEP_SUMMARY"
+          echo "Dependency Graph compare API failures fail closed." >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,4 @@
+{
+  "$comment": "Temporary allowlist for unfixable High/Critical advisories. Every entry must provide id, ecosystem (cargo|pnpm|go), reason, and expires (YYYY-MM-DD); expired entries fail CI.",
+  "entries": []
+}

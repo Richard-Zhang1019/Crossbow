@@ -47,8 +47,11 @@
 | `APPLE_CERTIFICATE` | Developer ID Application 的 base64 `.p12` |
 | `APPLE_CERTIFICATE_PASSWORD` | `.p12` 导出密码；空密码证书可留空 |
 | `APPLE_ID` / `APPLE_PASSWORD` / `APPLE_TEAM_ID` | Apple ID、App 专用密码和 Team ID，用于公证 |
-| `TAURI_SIGNING_PRIVATE_KEY` | Tauri 更新器私钥；当前按空私钥密码配置 |
+| `TAURI_SIGNING_PRIVATE_KEY` | Tauri 更新器私钥（须为带口令加密的私钥） |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Tauri 更新器私钥口令（`preflight` 必填，禁止空口令，#992） |
 | `NETLIFY_BUILD_HOOK`（可选） | `https://api.netlify.com/build_hooks/...`；`publish` 创建 Release 后与 `site-deploy.yml` 并行触发官网重建（#990） |
+
+为现有空口令私钥补设口令而不改变公钥（无需老版本过渡）：在本地执行 `minisign -C -s ~/.tauri/crossbow.key` 重新加密私钥后，同步更新 GitHub Secrets 中的 `TAURI_SIGNING_PRIVATE_KEY` 与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。若需彻底轮换公私钥对，应先发布一个同时信任新旧公钥的过渡版本，再切换签名私钥与 `tauri.conf.json` 公钥。
 
 证书导入和临时钥匙串由 Tauri bundler 管理，避免重复手动导入造成签名阻塞。凭据只存在检查不验证证书有效期/权限；实际签名与公证步骤会验证。
 
