@@ -46,7 +46,15 @@ pub struct ProfileStatus {
     changes: Option<NodeChanges>,
 }
 #[tauri::command]
-pub fn profile_statuses(state: State<AppState>) -> Vec<ProfileStatus> {
+pub async fn profile_statuses(app: AppHandle) -> Result<Vec<ProfileStatus>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        profile_statuses_blocking(&app.state::<AppState>())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+fn profile_statuses_blocking(state: &AppState) -> Vec<ProfileStatus> {
     let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
     store
         .data()
@@ -226,7 +234,6 @@ fn package_target(data: &crossbow_core::StoreSchema) -> Result<[u8; 32], String>
             &data.custom_groups,
             &data.user_rules,
             &rule_sets,
-            &data.custom_groups,
         ),
     )
     .map_err(|_| "pkg.errorCommit".to_owned())?;

@@ -3,7 +3,15 @@ use crate::*;
 use tauri::{AppHandle, Emitter, State};
 
 #[tauri::command]
-pub(crate) fn active_profile_id(state: State<AppState>) -> Option<String> {
+pub(crate) async fn active_profile_id(app: AppHandle) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        active_profile_id_blocking(&app.state::<AppState>())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+fn active_profile_id_blocking(state: &AppState) -> Option<String> {
     state
         .store
         .lock()
@@ -12,8 +20,15 @@ pub(crate) fn active_profile_id(state: State<AppState>) -> Option<String> {
         .active_profile
         .clone()
 }
+
 #[tauri::command]
-pub(crate) fn list_profiles(state: State<AppState>) -> Vec<Profile> {
+pub(crate) async fn list_profiles(app: AppHandle) -> Result<Vec<Profile>, String> {
+    tauri::async_runtime::spawn_blocking(move || list_profiles_blocking(&app.state::<AppState>()))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn list_profiles_blocking(state: &AppState) -> Vec<Profile> {
     state
         .store
         .lock()

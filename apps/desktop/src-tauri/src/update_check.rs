@@ -150,6 +150,25 @@ fn replace_check(app: &AppHandle, pending: Option<Update>, info: Option<UpdateIn
     should_download
 }
 
+fn run_checker_loop(
+    exit: &crate::lifecycle::shutdown::ExitState,
+    initial_delay: Duration,
+    interval: Duration,
+    mut on_tick: impl FnMut(),
+) {
+    if exit.wait_or_exit(initial_delay) {
+        return;
+    }
+    loop {
+        if exit.ensure_open().is_ok() {
+            on_tick();
+        }
+        if exit.wait_or_exit(interval) {
+            break;
+        }
+    }
+}
+
 /// 后台检查线程：启动 30s 后首查，之后每 6h 一轮；每轮读当前设置。
 pub fn spawn_checker(app: &AppHandle) {
     if !crate::platform::capabilities().app_update {
@@ -157,14 +176,20 @@ pub fn spawn_checker(app: &AppHandle) {
     }
     let h = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(30));
-        loop {
-            let (auto_check, auto_download) = update_settings(&h);
-            if auto_check {
-                let _ = check_once(&h, auto_download, true);
-            }
-            std::thread::sleep(std::time::Duration::from_secs(6 * 3600));
-        }
+        let Some(state) = h.try_state::<crate::AppState>() else {
+            return;
+        };
+        run_checker_loop(
+            &state.exit,
+            Duration::from_secs(30),
+            Duration::from_secs(6 * 3600),
+            || {
+                let (auto_check, auto_download) = update_settings(&h);
+                if auto_check {
+                    let _ = check_once(&h, auto_download, true);
+                }
+            },
+        );
     });
 }
 
@@ -247,15 +272,7 @@ pub fn check_once(
                 notifications::publish(app, notice);
             }
             if auto_download && should_download {
-                let h = app.clone();
-                std::thread::spawn(move || {
-                    if let Err(e) = download_and_prepare(&h) {
-                        eprintln!(
-                            "update auto-download: {}",
-                            crate::notifications::redact(&e.to_string())
-                        );
-                    }
-                });
+                start_download(app);
             }
             Ok(Some(version))
         }
@@ -275,12 +292,58 @@ impl Drop for DownloadingGuard {
     }
 }
 
+fn try_acquire_download() -> Option<DownloadingGuard> {
+    DOWNLOADING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .ok()
+        .map(|_| DownloadingGuard)
+}
+
+#[cfg(test)]
+fn start_download_with<F>(run: F) -> bool
+where
+    F: FnOnce() + Send + 'static,
+{
+    let Some(guard) = try_acquire_download() else {
+        return false;
+    };
+    let spawn_result = std::thread::Builder::new()
+        .name("update-download".into())
+        .spawn(move || {
+            let _reset = guard;
+            run();
+        });
+    spawn_result.is_ok()
+}
+
+/// 原子抢占下载槽后再起线程；若已有下载在进行则直接返回 `false`。
+pub fn start_download(app: &AppHandle) -> bool {
+    let Some(guard) = try_acquire_download() else {
+        return false;
+    };
+    let h = app.clone();
+    std::thread::Builder::new()
+        .name("update-download".into())
+        .spawn(move || {
+            if let Err(e) = download_and_prepare_with_guard(&h, guard) {
+                eprintln!("update download: {}", crate::notifications::redact(&e));
+            }
+        })
+        .is_ok()
+}
+
 /// 下载当前已发现的新版本；完成后置 downloaded=true 并提示重启。
 pub fn download_and_prepare(app: &AppHandle) -> Result<(), String> {
-    if DOWNLOADING.swap(true, Ordering::SeqCst) {
+    let Some(guard) = try_acquire_download() else {
         return Ok(());
-    }
-    let _reset = DownloadingGuard;
+    };
+    download_and_prepare_with_guard(app, guard)
+}
+
+fn download_and_prepare_with_guard(
+    app: &AppHandle,
+    _guard: DownloadingGuard,
+) -> Result<(), String> {
     notifications::publish(
         app,
         Notice::new(Kind::Progress, "update.download", "update-download"),
@@ -597,10 +660,15 @@ mod tests {
         assert!(state.current.is_none());
     }
 
+    static DOWNLOADING_TEST_LOCK: Mutex<()> = Mutex::new(());
+
     /// #558：下载中途 panic（unwind）后 DOWNLOADING 必须被 guard 复位，
     /// 否则「重试下载」从此全部静默 no-op。
     #[test]
     fn downloading_flag_resets_even_when_download_panics() {
+        let _serial = DOWNLOADING_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         DOWNLOADING.store(false, Ordering::SeqCst);
         let panicked = std::panic::catch_unwind(|| {
             let _guard = DownloadingGuard;
@@ -618,5 +686,80 @@ mod tests {
             let _guard = DownloadingGuard;
         }
         assert!(!DOWNLOADING.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn start_download_coalesces_concurrent_triggers() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::{mpsc, Arc};
+
+        let _serial = DOWNLOADING_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        DOWNLOADING.store(false, Ordering::SeqCst);
+
+        let started_count = Arc::new(AtomicUsize::new(0));
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+
+        let first_started = {
+            let started_count = Arc::clone(&started_count);
+            start_download_with(move || {
+                started_count.fetch_add(1, Ordering::SeqCst);
+                entered_tx.send(()).unwrap();
+                release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            })
+        };
+        assert!(first_started);
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        for _ in 0..9 {
+            let started_count = Arc::clone(&started_count);
+            let started = start_download_with(move || {
+                started_count.fetch_add(1, Ordering::SeqCst);
+            });
+            assert!(!started);
+        }
+        assert_eq!(started_count.load(Ordering::SeqCst), 1);
+
+        release_tx.send(()).unwrap();
+        let wait_start = std::time::Instant::now();
+        while DOWNLOADING.load(Ordering::SeqCst) {
+            assert!(wait_start.elapsed() < Duration::from_secs(2));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        let (second_tx, second_rx) = mpsc::channel();
+        assert!(start_download_with(move || {
+            second_tx.send(()).unwrap();
+        }));
+        second_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let wait_start = std::time::Instant::now();
+        while DOWNLOADING.load(Ordering::SeqCst) {
+            assert!(wait_start.elapsed() < Duration::from_secs(2));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn checker_loop_exits_immediately_on_shutdown_despite_long_sleep() {
+        use std::sync::Arc;
+        use std::time::Instant;
+
+        let exit = Arc::new(crate::lifecycle::shutdown::ExitState::default());
+        let loop_exit = Arc::clone(&exit);
+        let started = Instant::now();
+        let handle = std::thread::spawn(move || {
+            run_checker_loop(
+                &loop_exit,
+                Duration::from_secs(60),
+                Duration::from_secs(6 * 3600),
+                || panic!("shutdown during initial delay must skip tick"),
+            );
+        });
+        std::thread::sleep(Duration::from_millis(30));
+        exit.notify_exiting();
+        handle.join().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }

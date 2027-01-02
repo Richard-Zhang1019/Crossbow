@@ -195,21 +195,95 @@ pub(crate) async fn validate_overrides(app: AppHandle) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
-fn validate_overrides_blocking(state: &AppState) -> Result<(), String> {
-    let mut store = state.store.lock().unwrap_or_else(|e| e.into_inner());
-    let failures = crossbow_core::validate_enabled_overrides(store.data());
-    store.transaction(|data| {
-        for (id, err) in &failures {
-            data.set_override_error(id, Some(err.clone()));
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ValidationOverrideStamp {
+    id: String,
+    kind: crossbow_core::OverrideKind,
+    enabled: bool,
+    content: String,
+    last_error: Option<String>,
+}
+
+impl ValidationOverrideStamp {
+    fn capture(over: &crossbow_core::OverrideDef) -> Self {
+        Self {
+            id: over.id.clone(),
+            kind: over.kind,
+            enabled: over.enabled,
+            content: over.content.clone(),
+            last_error: over.last_error.clone(),
         }
-        // 清除本次校验通过的启用覆写的错误；停用的保留原状
-        for o in data.overrides.iter_mut() {
-            if o.enabled && !failures.iter().any(|(id, _)| id == &o.id) {
-                o.last_error = None;
+    }
+
+    fn matches_unchanged(&self, current: &crossbow_core::OverrideDef) -> bool {
+        current.kind == self.kind
+            && current.enabled == self.enabled
+            && current.content == self.content
+            && current.last_error == self.last_error
+    }
+}
+
+fn active_profile_content(data: &crossbow_core::StoreSchema) -> Option<String> {
+    data.active_profile
+        .as_deref()
+        .and_then(|id| data.profiles.iter().find(|p| p.id == id))
+        .map(|p| p.content.clone())
+}
+
+fn validate_overrides_with(
+    store_mutex: &std::sync::Mutex<Store>,
+    run_validation: impl FnOnce(&crossbow_core::StoreSchema) -> Vec<(String, String)>,
+) -> Result<(), String> {
+    let snapshot = {
+        let store = store_mutex.lock().unwrap_or_else(|e| e.into_inner());
+        store.data().clone()
+    };
+    let active_profile = snapshot.active_profile.clone();
+    let active_content = active_profile_content(&snapshot);
+    let before: Vec<ValidationOverrideStamp> = snapshot
+        .overrides
+        .iter()
+        .map(ValidationOverrideStamp::capture)
+        .collect();
+
+    let failures = run_validation(&snapshot);
+
+    {
+        let mut store = store_mutex.lock().unwrap_or_else(|e| e.into_inner());
+        let current = store.data();
+        let profile_unchanged = current.active_profile == active_profile
+            && active_profile_content(current) == active_content;
+        if profile_unchanged {
+            let mut updates: Vec<(String, Option<String>)> = Vec::new();
+            for stamp in &before {
+                if !stamp.enabled {
+                    continue;
+                }
+                let Some(existing) = current.overrides.iter().find(|o| o.id == stamp.id) else {
+                    continue;
+                };
+                if !stamp.matches_unchanged(existing) {
+                    continue;
+                }
+                let next_error = failures
+                    .iter()
+                    .find(|(id, _)| id == &stamp.id)
+                    .map(|(_, err)| err.clone());
+                if existing.last_error != next_error {
+                    updates.push((stamp.id.clone(), next_error));
+                }
+            }
+            if !updates.is_empty() {
+                store.transaction(|data| {
+                    for (id, err) in updates {
+                        data.set_override_error(&id, err);
+                    }
+                    Ok(())
+                })?;
             }
         }
-        Ok(())
-    })?;
+    }
+
     if failures.is_empty() {
         Ok(())
     } else {
@@ -219,6 +293,10 @@ fn validate_overrides_blocking(state: &AppState) -> Result<(), String> {
             failures.len()
         ))
     }
+}
+
+fn validate_overrides_blocking(state: &AppState) -> Result<(), String> {
+    validate_overrides_with(&state.store, crossbow_core::validate_enabled_overrides)
 }
 
 #[tauri::command]
@@ -300,6 +378,156 @@ fn list_overrides_blocking(state: &AppState) -> Result<Vec<crossbow_core::Overri
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{mpsc, Arc, Mutex};
+    use std::time::Duration;
+
+    fn make_override(
+        id: &str,
+        enabled: bool,
+        content: &str,
+        last_error: Option<&str>,
+    ) -> crossbow_core::OverrideDef {
+        crossbow_core::OverrideDef {
+            id: id.into(),
+            name: id.into(),
+            kind: crossbow_core::OverrideKind::Script,
+            enabled,
+            content: content.into(),
+            last_error: last_error.map(str::to_string),
+        }
+    }
+
+    fn make_profile(id: &str, content: &str) -> crossbow_core::Profile {
+        crossbow_core::Profile {
+            id: id.into(),
+            name: id.into(),
+            kind: crossbow_core::ProfileKind::Local,
+            content: content.into(),
+            url: None,
+            override_ids: vec![],
+            update_interval_min: 0,
+            last_updated: None,
+            traffic: None,
+            last_update: None,
+            trust_inbounds: false,
+        }
+    }
+
+    #[test]
+    fn validate_overrides_releases_store_lock_during_execution() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        store
+            .transaction(|data| {
+                data.profiles.push(make_profile("p1", "proxies: []"));
+                data.active_profile = Some("p1".into());
+                data.overrides.push(make_override(
+                    "ov1",
+                    true,
+                    "function main(c){return c;}",
+                    None,
+                ));
+                Ok(())
+            })
+            .unwrap();
+        let store_mutex = Arc::new(Mutex::new(store));
+
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+
+        let store_for_validator = Arc::clone(&store_mutex);
+        let validator = std::thread::spawn(move || {
+            validate_overrides_with(&store_for_validator, |_snapshot| {
+                entered_tx.send(()).unwrap();
+                release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                vec![("ov1".into(), "boom".into())]
+            })
+        });
+
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        // Validation is paused mid-flight; store lock must be immediately acquirable.
+        let guard = store_mutex
+            .try_lock()
+            .expect("store lock must not be held during override validation");
+        assert_eq!(guard.data().overrides[0].id, "ov1");
+        drop(guard);
+
+        release_tx.send(()).unwrap();
+        assert!(validator.join().unwrap().is_err());
+        assert_eq!(
+            store_mutex.lock().unwrap().data().overrides[0]
+                .last_error
+                .as_deref(),
+            Some("boom")
+        );
+    }
+
+    #[test]
+    fn validate_overrides_preserves_concurrent_edits_and_profile_switches() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        store
+            .transaction(|data| {
+                data.profiles.push(make_profile("p1", "proxies: []"));
+                data.profiles.push(make_profile("p2", "proxies: []"));
+                data.active_profile = Some("p1".into());
+                data.overrides
+                    .push(make_override("edited", true, "old", None));
+                data.overrides
+                    .push(make_override("failed", true, "bad", None));
+                data.overrides
+                    .push(make_override("passed", true, "good", Some("stale")));
+                data.overrides
+                    .push(make_override("disabled", false, "off", Some("keep")));
+                Ok(())
+            })
+            .unwrap();
+        let store_mutex = Mutex::new(store);
+
+        let err = validate_overrides_with(&store_mutex, |_snapshot| {
+            // Simulate concurrent edits while JS validation runs outside the lock.
+            store_mutex
+                .lock()
+                .unwrap()
+                .transaction(|data| {
+                    data.overrides[0].content = "new".into();
+                    Ok(())
+                })
+                .unwrap();
+            vec![
+                ("edited".into(), "old error".into()),
+                ("failed".into(), "new error".into()),
+            ]
+        });
+        assert!(err.is_err());
+        {
+            let guard = store_mutex.lock().unwrap();
+            let overrides = &guard.data().overrides;
+            assert_eq!(overrides[0].last_error, None);
+            assert_eq!(overrides[1].last_error.as_deref(), Some("new error"));
+            assert_eq!(overrides[2].last_error, None);
+            assert_eq!(overrides[3].last_error.as_deref(), Some("keep"));
+        }
+
+        // Switching active profile during validation skips writeback altogether.
+        let _ = validate_overrides_with(&store_mutex, |_snapshot| {
+            store_mutex
+                .lock()
+                .unwrap()
+                .transaction(|data| {
+                    data.active_profile = Some("p2".into());
+                    Ok(())
+                })
+                .unwrap();
+            vec![("failed".into(), "stale-profile-error".into())]
+        });
+        assert_eq!(
+            store_mutex.lock().unwrap().data().overrides[1]
+                .last_error
+                .as_deref(),
+            Some("new error")
+        );
+    }
 
     #[test]
     fn override_name_limit_counts_unicode_chars() {

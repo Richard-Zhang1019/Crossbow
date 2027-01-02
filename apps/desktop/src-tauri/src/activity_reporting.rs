@@ -3,6 +3,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -53,6 +54,7 @@ struct Attempt {
 
 pub(crate) struct Reporter {
     path: PathBuf,
+    enabled: AtomicBool,
     state: Mutex<DailyState>,
 }
 
@@ -68,14 +70,16 @@ impl Reporter {
             // An unreadable preference must not override a possible opt-out.
             Err(_) => DailyState::default(),
         };
+        let enabled = state.enabled;
         Self {
             path,
+            enabled: AtomicBool::new(enabled),
             state: Mutex::new(state),
         }
     }
 
     pub(crate) fn enabled(&self) -> bool {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).enabled
+        self.enabled.load(Ordering::Acquire)
     }
 
     pub(crate) fn set_enabled(&self, enabled: bool) -> io::Result<()> {
@@ -87,6 +91,7 @@ impl Reporter {
             };
             self.save(&next)?;
             *state = next;
+            self.enabled.store(enabled, Ordering::Release);
         }
         Ok(())
     }
@@ -205,11 +210,26 @@ fn send(attempt: &Attempt, version: &str) -> bool {
         .is_ok_and(|response| response.status() == 204)
 }
 
+fn run_reporting_loop(
+    exit: &crate::lifecycle::shutdown::ExitState,
+    interval: Duration,
+    mut on_tick: impl FnMut(),
+) {
+    while !exit.ready() {
+        if exit.ensure_open().is_ok() {
+            on_tick();
+        }
+        if exit.wait_or_exit(interval) {
+            break;
+        }
+    }
+}
+
 pub(crate) fn spawn(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         let state = app.state::<AppState>();
-        while state.exit.ensure_open().is_ok() {
+        run_reporting_loop(&state.exit, REPORT_LOOP_TICK, || {
             if let Some(attempt) = state
                 .activity_reporting
                 .reserve(now_secs(), || mixed_port_when_proxy_ready(&state))
@@ -221,8 +241,7 @@ pub(crate) fn spawn(app: &AppHandle) {
                     state.activity_reporting.record_success(&attempt);
                 }
             }
-            std::thread::sleep(REPORT_LOOP_TICK);
-        }
+        });
     });
 }
 
@@ -316,5 +335,35 @@ mod tests {
         assert_ne!(next.daily_id, first.daily_id);
         assert_eq!(next.route, Route::Direct);
         assert!(reporter.reserve(midnight - 1, || Some(7898)).is_none());
+    }
+
+    #[test]
+    fn reporting_loop_exits_immediately_on_shutdown_and_survives_cancelled_exit() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Arc;
+        use std::time::Instant;
+
+        let exit = Arc::new(crate::lifecycle::shutdown::ExitState::default());
+        let ticks = Arc::new(AtomicUsize::new(0));
+        // A cancelled exit preparation should keep the loop alive and skip ticks while preparing.
+        let loop_exit = Arc::clone(&exit);
+        let loop_ticks = Arc::clone(&ticks);
+        let handle = std::thread::spawn(move || {
+            run_reporting_loop(&loop_exit, Duration::from_secs(60), || {
+                loop_ticks.fetch_add(1, Ordering::SeqCst);
+            });
+        });
+
+        let wait_started = Instant::now();
+        while ticks.load(Ordering::SeqCst) == 0 {
+            assert!(wait_started.elapsed() < Duration::from_secs(2));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(exit.begin());
+        exit.cancel();
+        let started = Instant::now();
+        exit.notify_exiting();
+        handle.join().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }

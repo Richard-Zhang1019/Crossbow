@@ -6,7 +6,7 @@
 //! 连接断开（内核重启中）自动重连。
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -24,15 +24,45 @@ mod ws;
 
 use connections::{parse_connections, FullConnectionsSnapshot};
 pub use connections::{ConnPayload, ConnQuery};
-use ws::{read_loop, ws_target, WS_STALE_RECONNECT};
+use ws::{read_loop, ws_target, StopSignal, WS_STALE_RECONNECT};
 
 pub const EV_TRAFFIC: &str = "traffic://data";
 pub const EV_CONNECTIONS: &str = "connections://data";
 pub const EV_LOGS: &str = "logs://data";
 pub const EV_LOG_STATUS: &str = "logs://status";
 
-/// 每通道订阅态：活跃标志 + 最近活动时间（冻结判定用，#111）。
-type ChannelSubscriptions = HashMap<&'static str, (Arc<AtomicBool>, Arc<Mutex<Instant>>)>;
+type PendingReader = (
+    Arc<StopSignal>,
+    Arc<Mutex<Instant>>,
+    Box<dyn FnOnce(Arc<StopSignal>, Arc<Mutex<Instant>>) + Send + 'static>,
+);
+
+struct ChannelEntry {
+    stop: Arc<StopSignal>,
+    last_seen: Arc<Mutex<Instant>>,
+    running: bool,
+    pending: Option<PendingReader>,
+}
+
+/// 每通道单工作线程状态表：重订时合并待启动任务，不叠加新线程。
+type ChannelSubscriptions = Arc<Mutex<HashMap<&'static str, ChannelEntry>>>;
+
+struct ChannelWorkerGuard {
+    active: ChannelSubscriptions,
+    name: &'static str,
+    armed: bool,
+}
+
+impl Drop for ChannelWorkerGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            let mut map = self.active.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(entry) = map.get_mut(self.name) {
+                entry.running = false;
+            }
+        }
+    }
+}
 
 /// connections 快照推送间隔下限（mihomo 原生 1Hz）。
 const CONN_MIN_INTERVAL: Duration = Duration::from_millis(1000);
@@ -50,10 +80,9 @@ struct ConnectionsState {
 
 #[derive(Default)]
 pub struct WsHub {
-    /// channel 名 → (活跃标志, 最近一条消息时刻)。false = 已请求退订，读线程自行退出。
-    /// 重订同Channel时旧标志被置 false（读线程最迟约 2 秒退出），新读线程顶替——
-    /// 「订阅还在但已死/连着旧端口」的冻结形态由此自愈。
-    active: Mutex<ChannelSubscriptions>,
+    /// channel 名 → 单工作线程槽 + 当前取消信号 + 最近消息时刻。
+    /// 重订同通道时立即取消旧读线程并将新任务写入 pending 槽，严格保证每通道最多 1 线程。
+    active: ChannelSubscriptions,
     /// 页面订阅意图：channel 名 → 订阅方集合。订阅方是页面实例标识
     /// （前端挂载时生成、卸载时移除）。多页面可共享同一通道（概览与
     /// 连接页都订 connections）——只有最后一个订阅方离开才移除意图并
@@ -73,8 +102,24 @@ pub struct WsHub {
 }
 
 impl WsHub {
+    fn wake_all_readers(&self) {
+        let stops: Vec<Arc<StopSignal>> = self
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .map(|entry| entry.stop.clone())
+            .collect();
+        for stop in stops {
+            stop.notify_wake();
+        }
+    }
+
     pub fn set_generation(&self, generation: u64) {
-        self.generation.fetch_max(generation, Ordering::Release);
+        let prev = self.generation.fetch_max(generation, Ordering::Release);
+        if generation > prev {
+            self.wake_all_readers();
+        }
     }
 
     /// 推进会话代次并校验传入句柄未过期；仅严格落后于当前代次时拒绝。
@@ -95,7 +140,10 @@ impl WsHub {
                 Ordering::AcqRel,
                 Ordering::Acquire,
             ) {
-                Ok(_) => return true,
+                Ok(_) => {
+                    self.wake_all_readers();
+                    return true;
+                }
                 Err(actual) => current = actual,
             }
         }
@@ -114,38 +162,99 @@ impl WsHub {
         }
     }
 
-    fn subscribe<F>(&self, name: &'static str, spawn_reader: F) -> Result<(), String>
+    fn subscribe<F>(&self, name: &'static str, run_reader: F) -> Result<(), String>
     where
-        F: FnOnce(Arc<AtomicBool>, Arc<Mutex<Instant>>) + Send + 'static,
+        F: FnOnce(Arc<StopSignal>, Arc<Mutex<Instant>>) + Send + 'static,
     {
         let mut map = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((flag, _)) = map.get(name) {
-            if flag.load(Ordering::SeqCst) {
-                // 旧读线程仍在：请它退场（重订永远以最新 URL/回调为准）
-                flag.store(false, Ordering::SeqCst);
-            }
-        }
-        let flag = Arc::new(AtomicBool::new(true));
+        let stop = Arc::new(StopSignal::new());
         let last_seen = Arc::new(Mutex::new(Instant::now()));
-        map.insert(name, (flag.clone(), last_seen.clone()));
+        let task: PendingReader = (stop.clone(), last_seen.clone(), Box::new(run_reader));
+        let should_spawn = if let Some(entry) = map.get_mut(name) {
+            entry.stop.cancel();
+            entry.stop = stop;
+            entry.last_seen = last_seen;
+            entry.pending = Some(task);
+            if entry.running {
+                false
+            } else {
+                entry.running = true;
+                true
+            }
+        } else {
+            map.insert(
+                name,
+                ChannelEntry {
+                    stop,
+                    last_seen,
+                    running: true,
+                    pending: Some(task),
+                },
+            );
+            true
+        };
         drop(map);
-        spawn_reader(flag, last_seen);
+        if !should_spawn {
+            return Ok(());
+        }
+        let active = self.active.clone();
+        let spawned = std::thread::Builder::new()
+            .name(format!("ws-{name}"))
+            .spawn(move || {
+                let mut guard = ChannelWorkerGuard {
+                    active: active.clone(),
+                    name,
+                    armed: true,
+                };
+                loop {
+                    let next = {
+                        let mut map = active.lock().unwrap_or_else(|e| e.into_inner());
+                        let Some(entry) = map.get_mut(name) else {
+                            guard.armed = false;
+                            return;
+                        };
+                        match entry.pending.take() {
+                            Some(task) => Some(task),
+                            None => {
+                                entry.running = false;
+                                guard.armed = false;
+                                None
+                            }
+                        }
+                    };
+                    let Some((task_stop, task_last_seen, task_fn)) = next else {
+                        break;
+                    };
+                    if !task_stop.is_active() {
+                        continue;
+                    }
+                    task_fn(task_stop, task_last_seen);
+                }
+            });
+        if spawned.is_err() {
+            let mut map = self.active.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(entry) = map.get_mut(name) {
+                entry.running = false;
+                entry.pending = None;
+            }
+            return Err(format!("failed to spawn ws worker for {name}"));
+        }
         Ok(())
     }
 
     /// Serialize page reader installation with the final release. A watchdog
     /// or controller lookup may finish after the page has already left; it must
     /// neither resurrect an unwanted channel nor race a release stopping it.
-    fn subscribe_page<F>(&self, name: &'static str, spawn_reader: F) -> Result<(), String>
+    fn subscribe_page<F>(&self, name: &'static str, run_reader: F) -> Result<(), String>
     where
-        F: FnOnce(Arc<AtomicBool>, Arc<Mutex<Instant>>) + Send + 'static,
+        F: FnOnce(Arc<StopSignal>, Arc<Mutex<Instant>>) + Send + 'static,
     {
         let wanted = self.wanted.lock().unwrap_or_else(|e| e.into_inner());
         if !wanted.contains_key(name) {
             return Ok(());
         }
         // Lock order is always wanted -> active, including release/staleness.
-        let result = self.subscribe(name, spawn_reader);
+        let result = self.subscribe(name, run_reader);
         drop(wanted);
         result
     }
@@ -209,7 +318,13 @@ impl WsHub {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(name)
-            .map(|(_, t)| t.lock().unwrap_or_else(|e| e.into_inner()).elapsed())
+            .map(|entry| {
+                entry
+                    .last_seen
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .elapsed()
+            })
     }
 
     /// 页面通道退订：移除订阅方自己的意图。最后一个订阅方离开才移除
@@ -301,13 +416,14 @@ impl WsHub {
 
     /// 停掉指定通道的读线程（若有）。
     fn stop_reader(&self, name: &str) {
-        if let Some((flag, _)) = self
+        if let Some(entry) = self
             .active
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .get(name)
+            .get_mut(name)
         {
-            flag.store(false, Ordering::SeqCst);
+            entry.pending = None;
+            entry.stop.cancel();
         }
     }
 
@@ -323,13 +439,14 @@ impl WsHub {
     }
 
     pub fn unsubscribe_all(&self) {
-        for (flag, _) in self
+        for entry in self
             .active
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .values()
+            .values_mut()
         {
-            flag.store(false, Ordering::SeqCst);
+            entry.pending = None;
+            entry.stop.cancel();
         }
         let mut state = self
             .connections_state
@@ -357,29 +474,27 @@ impl WsHub {
         let url = ws_target(&handle.endpoint, &handle.secret, "/traffic");
         let expected_gen = handle.generation;
         let current_gen = self.generation.clone();
-        self.subscribe("traffic-tray", move |flag, last_seen| {
-            std::thread::spawn(move || {
-                read_loop(
-                    &endpoint,
-                    expected_pid,
-                    &url,
-                    flag,
-                    expected_gen,
-                    current_gen,
-                    Some(WS_STALE_RECONNECT),
-                    Some(last_seen),
-                    None,
-                    |msg| {
-                        if let Some(Message::Text(txt)) = msg {
-                            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
-                                let up = v.get("up").and_then(|x| x.as_u64()).unwrap_or(0);
-                                let down = v.get("down").and_then(|x| x.as_u64()).unwrap_or(0);
-                                on_tick(up, down);
-                            }
+        self.subscribe("traffic-tray", move |stop, last_seen| {
+            read_loop(
+                &endpoint,
+                expected_pid,
+                &url,
+                stop,
+                expected_gen,
+                current_gen,
+                Some(WS_STALE_RECONNECT),
+                Some(last_seen),
+                None,
+                |msg| {
+                    if let Some(Message::Text(txt)) = msg {
+                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
+                            let up = v.get("up").and_then(|x| x.as_u64()).unwrap_or(0);
+                            let down = v.get("down").and_then(|x| x.as_u64()).unwrap_or(0);
+                            on_tick(up, down);
                         }
-                    },
-                );
-            });
+                    }
+                },
+            );
         })
     }
 
@@ -402,25 +517,23 @@ impl WsHub {
         let url = ws_target(&handle.endpoint, &handle.secret, "/connections");
         let expected_gen = handle.generation;
         let current_gen = self.generation.clone();
-        self.subscribe("stats-connections", move |flag, last_seen| {
-            std::thread::spawn(move || {
-                read_loop(
-                    &endpoint,
-                    expected_pid,
-                    &url,
-                    flag,
-                    expected_gen,
-                    current_gen,
-                    Some(WS_STALE_RECONNECT),
-                    Some(last_seen),
-                    None,
-                    |msg| {
-                        if let Some(Message::Text(txt)) = msg {
-                            on_frame(&txt);
-                        }
-                    },
-                );
-            });
+        self.subscribe("stats-connections", move |stop, last_seen| {
+            read_loop(
+                &endpoint,
+                expected_pid,
+                &url,
+                stop,
+                expected_gen,
+                current_gen,
+                Some(WS_STALE_RECONNECT),
+                Some(last_seen),
+                None,
+                |msg| {
+                    if let Some(Message::Text(txt)) = msg {
+                        on_frame(&txt);
+                    }
+                },
+            );
         })
     }
 
@@ -441,27 +554,25 @@ impl WsHub {
         let url = ws_target(&handle.endpoint, &handle.secret, "/traffic");
         let expected_gen = handle.generation;
         let current_gen = self.generation.clone();
-        self.subscribe_page("traffic", move |flag, last_seen| {
-            std::thread::spawn(move || {
-                read_loop(
-                    &endpoint,
-                    expected_pid,
-                    &url,
-                    flag,
-                    expected_gen,
-                    current_gen,
-                    Some(WS_STALE_RECONNECT),
-                    Some(last_seen),
-                    None,
-                    |msg| {
-                        if let Some(Message::Text(txt)) = msg {
-                            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
-                                emit(EV_TRAFFIC, v);
-                            }
+        self.subscribe_page("traffic", move |stop, last_seen| {
+            read_loop(
+                &endpoint,
+                expected_pid,
+                &url,
+                stop,
+                expected_gen,
+                current_gen,
+                Some(WS_STALE_RECONNECT),
+                Some(last_seen),
+                None,
+                |msg| {
+                    if let Some(Message::Text(txt)) = msg {
+                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
+                            emit(EV_TRAFFIC, v);
                         }
-                    },
-                );
-            });
+                    }
+                },
+            );
         })
     }
 
@@ -489,54 +600,52 @@ impl WsHub {
             .contains_key("connection-processes")
             .then(|| self.connection_process_lookup.clone());
         let conn_state = self.connections_state.clone();
-        let result = self.subscribe("connections", move |flag, last_seen| {
-            std::thread::spawn(move || {
-                let mut last_emit = Instant::now() - CONN_MIN_INTERVAL;
-                read_loop(
-                    &endpoint,
-                    expected_pid,
-                    &url,
-                    flag.clone(),
-                    expected_gen,
-                    current_gen,
-                    Some(WS_STALE_RECONNECT),
-                    Some(last_seen),
-                    None,
-                    |msg| {
-                        if let Some(Message::Text(txt)) = msg {
-                            if last_emit.elapsed() < CONN_MIN_INTERVAL {
+        let result = self.subscribe("connections", move |stop, last_seen| {
+            let mut last_emit = Instant::now() - CONN_MIN_INTERVAL;
+            read_loop(
+                &endpoint,
+                expected_pid,
+                &url,
+                stop.clone(),
+                expected_gen,
+                current_gen,
+                Some(WS_STALE_RECONNECT),
+                Some(last_seen),
+                None,
+                |msg| {
+                    if let Some(Message::Text(txt)) = msg {
+                        if last_emit.elapsed() < CONN_MIN_INTERVAL {
+                            return;
+                        }
+                        let snapshot = {
+                            let mut lookup = process_lookup.as_ref().map(|lookup| {
+                                lookup.lock().unwrap_or_else(|error| error.into_inner())
+                            });
+                            if !stop.is_active() {
                                 return;
                             }
-                            let snapshot = {
-                                let mut lookup = process_lookup.as_ref().map(|lookup| {
-                                    lookup.lock().unwrap_or_else(|error| error.into_inner())
-                                });
-                                if !flag.load(Ordering::SeqCst) {
+                            parse_connections(&txt, lookup.as_deref_mut())
+                        };
+                        if let Some(snapshot) = snapshot {
+                            let payload = {
+                                let mut state =
+                                    conn_state.lock().unwrap_or_else(|e| e.into_inner());
+                                if !stop.is_active() {
                                     return;
                                 }
-                                parse_connections(&txt, lookup.as_deref_mut())
+                                state.latest = Some(snapshot);
+                                state.latest.as_ref().and_then(|latest| {
+                                    serde_json::to_value(latest.project(&state.query)).ok()
+                                })
                             };
-                            if let Some(snapshot) = snapshot {
-                                let payload = {
-                                    let mut state =
-                                        conn_state.lock().unwrap_or_else(|e| e.into_inner());
-                                    if !flag.load(Ordering::SeqCst) {
-                                        return;
-                                    }
-                                    state.latest = Some(snapshot);
-                                    state.latest.as_ref().and_then(|latest| {
-                                        serde_json::to_value(latest.project(&state.query)).ok()
-                                    })
-                                };
-                                if let Some(payload) = payload {
-                                    last_emit = Instant::now();
-                                    emit(EV_CONNECTIONS, payload);
-                                }
+                            if let Some(payload) = payload {
+                                last_emit = Instant::now();
+                                emit(EV_CONNECTIONS, payload);
                             }
                         }
-                    },
-                );
-            });
+                    }
+                },
+            );
         });
         drop(wanted);
         result
@@ -559,7 +668,7 @@ impl WsHub {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .get("logs-cache")
-                .is_some_and(|(flag, _)| flag.load(Ordering::SeqCst))
+                .is_some_and(|entry| entry.stop.is_active())
         {
             return Ok(());
         }
@@ -575,49 +684,47 @@ impl WsHub {
         let url = ws_target(&handle.endpoint, &handle.secret, "/logs?level=info");
         let expected_gen = handle.generation;
         let current_gen = self.generation.clone();
-        self.subscribe("logs-cache", move |flag, _last_seen| {
-            std::thread::spawn(move || {
-                let mut batch: Vec<crate::diagnostics::log_cache::Entry> = Vec::new();
-                let mut last_flush = Instant::now();
-                let mut on_status = |connected| {
-                    let status = cache.lock().unwrap_or_else(|e| e.into_inner()).set_connected(log_gen, connected);
-                    if let Some(status) = status {
-                        if wanted.lock().unwrap_or_else(|e| e.into_inner()).contains_key("logs") {
-                            emit(EV_LOG_STATUS, serde_json::json!({ "connected": status.connected, "generation": status.generation }));
-                            // Drain cached entries missed just before reconnect;
-                            // client sequence IDs remove any overlap with live batches.
-                            if connected {
-                                let snapshot = cache.lock().unwrap_or_else(|e| e.into_inner()).snapshot();
-                                if !snapshot.entries.is_empty() { emit(EV_LOGS, serde_json::json!(snapshot.entries)); }
-                            }
+        self.subscribe("logs-cache", move |stop, _last_seen| {
+            let mut batch: Vec<crate::diagnostics::log_cache::Entry> = Vec::new();
+            let mut last_flush = Instant::now();
+            let mut on_status = |connected| {
+                let status = cache.lock().unwrap_or_else(|e| e.into_inner()).set_connected(log_gen, connected);
+                if let Some(status) = status {
+                    if wanted.lock().unwrap_or_else(|e| e.into_inner()).contains_key("logs") {
+                        emit(EV_LOG_STATUS, serde_json::json!({ "connected": status.connected, "generation": status.generation }));
+                        // Drain cached entries missed just before reconnect;
+                        // client sequence IDs remove any overlap with live batches.
+                        if connected {
+                            let snapshot = cache.lock().unwrap_or_else(|e| e.into_inner()).snapshot();
+                            if !snapshot.entries.is_empty() { emit(EV_LOGS, serde_json::json!(snapshot.entries)); }
                         }
                     }
-                };
-                read_loop(&endpoint, expected_pid, &url, flag, expected_gen, current_gen, None, None, Some(&mut on_status), |msg| {
-                    if let Some(Message::Text(txt)) = msg {
-                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
-                            if let Some(entry) = cache.lock().unwrap_or_else(|e| e.into_inner()).append(log_gen, &v) {
-                                batch.push(entry);
-                            }
+                }
+            };
+            read_loop(&endpoint, expected_pid, &url, stop, expected_gen, current_gen, None, None, Some(&mut on_status), |msg| {
+                if let Some(Message::Text(txt)) = msg {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
+                        if let Some(entry) = cache.lock().unwrap_or_else(|e| e.into_inner()).append(log_gen, &v) {
+                            batch.push(entry);
                         }
                     }
-                    // Flush even when the core sends just one line, then goes
-                    // quiet. Previously the next message was required to flush.
-                    if !batch.is_empty()
-                        && (last_flush.elapsed() >= LOG_FLUSH_INTERVAL
-                            || batch.len() >= LOG_FLUSH_COUNT)
-                    {
-                        let entries = std::mem::take(&mut batch);
-                        if wanted.lock().unwrap_or_else(|e| e.into_inner()).contains_key("logs") {
-                            emit(EV_LOGS, serde_json::json!(entries));
-                        }
-                        last_flush = Instant::now();
+                }
+                // Flush even when the core sends just one line, then goes
+                // quiet. Previously the next message was required to flush.
+                if !batch.is_empty()
+                    && (last_flush.elapsed() >= LOG_FLUSH_INTERVAL
+                        || batch.len() >= LOG_FLUSH_COUNT)
+                {
+                    let entries = std::mem::take(&mut batch);
+                    if wanted.lock().unwrap_or_else(|e| e.into_inner()).contains_key("logs") {
+                        emit(EV_LOGS, serde_json::json!(entries));
                     }
-                });
-                if !batch.is_empty() && wanted.lock().unwrap_or_else(|e| e.into_inner()).contains_key("logs") {
-                    emit(EV_LOGS, serde_json::json!(batch));
+                    last_flush = Instant::now();
                 }
             });
+            if !batch.is_empty() && wanted.lock().unwrap_or_else(|e| e.into_inner()).contains_key("logs") {
+                emit(EV_LOGS, serde_json::json!(batch));
+            }
         })
     }
 
@@ -659,33 +766,29 @@ impl WsHub {
         let url = ws_target(&handle.endpoint, &handle.secret, "/logs?level=info");
         let expected_gen = handle.generation;
         let current_gen = self.generation.clone();
-        self.subscribe("logs-file", move |flag, _last_seen| {
-            std::thread::spawn(move || {
-                read_loop(
-                    &endpoint,
-                    expected_pid,
-                    &url,
-                    flag,
-                    expected_gen,
-                    current_gen,
-                    None,
-                    None,
-                    None,
-                    |msg| {
-                        if let Some(Message::Text(txt)) = msg {
-                            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
-                                let level =
-                                    v.get("type").and_then(|x| x.as_str()).unwrap_or("info");
-                                let payload =
-                                    v.get("payload").and_then(|x| x.as_str()).unwrap_or("");
-                                if !payload.is_empty() {
-                                    sink(level, payload);
-                                }
+        self.subscribe("logs-file", move |stop, _last_seen| {
+            read_loop(
+                &endpoint,
+                expected_pid,
+                &url,
+                stop,
+                expected_gen,
+                current_gen,
+                None,
+                None,
+                None,
+                |msg| {
+                    if let Some(Message::Text(txt)) = msg {
+                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
+                            let level = v.get("type").and_then(|x| x.as_str()).unwrap_or("info");
+                            let payload = v.get("payload").and_then(|x| x.as_str()).unwrap_or("");
+                            if !payload.is_empty() {
+                                sink(level, payload);
                             }
                         }
-                    },
-                );
-            });
+                    }
+                },
+            );
         })
     }
 }

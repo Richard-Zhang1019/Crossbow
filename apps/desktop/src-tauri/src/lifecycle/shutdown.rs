@@ -1,6 +1,7 @@
 //! 可取消的退出准备：恢复网络成功后才停止内核，失败后允许重试。
 
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
 const IDLE: u8 = 0;
@@ -40,30 +41,73 @@ pub(crate) fn await_exit_reply(
     }
 }
 
-#[derive(Default)]
-pub(crate) struct ExitState(AtomicU8);
+pub(crate) struct ExitState {
+    state: AtomicU8,
+    wake_lock: Mutex<()>,
+    wake_cv: Condvar,
+}
+
+impl Default for ExitState {
+    fn default() -> Self {
+        Self {
+            state: AtomicU8::new(IDLE),
+            wake_lock: Mutex::new(()),
+            wake_cv: Condvar::new(),
+        }
+    }
+}
 
 impl ExitState {
     /// 同一时刻只启动一个退出准备任务。
     pub(crate) fn begin(&self) -> bool {
-        self.0
+        self.state
             .compare_exchange(IDLE, PREPARING, Ordering::SeqCst, Ordering::SeqCst)
             .is_ok()
     }
 
     /// 只允许准备完成后的第二次退出请求真正结束进程。
     pub(crate) fn ready(&self) -> bool {
-        self.0.load(Ordering::SeqCst) == READY
+        self.state.load(Ordering::SeqCst) == READY
     }
 
     /// 已有一轮退出准备正在进行。
     pub(crate) fn preparing(&self) -> bool {
-        self.0.load(Ordering::SeqCst) == PREPARING
+        self.state.load(Ordering::SeqCst) == PREPARING
+    }
+
+    /// 标记进程进入退出阶段并立即唤醒所有后台等待线程。
+    pub(crate) fn notify_exiting(&self) {
+        let _guard = self.wake_lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.state.store(READY, Ordering::SeqCst);
+        self.wake_cv.notify_all();
+    }
+
+    /// 等待指定时长，或一旦进程进入退出状态（READY）立刻返回 `true`。
+    pub(crate) fn wait_or_exit(&self, duration: Duration) -> bool {
+        let mut guard = self.wake_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if self.state.load(Ordering::SeqCst) == READY {
+            return true;
+        }
+        let deadline = std::time::Instant::now() + duration;
+        loop {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return self.state.load(Ordering::SeqCst) == READY;
+            }
+            let (next_guard, _) = self
+                .wake_cv
+                .wait_timeout(guard, remaining)
+                .unwrap_or_else(|e| e.into_inner());
+            guard = next_guard;
+            if self.state.load(Ordering::SeqCst) == READY {
+                return true;
+            }
+        }
     }
 
     /// 仅在进入内核事务时检查，不打断已经取得操作锁的事务。
     pub(crate) fn ensure_open(&self) -> Result<(), String> {
-        if self.0.load(Ordering::SeqCst) == IDLE {
+        if self.state.load(Ordering::SeqCst) == IDLE {
             Ok(())
         } else {
             Err(crate::tr_msg(
@@ -76,7 +120,9 @@ impl ExitState {
 
     /// 恢复失败或安装器启动失败时，重新开放操作与退出重试。
     pub(crate) fn cancel(&self) {
-        self.0.store(IDLE, Ordering::SeqCst);
+        let _guard = self.wake_lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.state.store(IDLE, Ordering::SeqCst);
+        self.wake_cv.notify_all();
     }
 
     /// 普通退出先恢复再停止；更新交接跳过两者，成功后才释放会话。
@@ -94,9 +140,7 @@ impl ExitState {
         };
         if result.is_ok() {
             release_session();
-        }
-        if result.is_ok() {
-            self.0.store(READY, Ordering::SeqCst);
+            self.notify_exiting();
         }
         result
     }
@@ -282,5 +326,25 @@ mod tests {
         .unwrap();
         assert!(released.get());
         assert!(exit.ready());
+    }
+
+    #[test]
+    fn wait_or_exit_wakes_immediately_on_exit_and_survives_cancel() {
+        use std::sync::Arc;
+        let exit = Arc::new(ExitState::default());
+
+        // Cancel after begin must not trigger ready/exit wakeup.
+        assert!(exit.begin());
+        exit.cancel();
+        assert!(!exit.wait_or_exit(Duration::from_millis(20)));
+
+        // notify_exiting wakes a long wait promptly.
+        let waiter_exit = Arc::clone(&exit);
+        let started = std::time::Instant::now();
+        let handle = std::thread::spawn(move || waiter_exit.wait_or_exit(Duration::from_secs(30)));
+        std::thread::sleep(Duration::from_millis(30));
+        exit.notify_exiting();
+        assert!(handle.join().unwrap());
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }
