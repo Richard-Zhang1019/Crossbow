@@ -6,13 +6,15 @@ use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::auth::{find_double_crlf, read_http_head_with_stop};
 use super::{
     HttpRejection, HEADER_TIMEOUT, MAX_HEADER_BYTES, MAX_RESPONSE_BYTES, POLL_TIMEOUT,
     UPSTREAM_CONNECT_TIMEOUT, UPSTREAM_HTTP_TIMEOUT, WS_POLL_TIMEOUT,
 };
+
+const WRITE_CHUNK_BYTES: usize = 8 * 1024;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn forward_http(
@@ -107,11 +109,23 @@ pub(super) fn forward_http(
     Ok(())
 }
 
-pub(super) fn write_poll(
+fn write_poll(
     stream: &mut TcpStream,
+    bytes: &[u8],
+    stop: &AtomicBool,
+    deadline: Instant,
+) -> io::Result<()> {
+    write_poll_with(bytes, stop, deadline, |chunk, timeout| {
+        stream.set_write_timeout(Some(timeout))?;
+        stream.write(chunk)
+    })
+}
+
+pub(super) fn write_poll_with(
     mut bytes: &[u8],
     stop: &AtomicBool,
     deadline: Instant,
+    mut write: impl FnMut(&[u8], Duration) -> io::Result<usize>,
 ) -> io::Result<()> {
     while !bytes.is_empty() {
         if stop.load(Ordering::Acquire) {
@@ -121,8 +135,8 @@ pub(super) fn write_poll(
         if remaining.is_zero() {
             return Err(io::ErrorKind::TimedOut.into());
         }
-        stream.set_write_timeout(Some(remaining.min(POLL_TIMEOUT)))?;
-        match stream.write(bytes) {
+        let chunk = &bytes[..bytes.len().min(WRITE_CHUNK_BYTES)];
+        match write(chunk, remaining.min(POLL_TIMEOUT)) {
             Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
             Ok(n) => bytes = &bytes[n..],
             Err(error)

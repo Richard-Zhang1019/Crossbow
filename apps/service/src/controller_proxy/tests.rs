@@ -822,34 +822,57 @@ fn accept_recovers_after_simulated_emfile_and_classifies_errors() {
 }
 
 #[test]
-fn stop_signal_interrupts_a_write_to_a_slow_reader() {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let mut writer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-    let (_reader, _) = listener.accept().unwrap();
+fn stop_signal_interrupts_a_partial_write_after_backpressure() {
     let stop = AtomicBool::new(false);
-    let (send, receive) = std::sync::mpsc::channel();
-    thread::scope(|scope| {
-        scope.spawn(|| {
-            let payload = vec![0; MAX_RESPONSE_BYTES];
-            let result = forward::write_poll(
-                &mut writer,
-                &payload,
-                &stop,
-                Instant::now() + HEADER_TIMEOUT,
-            );
-            send.send(result).unwrap();
-        });
-        assert!(matches!(
-            receive.recv_timeout(Duration::from_millis(100)),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-        ));
-        stop.store(true, Ordering::Release);
-        let error = receive
-            .recv_timeout(STOP_JOIN_TIMEOUT)
-            .unwrap()
-            .unwrap_err();
-        assert_eq!(error.to_string(), "service stopping");
-    });
+    let mut attempts = 0;
+    let error = forward::write_poll_with(
+        b"controller response",
+        &stop,
+        Instant::now() + HEADER_TIMEOUT,
+        |chunk, timeout| {
+            assert!(!timeout.is_zero() && timeout <= POLL_TIMEOUT);
+            attempts += 1;
+            match attempts {
+                1 => {
+                    assert_eq!(chunk, b"controller response");
+                    Ok(b"controller ".len())
+                }
+                2 => {
+                    assert_eq!(chunk, b"response");
+                    Err(io::ErrorKind::TimedOut.into())
+                }
+                3 => {
+                    assert_eq!(chunk, b"response");
+                    stop.store(true, Ordering::Release);
+                    Err(io::ErrorKind::WouldBlock.into())
+                }
+                _ => panic!("write attempted after stop"),
+            }
+        },
+    )
+    .unwrap_err();
+    assert_eq!(attempts, 3);
+    assert_eq!(error.to_string(), "service stopping");
+}
+
+#[test]
+fn large_writes_are_split_into_bounded_chunks() {
+    let stop = AtomicBool::new(false);
+    let payload: Vec<u8> = (0..32_000).map(|i| (i % 251) as u8).collect();
+    let mut written = 0;
+    forward::write_poll_with(
+        &payload,
+        &stop,
+        Instant::now() + HEADER_TIMEOUT,
+        |chunk, _| {
+            assert!(chunk.len() <= 8192);
+            assert_eq!(chunk, &payload[written..written + chunk.len()]);
+            written += chunk.len();
+            Ok(chunk.len())
+        },
+    )
+    .unwrap();
+    assert_eq!(written, payload.len());
 }
 
 #[test]
