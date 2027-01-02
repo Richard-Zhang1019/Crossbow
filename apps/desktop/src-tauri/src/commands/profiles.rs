@@ -368,10 +368,21 @@ impl PendingProfileImports {
             .retain(|_, entry| now.duration_since(entry.issued_at) < PENDING_IMPORT_TTL);
     }
 
-    pub(crate) fn issue(&mut self, paths: impl IntoIterator<Item = PathBuf>) -> Vec<String> {
+    pub(crate) fn issue(
+        &mut self,
+        paths: impl IntoIterator<Item = PathBuf, IntoIter: ExactSizeIterator>,
+    ) -> Result<Vec<String>, String> {
+        let paths = paths.into_iter();
+        if paths.len() > MAX_PENDING_IMPORTS {
+            return Err(trf!(
+                "每次最多导入 {} 个配置文件，请分批导入",
+                "You can import up to {} profile files at a time; import them in smaller batches",
+                MAX_PENDING_IMPORTS
+            ));
+        }
         let now = std::time::Instant::now();
         self.purge_expired(now);
-        let mut tokens = Vec::new();
+        let mut tokens = Vec::with_capacity(paths.len());
         for path in paths {
             while self.entries.len() >= MAX_PENDING_IMPORTS {
                 if let Some(oldest) = self
@@ -398,7 +409,7 @@ impl PendingProfileImports {
             );
             tokens.push(token);
         }
-        tokens
+        Ok(tokens)
     }
 
     pub(crate) fn take(&mut self, token: &str) -> Option<PathBuf> {
@@ -425,7 +436,7 @@ pub(crate) async fn pick_profile_files(app: AppHandle) -> Result<Vec<String>, St
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .issue(paths);
-        Ok(tokens)
+        tokens
     })
     .await
     .map_err(|e| e.to_string())?
@@ -973,7 +984,7 @@ mod removal_switch_tests {
         let mut store = PendingProfileImports::default();
         assert!(store.take("/etc/passwd").is_none());
 
-        let tokens = store.issue([PathBuf::from("/secret/dir/a.yaml")]);
+        let tokens = store.issue([PathBuf::from("/secret/dir/a.yaml")]).unwrap();
         assert_eq!(tokens.len(), 1);
         assert_eq!(
             store.take(&tokens[0]),
@@ -982,17 +993,29 @@ mod removal_switch_tests {
         assert!(store.take(&tokens[0]).is_none(), "token must be single-use");
 
         // Expired token is rejected.
-        let expired = store.issue([PathBuf::from("/secret/old.yaml")])[0].clone();
+        let expired = store.issue([PathBuf::from("/secret/old.yaml")]).unwrap()[0].clone();
         store.entries.get_mut(&expired).unwrap().issued_at =
             std::time::Instant::now() - PENDING_IMPORT_TTL - std::time::Duration::from_secs(1);
         assert!(store.take(&expired).is_none());
 
-        // Capacity cap evicts oldest entry.
-        let batch =
-            store.issue((0..=MAX_PENDING_IMPORTS).map(|i| PathBuf::from(format!("{i}.yaml"))));
+        // An oversized request must not issue already-invalid tokens or
+        // affect a previously issued token.
+        let first = store.issue([PathBuf::from("first.yaml")]).unwrap();
+        assert!(store
+            .issue((0..MAX_PENDING_IMPORTS + 1).map(|i| PathBuf::from(format!("{i}.yaml"))))
+            .is_err());
+        assert_eq!(store.entries.len(), 1);
+        assert!(store.entries.contains_key(&first[0]));
+
+        // A batch within the limit can evict older entries, never its own.
+        let batch = store
+            .issue((0..MAX_PENDING_IMPORTS).map(|i| PathBuf::from(format!("{i}.yaml"))))
+            .unwrap();
         assert_eq!(store.entries.len(), MAX_PENDING_IMPORTS);
-        assert!(store.take(&batch[0]).is_none());
-        assert!(store.take(batch.last().unwrap()).is_some());
+        assert!(store.take(&first[0]).is_none());
+        for token in batch {
+            assert!(store.take(&token).is_some());
+        }
     }
 
     #[test]

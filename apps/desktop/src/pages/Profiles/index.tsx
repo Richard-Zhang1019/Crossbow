@@ -181,11 +181,14 @@ export default function ProfilesPage({
       });
     // 拖拽文件路径由 Rust WindowEvent::DragDrop 签发一次性令牌，前端不再接触路径。
     ipc
-      .onProfileDropTokens((tokens) => {
+      .onProfileDropTokens((result) => {
         if (disposed) return;
         setDragOver(false);
-        if (Array.isArray(tokens) && tokens.length > 0) {
-          void importProfiles(tokens.map((token) => () => ipc.importProfileToken(token)));
+        if (!result || typeof result !== "object") return;
+        if ("Err" in result && typeof result.Err === "string") {
+          notify.error(result.Err, "profile-file-import");
+        } else if ("Ok" in result && Array.isArray(result.Ok) && result.Ok.length > 0) {
+          void importProfiles(result.Ok.map((token) => () => ipc.importProfileToken(token)));
         }
       })
       .then((u) => {

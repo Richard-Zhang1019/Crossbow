@@ -10,6 +10,8 @@ import type {
 } from "@/types";
 import { listenParsed } from "./events";
 
+type ProfileDropResult = { Ok: string[] } | { Err: string };
+
 export const profilesIpc = {
   inspectProfileImport: (content: string) =>
     invoke<ImportInspection>("inspect_profile_import", { content }),
@@ -21,8 +23,8 @@ export const profilesIpc = {
     invoke<Profile>("import_profile_content", { name, content }),
   pickProfileFiles: () => invoke<string[]>("pick_profile_files"),
   importProfileToken: (token: string) => invoke<Profile>("import_profile_token", { token }),
-  onProfileDropTokens: (cb: (tokens: string[]) => void) =>
-    listenParsed<string[]>("profile://drop-tokens", cb),
+  onProfileDropTokens: (cb: (result: ProfileDropResult) => void) =>
+    listenParsed<ProfileDropResult>("profile://drop-tokens", cb),
   updateProfile: (id: string) => invoke<Profile>("update_profile", { id }),
   setProfileInterval: (id: string, intervalMin: number) =>
     invoke<void>("set_profile_interval", { id, intervalMin }),

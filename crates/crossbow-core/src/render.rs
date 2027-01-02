@@ -199,12 +199,29 @@ pub fn render_config_with(
 }
 
 /// 独立校验指定 Profile 下的自定义策略组（用于订阅更新后的告警收集及非激活/停机配置的重名拦阻）。
-/// 仅执行覆写、自定义组注入、旗帜补全与重名校验，避免在持锁期间运行完整转换、DNS 校验或规则集注入。
+/// 先净化远端订阅；若绑定了自定义组，再执行覆写、自定义组注入、旗帜补全与重名校验。
+/// 不在持锁期间运行完整转换、DNS 校验或规则集注入。
 pub fn check_profile_custom_groups(
     store: &StoreSchema,
     profile_id: &str,
     use_overrides: bool,
 ) -> Result<Vec<crate::custom_groups::InjectWarning>, String> {
+    let Some(profile) = store.profiles.iter().find(|p| p.id == profile_id) else {
+        return Ok(Vec::new());
+    };
+    // This also runs when a subscription refresh only persists to disk.
+    // Validate remote profiles even if no custom groups are bound.
+    let sanitized = if profile.kind == crate::model::ProfileKind::Remote {
+        Some(
+            crate::remote_sanitize::sanitize_remote_profile(
+                &profile.content,
+                profile.trust_inbounds,
+            )?
+            .0,
+        )
+    } else {
+        None
+    };
     if !store
         .custom_groups
         .iter()
@@ -212,10 +229,7 @@ pub fn check_profile_custom_groups(
     {
         return Ok(Vec::new());
     }
-    let Some(profile) = store.profiles.iter().find(|p| p.id == profile_id) else {
-        return Ok(Vec::new());
-    };
-    let mut config = profile.content.clone();
+    let mut config = sanitized.unwrap_or_else(|| profile.content.clone());
     if use_overrides {
         let deadline = std::time::Instant::now() + crate::script_override::WORKER_TIMEOUT;
         for o in bound_overrides(store, profile) {
@@ -746,6 +760,40 @@ proxy-groups:
         let msg = err.to_string();
         assert!(msg.contains("Existing"));
         assert!(!msg.starts_with("invalid yaml:"));
+    }
+
+    #[test]
+    fn persist_only_refresh_rolls_back_rejected_remote_profile_without_custom_groups() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = crate::Store::open(dir.path()).unwrap();
+        let mut profile = fixture().profiles.remove(0);
+        profile.kind = ProfileKind::Remote;
+        profile.content = "proxies: []\n".into();
+        let id = profile.id.clone();
+        store
+            .transaction(|data| {
+                data.profiles.push(profile.clone());
+                Ok(())
+            })
+            .unwrap();
+        let store_path = dir.path().join("store.json");
+        let before = std::fs::read(&store_path).unwrap();
+        // The preliminary format check accepts this as a normal YAML key,
+        // but the remote sanitizer explicitly rejects residual merge keys.
+        let invalid = "proxies: []\n\"<< \": {}\n";
+        assert!(crate::subscription::validate_profile_content(invalid).is_ok());
+        let mut refresh = |content: &str| {
+            store.transaction(|data| {
+                data.update_profile_content(&id, content.into(), 123, None)?;
+                check_profile_custom_groups(data, &id, false)?;
+                Ok(())
+            })
+        };
+        assert!(refresh(invalid).is_err());
+        assert_eq!(std::fs::read(&store_path).unwrap(), before);
+        let valid = "proxies: []\nrules: ['MATCH,DIRECT']\n";
+        refresh(valid).unwrap();
+        assert_eq!(store.data().profile(&id).unwrap().content, valid);
     }
 
     #[test]

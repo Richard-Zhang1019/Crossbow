@@ -387,12 +387,12 @@ pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowE
     if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
         if !paths.is_empty() {
             if let Some(state) = window.app_handle().try_state::<AppState>() {
-                let tokens = state
+                let result = state
                     .pending_profile_imports
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .issue(paths.clone());
-                let _ = window.emit("profile://drop-tokens", tokens);
+                    .issue(paths.iter().cloned());
+                let _ = window.emit("profile://drop-tokens", result);
             }
         }
     }

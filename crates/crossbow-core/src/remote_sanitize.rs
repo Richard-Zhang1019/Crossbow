@@ -454,6 +454,14 @@ where
                 let Some(provider) = provider_val.as_mapping_mut() else {
                     continue;
                 };
+                let is_file_type = provider
+                    .get(Value::from("type"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| t.eq_ignore_ascii_case("file"));
+                if is_file_type {
+                    drop_keys.push(name.clone());
+                    continue;
+                }
                 let url_entry = provider.get(Value::from("url"));
                 let has_public_url = if let Some(u_val) = url_entry {
                     if u_val.as_str().is_some_and(|u| is_public_url(u, true)) {
@@ -473,10 +481,6 @@ where
                         section_modified = true;
                     }
                 }
-                let is_file_type = provider
-                    .get(Value::from("type"))
-                    .and_then(Value::as_str)
-                    .is_some_and(|t| t.eq_ignore_ascii_case("file"));
                 if has_public_url {
                     if let Some(path_val) = provider.get(Value::from("path")) {
                         match path_val.as_str().map(relative_provider_path) {
@@ -492,7 +496,7 @@ where
                             }
                         }
                     }
-                } else if is_file_type || provider.contains_key(Value::from("path")) {
+                } else if provider.contains_key(Value::from("path")) {
                     drop_keys.push(name.clone());
                 }
             }
@@ -812,6 +816,10 @@ proxy-providers:
   local_file:
     type: file
     path: /etc/passwd
+  local_file_with_url:
+    type: file
+    path: providers/local.yaml
+    url: https://cdn.example.com/proxies.yaml
   private_http:
     type: http
     url: http://192.168.1.1/sub.yaml
@@ -831,6 +839,7 @@ rule-providers:
   local_rule:
     type: file
     path: ./rules/secret.yaml
+    url: https://cdn.example.com/rules.yaml
   good_rule:
     type: http
     url: https://cdn.example.com/rules.yaml
@@ -853,6 +862,7 @@ rules: [MATCH,DIRECT]
 
         let pp = root["proxy-providers"].as_object().unwrap();
         assert!(!pp.contains_key("local_file"));
+        assert!(!pp.contains_key("local_file_with_url"));
         assert!(!pp.contains_key("private_http"));
         assert!(!pp.contains_key("loopback_http"));
         assert!(!pp.contains_key("file_scheme"));
