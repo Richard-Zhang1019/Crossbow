@@ -20,7 +20,7 @@ Crossbow is built with **Tauri 2**, **React**, and **Rust**, supporting the **mi
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./apps/site/public/app-overview-en-dark.png" />
-  <img alt="Crossbow Overview workbench" src="./apps/site/public/app-overview-en-light.png" />
+  <img style="border-radius: 8px" alt="Crossbow Overview workbench" src="./apps/site/public/app-overview-en-light.png" />
 </picture>
 
 **Current version:** [v0.16.4](https://github.com/Richard-Zhang1019/Crossbow/releases/tag/v0.16.4).
@@ -42,19 +42,19 @@ Stable releases for macOS Apple Silicon (signed & notarized DMG) and Windows x64
 **Nodes & reachability probes**
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./apps/site/public/app-nodes-en-dark.png" />
-  <img alt="Crossbow Nodes view" src="./apps/site/public/app-nodes-en-light.png" />
+  <img style="border-radius: 8px" alt="Crossbow Nodes view" src="./apps/site/public/app-nodes-en-light.png" />
 </picture>
 
 **7-step diagnostics**
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./apps/site/public/app-diagnostics-en-dark.png" />
-  <img alt="Crossbow Diagnostics view" src="./apps/site/public/app-diagnostics-en-light.png" />
+  <img style="border-radius: 8px" alt="Crossbow Diagnostics view" src="./apps/site/public/app-diagnostics-en-light.png" />
 </picture>
 
 **Overrides sandbox**
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./apps/site/public/app-override-en-dark.png" />
-  <img alt="Crossbow Configuration Overrides view" src="./apps/site/public/app-override-en-light.png" />
+  <img style="border-radius: 8px" alt="Crossbow Configuration Overrides view" src="./apps/site/public/app-override-en-light.png" />
 </picture>
 
 </details>
