@@ -291,6 +291,28 @@ enum CoreState {
     Idle,
     Starting { owner: String },
     Running(Managed),
+    Stopping { owner: String },
+}
+
+impl CoreState {
+    fn begin_start(&mut self, owner: &str) -> Result<(), &'static str> {
+        match self {
+            Self::Running(c) if c.owner != owner => return Err("core belongs to another user"),
+            Self::Starting { owner: current } | Self::Stopping { owner: current }
+                if current != owner =>
+            {
+                return Err("core belongs to another user");
+            }
+            Self::Running(_) => return Err("core already running"),
+            Self::Starting { .. } => return Err("core start already in progress"),
+            Self::Stopping { .. } => return Err("core is stopping"),
+            Self::Idle => {}
+        }
+        *self = Self::Starting {
+            owner: owner.to_owned(),
+        };
+        Ok(())
+    }
 }
 
 struct Broker {
@@ -410,7 +432,9 @@ fn handle_authorized(
                 CoreState::Running(c) if c.owner != owner => {
                     Err("core belongs to another user".into())
                 }
-                CoreState::Starting { owner: o } if o != &owner => {
+                CoreState::Starting { owner: o } | CoreState::Stopping { owner: o }
+                    if o != &owner =>
+                {
                     Err("core belongs to another user".into())
                 }
                 CoreState::Running(c) => Ok(serde_json::json!({
@@ -423,6 +447,13 @@ fn handle_authorized(
                     "ok": true,
                     "running": false,
                     "starting": true,
+                    "pid": null,
+                })),
+                CoreState::Stopping { .. } => Ok(serde_json::json!({
+                    "ok": true,
+                    "running": false,
+                    "starting": false,
+                    "stopping": true,
                     "pid": null,
                 })),
                 CoreState::Idle => Ok(serde_json::json!({
@@ -442,53 +473,44 @@ fn handle_authorized(
                     CoreState::Running(c) if c.owner != owner => {
                         return Err("core belongs to another user".into());
                     }
-                    CoreState::Starting { owner: o } if o != &owner => {
+                    CoreState::Starting { owner: o } | CoreState::Stopping { owner: o }
+                        if o != &owner =>
+                    {
                         return Err("core belongs to another user".into());
                     }
                     CoreState::Starting { .. } => {
                         return Err("core is starting".into());
                     }
+                    CoreState::Stopping { .. } => {
+                        return Err("core is stopping".into());
+                    }
                     CoreState::Idle => {
                         return Err("no core".into());
                     }
                     CoreState::Running(_) => {
-                        match std::mem::replace(&mut guard.state, CoreState::Idle) {
+                        let stopping = CoreState::Stopping { owner };
+                        match std::mem::replace(&mut guard.state, stopping) {
                             CoreState::Running(m) => m,
                             _ => return Err("no core".into()),
                         }
                     }
                 }
             };
-            // Terminate and clean up outside the broker lock so concurrent status queries stay responsive.
+            // Keep the reservation until the process, runtime config and proxy
+            // are gone; the next start may reuse all three resources.
             let mut managed = managed;
             managed.core.terminate_and_wait();
             managed.cleanup_files();
+            drop(managed);
+            broker.lock().map_err(|_| "service state poisoned")?.state = CoreState::Idle;
             Ok(serde_json::json!({"ok": true}))
         }
         Some("start") => {
             let (dir, runtime_root) = {
                 let mut guard = broker.lock().map_err(|_| "service state poisoned")?;
                 guard.reap();
-                match &guard.state {
-                    CoreState::Running(c) if c.owner != owner => {
-                        return Err("core belongs to another user".into());
-                    }
-                    CoreState::Starting { owner: o } if o != &owner => {
-                        return Err("core belongs to another user".into());
-                    }
-                    CoreState::Running(_) => {
-                        return Err("core already running".into());
-                    }
-                    CoreState::Starting { .. } => {
-                        return Err("core start already in progress".into());
-                    }
-                    CoreState::Idle => {
-                        guard.state = CoreState::Starting {
-                            owner: owner.clone(),
-                        };
-                        (guard.dir.clone(), guard.runtime.clone())
-                    }
-                }
+                guard.state.begin_start(&owner)?;
+                (guard.dir.clone(), guard.runtime.clone())
             };
             let mut start_guard = StartGuard {
                 broker,
@@ -1160,6 +1182,24 @@ mod tests {
             proc.wait_for_exit_ms(5000),
             "child survived Job Object close"
         );
+    }
+
+    #[test]
+    fn stopping_blocks_start_until_cleanup_releases_the_slot() {
+        let owner = "S-1-5-21-1";
+        let mut state = CoreState::Stopping {
+            owner: owner.into(),
+        };
+        assert_eq!(state.begin_start(owner), Err("core is stopping"));
+        assert_eq!(
+            state.begin_start("S-1-5-21-2"),
+            Err("core belongs to another user")
+        );
+        assert!(matches!(state, CoreState::Stopping { .. }));
+
+        state = CoreState::Idle;
+        assert_eq!(state.begin_start(owner), Ok(()));
+        assert!(matches!(state, CoreState::Starting { owner: current } if current == owner));
     }
 
     #[test]

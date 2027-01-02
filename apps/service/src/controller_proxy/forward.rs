@@ -29,7 +29,6 @@ pub(super) fn forward_http(
         .map_err(|_| HttpRejection::bad_gateway("upstream controller unreachable"))?;
     let _ = upstream.set_nodelay(true);
     let _ = upstream.set_read_timeout(Some(POLL_TIMEOUT));
-    let _ = upstream.set_write_timeout(Some(HEADER_TIMEOUT));
     let deadline = Instant::now() + UPSTREAM_HTTP_TIMEOUT;
 
     let mut req = format!(
@@ -45,23 +44,15 @@ pub(super) fn forward_http(
     }
     req.push_str("\r\n");
 
-    upstream
-        .write_all(req.as_bytes())
-        .and_then(|()| {
-            if body.is_empty() {
-                Ok(())
-            } else {
-                upstream.write_all(body)
-            }
-        })
-        .and_then(|()| upstream.flush())
+    let write_deadline = Instant::now() + HEADER_TIMEOUT;
+    write_poll(&mut upstream, req.as_bytes(), stop, write_deadline)
+        .and_then(|()| write_poll(&mut upstream, body, stop, write_deadline))
         .map_err(|_| HttpRejection::bad_gateway("failed to write request to upstream"))?;
 
     if scrub_config {
         return relay_scrubbed_configs(client, &mut upstream, stop, deadline);
     }
 
-    let _ = client.set_write_timeout(Some(UPSTREAM_HTTP_TIMEOUT));
     let mut total = 0usize;
     let mut buf = [0u8; 8192];
     loop {
@@ -90,7 +81,7 @@ pub(super) fn forward_http(
                 if total > MAX_RESPONSE_BYTES {
                     return Err(HttpRejection::bad_gateway("upstream response too large"));
                 }
-                if client.write_all(&buf[..n]).is_err() {
+                if write_poll(client, &buf[..n], stop, deadline).is_err() {
                     break;
                 }
             }
@@ -113,7 +104,37 @@ pub(super) fn forward_http(
             }
         }
     }
-    let _ = client.flush();
+    Ok(())
+}
+
+pub(super) fn write_poll(
+    stream: &mut TcpStream,
+    mut bytes: &[u8],
+    stop: &AtomicBool,
+    deadline: Instant,
+) -> io::Result<()> {
+    while !bytes.is_empty() {
+        if stop.load(Ordering::Acquire) {
+            return Err(io::Error::other("service stopping"));
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        stream.set_write_timeout(Some(remaining.min(POLL_TIMEOUT)))?;
+        match stream.write(bytes) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(n) => bytes = &bytes[n..],
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                ) => {}
+            Err(error) => return Err(error),
+        }
+    }
     Ok(())
 }
 
@@ -246,9 +267,8 @@ fn relay_scrubbed_configs(
         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         clean.len()
     );
-    let _ = client.write_all(header.as_bytes());
-    let _ = client.write_all(&clean);
-    let _ = client.flush();
+    let _ = write_poll(client, header.as_bytes(), stop, deadline)
+        .and_then(|()| write_poll(client, &clean, stop, deadline));
     Ok(())
 }
 
@@ -407,15 +427,17 @@ pub(super) fn forward_websocket(
     };
     let _ = upstream.set_nodelay(true);
     let _ = upstream.set_read_timeout(Some(HEADER_TIMEOUT));
-    let _ = upstream.set_write_timeout(Some(HEADER_TIMEOUT));
 
     let upgrade_req = format!(
         "GET {target} HTTP/1.1\r\nHost: {upstream_addr}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nAuthorization: Bearer {upstream_secret}\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {ws_key}\r\n\r\n"
     );
-    if upstream
-        .write_all(upgrade_req.as_bytes())
-        .and_then(|()| upstream.flush())
-        .is_err()
+    if write_poll(
+        &mut upstream,
+        upgrade_req.as_bytes(),
+        stop,
+        Instant::now() + HEADER_TIMEOUT,
+    )
+    .is_err()
     {
         let _ = write_simple_response(&mut client, 502, "Bad Gateway", b"upstream write failed");
         return Err(HttpRejection::bad_gateway("upstream write failed"));
@@ -450,26 +472,17 @@ pub(super) fn forward_websocket(
         ));
     }
 
-    if client
-        .write_all(&resp_head)
-        .and_then(|()| client.write_all(b"\r\n\r\n"))
-        .and_then(|()| {
-            if trailing.is_empty() {
-                Ok(())
-            } else {
-                client.write_all(&trailing)
-            }
-        })
-        .and_then(|()| client.flush())
+    let deadline = Instant::now() + HEADER_TIMEOUT;
+    if write_poll(&mut client, &resp_head, stop, deadline)
+        .and_then(|()| write_poll(&mut client, b"\r\n\r\n", stop, deadline))
+        .and_then(|()| write_poll(&mut client, &trailing, stop, deadline))
         .is_err()
     {
         return Ok(());
     }
 
     let _ = client.set_read_timeout(Some(WS_POLL_TIMEOUT));
-    let _ = client.set_write_timeout(Some(HEADER_TIMEOUT));
     let _ = upstream.set_read_timeout(Some(WS_POLL_TIMEOUT));
-    let _ = upstream.set_write_timeout(Some(HEADER_TIMEOUT));
 
     let Ok(mut client_write) = client.try_clone() else {
         return Ok(());
@@ -484,8 +497,7 @@ pub(super) fn forward_websocket(
     let mut c2u_upstream = upstream;
     let done_c2u = done;
 
-    // `ControllerProxy` only holds `stop` as an atomic pointer in worker threads via Arc?
-    // Wait: copy stop pointer? Wait — stop here is &AtomicBool, so relay on scoped thread!
+    // Both halves borrow the stop signal and finish before the worker exits.
     thread::scope(|scope| {
         scope.spawn(move || {
             relay_half(&mut upstream_read, &mut client_write, stop, &done_u2c);
@@ -513,7 +525,7 @@ fn relay_half(
         match reader.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => {
-                if writer.write_all(&buf[..n]).is_err() {
+                if write_poll(writer, &buf[..n], stop, Instant::now() + HEADER_TIMEOUT).is_err() {
                     break;
                 }
             }

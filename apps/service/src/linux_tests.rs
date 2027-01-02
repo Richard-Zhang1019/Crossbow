@@ -854,13 +854,13 @@ fn invalid_json_returns_client_error_and_allows_subsequent_requests() {
 #[test]
 fn read_limited_rejects_symlink_and_fifo_without_blocking() {
     let dir = test_dir();
-    let real = dir.path().join("real.yaml");
+    let real = dir.join("real.yaml");
     fs::write(&real, b"mixed-port: 7897\n").unwrap();
-    let link = dir.path().join("link.yaml");
+    let link = dir.join("link.yaml");
     std::os::unix::fs::symlink(&real, &link).unwrap();
     assert!(read_limited(&link, 1024).is_err());
 
-    let fifo = dir.path().join("pipe.yaml");
+    let fifo = dir.join("pipe.yaml");
     let c_path = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
     assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
     assert!(read_limited(&fifo, 1024).is_err());

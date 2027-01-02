@@ -52,6 +52,8 @@ sudo scripts/linux/install-service.sh \
 
 脚本只安装 root 保护的 `/usr/lib/crossbow/{crossbow-service,mihomo}` 和 polkit action，不启动服务、不修改网络。运行中的 TUN 服务会阻止覆盖安装。缺少 sidecar 时先按 [Linux 测试说明](LINUX-TESTING.md) 下载仓库钉定版本。
 
+当前压缩包不安装 root 所有的桌面程序。若系统提供了受 root 保护的 `/usr/lib/crossbow/crossbow-desktop`，服务只接受该二进制的设备号与 inode；否则使用便携兼容模式，仍需 Polkit 授权并核对调用进程与文件属性，但不验证该可执行文件是否为 Crossbow。
+
 安装后在设置页确认服务状态，再从首页或设置开启 TUN。Linux 的“服务已安装”不表示永久授权；系统仍会在新服务会话需要权限时确认。
 
 卸载前先在桌面关闭 TUN，确认服务已停止且没有未恢复记录，再移除上述两个程序和 `/usr/share/polkit-1/actions/org.crossbow.tun.policy`。不要在接管过程中删除程序或恢复记录。

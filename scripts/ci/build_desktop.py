@@ -52,10 +52,10 @@ def main():
         if not (download_failed or dmg_failed) or attempt == 3:
             return status
         if dmg_failed:
-            # Rust and the app bundle already succeeded. Re-run only packaging,
-            # retaining the same CI config; never turn a bundling failure green.
+            # Re-run only packaging. Request both bundles: a DMG-only run
+            # removes the intermediate .app needed by validation and upload.
             command = [command[0], 'tauri', 'bundle', '--config',
-                       'tauri.ci.conf.json', '--bundles', 'dmg', '--verbose']
+                       'tauri.ci.conf.json', '--bundles', 'app,dmg', '--verbose']
             reason = 'DMG packaging'
         else:
             reason = 'Packaging download'

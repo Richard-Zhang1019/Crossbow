@@ -14,6 +14,7 @@ use super::{
     MAX_PUT_PROXY_BYTES, MAX_QUERY_BYTES, POLL_TIMEOUT,
 };
 
+#[cfg(test)]
 static NEVER_STOP: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn parse_and_authorize(
@@ -411,6 +412,7 @@ pub(super) fn parse_and_authorize(
     }
 }
 
+#[cfg(test)]
 pub(super) fn read_http_head(stream: &mut TcpStream) -> Result<(Vec<u8>, Vec<u8>), HttpRejection> {
     read_http_head_with_stop(stream, &NEVER_STOP)
 }

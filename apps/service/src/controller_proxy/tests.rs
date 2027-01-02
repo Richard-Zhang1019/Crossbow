@@ -822,11 +822,42 @@ fn accept_recovers_after_simulated_emfile_and_classifies_errors() {
 }
 
 #[test]
+fn stop_signal_interrupts_a_write_to_a_slow_reader() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut writer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (_reader, _) = listener.accept().unwrap();
+    let stop = AtomicBool::new(false);
+    let (send, receive) = std::sync::mpsc::channel();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let payload = vec![0; MAX_RESPONSE_BYTES];
+            let result = forward::write_poll(
+                &mut writer,
+                &payload,
+                &stop,
+                Instant::now() + HEADER_TIMEOUT,
+            );
+            send.send(result).unwrap();
+        });
+        assert!(matches!(
+            receive.recv_timeout(Duration::from_millis(100)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ));
+        stop.store(true, Ordering::Release);
+        let error = receive
+            .recv_timeout(STOP_JOIN_TIMEOUT)
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.to_string(), "service stopping");
+    });
+}
+
+#[test]
 fn stop_exits_quickly_and_reaps_active_http_and_ws_connections() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let upstream_addr = listener.local_addr().unwrap();
-    let release = Arc::new(AtomicBool::new(false));
-    let release_srv = release.clone();
+    let (ready, upstream_ready) = std::sync::mpsc::channel();
+    let (release, wait_for_release) = std::sync::mpsc::channel::<()>();
     let up_handle = thread::spawn(move || {
         let mut streams = Vec::new();
         for _ in 0..2 {
@@ -839,9 +870,8 @@ fn stop_exits_quickly_and_reaps_active_http_and_ws_connections() {
             }
             streams.push(s);
         }
-        while !release_srv.load(Ordering::Acquire) {
-            thread::sleep(Duration::from_millis(10));
-        }
+        ready.send(()).unwrap();
+        let _ = wait_for_release.recv();
         drop(streams);
     });
 
@@ -875,10 +905,7 @@ fn stop_exits_quickly_and_reaps_active_http_and_ws_connections() {
         )
         .unwrap();
 
-    let wait_deadline = Instant::now() + Duration::from_secs(2);
-    while proxy.active_connections_count() < 2 && Instant::now() < wait_deadline {
-        thread::sleep(Duration::from_millis(10));
-    }
+    upstream_ready.recv_timeout(Duration::from_secs(2)).unwrap();
     assert_eq!(proxy.active_connections_count(), 2);
 
     let stop_start = Instant::now();
@@ -889,7 +916,7 @@ fn stop_exits_quickly_and_reaps_active_http_and_ws_connections() {
         "stop() took too long: {elapsed:?}"
     );
     assert_eq!(proxy.active_connections_count(), 0);
-    release.store(true, Ordering::Release);
+    drop(release);
     let _ = up_handle.join();
 }
 
