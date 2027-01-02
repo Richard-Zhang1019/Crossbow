@@ -1,4 +1,12 @@
 /* Secondary experimental platform placement on /download (Refs #848). */
+.download-platforms .download-platform {
+  height: 100%;
+}
+.download-platforms .platform-actions {
+  margin-top: auto;
+  padding-top: 24px;
+  min-height: 0;
+}
 .download-experimental {
   max-width: 960px;
   margin: 36px auto 0;

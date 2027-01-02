@@ -28,15 +28,21 @@ const readTheme = () => {
 };
 
 function syncThemePictures() {
-  const dark = document.documentElement.dataset.theme === "dark";
-  document.querySelectorAll("[data-theme-picture]").forEach((pic) => {
-    const source = pic.querySelector("[data-dark-source]");
-    const img = pic.querySelector("img");
-    // Assign dark <source> media before populating light fallback src so dark mode never fetches light PNGs.
-    if (source) source.media = dark ? "all" : "not all";
-    if (img && img.dataset.lightSrc && !img.getAttribute("src")) {
-      img.setAttribute("src", img.dataset.lightSrc);
+  const root = document.documentElement;
+  const theme = root.dataset.theme === "dark" ? "dark" : "light";
+  document.querySelectorAll("[data-theme-shot]").forEach((frame) => {
+    const img = frame.querySelector(`.h-shot-img--${theme}`);
+    if (!img?.dataset.src) return;
+    if (!frame.dataset.shotTheme || (img.complete && img.naturalWidth > 0)) {
+      frame.dataset.shotTheme = theme;
     }
+    // Keep the loaded screenshot visible until its replacement arrives.
+    // A previous request may finish after the visitor changes theme again.
+    img.onload = () => {
+      if (root.dataset.theme === theme) frame.dataset.shotTheme = theme;
+    };
+    img.onerror = () => img.removeAttribute("src");
+    if (!img.getAttribute("src")) img.setAttribute("src", img.dataset.src);
   });
 }
 
@@ -107,6 +113,8 @@ function initHeader() {
         localStorage.setItem(THEME_KEY, value);
       } catch {}
       paint();
+      closePreferences();
+      themePop.parentElement?.querySelector("[data-pref-button]")?.focus({ preventScroll: true });
     };
   }
   const langPop = document.querySelector("[data-lang-pop]");
@@ -313,7 +321,10 @@ function initHomePage() {
         if (active) {
           if (captionText && tab.dataset.stageCaption)
             captionText.textContent = tab.dataset.stageCaption;
-          if (focusTab) tab.focus();
+          if (focusTab) {
+            tab.focus();
+            tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+          }
         }
       });
       panels.forEach((panel) => {

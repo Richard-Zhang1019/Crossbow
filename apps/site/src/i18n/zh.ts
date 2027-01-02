@@ -273,7 +273,7 @@ export default {
   "features.singboxPartial":
     "sing-box 转换支持单节点隔离与分级诊断：不支持的节点会跳过并级联裁剪空组、支持带警告导入并展示脱敏详情；不会为保留节点剥离安全字段，顶层 dns、非空 hosts 及启用中的 sniffer / tun 仍明确拒绝。",
   "features.70": "通知",
-  "features.71": "重要结果，不被琐事淹没",
+  "features.71": "通知与操作结果",
   "features.72":
     "通知集中呈现错误、需要处理的问题与后台任务进度；主题、语言等可直接感知的成功操作保持安静。",
   "features.73":
@@ -317,6 +317,7 @@ export default {
     "宿主机 niri 的完整 TUN、休眠恢复与其他桌面环境仍需验证，适合愿意反馈问题的测试者。",
   "features.103b": "导入失败自动回滚并保留写前快照，可在「恢复快照」中回退。",
   "features.135": "配置包与换机迁移",
+  "features.configPackageTag": "配置包",
   "features.136":
     "把订阅、覆写链、当前激活项、进程规则、独立规则集、自定义策略组，以及已启用的自定义 DNS 打包成一个带版本号的 JSON 文件，导入到另一台设备即可恢复这些配置。",
   "features.137":
@@ -335,6 +336,11 @@ export default {
   "features.113": "可选签名",
   "features.114": "社区归档",
   "features.115": "暂未公开分发",
+  "features.matrixLinuxSub": "x86_64（实验版）",
+  "features.matrixPkgMac": "DMG（签名与公证）",
+  "features.matrixPkgWin": "EXE（可选签名）",
+  "features.matrixPkgLinux": "TAR.GZ（社区归档）",
+  "features.matrixScrollHint": "← 左右滑动查看完整平台矩阵 →",
   "features.116": "系统代理",
   "features.117": "自动快照与还原",
   "features.118": "手动配置",
@@ -359,7 +365,7 @@ export default {
   "features.129": "。",
   "download.1": "下载 Crossbow",
   "download.2": "历史版本 ↗",
-  "download.3": "平台支持矩阵 ↗",
+  "download.3": "平台支持矩阵 →",
   "download.canonicalMatrix": "完整平台支持矩阵（GitHub）↗",
   "download.4": "iOS 正在真机开发验证中，暂未公开分发。安装或连接遇到问题，可先查看",
   "download.5": "使用文档",

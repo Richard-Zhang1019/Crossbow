@@ -559,6 +559,18 @@ body.documentation {
 .docs-table-scroll {
   max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.docs-table-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--doc-radius-4);
+}
+.docs-table-hint {
+  display: none;
+  margin: 0 0 var(--doc-space-10);
+  font-size: var(--doc-caption);
+  color: var(--dim);
 }
 .docs-prose table {
   display: table;
@@ -655,7 +667,50 @@ body.documentation {
 }
 /* The capability matrix keeps a readable column width and scrolls sideways on phones. */
 @media (max-width: 800px) {
+  .docs-table-hint {
+    display: block;
+  }
+  .docs-table-scroll {
+    background:
+      linear-gradient(to right, var(--bg) 30%, transparent),
+      linear-gradient(to right, transparent, var(--bg) 70%) 100% 0,
+      radial-gradient(
+        farthest-side at 0 50%,
+        color-mix(in srgb, var(--text) 12%, transparent),
+        transparent
+      ),
+      radial-gradient(
+        farthest-side at 100% 50%,
+        color-mix(in srgb, var(--text) 12%, transparent),
+        transparent
+      )
+      100% 0;
+    background-repeat: no-repeat;
+    background-size:
+      28px 100%,
+      28px 100%,
+      10px 100%,
+      10px 100%;
+    background-attachment: local, local, scroll, scroll;
+  }
   .docs-matrix {
-    min-width: 640px;
+    min-width: 720px;
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+  .docs-matrix th,
+  .docs-matrix td {
+    min-width: 132px;
+    word-break: normal;
+    overflow-wrap: normal;
+  }
+  .docs-matrix tbody th[scope="row"],
+  .docs-matrix thead th:first-child {
+    min-width: 112px;
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--bg);
+    box-shadow: inset -1px 0 0 var(--line);
   }
 }

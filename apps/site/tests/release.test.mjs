@@ -380,10 +380,10 @@ test("built site outputs align robots.txt, SVG attributes, pictures, tabpanel, a
   assert(homeEn.includes(`href="${prefix}/favicon.svg"`), "favicon respects base path");
   assert(homeEn.includes('stroke-width="2" stroke-linecap="round"'), "layout uses kebab-case SVG attributes");
   assert.equal(/strokeWidth=|strokeLinecap=/.test(homeEn), false, "layout omits React camelCase SVG attributes");
-  assert(homeEn.includes("<picture class=\"h-shot-picture\""), "home renders single picture element per shot");
-  assert(homeEn.includes('media="not all" data-dark-source'), "dark picture source starts inactive to avoid preloading off-theme PNGs");
-  assert.equal(homeEn.includes('media="(prefers-color-scheme: dark)" data-dark-source'), false, "data-dark-source does not trigger OS-dark preload when site prefers light");
-  assert(homeEn.includes('data-light-src="'), "theme picture defers light img src until theme is resolved");
+  assert(homeEn.includes('<div class="h-shot-frame" data-theme-shot>'), "home renders dual-img frame per shot");
+  assert(homeEn.includes('class="h-shot-img h-shot-img--light"'), "home renders light theme img");
+  assert(homeEn.includes('class="h-shot-img h-shot-img--dark"'), "home renders dark theme img");
+  assert(homeEn.includes('data-src="'), "home defers img src until theme is resolved to avoid off-theme preloads");
   assert(/<noscript>\s*<picture class="h-shot-picture">/.test(homeEn), "home includes noscript picture fallback");
   assert(homeEn.includes('aria-controls="engine-probe-panel"'), "engine tabs declare aria-controls");
   assert(homeEn.includes('id="engine-probe-panel" role="tabpanel" aria-labelledby="engine-tab-mihomo" tabindex="0"'), "engine panel declares role=tabpanel and tabindex=0");

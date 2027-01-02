@@ -46,13 +46,22 @@ body.home-page .site-footer {
   margin-inline: auto;
 }
 
-.v4-window-panel picture {
+.v4-window-panel picture,
+.h-shot-frame {
   display: block;
   width: 100%;
   height: 100%;
 }
 
-:root:not([data-theme]) .v4-window-panel [data-theme-picture] {
+.h-shot-img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+:root:not([data-theme]) .h-shot-frame,
+.h-shot-frame[data-shot-theme="dark"] .h-shot-img--light,
+.h-shot-frame:not([data-shot-theme="dark"]) .h-shot-img--dark {
   display: none;
 }
 
@@ -1154,8 +1163,29 @@ body.home-page .site-footer {
   .v4-sim-output {
     min-height: 100px;
   }
+  .v4-pill-tabs {
+    max-width: 100%;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 2px;
+  }
+  .v4-pill-tabs::-webkit-scrollbar {
+    display: none;
+  }
   .v4-pill-tab {
-    padding: 6px 14px;
+    padding: 6px 11px;
+    font-size: 13px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  /* Center when the tabs fit without hiding their start edge when they overflow. */
+  .v4-pill-tab:first-child {
+    margin-inline-start: auto;
+  }
+  .v4-pill-tab:last-child {
+    margin-inline-end: auto;
   }
   .v4-hops {
     grid-template-columns: minmax(0, 1fr);

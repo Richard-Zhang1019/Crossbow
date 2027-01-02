@@ -133,7 +133,7 @@ export function featureData(i18n: I18n) {
     },
     {
       id: "config-package",
-      tag: i18n("features.135"),
+      tag: i18n("features.configPackageTag"),
       title: i18n("features.135"),
       summary: i18n("features.136"),
       detail: [i18n("features.137"), i18n("features.103b")],
