@@ -1,9 +1,9 @@
 //! A single-user TUN session. The system manager grants only CAP_NET_ADMIN;
 //! the GUI owns a live socket, while this process owns the core and its routes.
 use crate::linux_peer::{
-    parse_proc_stat, parse_proc_status_uids, resolve_caller_pid_with, AuthorizedCaller,
-    PeerIdentity, ENV_CALLER_EXE_DEV, ENV_CALLER_EXE_INO, ENV_CALLER_PID, ENV_CALLER_STARTTIME,
-    ERR_UNAUTHORIZED_CALLER,
+    parse_proc_stat, parse_proc_status_uids, resolve_caller_pid_with, validate_caller_exe,
+    AuthorizedCaller, CallerExeInfo, InstalledDesktopExe, PeerIdentity, ENV_CALLER_EXE_DEV,
+    ENV_CALLER_EXE_INO, ENV_CALLER_PID, ENV_CALLER_STARTTIME, ERR_UNAUTHORIZED_CALLER,
 };
 use crossbow_service::linux_network::{
     self as network, NetworkSnapshot, WireguardPlan, DEVICE, MARK, PRIORITY, PROTOCOL, TABLE,
@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 const INSTALL: &str = "/usr/lib/crossbow";
 const SERVICE: &str = "/usr/lib/crossbow/crossbow-service";
+const DESKTOP_INSTALL: &str = "/usr/lib/crossbow/crossbow-desktop";
 const CORE: &str = "/usr/lib/crossbow/mihomo";
 const PKEXEC: &str = "/usr/bin/pkexec";
 const RUNTIME: &str = "/run/crossbow-tun";
@@ -187,7 +188,41 @@ fn resolve_authorized_caller(owner: u32) -> Result<AuthorizedCaller, String> {
         |pid| read_proc_stat(pid).map(|(ppid, _)| ppid),
     )?;
     let (_, starttime) = read_proc_stat(caller_pid)?;
-    let (exe_dev, exe_ino) = read_proc_exe_identity(caller_pid)?;
+    let exe_path = fs::read_link(format!("/proc/{caller_pid}/exe"))
+        .map_err(|e| format!("读取进程程序路径失败：{e}"))?;
+    let exe_meta = fs::metadata(format!("/proc/{caller_pid}/exe"))
+        .map_err(|e| format!("读取进程程序身份失败：{e}"))?;
+    let caller_exe = CallerExeInfo {
+        path: exe_path,
+        uid: exe_meta.uid(),
+        mode: exe_meta.mode(),
+        is_file: exe_meta.is_file(),
+        nlink: exe_meta.nlink(),
+        dev: exe_meta.dev(),
+        ino: exe_meta.ino(),
+    };
+    let installed_desktop = match fs::symlink_metadata(DESKTOP_INSTALL) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink()
+                || !meta.is_file()
+                || meta.uid() != 0
+                || meta.mode() & 0o022 != 0
+                || meta.mode() & 0o111 == 0
+            {
+                return Err(format!(
+                    "桌面安装路径必须由 root 管理且不可被普通用户改写：{DESKTOP_INSTALL}"
+                ));
+            }
+            Some(InstalledDesktopExe {
+                dev: meta.dev(),
+                ino: meta.ino(),
+            })
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("检查桌面安装路径失败：{error}")),
+    };
+    validate_caller_exe(owner, &caller_exe, installed_desktop)?;
+    let (exe_dev, exe_ino) = (caller_exe.dev, caller_exe.ino);
     if unsafe { libc::getppid() } != immediate_ppid
         || (caller_pid != immediate_ppid as u32
             && read_proc_stat(immediate_ppid as u32)?.0 != caller_pid)
@@ -289,7 +324,11 @@ fn read_frame(stream: &mut UnixStream, buffer: &mut Vec<u8>) -> Result<Option<Va
 }
 
 fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
-    let file = File::open(path).map_err(|e| format!("读取 {} 失败：{e}", path.display()))?;
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|e| format!("读取 {} 失败：{e}", path.display()))?;
     crossbow_service::read_limited_file(file, limit)
 }
 
@@ -504,7 +543,7 @@ fn prepare(request: &Value, wireguard_coexist: bool) -> Result<PreparedSession, 
         .create(true)
         .write(true)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(log)
         .map_err(|e| e.to_string())?;
     let meta = log.metadata().map_err(|e| e.to_string())?;
@@ -571,7 +610,7 @@ fn link_cache(base: &Path, session: &Path) -> Result<(), String> {
         .write(true)
         .create(true)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(&target)
         .map_err(|e| format!("无法打开节点选择缓存：{e}"))?;
     let meta = cache.metadata().map_err(|e| e.to_string())?;
@@ -601,7 +640,16 @@ fn verify_cache_link(session: &Path) -> Result<(), String> {
 
 fn cache_ready(session: &Path) -> Result<bool, String> {
     verify_cache_link(session)?;
-    let cache = File::open(session.join("cache.db")).map_err(|e| e.to_string())?;
+    let target = fs::read_link(session.join("cache.db")).map_err(|e| e.to_string())?;
+    let cache = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&target)
+        .map_err(|e| e.to_string())?;
+    let meta = cache.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.uid() != uid() {
+        return Err("节点选择缓存必须是当前用户的普通文件".into());
+    }
     if unsafe { libc::flock(cache.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
         // Dropping this descriptor releases the probe lock. /version can be
         // available before providers and the selected-node cache have loaded.
@@ -901,6 +949,8 @@ enum ConnectionOutcome {
     Idle,
     /// Unauthorized peer rejected before reading any command; keep serving normally.
     Rejected,
+    /// Connection-level error (bad JSON, timeout, disconnect, reply failure); keep serving.
+    ClientError,
     /// Active session ended or service should shut down.
     Shutdown,
 }
@@ -914,40 +964,68 @@ fn connection(
         let _ = reply(&mut stream, json!({"ok": false, "error": error}));
         return Ok(ConnectionOutcome::Rejected);
     }
-    stream
-        .set_read_timeout(Some(Duration::from_millis(500)))
-        .map_err(|e| e.to_string())?;
-    stream
-        .set_write_timeout(Some(Duration::from_secs(3)))
-        .map_err(|e| e.to_string())?;
+    if let Err(error) = stream.set_read_timeout(Some(Duration::from_millis(500))) {
+        eprintln!("control connection read timeout setup failed: {error}");
+        return Ok(ConnectionOutcome::ClientError);
+    }
+    if let Err(error) = stream.set_write_timeout(Some(Duration::from_secs(3))) {
+        eprintln!("control connection write timeout setup failed: {error}");
+        return Ok(ConnectionOutcome::ClientError);
+    }
     let mut buffer = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(10);
     let request = loop {
         if STOP.load(Ordering::Relaxed) || Instant::now() >= deadline {
-            return Err("first request timed out".into());
+            eprintln!("control connection first request timed out");
+            let _ = reply(
+                &mut stream,
+                json!({"ok": false, "error": "first request timed out"}),
+            );
+            return Ok(ConnectionOutcome::ClientError);
         }
-        if let Some(request) = read_frame(&mut stream, &mut buffer)? {
-            break request;
+        match read_frame(&mut stream, &mut buffer) {
+            Ok(Some(request)) => break request,
+            Ok(None) => {}
+            Err(error) => {
+                eprintln!("control connection error: {error}");
+                if error != "desktop disconnected" {
+                    let _ = reply(&mut stream, json!({"ok": false, "error": error}));
+                }
+                return Ok(ConnectionOutcome::ClientError);
+            }
         }
     };
     let mut session = Session::new();
     match request["cmd"].as_str() {
         Some("status") => {
-            cleanup()?;
-            reply(&mut stream, session.status())?;
+            if let Err(error) = cleanup() {
+                eprintln!("control status cleanup failed: {error}");
+                let _ = reply(&mut stream, json!({"ok": false, "error": error}));
+                return Ok(ConnectionOutcome::ClientError);
+            }
+            if let Err(error) = reply(&mut stream, session.status()) {
+                eprintln!("control status reply failed: {error}");
+                return Ok(ConnectionOutcome::ClientError);
+            }
             return Ok(ConnectionOutcome::Idle);
         }
         Some("stop") => {
             session.stop()?;
-            reply(&mut stream, json!({"ok":true,"stopped":true}))?;
+            if let Err(error) = reply(&mut stream, json!({"ok":true,"stopped":true})) {
+                eprintln!("control stop reply failed: {error}");
+                return Ok(ConnectionOutcome::ClientError);
+            }
             return Ok(ConnectionOutcome::Idle);
         }
         Some("start") => {}
         _ => {
-            reply(
+            if let Err(error) = reply(
                 &mut stream,
                 json!({"ok":false,"error":"unknown command","stopped":true}),
-            )?;
+            ) {
+                eprintln!("control unknown command reply failed: {error}");
+                return Ok(ConnectionOutcome::ClientError);
+            }
             return Ok(ConnectionOutcome::Idle);
         }
     }
@@ -958,15 +1036,17 @@ fn connection(
             Ok(()) => error,
             Err(recovery) => format!("{error}；清理尚未完成：{recovery}"),
         };
-        reply(
+        let _ = reply(
             &mut stream,
             json!({"ok":false,"error":error,"stopped":stopped}),
-        )?;
+        );
         if stopped {
             return Ok(ConnectionOutcome::Idle);
         }
-    } else {
-        reply(&mut stream, session.status())?;
+    } else if let Err(error) = reply(&mut stream, session.status()) {
+        eprintln!("control start reply failed: {error}");
+        session.stop()?;
+        return Ok(ConnectionOutcome::ClientError);
     }
     // session.start() has just completed its prechecks; defer the first
     // periodic verification by one full interval.
@@ -1066,12 +1146,24 @@ fn serve() -> Result<(), String> {
         match listener.accept() {
             Ok((stream, _)) => match connection(stream, &caller) {
                 Ok(ConnectionOutcome::Idle) => idle = Instant::now(),
-                Ok(ConnectionOutcome::Rejected) => {}
+                Ok(ConnectionOutcome::Rejected | ConnectionOutcome::ClientError) => {}
                 Ok(ConnectionOutcome::Shutdown) => break Ok(()),
                 Err(error) => break Err(error),
             },
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(100))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error)
+                if matches!(error.raw_os_error(), Some(libc::EMFILE | libc::ENFILE))
+                    || matches!(
+                        error.kind(),
+                        std::io::ErrorKind::ConnectionAborted | std::io::ErrorKind::ConnectionReset
+                    ) =>
+            {
+                eprintln!("control listener transient accept error: {error}");
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
             }
             Err(error) => break Err(error.to_string()),
         }

@@ -3,6 +3,7 @@
 use serde_json::Value;
 use std::io::{self, Read};
 use std::net::{IpAddr, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 const MAX_DELAY_TIMEOUT_MS: u32 = 10_000;
@@ -10,14 +11,17 @@ const MAX_DELAY_URL_BYTES: usize = 512;
 
 use super::{
     Action, HttpRejection, HEADER_TIMEOUT, MAX_HEADER_BYTES, MAX_PATCH_CONFIG_BYTES,
-    MAX_PUT_PROXY_BYTES, MAX_QUERY_BYTES,
+    MAX_PUT_PROXY_BYTES, MAX_QUERY_BYTES, POLL_TIMEOUT,
 };
+
+static NEVER_STOP: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn parse_and_authorize(
     client: &mut TcpStream,
     client_secret: &str,
+    stop: &AtomicBool,
 ) -> Result<Action, HttpRejection> {
-    let (header_bytes, leftover) = read_http_head(client)?;
+    let (header_bytes, leftover) = read_http_head_with_stop(client, stop)?;
     let header_text = std::str::from_utf8(&header_bytes)
         .map_err(|_| HttpRejection::bad_request("non-utf8 request headers"))?;
     let mut lines = header_text.split("\r\n");
@@ -286,7 +290,7 @@ pub(super) fn parse_and_authorize(
             if cl > MAX_PATCH_CONFIG_BYTES {
                 return Err(HttpRejection::forbidden("config patch too large"));
             }
-            let body = read_exact_body(client, &leftover, cl)?;
+            let body = read_exact_body_with_stop(client, &leftover, cl, stop)?;
             let parsed: Value = serde_json::from_slice(&body)
                 .map_err(|_| HttpRejection::forbidden("invalid config patch JSON"))?;
             let obj = parsed
@@ -332,7 +336,7 @@ pub(super) fn parse_and_authorize(
             if cl > MAX_PUT_PROXY_BYTES {
                 return Err(HttpRejection::forbidden("proxy selection body too large"));
             }
-            let body = read_exact_body(client, &leftover, cl)?;
+            let body = read_exact_body_with_stop(client, &leftover, cl, stop)?;
             let parsed: Value = serde_json::from_slice(&body)
                 .map_err(|_| HttpRejection::forbidden("invalid proxy selection JSON"))?;
             let obj = parsed
@@ -408,10 +412,20 @@ pub(super) fn parse_and_authorize(
 }
 
 pub(super) fn read_http_head(stream: &mut TcpStream) -> Result<(Vec<u8>, Vec<u8>), HttpRejection> {
+    read_http_head_with_stop(stream, &NEVER_STOP)
+}
+
+pub(super) fn read_http_head_with_stop(
+    stream: &mut TcpStream,
+    stop: &AtomicBool,
+) -> Result<(Vec<u8>, Vec<u8>), HttpRejection> {
     let deadline = Instant::now() + HEADER_TIMEOUT;
     let mut buf = Vec::with_capacity(1024);
     let mut chunk = [0u8; 2048];
     loop {
+        if stop.load(Ordering::Acquire) {
+            return Err(HttpRejection::bad_request("service stopping"));
+        }
         if let Some(pos) = find_double_crlf(&buf) {
             let head = buf[..pos].to_vec();
             let leftover = buf[pos + 4..].to_vec();
@@ -426,35 +440,77 @@ pub(super) fn read_http_head(stream: &mut TcpStream) -> Result<(Vec<u8>, Vec<u8>
         if remaining.is_zero() {
             return Err(HttpRejection::bad_request("header read timed out"));
         }
-        let _ = stream.set_read_timeout(Some(remaining));
+        let _ = stream.set_read_timeout(Some(remaining.min(POLL_TIMEOUT)));
         let max_read = (MAX_HEADER_BYTES - buf.len()).min(chunk.len());
         match stream.read(&mut chunk[..max_read]) {
             Ok(0) => return Err(HttpRejection::bad_request("unexpected EOF in headers")),
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                ) =>
+            {
+                continue
+            }
             Err(_) => return Err(HttpRejection::bad_request("header read failed")),
         }
     }
 }
 
+#[cfg(test)]
 pub(super) fn read_exact_body(
     stream: &mut TcpStream,
     leftover: &[u8],
     len: usize,
+) -> Result<Vec<u8>, HttpRejection> {
+    read_exact_body_with_stop(stream, leftover, len, &NEVER_STOP)
+}
+
+pub(super) fn read_exact_body_with_stop(
+    stream: &mut TcpStream,
+    leftover: &[u8],
+    len: usize,
+    stop: &AtomicBool,
 ) -> Result<Vec<u8>, HttpRejection> {
     if leftover.len() > len {
         return Err(HttpRejection::bad_request(
             "unexpected pipelined request data",
         ));
     }
+    let deadline = Instant::now() + HEADER_TIMEOUT;
     let mut body = Vec::with_capacity(len);
     body.extend_from_slice(leftover);
-    if body.len() < len {
-        let mut tail = vec![0u8; len - body.len()];
-        stream
-            .read_exact(&mut tail)
-            .map_err(|_| HttpRejection::bad_request("incomplete request body"))?;
-        body.extend_from_slice(&tail);
+    while body.len() < len {
+        if stop.load(Ordering::Acquire) {
+            return Err(HttpRejection::bad_request("service stopping"));
+        }
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return Err(HttpRejection::bad_request("body read timed out"));
+        };
+        if remaining.is_zero() {
+            return Err(HttpRejection::bad_request("body read timed out"));
+        }
+        let _ = stream.set_read_timeout(Some(remaining.min(POLL_TIMEOUT)));
+        let want = (len - body.len()).min(4096);
+        let mut chunk = [0u8; 4096];
+        match stream.read(&mut chunk[..want]) {
+            Ok(0) => return Err(HttpRejection::bad_request("incomplete request body")),
+            Ok(n) => body.extend_from_slice(&chunk[..n]),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                ) =>
+            {
+                continue
+            }
+            Err(_) => return Err(HttpRejection::bad_request("incomplete request body")),
+        }
     }
     Ok(body)
 }

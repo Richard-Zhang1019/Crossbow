@@ -747,6 +747,200 @@ fn start_fails_when_listen_port_is_occupied_and_start_with_listener_transfers_wi
 }
 
 #[test]
+fn accept_recovers_after_simulated_emfile_and_classifies_errors() {
+    assert_eq!(
+        classify_accept_error(&io::Error::from(io::ErrorKind::Interrupted)),
+        AcceptAction::RetryNow
+    );
+    assert!(matches!(
+        classify_accept_error(&io::Error::from(io::ErrorKind::WouldBlock)),
+        AcceptAction::Backoff { log: false, .. }
+    ));
+    assert!(matches!(
+        classify_accept_error(&io::Error::from(io::ErrorKind::ConnectionAborted)),
+        AcceptAction::Backoff { log: false, .. }
+    ));
+    #[cfg(target_os = "linux")]
+    {
+        assert!(matches!(
+            classify_accept_error(&io::Error::from_raw_os_error(libc::EMFILE)),
+            AcceptAction::Backoff { log: true, .. }
+        ));
+        assert!(matches!(
+            classify_accept_error(&io::Error::from_raw_os_error(libc::ENFILE)),
+            AcceptAction::Backoff { log: true, .. }
+        ));
+        assert_eq!(
+            classify_accept_error(&io::Error::from_raw_os_error(libc::EBADF)),
+            AcceptAction::Fatal
+        );
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        assert!(matches!(
+            classify_accept_error(&io::Error::from_raw_os_error(24)),
+            AcceptAction::Backoff { log: true, .. }
+        ));
+        assert!(matches!(
+            classify_accept_error(&io::Error::from_raw_os_error(23)),
+            AcceptAction::Backoff { log: true, .. }
+        ));
+        assert_eq!(
+            classify_accept_error(&io::Error::from_raw_os_error(9)),
+            AcceptAction::Fatal
+        );
+    }
+
+    let (upstream_addr, stop_up, up_handle) = spawn_mock_upstream(|_req, mut stream| {
+        let _ = stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+    });
+    let reserved = reserve_internal_port(&[upstream_addr.port()]).unwrap();
+    let listen_addr = reserved.addr();
+    let inject = Arc::new(AtomicUsize::new(2));
+    let mut proxy = ControllerProxy::start_with_listener_and_emfile_injection(
+        reserved.into_listener(),
+        CLIENT_SECRET.into(),
+        upstream_addr,
+        INTERNAL_SECRET.into(),
+        inject.clone(),
+    )
+    .unwrap();
+
+    let (st, _, _) = send_raw_http(
+        listen_addr,
+        format!(
+            "GET /version HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    assert_eq!(st, 200);
+    assert_eq!(inject.load(Ordering::Acquire), 0);
+    proxy.stop();
+    stop_up.store(true, Ordering::Release);
+    let _ = up_handle.join();
+}
+
+#[test]
+fn stop_exits_quickly_and_reaps_active_http_and_ws_connections() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let upstream_addr = listener.local_addr().unwrap();
+    let release = Arc::new(AtomicBool::new(false));
+    let release_srv = release.clone();
+    let up_handle = thread::spawn(move || {
+        let mut streams = Vec::new();
+        for _ in 0..2 {
+            let (mut s, _) = listener.accept().unwrap();
+            let (head, _) = read_http_head(&mut s).unwrap();
+            if String::from_utf8_lossy(&head).starts_with("GET /logs") {
+                let _ = s.write_all(
+                    b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+                );
+            }
+            streams.push(s);
+        }
+        while !release_srv.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(10));
+        }
+        drop(streams);
+    });
+
+    let reserved = reserve_internal_port(&[upstream_addr.port()]).unwrap();
+    let listen_addr = reserved.addr();
+    let mut proxy = ControllerProxy::start_with_listener(
+        reserved.into_listener(),
+        CLIENT_SECRET.into(),
+        upstream_addr,
+        INTERNAL_SECRET.into(),
+    )
+    .unwrap();
+
+    let mut http_client = TcpStream::connect(listen_addr).unwrap();
+    http_client
+        .write_all(
+            format!(
+                "GET /proxies HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+
+    let mut ws_client = TcpStream::connect(listen_addr).unwrap();
+    ws_client
+        .write_all(
+            format!(
+                "GET /logs HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+
+    let wait_deadline = Instant::now() + Duration::from_secs(2);
+    while proxy.active_connections_count() < 2 && Instant::now() < wait_deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(proxy.active_connections_count(), 2);
+
+    let stop_start = Instant::now();
+    proxy.stop();
+    let elapsed = stop_start.elapsed();
+    assert!(
+        elapsed < Duration::from_millis(1500),
+        "stop() took too long: {elapsed:?}"
+    );
+    assert_eq!(proxy.active_connections_count(), 0);
+    release.store(true, Ordering::Release);
+    let _ = up_handle.join();
+}
+
+#[test]
+fn scrubs_multi_chunk_configs_response_and_drains_buffer() {
+    let (upstream_addr, stop_up, up_handle) = spawn_mock_upstream(|_req, mut stream| {
+        let payload = br#"{"mode":"rule","secret":"internal-only","external-controller":"127.0.0.1:19999","tun":{"enable":true}}"#;
+        let mut resp =
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".to_vec();
+        for (idx, chunk) in payload.chunks(7).enumerate() {
+            if idx == 0 {
+                resp.extend_from_slice(format!("{:x};ext=1\r\n", chunk.len()).as_bytes());
+            } else {
+                resp.extend_from_slice(format!("{:x}\r\n", chunk.len()).as_bytes());
+            }
+            resp.extend_from_slice(chunk);
+            resp.extend_from_slice(b"\r\n");
+        }
+        resp.extend_from_slice(b"0\r\n\r\n");
+        let _ = stream.write_all(&resp);
+    });
+    let reserved = reserve_internal_port(&[upstream_addr.port()]).unwrap();
+    let listen_addr = reserved.addr();
+    let mut proxy = ControllerProxy::start_with_listener(
+        reserved.into_listener(),
+        CLIENT_SECRET.into(),
+        upstream_addr,
+        INTERNAL_SECRET.into(),
+    )
+    .unwrap();
+
+    let (st, _, body) = send_raw_http(
+        listen_addr,
+        format!(
+            "GET /configs HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    assert_eq!(st, 200);
+    let val: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(val["mode"], "rule");
+    assert_eq!(val["tun"]["enable"], true);
+    assert!(val.get("secret").is_none());
+    assert!(val.get("external-controller").is_none());
+
+    proxy.stop();
+    stop_up.store(true, Ordering::Release);
+    let _ = up_handle.join();
+}
+
+#[test]
 fn whitelists_delay_and_dns_query_parameters_and_canonicalizes_upstream_target() {
     let (upstream_addr, stop_up, up_handle) = spawn_mock_upstream(|_req, mut stream| {
         let _ = stream

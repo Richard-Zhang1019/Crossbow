@@ -7,9 +7,9 @@ use std::io;
 use std::io::Read;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAX_CONNECTIONS: usize = 128;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
@@ -20,7 +20,10 @@ const MAX_QUERY_BYTES: usize = 1024;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(5);
 const UPSTREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const UPSTREAM_HTTP_TIMEOUT: Duration = Duration::from_secs(35);
+const POLL_TIMEOUT: Duration = Duration::from_millis(200);
 const WS_POLL_TIMEOUT: Duration = Duration::from_millis(200);
+const ACCEPT_EMFILE_BACKOFF: Duration = Duration::from_millis(100);
+const STOP_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub fn generate_secret() -> Result<String, String> {
     let mut buf = [0u8; 32];
@@ -151,9 +154,58 @@ fn validate_proxy_config(
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AcceptAction {
+    RetryNow,
+    Backoff { delay: Duration, log: bool },
+    Fatal,
+}
+
+fn classify_accept_error(err: &io::Error) -> AcceptAction {
+    if err.kind() == io::ErrorKind::Interrupted {
+        return AcceptAction::RetryNow;
+    }
+    if matches!(
+        err.kind(),
+        io::ErrorKind::WouldBlock
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::ConnectionReset
+    ) {
+        return AcceptAction::Backoff {
+            delay: Duration::from_millis(20),
+            log: false,
+        };
+    }
+    #[cfg(target_os = "linux")]
+    if matches!(err.raw_os_error(), Some(libc::EMFILE | libc::ENFILE)) {
+        return AcceptAction::Backoff {
+            delay: ACCEPT_EMFILE_BACKOFF,
+            log: true,
+        };
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    if matches!(err.raw_os_error(), Some(23 | 24)) {
+        return AcceptAction::Backoff {
+            delay: ACCEPT_EMFILE_BACKOFF,
+            log: true,
+        };
+    }
+    #[cfg(windows)]
+    if err.raw_os_error() == Some(10024) {
+        return AcceptAction::Backoff {
+            delay: ACCEPT_EMFILE_BACKOFF,
+            log: true,
+        };
+    }
+    AcceptAction::Fatal
+}
+
 pub struct ControllerProxy {
     stop: Arc<AtomicBool>,
     accept_thread: Option<JoinHandle<()>>,
+    conn_threads: Arc<Mutex<Vec<JoinHandle<()>>>>,
+    #[cfg(test)]
+    active_connections: Arc<AtomicUsize>,
 }
 
 impl ControllerProxy {
@@ -175,6 +227,40 @@ impl ControllerProxy {
         upstream_addr: SocketAddr,
         upstream_secret: String,
     ) -> Result<Self, String> {
+        Self::start_with_listener_inner(
+            listener,
+            client_secret,
+            upstream_addr,
+            upstream_secret,
+            #[cfg(test)]
+            None,
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_with_listener_and_emfile_injection(
+        listener: TcpListener,
+        client_secret: String,
+        upstream_addr: SocketAddr,
+        upstream_secret: String,
+        inject_emfile: Arc<AtomicUsize>,
+    ) -> Result<Self, String> {
+        Self::start_with_listener_inner(
+            listener,
+            client_secret,
+            upstream_addr,
+            upstream_secret,
+            Some(inject_emfile),
+        )
+    }
+
+    fn start_with_listener_inner(
+        listener: TcpListener,
+        client_secret: String,
+        upstream_addr: SocketAddr,
+        upstream_secret: String,
+        #[cfg(test)] inject_emfile: Option<Arc<AtomicUsize>>,
+    ) -> Result<Self, String> {
         let listen_addr = listener
             .local_addr()
             .map_err(|e| format!("inspect controller proxy listener: {e}"))?;
@@ -185,7 +271,10 @@ impl ControllerProxy {
 
         let stop = Arc::new(AtomicBool::new(false));
         let active_connections = Arc::new(AtomicUsize::new(0));
+        let conn_threads: Arc<Mutex<Vec<JoinHandle<()>>>> = Arc::new(Mutex::new(Vec::new()));
         let stop_loop = stop.clone();
+        let active_loop = active_connections.clone();
+        let threads_loop = conn_threads.clone();
         let client_secret = Arc::new(client_secret);
         let upstream_secret = Arc::new(upstream_secret);
 
@@ -193,6 +282,45 @@ impl ControllerProxy {
             .name("cb-ctrl-proxy".into())
             .spawn(move || {
                 while !stop_loop.load(Ordering::Acquire) {
+                    #[cfg(test)]
+                    if let Some(counter) = &inject_emfile {
+                        let injected = {
+                            let mut cur = counter.load(Ordering::Acquire);
+                            loop {
+                                if cur == 0 {
+                                    break false;
+                                }
+                                match counter.compare_exchange_weak(
+                                    cur,
+                                    cur - 1,
+                                    Ordering::AcqRel,
+                                    Ordering::Acquire,
+                                ) {
+                                    Ok(_) => break true,
+                                    Err(next) => cur = next,
+                                }
+                            }
+                        };
+                        if injected {
+                            #[cfg(target_os = "linux")]
+                            let err = io::Error::from_raw_os_error(libc::EMFILE);
+                            #[cfg(all(unix, not(target_os = "linux")))]
+                            let err = io::Error::from_raw_os_error(24);
+                            #[cfg(windows)]
+                            let err = io::Error::from_raw_os_error(10024);
+                            #[cfg(not(any(unix, windows)))]
+                            let err = io::Error::from(io::ErrorKind::WouldBlock);
+                            if let AcceptAction::Backoff { delay, log } =
+                                classify_accept_error(&err)
+                            {
+                                if log {
+                                    eprintln!("controller proxy accept transient error: {err}");
+                                }
+                                thread::sleep(delay);
+                            }
+                            continue;
+                        }
+                    }
                     match listener.accept() {
                         Ok((mut stream, _)) => {
                             if let Err(err) = stream.set_nonblocking(false) {
@@ -206,9 +334,9 @@ impl ControllerProxy {
                                 );
                                 continue;
                             }
-                            let prev = active_connections.fetch_add(1, Ordering::AcqRel);
+                            let prev = active_loop.fetch_add(1, Ordering::AcqRel);
                             if prev >= MAX_CONNECTIONS {
-                                active_connections.fetch_sub(1, Ordering::AcqRel);
+                                active_loop.fetch_sub(1, Ordering::AcqRel);
                                 let _ = write_simple_response(
                                     &mut stream,
                                     503,
@@ -217,13 +345,12 @@ impl ControllerProxy {
                                 );
                                 continue;
                             }
-                            let counter = active_connections.clone();
+                            let counter = active_loop.clone();
                             let stop_conn = stop_loop.clone();
                             let c_secret = client_secret.clone();
                             let u_secret = upstream_secret.clone();
-                            if thread::Builder::new()
-                                .name("cb-ctrl-conn".into())
-                                .spawn(move || {
+                            match thread::Builder::new().name("cb-ctrl-conn".into()).spawn(
+                                move || {
                                     let _guard = ConnectionGuard(counter);
                                     handle_connection(
                                         stream,
@@ -232,16 +359,32 @@ impl ControllerProxy {
                                         upstream_addr,
                                         &u_secret,
                                     );
-                                })
-                                .is_err()
-                            {
-                                active_connections.fetch_sub(1, Ordering::AcqRel);
+                                },
+                            ) {
+                                Ok(handle) => {
+                                    if let Ok(mut list) = threads_loop.lock() {
+                                        list.retain(|h| !h.is_finished());
+                                        list.push(handle);
+                                    }
+                                }
+                                Err(_) => {
+                                    active_loop.fetch_sub(1, Ordering::AcqRel);
+                                }
                             }
                         }
-                        Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                            thread::sleep(Duration::from_millis(20));
-                        }
-                        Err(_) => break,
+                        Err(err) => match classify_accept_error(&err) {
+                            AcceptAction::RetryNow => continue,
+                            AcceptAction::Backoff { delay, log } => {
+                                if log {
+                                    eprintln!("controller proxy accept transient error: {err}");
+                                }
+                                thread::sleep(delay);
+                            }
+                            AcceptAction::Fatal => {
+                                eprintln!("controller proxy accept fatal error: {err}");
+                                break;
+                            }
+                        },
                     }
                 }
             })
@@ -250,6 +393,9 @@ impl ControllerProxy {
         Ok(Self {
             stop,
             accept_thread: Some(accept_thread),
+            conn_threads,
+            #[cfg(test)]
+            active_connections,
         })
     }
 
@@ -258,6 +404,33 @@ impl ControllerProxy {
         if let Some(handle) = self.accept_thread.take() {
             let _ = handle.join();
         }
+        let mut pending = match self.conn_threads.lock() {
+            Ok(mut list) => std::mem::take(&mut *list),
+            Err(poisoned) => std::mem::take(&mut *poisoned.into_inner()),
+        };
+        let deadline = Instant::now() + STOP_JOIN_TIMEOUT;
+        while !pending.is_empty() {
+            let mut still_running = Vec::new();
+            for handle in pending {
+                if handle.is_finished() || Instant::now() >= deadline {
+                    if handle.is_finished() {
+                        let _ = handle.join();
+                    }
+                } else {
+                    still_running.push(handle);
+                }
+            }
+            if still_running.is_empty() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+            pending = still_running;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active_connections_count(&self) -> usize {
+        self.active_connections.load(Ordering::Acquire)
     }
 }
 
@@ -337,15 +510,17 @@ fn handle_connection(
     let _ = client.set_read_timeout(Some(HEADER_TIMEOUT));
     let _ = client.set_write_timeout(Some(HEADER_TIMEOUT));
 
-    let action = match parse_and_authorize(&mut client, client_secret) {
+    let action = match parse_and_authorize(&mut client, client_secret, stop) {
         Ok(action) => action,
         Err(rejection) => {
-            let _ = write_simple_response(
-                &mut client,
-                rejection.status,
-                rejection.reason,
-                rejection.message.as_bytes(),
-            );
+            if !stop.load(Ordering::Acquire) {
+                let _ = write_simple_response(
+                    &mut client,
+                    rejection.status,
+                    rejection.reason,
+                    rejection.message.as_bytes(),
+                );
+            }
             return;
         }
     };
@@ -361,6 +536,7 @@ fn handle_connection(
             let payload = dynamic_body.as_deref().unwrap_or(body);
             if let Err(rejection) = forward_http(
                 &mut client,
+                stop,
                 upstream_addr,
                 upstream_secret,
                 &method,
@@ -368,12 +544,14 @@ fn handle_connection(
                 payload,
                 scrub_config,
             ) {
-                let _ = write_simple_response(
-                    &mut client,
-                    rejection.status,
-                    rejection.reason,
-                    rejection.message.as_bytes(),
-                );
+                if !stop.load(Ordering::Acquire) {
+                    let _ = write_simple_response(
+                        &mut client,
+                        rejection.status,
+                        rejection.reason,
+                        rejection.message.as_bytes(),
+                    );
+                }
             }
         }
         Action::WebSocket {
