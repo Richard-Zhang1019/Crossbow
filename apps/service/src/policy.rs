@@ -1,7 +1,6 @@
 //! Privileged-core policy, independent of Win32 so CI can test it on both OSes.
 use serde_yaml::{Mapping, Value};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use url::{Host, Url};
+use std::net::{IpAddr, SocketAddr};
 
 pub const MAX_CONFIG: u64 = 8 * 1024 * 1024;
 pub const MAX_ASSET: u64 = 64 * 1024 * 1024;
@@ -401,68 +400,7 @@ fn sanitize_proxy_files(proxy: &mut Mapping) {
 /// 解析并校验订阅给出的 URL：仅 https（`allow_http` 时含 http），host 必须是公网。
 /// 注意：只能识别 IP 字面量和明显的内网域名；域名运行时解析到内网地址无法在此拦截。
 fn public_url(value: &str, allow_http: bool) -> bool {
-    if value.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return false;
-    }
-    let Ok(url) = Url::parse(value) else {
-        return false;
-    };
-    match url.scheme() {
-        "https" => {}
-        "http" if allow_http => {}
-        _ => return false,
-    }
-    match url.host() {
-        Some(Host::Domain(domain)) => is_public_domain(domain),
-        Some(Host::Ipv4(ip)) => is_public_v4(ip),
-        Some(Host::Ipv6(ip)) => is_public_v6(ip),
-        None => false,
-    }
-}
-
-fn is_public_domain(domain: &str) -> bool {
-    let domain = domain.trim_end_matches('.').to_ascii_lowercase();
-    domain.contains('.')
-        && domain != "localhost"
-        && ![
-            ".localhost",
-            ".local",
-            ".internal",
-            ".lan",
-            ".localdomain",
-            ".home.arpa",
-        ]
-        .iter()
-        .any(|suffix| domain.ends_with(suffix))
-}
-
-fn is_public_v4(ip: Ipv4Addr) -> bool {
-    let [a, b, c, _] = ip.octets();
-    !(ip.is_unspecified()
-        || ip.is_loopback()
-        || ip.is_private()
-        || ip.is_link_local()
-        || ip.is_broadcast()
-        || ip.is_documentation()
-        || ip.is_multicast()
-        || a == 0
-        || (a == 100 && (64..=127).contains(&b))
-        || (a == 192 && b == 0 && c == 0)
-        || (a == 198 && (18..=19).contains(&b))
-        || a >= 240)
-}
-
-fn is_public_v6(ip: Ipv6Addr) -> bool {
-    if let Some(v4) = ip.to_ipv4_mapped() {
-        return is_public_v4(v4);
-    }
-    let first = ip.segments()[0];
-    !(ip.is_unspecified()
-        || ip.is_loopback()
-        || ip.is_multicast()
-        || (first & 0xfe00) == 0xfc00
-        || (first & 0xffc0) == 0xfe80
-        || (first == 0x2001 && ip.segments()[1] == 0x0db8))
+    crate::net_policy::is_public_url(value, allow_http)
 }
 
 pub fn parse_and_sanitize(bytes: &[u8]) -> Result<SanitizedConfig, String> {
@@ -828,11 +766,22 @@ mod tests {
             "https://[fc00::1]/a",
             "https://[::ffff:127.0.0.1]/a",
             "https://[::ffff:10.0.0.1]/a",
+            "https://[64:ff9b::127.0.0.1]/a",
+            "https://[64:ff9b::169.254.169.254]/a",
+            "https://[64:ff9b:1::1]/a",
+            "https://[2002:7f00:0001::1]/a",
+            "https://[2001::1]/a",
+            "https://[::127.0.0.1]/a",
+            "https://[100::1]/a",
+            "https://[fec0::1]/a",
+            "https://metadata.goog/a",
             "https://localhost/a",
             "https://LOCALHOST./a",
             "https://foo.localhost/a",
             "https://printer.local/a",
             "https://intranet/a",
+            "https://user:pass@example.com/a",
+            "https://user@example.com/a",
             "https://user@127.0.0.1/a",
             "ftp://example.com/a",
             "file:///etc/passwd",
@@ -848,6 +797,7 @@ mod tests {
             "https://sub.example.org:8443/x",
             "https://8.8.8.8/dns",
             "https://[2606:4700:4700::1111]/dns",
+            "https://[64:ff9b::93.184.216.34]/a",
         ] {
             assert!(public_url(ok, false), "{ok}");
         }

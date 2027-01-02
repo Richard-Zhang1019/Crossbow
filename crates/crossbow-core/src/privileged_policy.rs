@@ -5,11 +5,10 @@
 //! no arbitrary `dns.listen`, local TLS/private-key file paths, unsafe `geox-url`,
 //! private provider URLs, or escaping provider/rule-set paths.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::IpAddr;
 
 use serde_json::Value as JsonValue;
 use serde_yaml::{Mapping, Value};
-use url::{Host, Url};
 
 const ALLOWED_PROVIDER_EXTENSIONS: &[&str] = &["yaml", "yml", "txt", "list", "mrs"];
 const MAX_PROVIDER_FILES: usize = 128;
@@ -125,69 +124,8 @@ fn reject_merge_and_tags(value: &Value) -> Result<(), String> {
     }
 }
 
-fn is_public_domain(domain: &str) -> bool {
-    let domain = domain.trim_end_matches('.').to_ascii_lowercase();
-    domain.contains('.')
-        && domain != "localhost"
-        && ![
-            ".localhost",
-            ".local",
-            ".internal",
-            ".lan",
-            ".localdomain",
-            ".home.arpa",
-        ]
-        .iter()
-        .any(|suffix| domain.ends_with(suffix))
-}
-
-fn is_public_v4(ip: Ipv4Addr) -> bool {
-    let [a, b, c, _] = ip.octets();
-    !(ip.is_unspecified()
-        || ip.is_loopback()
-        || ip.is_private()
-        || ip.is_link_local()
-        || ip.is_broadcast()
-        || ip.is_documentation()
-        || ip.is_multicast()
-        || a == 0
-        || (a == 100 && (64..=127).contains(&b))
-        || (a == 192 && b == 0 && c == 0)
-        || (a == 198 && (18..=19).contains(&b))
-        || a >= 240)
-}
-
-fn is_public_v6(ip: Ipv6Addr) -> bool {
-    if let Some(v4) = ip.to_ipv4_mapped() {
-        return is_public_v4(v4);
-    }
-    let first = ip.segments()[0];
-    !(ip.is_unspecified()
-        || ip.is_loopback()
-        || ip.is_multicast()
-        || (first & 0xfe00) == 0xfc00
-        || (first & 0xffc0) == 0xfe80
-        || (first == 0x2001 && ip.segments()[1] == 0x0db8))
-}
-
 pub(crate) fn is_public_url(value: &str, allow_http: bool) -> bool {
-    if value.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return false;
-    }
-    let Ok(url) = Url::parse(value) else {
-        return false;
-    };
-    match url.scheme() {
-        "https" => {}
-        "http" if allow_http => {}
-        _ => return false,
-    }
-    match url.host() {
-        Some(Host::Domain(domain)) => is_public_domain(domain),
-        Some(Host::Ipv4(ip)) => is_public_v4(ip),
-        Some(Host::Ipv6(ip)) => is_public_v6(ip),
-        None => false,
-    }
+    crate::net_policy::is_public_url(value, allow_http)
 }
 
 fn parse_cidr(value: &str) -> Option<(IpAddr, u8)> {
@@ -789,5 +727,24 @@ rules:
             "route": { "rule_set": [{ "type": "remote", "tag": "evil", "url": "http://127.0.0.1/x.srs" }] }
         });
         assert!(sanitize_privileged_singbox(&bad_remote.to_string()).is_err());
+
+        for bad in [
+            "https://[64:ff9b::127.0.0.1]/x.srs",
+            "https://[64:ff9b::169.254.169.254]/x.srs",
+            "https://[64:ff9b:1::1]/x.srs",
+            "https://[2002:7f00:0001::1]/x.srs",
+            "https://[2001::1]/x.srs",
+            "https://[fec0::1]/x.srs",
+            "https://[100::1]/x.srs",
+            "https://[::127.0.0.1]/x.srs",
+            "https://user:pass@example.com/x.srs",
+            "https://user@example.com/x.srs",
+        ] {
+            assert!(!is_public_url(bad, true), "expected rejected URL: {bad}");
+        }
+        assert!(is_public_url(
+            "https://[64:ff9b::93.184.216.34]/x.srs",
+            false
+        ));
     }
 }

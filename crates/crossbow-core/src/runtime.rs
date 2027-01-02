@@ -200,6 +200,7 @@ fn apply_runtime_mihomo(base_yaml: &str, rt: &RuntimeConfig) -> Result<String, S
                 Value::from("100.64.0.0/10"),
                 Value::from("10.0.0.0/8"),
                 Value::from("172.16.0.0/12"),
+                Value::from("169.254.0.0/16"),
             ]),
         );
         // Mihomo defaults macOS dns-mode to disabled, so hijacking port 53
@@ -577,6 +578,7 @@ fn apply_runtime_singbox(base_json: &str, rt: &RuntimeConfig) -> Result<String, 
                     "100.64.0.0/10",
                     "10.0.0.0/8",
                     "172.16.0.0/12",
+                    "169.254.0.0/16",
                     "fe80::/10",
                     "fc00::/7",
                     "ff00::/8",
@@ -587,6 +589,7 @@ fn apply_runtime_singbox(base_json: &str, rt: &RuntimeConfig) -> Result<String, 
                     "100.64.0.0/10",
                     "10.0.0.0/8",
                     "172.16.0.0/12",
+                    "169.254.0.0/16",
                 ])
             };
             inbounds.push(json!({
@@ -948,6 +951,7 @@ mod tun_tests {
         assert!(out.contains("auto-redirect: true"));
         assert!(out.contains("route-exclude-address:"));
         assert!(out.contains("192.168.0.0/16"));
+        assert!(out.contains("169.254.0.0/16"));
         assert!(out.contains("dns-mode: native"));
         assert!(out.contains("dns-hijack:"));
         assert!(out.contains("tcp://any:53"));
@@ -994,6 +998,10 @@ mod tun_tests {
                 .any(|i| i["type"] == "tun" && i["auto_route"] == true),
             "应追加 tun inbound"
         );
+        let tun_in = inb.iter().find(|i| i["type"] == "tun").unwrap();
+        let excludes = tun_in["route_exclude_address"].as_array().unwrap();
+        assert!(excludes.iter().any(|v| v == "169.254.0.0/16"));
+        assert!(excludes.iter().any(|v| v == "fe80::/10"));
         // 域名嗅探（#331 后续）：sniff action 在规则最前
         let rules = v["route"]["rules"].as_array().unwrap();
         assert_eq!(rules[0], serde_json::json!({"action": "sniff"}));

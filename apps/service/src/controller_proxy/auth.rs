@@ -2,8 +2,11 @@
 
 use serde_json::Value;
 use std::io::{self, Read};
-use std::net::TcpStream;
+use std::net::{IpAddr, TcpStream};
 use std::time::Instant;
+
+const MAX_DELAY_TIMEOUT_MS: u32 = 10_000;
+const MAX_DELAY_URL_BYTES: usize = 512;
 
 use super::{
     Action, HttpRejection, HEADER_TIMEOUT, MAX_HEADER_BYTES, MAX_PATCH_CONFIG_BYTES,
@@ -359,26 +362,20 @@ pub(super) fn parse_and_authorize(
             scrub_config: false,
         }),
         ("GET", ["proxies", _name, "delay"]) | ("GET", ["group", _name, "delay"]) => {
-            let upstream_target = match raw_query {
-                Some(q) => format!("{raw_path}?{q}"),
-                None => raw_path.to_string(),
-            };
+            let query = validate_delay_query(&query_pairs)?;
             Ok(Action::Http {
                 method: "GET".into(),
-                upstream_target,
+                upstream_target: format!("{raw_path}?{query}"),
                 body: b"",
                 dynamic_body: None,
                 scrub_config: false,
             })
         }
         ("GET", ["dns", "query"]) => {
-            let upstream_target = match raw_query {
-                Some(q) => format!("{raw_path}?{q}"),
-                None => raw_path.to_string(),
-            };
+            let query = validate_dns_query(&query_pairs)?;
             Ok(Action::Http {
                 method: "GET".into(),
-                upstream_target,
+                upstream_target: format!("/dns/query?{query}"),
                 body: b"",
                 dynamic_body: None,
                 scrub_config: false,
@@ -627,4 +624,79 @@ fn parse_query(raw_query: Option<&str>) -> Result<Vec<(String, String)>, HttpRej
         pairs.push((key, val));
     }
     Ok(pairs)
+}
+
+fn validate_delay_query(query_pairs: &[(String, String)]) -> Result<String, HttpRejection> {
+    let mut probe_url: Option<&str> = None;
+    let mut timeout_ms: Option<u32> = None;
+    for (k, v) in query_pairs {
+        match k.as_str() {
+            "url" if probe_url.is_none() => probe_url = Some(v.as_str()),
+            "timeout" if timeout_ms.is_none() => {
+                if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(HttpRejection::bad_request("invalid delay timeout"));
+                }
+                let parsed = v
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|&ms| (1..=MAX_DELAY_TIMEOUT_MS).contains(&ms))
+                    .ok_or_else(|| HttpRejection::bad_request("invalid delay timeout"))?;
+                timeout_ms = Some(parsed);
+            }
+            _ => return Err(HttpRejection::bad_request("invalid delay query parameter")),
+        }
+    }
+    let url = probe_url
+        .filter(|u| u.len() <= MAX_DELAY_URL_BYTES && crate::net_policy::is_public_url(u, true))
+        .ok_or_else(|| HttpRejection::bad_request("invalid delay probe url"))?;
+    let timeout = timeout_ms.ok_or_else(|| HttpRejection::bad_request("missing delay timeout"))?;
+    Ok(url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("url", url)
+        .append_pair("timeout", &timeout.to_string())
+        .finish())
+}
+
+fn is_valid_dns_query_name(raw: &str) -> Option<String> {
+    let name = raw.strip_suffix('.').unwrap_or(raw).to_ascii_lowercase();
+    if name.is_empty() || name.len() > 253 || !name.is_ascii() || name.parse::<IpAddr>().is_ok() {
+        return None;
+    }
+    for label in name.split('.') {
+        if label.is_empty()
+            || label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return None;
+        }
+    }
+    Some(name)
+}
+
+fn validate_dns_query(query_pairs: &[(String, String)]) -> Result<String, HttpRejection> {
+    let mut name: Option<String> = None;
+    let mut record_type: Option<&str> = None;
+    for (k, v) in query_pairs {
+        match k.as_str() {
+            "name" if name.is_none() => {
+                let normalized = is_valid_dns_query_name(v)
+                    .ok_or_else(|| HttpRejection::bad_request("invalid dns query name"))?;
+                name = Some(normalized);
+            }
+            "type" if record_type.is_none() => {
+                if !matches!(v.as_str(), "A" | "AAAA") {
+                    return Err(HttpRejection::bad_request("invalid dns record type"));
+                }
+                record_type = Some(v.as_str());
+            }
+            _ => return Err(HttpRejection::bad_request("invalid dns query parameter")),
+        }
+    }
+    let name = name.ok_or_else(|| HttpRejection::bad_request("missing dns query name"))?;
+    let record_type =
+        record_type.ok_or_else(|| HttpRejection::bad_request("missing dns record type"))?;
+    Ok(format!("name={name}&type={record_type}"))
 }

@@ -745,3 +745,96 @@ fn start_fails_when_listen_port_is_occupied_and_start_with_listener_transfers_wi
     stop_up.store(true, Ordering::Release);
     let _ = up_handle.join();
 }
+
+#[test]
+fn whitelists_delay_and_dns_query_parameters_and_canonicalizes_upstream_target() {
+    let (upstream_addr, stop_up, up_handle) = spawn_mock_upstream(|_req, mut stream| {
+        let _ = stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+    });
+    let reserved = reserve_internal_port(&[upstream_addr.port()]).unwrap();
+    let listen_addr = reserved.addr();
+    let mut proxy = ControllerProxy::start_with_listener(
+        reserved.into_listener(),
+        CLIENT_SECRET.into(),
+        upstream_addr,
+        INTERNAL_SECRET.into(),
+    )
+    .unwrap();
+
+    let long_name = format!("{}.example.com", "a".repeat(250));
+    let bad_targets = [
+        "/proxies/jp/delay?url=http://127.0.0.1".to_string(),
+        "/proxies/jp/delay?url=http%3A%2F%2F127.0.0.1&timeout=5000".to_string(),
+        "/group/g/delay?url=http%3A%2F%2F169.254.169.254%2Flatest&timeout=5000".to_string(),
+        "/proxies/jp/delay?url=https%3A%2F%2F%5B64%3Aff9b%3A%3A127.0.0.1%5D&timeout=5000".to_string(),
+        "/proxies/jp/delay?url=https%3A%2F%2Fuser%3Apass%40example.com&timeout=5000".to_string(),
+        "/proxies/jp/delay?url=file%3A%2F%2F%2Fetc%2Fpasswd&timeout=5000".to_string(),
+        "/proxies/jp/delay?url=https%3A%2F%2Fexample.com&timeout=0".to_string(),
+        "/proxies/jp/delay?url=https%3A%2F%2Fexample.com&timeout=10001".to_string(),
+        "/proxies/jp/delay?url=https%3A%2F%2Fexample.com&timeout=999999".to_string(),
+        "/proxies/jp/delay?url=https%3A%2F%2Fexample.com&timeout=abc".to_string(),
+        "/proxies/jp/delay?url=https%3A%2F%2Fexample.com".to_string(),
+        "/proxies/jp/delay?timeout=5000".to_string(),
+        "/proxies/jp/delay?url=https%3A%2F%2Fexample.com&url=https%3A%2F%2Fexample.org&timeout=5000".to_string(),
+        "/proxies/jp/delay?url=https%3A%2F%2Fexample.com&timeout=5000&timeout=1000".to_string(),
+        "/proxies/jp/delay?url=https%3A%2F%2Fexample.com&timeout=5000&foo=bar".to_string(),
+        "/dns/query".to_string(),
+        "/dns/query?name=example.com".to_string(),
+        "/dns/query?type=A".to_string(),
+        "/dns/query?name=example.com&name=example.org&type=A".to_string(),
+        "/dns/query?name=example.com&type=A&type=AAAA".to_string(),
+        "/dns/query?name=example.com&type=A&extra=1".to_string(),
+        "/dns/query?name=127.0.0.1&type=A".to_string(),
+        "/dns/query?name=::1&type=AAAA".to_string(),
+        "/dns/query?name=&type=A".to_string(),
+        "/dns/query?name=bad%20host&type=A".to_string(),
+        "/dns/query?name=-bad.example&type=A".to_string(),
+        format!("/dns/query?name={long_name}&type=A"),
+        "/dns/query?name=example.com&type=TXT".to_string(),
+        "/dns/query?name=example.com&type=ANY".to_string(),
+        "/dns/query?name=example.com&type=MX".to_string(),
+        "/dns/query?name=example.com&type=PTR".to_string(),
+        "/dns/query?name=example.com&type=a".to_string(),
+    ];
+    for target in &bad_targets {
+        let req = format!(
+            "GET {target} HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"
+        );
+        let (st, _, _) = send_raw_http(listen_addr, req.as_bytes());
+        assert_eq!(st, 400, "expected 400 for {target}");
+    }
+
+    let valid_cases = [
+        (
+            "/proxies/jp/delay?timeout=10000&url=https%3A%2F%2Fexample.com",
+            "/proxies/jp/delay?url=https%3A%2F%2Fexample.com&timeout=10000",
+        ),
+        (
+            "/group/g/delay?url=http%3A%2F%2Fcp.cloudflare.com&timeout=5000",
+            "/group/g/delay?url=http%3A%2F%2Fcp.cloudflare.com&timeout=5000",
+        ),
+        (
+            "/dns/query?type=AAAA&name=Example.COM.",
+            "/dns/query?name=example.com&type=AAAA",
+        ),
+        (
+            "/dns/query?name=example.com&type=A",
+            "/dns/query?name=example.com&type=A",
+        ),
+    ];
+    for (target, _expected) in valid_cases {
+        let req = format!(
+            "GET {target} HTTP/1.1\r\nHost: {listen_addr}\r\nAuthorization: Bearer {CLIENT_SECRET}\r\n\r\n"
+        );
+        let (st, _, _) = send_raw_http(listen_addr, req.as_bytes());
+        assert_eq!(st, 200, "expected 200 for {target}");
+    }
+
+    proxy.stop();
+    stop_up.store(true, Ordering::Release);
+    let recorded = up_handle.join().unwrap();
+    let recorded_targets: Vec<&str> = recorded.iter().map(|r| r.target.as_str()).collect();
+    let expected_targets: Vec<&str> = valid_cases.iter().map(|(_, e)| *e).collect();
+    assert_eq!(recorded_targets, expected_targets);
+}

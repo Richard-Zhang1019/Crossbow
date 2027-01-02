@@ -179,6 +179,13 @@ pub(super) fn download_to(
     fetch_first_ok(name, urls, dest, min_bytes, kill_leftovers)
 }
 
+const GEO_DOWNLOAD_ALLOWED_HOSTS: &[&str] = &[
+    "gh-proxy.com",
+    "github.com",
+    ".githubusercontent.com",
+    ".jsdelivr.net",
+];
+
 /// 依次尝试镜像源下载；下载后做最小健全性检查（大小下限；metadb 另查文件头）。
 pub(super) fn fetch_first_ok(
     name: &str,
@@ -187,23 +194,39 @@ pub(super) fn fetch_first_ok(
     min_bytes: u64,
     kill_leftovers: &dyn Fn() -> usize,
 ) -> Result<(), String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .proxy(None)
-        .timeout_global(Some(Duration::from_secs(90)))
-        .build()
-        .into();
+    fetch_first_ok_with_options(
+        name,
+        urls,
+        dest,
+        min_bytes,
+        kill_leftovers,
+        crossbow_core::safe_http::FetchOptions::tun_aware_https_allowlisted(
+            GEO_DOWNLOAD_ALLOWED_HOSTS,
+        ),
+    )
+}
+
+pub(super) fn fetch_first_ok_with_options(
+    name: &str,
+    urls: &[&str],
+    dest: &std::path::Path,
+    min_bytes: u64,
+    kill_leftovers: &dyn Fn() -> usize,
+    opts: crossbow_core::safe_http::FetchOptions<'_>,
+) -> Result<(), String> {
     let mut last_err = String::from("no source attempted");
     for url in urls {
         append_core_log(
             dest.parent().unwrap_or(std::path::Path::new(".")),
             &format!("Downloading {name} from {url}"),
         );
-        match agent.get(*url).call() {
+        match crossbow_core::safe_http::get_checked_with_options(
+            url,
+            Duration::from_secs(90),
+            None,
+            opts,
+        ) {
             Ok(resp) => {
-                if resp.status().as_u16() >= 400 {
-                    last_err = format!("{url}: HTTP {}", resp.status());
-                    continue;
-                }
                 let reader = resp.into_body().into_reader();
                 let tmp = dest.with_extension("part");
                 let file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
@@ -236,7 +259,14 @@ pub(super) fn fetch_first_ok(
                 return Ok(());
             }
             Err(e) => {
-                last_err = format!("{url}: {e}");
+                let msg = match e {
+                    crossbow_core::safe_http::FetchError::Policy(msg) => msg,
+                    crossbow_core::safe_http::FetchError::HttpStatus(code) => {
+                        format!("HTTP {code}")
+                    }
+                    crossbow_core::safe_http::FetchError::Transport(kind) => format!("{kind:?}"),
+                };
+                last_err = format!("{url}: {msg}");
             }
         }
     }

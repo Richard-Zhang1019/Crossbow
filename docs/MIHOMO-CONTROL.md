@@ -274,7 +274,7 @@ Windows 下附加 `CREATE_NO_WINDOW`，避免 GUI 进程弹控制台。Windows T
 | `tun.inet6-address` | `["fdfe:dcba:9876::1/126"]` | TUN IPv6 地址（存在原生 v6 时注入） |
 | `tun.inet6-route-address` | `["::/1", "8000::/1"]` | IPv6 分流路由 |
 | `tun.inet6-route-exclude-address` | `["fe80::/10", "fc00::/7", "ff00::/8"]` | 排除链路本地 / ULA / 组播 |
-| `tun.route-exclude-address` | `["192.168.0.0/16", "100.64.0.0/10", "10.0.0.0/8", "172.16.0.0/12"]` | 私网 / CGNAT（Tailscale）段豁免 |
+| `tun.route-exclude-address` | `["192.168.0.0/16", "100.64.0.0/10", "10.0.0.0/8", "172.16.0.0/12", "169.254.0.0/16"]` | 私网 / CGNAT（Tailscale）/ 链路本地段豁免 |
 | `tun.dns-mode` | `"native"` | 系统 DNS 指向 TUN 地址 |
 | `tun.dns-hijack` | `["any:53", "tcp://any:53"]` | 捕获标准 DNS 请求 |
 | `dns.enable` / `dns.enhanced-mode` / `dns.ipv6` | true / `"fake-ip"` / 随原生 v6 | TUN 必需；AAAA 默认过滤 |

@@ -28,6 +28,9 @@ pub const SINGBOX_SOURCES: &[&str] = &[
 pub const CORE_VERSION: &str = "v1.19.32";
 pub use crossbow_core::SINGBOX_VERSION;
 
+const CORE_DOWNLOAD_ALLOWED_HOSTS: &[&str] =
+    &["gh-proxy.com", "github.com", ".githubusercontent.com"];
+
 /// #465：固定 SHA-256（审阅过的上游 digest；key = 资产名）。镜像与官方源
 /// 遵守同一校验规则；未列出的资产拒绝下载（fail closed）。
 pub(crate) const ASSET_SHA256: &[(&str, &str)] = &[
@@ -286,52 +289,73 @@ pub fn install_core(
             )
         })?;
     let expected = expected_sha256(asset)?;
+    install_core_from_sources(
+        data_dir,
+        kind,
+        kind.sources(),
+        &url_path,
+        expected,
+        crossbow_core::safe_http::FetchOptions::tun_aware_https_allowlisted(
+            CORE_DOWNLOAD_ALLOWED_HOSTS,
+        ),
+        emit,
+    )
+}
+
+fn install_core_from_sources(
+    data_dir: &Path,
+    kind: CoreKind,
+    sources: &[&str],
+    url_path: &str,
+    expected: &str,
+    opts: crossbow_core::safe_http::FetchOptions<'_>,
+    emit: &dyn Fn(InstallProgress),
+) -> Result<PathBuf, String> {
     let dest_dir = data_dir.join("binaries");
     std::fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
     let dest = dest_dir.join(kind.binary_name());
 
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .proxy(None)
-        .timeout_global(Some(std::time::Duration::from_secs(180)))
-        .build()
-        .into();
     let mut last_err = String::from("no source attempted");
-    for base in kind.sources() {
+    for base in sources {
         let url = format!("{base}/{url_path}");
         emit(InstallProgress {
             stage: "downloading".into(),
             detail: url.clone(),
         });
-        let result = agent
-            .get(&url)
-            .call()
-            .map_err(|e| e.to_string())
-            .and_then(|resp| {
-                if let Some(len) = resp
-                    .headers()
-                    .get("content-length")
-                    .and_then(|value| value.to_str().ok())
-                    .and_then(|value| value.trim().parse::<u64>().ok())
-                    .filter(|&len| len > MAX_ARCHIVE_BYTES)
-                {
-                    return Err(crate::trf!(
-                        "下载归档体积超出上限（{len} > {MAX_ARCHIVE_BYTES} 字节）",
-                        "Download archive size exceeds limit ({len} > {MAX_ARCHIVE_BYTES} bytes)"
-                    ));
-                }
-                install_archive(
-                    &mut resp.into_body().into_reader(),
-                    &dest,
-                    kind,
-                    expected,
-                    || {
-                        emit(InstallProgress {
-                            stage: "verifying".into(),
-                            detail: url.clone(),
-                        });
-                    },
-                )
-            });
+        let result = crossbow_core::safe_http::get_checked_with_options(
+            &url,
+            std::time::Duration::from_secs(180),
+            None,
+            opts,
+        )
+        .map_err(|e| match e {
+            crossbow_core::safe_http::FetchError::Policy(msg) => msg,
+            crossbow_core::safe_http::FetchError::HttpStatus(code) => format!("HTTP {code}"),
+            crossbow_core::safe_http::FetchError::Transport(kind) => format!("{kind:?}"),
+        })
+        .and_then(|resp| {
+            if let Some(len) = crossbow_core::safe_http::response_header(&resp, "content-length")
+                .and_then(|value| value.trim().parse::<u64>().ok())
+                .filter(|&len| len > MAX_ARCHIVE_BYTES)
+            {
+                return Err(crate::trf!(
+                    "下载归档体积超出上限（{len} > {MAX_ARCHIVE_BYTES} 字节）",
+                    "Download archive size exceeds limit ({len} > {MAX_ARCHIVE_BYTES} bytes)"
+                ));
+            }
+            install_archive(
+                &mut resp.into_body().into_reader(),
+                &dest,
+                kind,
+                expected,
+                || {
+                    emit(InstallProgress {
+                        stage: "verifying".into(),
+                        detail: url.clone(),
+                    });
+                },
+            )
+        });
         match result {
             Ok(()) => {
                 emit(InstallProgress {
@@ -953,5 +977,94 @@ mod tests {
             resolve_core_binary_with(&data_dir, false, Some(fake_env_bin)),
             resolve_exact(&data_dir, "mihomo")
         );
+    }
+
+    #[test]
+    fn redirect_to_internal_or_disallowed_host_falls_back_to_next_mirror() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let payload = vec![0x41u8; 10_000_000];
+        #[cfg(unix)]
+        let archive = {
+            let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            enc.write_all(&payload).unwrap();
+            enc.finish().unwrap()
+        };
+        #[cfg(windows)]
+        let archive = {
+            let mut cursor = std::io::Cursor::new(Vec::new());
+            {
+                let mut writer = zip::ZipWriter::new(&mut cursor);
+                let options = zip::write::SimpleFileOptions::default();
+                writer.start_file("mihomo.exe", options).unwrap();
+                writer.write_all(&payload).unwrap();
+                writer.finish().unwrap();
+            }
+            cursor.into_inner()
+        };
+        let digest = crate::hash::sha256_hex(&archive);
+
+        let spawn_server = |resp_bytes: Vec<u8>| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let handle = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(&resp_bytes);
+            });
+            (format!("http://127.0.0.1:{port}"), handle)
+        };
+
+        let (m1, h1) = spawn_server(
+            b"HTTP/1.1 302 Found\r\nLocation: http://169.254.169.254/latest\r\nConnection: close\r\n\r\n".to_vec(),
+        );
+        let (m2, h2) = spawn_server(
+            b"HTTP/1.1 302 Found\r\nLocation: https://evil.example/core.gz\r\nConnection: close\r\n\r\n".to_vec(),
+        );
+        let mut ok_resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            archive.len()
+        )
+        .into_bytes();
+        ok_resp.extend_from_slice(&archive);
+        let (m3, h3) = spawn_server(ok_resp);
+
+        let dir = tempfile::tempdir().unwrap();
+        let sources = [m1.as_str(), m2.as_str(), m3.as_str()];
+        let test_opts = crossbow_core::safe_http::FetchOptions {
+            policy: crossbow_core::safe_http::HostPolicy::AllowLoopbackForTests,
+            require_https: false,
+            allowed_hosts: Some(&["127.0.0.1"]),
+        };
+        let installed = install_core_from_sources(
+            dir.path(),
+            CoreKind::Mihomo,
+            &sources,
+            "v1.19.32/mihomo.gz",
+            &digest,
+            test_opts,
+            &|_| {},
+        )
+        .unwrap();
+        h1.join().unwrap();
+        h2.join().unwrap();
+        h3.join().unwrap();
+        assert_eq!(std::fs::read(&installed).unwrap(), payload);
+
+        let prod_opts = crossbow_core::safe_http::FetchOptions::public_https_allowlisted(
+            CORE_DOWNLOAD_ALLOWED_HOSTS,
+        );
+        for bad in [
+            "http://github.com/MetaCubeX/mihomo/releases/download/v1/a.gz",
+            "https://evil.example/a.gz",
+            "https://127.0.0.1/a.gz",
+        ] {
+            assert!(
+                crossbow_core::safe_http::validate_url_with_options(bad, &prod_opts).is_err(),
+                "expected core download options to reject {bad}"
+            );
+        }
     }
 }
