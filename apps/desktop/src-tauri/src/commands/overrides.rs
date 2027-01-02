@@ -230,69 +230,98 @@ fn active_profile_content(data: &crossbow_core::StoreSchema) -> Option<String> {
         .map(|p| p.content.clone())
 }
 
+fn validation_inputs_unchanged(
+    current: &crossbow_core::StoreSchema,
+    active_profile: &Option<String>,
+    active_content: &Option<String>,
+    before: &[ValidationOverrideStamp],
+) -> bool {
+    if current.active_profile != *active_profile
+        || active_profile_content(current) != *active_content
+    {
+        return false;
+    }
+    if current.overrides.len() != before.len() {
+        return false;
+    }
+    before.iter().all(|stamp| {
+        current.overrides.iter().any(|existing| {
+            existing.id == stamp.id
+                && existing.kind == stamp.kind
+                && existing.enabled == stamp.enabled
+                && existing.content == stamp.content
+        })
+    })
+}
+
 fn validate_overrides_with(
     store_mutex: &std::sync::Mutex<Store>,
-    run_validation: impl FnOnce(&crossbow_core::StoreSchema) -> Vec<(String, String)>,
+    mut run_validation: impl FnMut(&crossbow_core::StoreSchema) -> Vec<(String, String)>,
 ) -> Result<(), String> {
-    let snapshot = {
-        let store = store_mutex.lock().unwrap_or_else(|e| e.into_inner());
-        store.data().clone()
-    };
-    let active_profile = snapshot.active_profile.clone();
-    let active_content = active_profile_content(&snapshot);
-    let before: Vec<ValidationOverrideStamp> = snapshot
-        .overrides
-        .iter()
-        .map(ValidationOverrideStamp::capture)
-        .collect();
+    const MAX_ATTEMPTS: usize = 3;
+    for _ in 0..MAX_ATTEMPTS {
+        let snapshot = {
+            let store = store_mutex.lock().unwrap_or_else(|e| e.into_inner());
+            store.data().clone()
+        };
+        let active_profile = snapshot.active_profile.clone();
+        let active_content = active_profile_content(&snapshot);
+        let before: Vec<ValidationOverrideStamp> = snapshot
+            .overrides
+            .iter()
+            .map(ValidationOverrideStamp::capture)
+            .collect();
 
-    let failures = run_validation(&snapshot);
+        let failures = run_validation(&snapshot);
 
-    {
         let mut store = store_mutex.lock().unwrap_or_else(|e| e.into_inner());
+        if !validation_inputs_unchanged(store.data(), &active_profile, &active_content, &before) {
+            continue;
+        }
         let current = store.data();
-        let profile_unchanged = current.active_profile == active_profile
-            && active_profile_content(current) == active_content;
-        if profile_unchanged {
-            let mut updates: Vec<(String, Option<String>)> = Vec::new();
-            for stamp in &before {
-                if !stamp.enabled {
-                    continue;
-                }
-                let Some(existing) = current.overrides.iter().find(|o| o.id == stamp.id) else {
-                    continue;
-                };
-                if !stamp.matches_unchanged(existing) {
-                    continue;
-                }
-                let next_error = failures
-                    .iter()
-                    .find(|(id, _)| id == &stamp.id)
-                    .map(|(_, err)| err.clone());
-                if existing.last_error != next_error {
-                    updates.push((stamp.id.clone(), next_error));
-                }
+        let mut updates: Vec<(String, Option<String>)> = Vec::new();
+        for stamp in &before {
+            if !stamp.enabled {
+                continue;
             }
-            if !updates.is_empty() {
-                store.transaction(|data| {
-                    for (id, err) in updates {
-                        data.set_override_error(&id, err);
-                    }
-                    Ok(())
-                })?;
+            let Some(existing) = current.overrides.iter().find(|o| o.id == stamp.id) else {
+                continue;
+            };
+            if !stamp.matches_unchanged(existing) {
+                continue;
+            }
+            let next_error = failures
+                .iter()
+                .find(|(id, _)| id == &stamp.id)
+                .map(|(_, err)| err.clone());
+            if existing.last_error != next_error {
+                updates.push((stamp.id.clone(), next_error));
             }
         }
+        if !updates.is_empty() {
+            store.transaction(|data| {
+                for (id, err) in updates {
+                    data.set_override_error(&id, err);
+                }
+                Ok(())
+            })?;
+        }
+        return if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(trf!(
+                "{} 个覆写校验失败",
+                "{} override(s) failed validation",
+                failures.len()
+            ))
+        };
     }
 
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(trf!(
-            "{} 个覆写校验失败",
-            "{} override(s) failed validation",
-            failures.len()
-        ))
-    }
+    Err(tr_msg(
+        "校验期间配置已变化，请重试",
+        "Configuration changed during validation; please retry",
+    )
+    .into())
 }
 
 fn validate_overrides_blocking(state: &AppState) -> Result<(), String> {
@@ -484,22 +513,29 @@ mod tests {
             .unwrap();
         let store_mutex = Mutex::new(store);
 
-        let err = validate_overrides_with(&store_mutex, |_snapshot| {
-            // Simulate concurrent edits while JS validation runs outside the lock.
-            store_mutex
-                .lock()
-                .unwrap()
-                .transaction(|data| {
-                    data.overrides[0].content = "new".into();
-                    Ok(())
-                })
-                .unwrap();
-            vec![
-                ("edited".into(), "old error".into()),
-                ("failed".into(), "new error".into()),
-            ]
+        let mut attempts = 0;
+        let err = validate_overrides_with(&store_mutex, |snapshot| {
+            attempts += 1;
+            if attempts == 1 {
+                // Simulate concurrent edits while JS validation runs outside the lock.
+                store_mutex
+                    .lock()
+                    .unwrap()
+                    .transaction(|data| {
+                        data.overrides[0].content = "new".into();
+                        Ok(())
+                    })
+                    .unwrap();
+                return vec![
+                    ("edited".into(), "old error".into()),
+                    ("failed".into(), "new error".into()),
+                ];
+            }
+            assert_eq!(snapshot.overrides[0].content, "new");
+            vec![("failed".into(), "new error".into())]
         });
         assert!(err.is_err());
+        assert_eq!(attempts, 2);
         {
             let guard = store_mutex.lock().unwrap();
             let overrides = &guard.data().overrides;
@@ -509,23 +545,31 @@ mod tests {
             assert_eq!(overrides[3].last_error.as_deref(), Some("keep"));
         }
 
-        // Switching active profile during validation skips writeback altogether.
-        let _ = validate_overrides_with(&store_mutex, |_snapshot| {
-            store_mutex
-                .lock()
-                .unwrap()
-                .transaction(|data| {
-                    data.active_profile = Some("p2".into());
-                    Ok(())
-                })
-                .unwrap();
-            vec![("failed".into(), "stale-profile-error".into())]
-        });
+        // Switching active profile during validation must not surface the stale result.
+        let mut attempts = 0;
+        validate_overrides_with(&store_mutex, |snapshot| {
+            attempts += 1;
+            if attempts == 1 {
+                store_mutex
+                    .lock()
+                    .unwrap()
+                    .transaction(|data| {
+                        data.active_profile = Some("p2".into());
+                        Ok(())
+                    })
+                    .unwrap();
+                return vec![("failed".into(), "stale-profile-error".into())];
+            }
+            assert_eq!(snapshot.active_profile.as_deref(), Some("p2"));
+            Vec::new()
+        })
+        .expect("retry against the new profile must succeed");
+        assert_eq!(attempts, 2);
         assert_eq!(
             store_mutex.lock().unwrap().data().overrides[1]
                 .last_error
                 .as_deref(),
-            Some("new error")
+            None
         );
     }
 
