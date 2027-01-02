@@ -19,7 +19,10 @@ export const profilesIpc = {
     invoke<Profile>("import_profile_url", { url, name: name ?? null }),
   importProfileContent: (name: string, content: string) =>
     invoke<Profile>("import_profile_content", { name, content }),
-  importProfileFile: (path: string) => invoke<Profile>("import_profile_file", { path }),
+  pickProfileFiles: () => invoke<string[]>("pick_profile_files"),
+  importProfileToken: (token: string) => invoke<Profile>("import_profile_token", { token }),
+  onProfileDropTokens: (cb: (tokens: string[]) => void) =>
+    listenParsed<string[]>("profile://drop-tokens", cb),
   updateProfile: (id: string) => invoke<Profile>("update_profile", { id }),
   setProfileInterval: (id: string, intervalMin: number) =>
     invoke<void>("set_profile_interval", { id, intervalMin }),

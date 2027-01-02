@@ -2,6 +2,30 @@
 use crate::*;
 use tauri::AppHandle;
 
+const MAX_OVERRIDE_NAME_CHARS: usize = 128;
+const MAX_OVERRIDE_CONTENT_BYTES: usize = 1024 * 1024;
+
+fn validate_override_name(name: &str) -> Result<(), String> {
+    if name.chars().count() > MAX_OVERRIDE_NAME_CHARS {
+        return Err(trf!(
+            "覆写名称过长，最多支持 {} 个字符",
+            "Override name exceeds {} character limit",
+            MAX_OVERRIDE_NAME_CHARS
+        ));
+    }
+    Ok(())
+}
+
+fn validate_override_content(content: &str) -> Result<(), String> {
+    if content.len() > MAX_OVERRIDE_CONTENT_BYTES {
+        return Err(trf!(
+            "覆写内容过大，超过 1 MiB 上限",
+            "Override content exceeds 1 MiB limit"
+        ));
+    }
+    Ok(())
+}
+
 /// 切换覆写启用态。
 #[tauri::command]
 pub(crate) async fn set_override_enabled(
@@ -120,6 +144,12 @@ fn update_override_blocking(
     content: Option<String>,
     name: Option<String>,
 ) -> Result<(), String> {
+    if let Some(n) = &name {
+        validate_override_name(n)?;
+    }
+    if let Some(c) = &content {
+        validate_override_content(c)?;
+    }
     // 只改名字不影响内核。
     let edit = |data: &mut crossbow_core::StoreSchema| {
         let o = data
@@ -210,6 +240,7 @@ fn create_override_blocking(
     name: String,
     kind: String,
 ) -> Result<crossbow_core::OverrideDef, String> {
+    validate_override_name(&name)?;
     let kind = match kind.as_str() {
         "script" => crossbow_core::OverrideKind::Script,
         "merge" => crossbow_core::OverrideKind::Merge,
@@ -264,4 +295,23 @@ fn list_overrides_blocking(state: &AppState) -> Result<Vec<crossbow_core::Overri
         .data()
         .overrides
         .clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn override_name_limit_counts_unicode_chars() {
+        assert!(validate_override_name(&"a".repeat(MAX_OVERRIDE_NAME_CHARS)).is_ok());
+        assert!(validate_override_name(&"中".repeat(MAX_OVERRIDE_NAME_CHARS)).is_ok());
+        assert!(validate_override_name(&"a".repeat(MAX_OVERRIDE_NAME_CHARS + 1)).is_err());
+        assert!(validate_override_name(&"中".repeat(MAX_OVERRIDE_NAME_CHARS + 1)).is_err());
+    }
+
+    #[test]
+    fn override_content_limit_enforces_one_mib() {
+        assert!(validate_override_content(&"x".repeat(MAX_OVERRIDE_CONTENT_BYTES)).is_ok());
+        assert!(validate_override_content(&"x".repeat(MAX_OVERRIDE_CONTENT_BYTES + 1)).is_err());
+    }
 }

@@ -94,6 +94,7 @@ pub fn render_config_with(
 
     let (mut config, mut diagnostics) = if profile.kind == crate::model::ProfileKind::Remote {
         crate::remote_sanitize::sanitize_remote_profile(&profile.content, profile.trust_inbounds)
+            .map_err(RenderError::InvalidYaml)?
     } else {
         (profile.content.clone(), Vec::new())
     };
