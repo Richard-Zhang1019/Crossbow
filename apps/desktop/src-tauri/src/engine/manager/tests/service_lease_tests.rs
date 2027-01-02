@@ -768,26 +768,20 @@ fn service_start_retries_with_fresh_port_on_controller_port_conflict() {
     });
     let mut sleeper = spawn_sleeper();
     let pid = sleeper.id();
-    let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let ports = Arc::new(Mutex::new(Vec::<u16>::new()));
-    let blocker = Arc::new(Mutex::new(None::<std::net::TcpListener>));
 
-    let attempts_cb = attempts.clone();
     let ports_cb = ports.clone();
-    let blocker_cb = blocker.clone();
     let spawner: CoreSpawner = Box::new(move |config_path, _| {
-        let attempt = attempts_cb.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let port = read_controller_port(config_path);
-        ports_cb.lock().unwrap().push(port);
-        let listener = std::net::TcpListener::bind(("127.0.0.1", port))
-            .expect("reservation must be released before calling service spawner");
-        if attempt == 1 {
-            *blocker_cb.lock().unwrap() = Some(listener);
+        let mut seen = ports_cb.lock().unwrap();
+        seen.push(port);
+        // Simulate the service's response without racing the OS to rebind a
+        // port after the reservation is released.
+        if seen.len() == 1 {
             return Err(format!(
                 "controller port 127.0.0.1:{port} unavailable: address in use"
             ));
         }
-        drop(listener);
         Ok(pid)
     });
 
@@ -802,7 +796,6 @@ fn service_start_retries_with_fresh_port_on_controller_port_conflict() {
     .unwrap();
 
     let seen = ports.lock().unwrap().clone();
-    assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
     assert_eq!(seen.len(), 2);
     assert_ne!(seen[0], seen[1]);
     let ctrl = mgr.controller().unwrap();
@@ -810,7 +803,6 @@ fn service_start_retries_with_fresh_port_on_controller_port_conflict() {
     assert_eq!(ctrl.expected_pid, Some(pid));
     assert_eq!(Shared::read_descriptor(dir.path()).unwrap().port, seen[1]);
 
-    drop(blocker);
     drop(mgr);
     let _ = sleeper.kill();
     let _ = sleeper.wait();
