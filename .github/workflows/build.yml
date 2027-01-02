@@ -67,7 +67,7 @@ jobs:
       # PR 的路径门控在 job 内按 paths-filter；push main 在 on.push.paths 触发层
       # 过滤，docs-only 合并不会占用 macOS/Windows runner。workflow_call（发版）
       # 始终全量运行，由下面 final 步强制置 true。
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request'
         with:
           ref: ${{ inputs.ref || github.ref }}
@@ -133,13 +133,13 @@ jobs:
     # 与 linux-foundation 并行执行，避免全栈 PR/main/release 串行排队。
     if: needs.changes.outputs.frontend == 'true'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.ref }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         with:
           version: 9
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
@@ -158,7 +158,7 @@ jobs:
         env:
           CB_VERIFY_ARTIFACTS_ROOT: ${{ runner.temp }}/crossbow-desktop-evidence
         run: node scripts/ci/run_desktop_scenarios.mjs
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure() && steps.desktop-scenarios.outcome == 'failure'
         with:
           name: desktop-scenario-evidence
@@ -176,7 +176,7 @@ jobs:
       # Release builds and uploads its own versioned archive in release-linux.
       BUILD_LINUX_ARCHIVE: ${{ inputs.ref == '' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.ref }}
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
@@ -203,7 +203,7 @@ jobs:
         if: env.BUILD_LINUX_ARCHIVE == 'true'
         with:
           version: 9
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: env.BUILD_LINUX_ARCHIVE == 'true'
         with:
           node-version: 22
@@ -216,7 +216,7 @@ jobs:
           cargo build --locked --release -p crossbow-service
           pnpm --dir apps/desktop tauri build --no-bundle --config tauri.ci.conf.json
           python3 scripts/ci/package_linux.py
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: env.BUILD_LINUX_ARCHIVE == 'true'
         with:
           name: crossbow-linux-x86_64-experimental
@@ -228,10 +228,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.ref }}
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - run: python scripts/ci/release_checks.py source
@@ -276,7 +276,7 @@ jobs:
     if: needs.changes.outputs.rust == 'true' && inputs.skip_build == true
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.ref }}
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -301,7 +301,7 @@ jobs:
     needs: [changes]
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.ref }}
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -332,7 +332,7 @@ jobs:
     if: needs.changes.outputs.rust == 'true' && inputs.skip_build != true
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.ref }}
 
@@ -362,12 +362,12 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 9
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Download and verify mihomo sidecar
@@ -422,7 +422,7 @@ jobs:
 
       - name: Upload artifacts (macOS)
         if: matrix.os == 'macos-15'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: crossbow-macos-aarch64
           if-no-files-found: error
@@ -434,7 +434,7 @@ jobs:
       - name: Upload artifacts (Windows)
         # 仅在构建成功时上传：Smoke-test 失败仍保留产物，构建失败不触发二次假红
         if: always() && matrix.os == 'windows-2022' && steps.build.outcome == 'success'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: crossbow-windows-x64
           if-no-files-found: error
@@ -444,7 +444,7 @@ jobs:
 
       - name: Upload startup diagnostics
         if: failure() && matrix.os == 'macos-15'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: startup-diagnostics
           path: target/ci-diagnostics/

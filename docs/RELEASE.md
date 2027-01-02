@@ -29,6 +29,7 @@
 
 - 开始构建前检查凭据是否存在，解析 tag 的不可变 commit，校验源码版本一致。
 - 复用 build 工作流（`skip_build: true`），在同一 commit 上运行脚本回归、workflow 静态检查、`linux-foundation`、前端类型/构建/场景测试以及双平台 core/service clippy 与测试；无签名双平台构建跳过，改由签名构建（`release-windows` / `release-macos`）承担更强验证。
+- 三个平台都等待同一 tag commit 的 `security-audit.yml` 通过后才构建正式产物。临时例外需记录在 `.github/security-audit-ignore.json`；PR 上的 GitHub Dependency Review 独立检查新依赖，不使用这份例外清单。
 - `release-macos`、`release-windows`、`release-linux` 三端并行构建并各自完成独立验收；全部通过后由独立 `publish`（Ubuntu）任务汇总产物、生成中文更新日志与 `latest.json`、校验双端签名一致性与 `SHA256SUMS` 并创建 GitHub Release。
 - PR/分支 CI 取消旧运行；正式发版不取消正在运行的同版本任务。
 - Tauri 完成应用与 DMG 签名、应用公证；DMG 再独立提交公证和装订。
@@ -47,8 +48,22 @@
 | `APPLE_CERTIFICATE` | Developer ID Application 的 base64 `.p12` |
 | `APPLE_CERTIFICATE_PASSWORD` | `.p12` 导出密码；空密码证书可留空 |
 | `APPLE_ID` / `APPLE_PASSWORD` / `APPLE_TEAM_ID` | Apple ID、App 专用密码和 Team ID，用于公证 |
-| `TAURI_SIGNING_PRIVATE_KEY` | Tauri 更新器私钥；当前按空私钥密码配置 |
+| `TAURI_SIGNING_PRIVATE_KEY` | Tauri 更新器私钥（须为带口令加密的私钥） |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Tauri 更新器私钥口令（`preflight` 必填，禁止空口令，#992） |
 | `NETLIFY_BUILD_HOOK`（可选） | `https://api.netlify.com/build_hooks/...`；`publish` 创建 Release 后与 `site-deploy.yml` 并行触发官网重建（#990） |
+
+为现有 Tauri 私钥补设口令时，不需要更换客户端公钥。`tauri signer` 生成的是 Base64 封装的 Minisign 密钥，不能直接交给 `minisign -C`。用支持 `-C` 的 Minisign 在本机私有目录里操作副本：
+
+```bash
+umask 077
+keydir="$(mktemp -d)"
+openssl base64 -d -A -in "$HOME/.tauri/crossbow.key" -out "$keydir/key.minisign"
+minisign -C -s "$keydir/key.minisign"
+minisign -R -s "$keydir/key.minisign" -p "$keydir/recovered.pub"
+openssl base64 -A -in "$keydir/key.minisign" -out "$keydir/crossbow.key"
+```
+
+选择非空新口令，确认恢复的公钥与 `plugins.updater.pubkey` 解码后正文一致（忽略 `untrusted comment`），再同步更新两个 GitHub Secrets。不要把口令写入命令行或把私钥打印到终端；确认有受保护的备份后清理临时文件。单纯给私钥补口令不会撤销已泄露的旧副本；若确需更换签名密钥，需单独规划旧客户端的升级或手动重装路径。当前 Tauri 配置只有一个 `pubkey`，不支持直接配置新旧两把公钥。
 
 证书导入和临时钥匙串由 Tauri bundler 管理，避免重复手动导入造成签名阻塞。凭据只存在检查不验证证书有效期/权限；实际签名与公证步骤会验证。
 
