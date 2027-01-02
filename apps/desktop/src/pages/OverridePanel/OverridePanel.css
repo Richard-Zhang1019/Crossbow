@@ -33,13 +33,16 @@
     align-items: center;
     gap: var(--cb-space-16);
   }
-  .cb-override-state-controls label {
+  .cb-override-state-controls .cb-override-toggle {
     display: flex;
     align-items: center;
     gap: var(--cb-space-7);
     color: var(--cb-text-dim);
     font-size: var(--cb-type-secondary);
     white-space: nowrap;
+  }
+  .cb-override-error {
+    color: var(--cb-warn);
   }
   .cb-override-create-form {
     display: flex;
@@ -57,7 +60,7 @@
     .cb-override-state-controls {
       gap: var(--cb-space-10);
     }
-    .cb-override-state-controls label {
+    .cb-override-state-controls .cb-override-toggle {
       font-size: var(--cb-type-caption);
       gap: var(--cb-space-5);
     }

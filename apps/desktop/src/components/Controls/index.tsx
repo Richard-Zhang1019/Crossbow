@@ -38,7 +38,7 @@ export function ControlRow({
     hintId = useId();
   return (
     <ControlLabel.Provider value={{ label: labelId, hint: hint ? hintId : undefined }}>
-      <div id={id} className="cb-setting-row cb-control-row" role="group" aria-label={label}>
+      <fieldset id={id} className="cb-setting-row cb-control-row" aria-label={label}>
         <div>
           <div id={labelId}>{label}</div>
           {hint && (
@@ -48,7 +48,7 @@ export function ControlRow({
           )}
         </div>
         {children}
-      </div>
+      </fieldset>
     </ControlLabel.Provider>
   );
 }

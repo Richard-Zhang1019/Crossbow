@@ -62,9 +62,10 @@ export function NotificationProvider({ children }: { children?: ReactNode }) {
   return (
     <Context.Provider value={{ ...snapshot, historyOpen, setHistoryOpen }}>
       {children}
-      {/* Keep a live region mounted before modal background isolation begins.
-          Late error notifications must remain available to assistive technology. */}
-      <div aria-live="polite" aria-atomic="false">
+      <div className="cb-notification-host">
+        {/* Keep the notification host outside @base-ui modal aria-hidden isolation
+            before any toast mounts, without wrapping cards in a nested live region. */}
+        <span className="sr-only" aria-live="polite" aria-atomic="false" />
         <NotificationViewport />
       </div>
     </Context.Provider>
@@ -134,7 +135,7 @@ function NotificationViewport() {
   }, [hasVisible]);
   if (snapshot.historyOpen || (!snapshot.active.length && !leaving.length)) return null;
   return (
-    <div
+    <section
       className={`cb-notification-viewport ${isNotificationWindow ? "standalone" : ""}`}
       ref={stack}
       aria-label={text("history")}
@@ -145,7 +146,7 @@ function NotificationViewport() {
           <NotificationCard key={notice.id} notice={notice} inert={isLeaving} leaving={isLeaving} />
         );
       })}
-    </div>
+    </section>
   );
 }
 
@@ -253,6 +254,7 @@ function NotificationCard({
       <div className="cb-notification-body">
         <div
           role={inert ? undefined : notice.kind === "error" ? "alert" : "status"}
+          aria-live={inert ? undefined : notice.kind === "error" ? "assertive" : "polite"}
           aria-atomic="true"
         >
           <div className="cb-notification-heading">
@@ -497,7 +499,7 @@ export function NotificationHistory() {
               </ButtonBase>
             </header>
             <div className="cb-history-toolbar">
-              <div className="cb-history-filters" aria-label={text("history")}>
+              <fieldset className="cb-history-filters" aria-label={text("history")}>
                 <ButtonBase aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
                   {text("all")}
                 </ButtonBase>
@@ -508,7 +510,7 @@ export function NotificationHistory() {
                   {text("pending")}
                   {pending > 0 && <span>{pending}</span>}
                 </ButtonBase>
-              </div>
+              </fieldset>
               <ButtonBase
                 disabled={!unread}
                 onClick={() =>

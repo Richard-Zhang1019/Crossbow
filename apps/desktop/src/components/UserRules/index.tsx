@@ -1,5 +1,5 @@
 import { IconAction } from "@/components/IconAction";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ipc, type UserRule, type UserRuleStatus } from "@/services/ipc";
 import { useT } from "@/i18n/i18n";
 import { ruleCandidate } from "@/lib/ruleCandidate";
@@ -23,6 +23,7 @@ import "../ProcessRules/ProcessRules.css";
 import "./UserRules.css";
 export default function UserRules({ preset }: { preset?: string }) {
   const t = useT(),
+    targetLabelId = `${useId()}-target`,
     { subscribeProfileSwitched, subscribeProfileUpdated, subscribeEngineChanged } =
       useDesktopState(),
     alive = useRef(false),
@@ -198,67 +199,82 @@ export default function UserRules({ preset }: { preset?: string }) {
       ) : status.rules.length === 0 ? (
         <EmptyState variant="card" description={t("ur.empty")} />
       ) : (
-        <div className="cb-card cb-process-table" role="table" aria-label={t("ur.title")}>
-          <div className="cb-table-heading" role="rowgroup">
-            <div className="cb-th cb-table-row cb-user-row" role="row">
-              <span role="columnheader">{t("ur.match")}</span>
-              <span role="columnheader">{t("pr.targetLabel")}</span>
-              <span role="columnheader">{t("pr.actions")}</span>
-            </div>
-          </div>
-          <div role="rowgroup">
-            {status.rules.map((rule, index) => (
-              <div className="cb-table-row cb-process-row cb-user-row" role="row" key={rule.id}>
-                <div className="cb-process-identity" role="cell">
-                  <small>
-                    {index + 1} · {rule.kind.replaceAll("_", "-")}
-                  </small>
-                  {rule.value}
-                  {status.overlaps?.some(([i]) => i === index) && <small>{t("ur.overlap")}</small>}
-                </div>
-                <div className="cb-process-route" role="cell">
-                  {rule.target}
-                  {!status.targets.includes(rule.target) && <small>{t("pr.unavailable")}</small>}
-                </div>
-                <div className="cb-process-actions" role="cell">
-                  <IconAction
-                    icon="arrow-up"
-                    disabled={busy || index === 0}
-                    label={t("ur.up")}
-                    onClick={() => move(index, -1)}
-                  />
-                  <IconAction
-                    icon="arrow-down"
-                    disabled={busy || index === status.rules.length - 1}
-                    label={t("ur.down")}
-                    onClick={() => move(index, 1)}
-                  />
-                  <Button
-                    size="small"
-                    aria-pressed={rule.enabled}
-                    disabled={busy}
-                    onClick={() =>
-                      void change(
-                        status.rules.map((r) =>
-                          r.id === rule.id ? { ...r, enabled: !r.enabled } : r,
-                        ),
-                        status.rules,
-                      )
-                    }
-                  >
-                    {t(rule.enabled ? "ur.on" : "ur.off")}
-                  </Button>
-                  <IconAction
-                    icon="edit"
-                    label={t("pr.edit")}
-                    size="small"
-                    disabled={busy}
-                    onClick={() => openDraft({ ...rule }, status)}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
+        <div className="cb-card cb-process-table">
+          <table className="cb-data-table cb-user-data-table" aria-label={t("ur.title")}>
+            <colgroup>
+              <col className="cb-user-col-match" />
+              <col className="cb-user-col-target" />
+              <col className="cb-user-col-actions" />
+            </colgroup>
+            <thead className="cb-table-heading">
+              <tr className="cb-th">
+                <th scope="col">{t("ur.match")}</th>
+                <th scope="col">{t("pr.targetLabel")}</th>
+                <th scope="col">{t("pr.actions")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {status.rules.map((rule, index) => (
+                <tr className="cb-process-row cb-user-row" key={rule.id}>
+                  <td className="cb-process-identity">
+                    <small>
+                      {index + 1} · {rule.kind.replaceAll("_", "-")}
+                    </small>
+                    {rule.value}
+                    {status.overlaps?.some(([i]) => i === index) && (
+                      <small>{t("ur.overlap")}</small>
+                    )}
+                  </td>
+                  <td>
+                    <div className="cb-process-route">
+                      {rule.target}
+                      {!status.targets.includes(rule.target) && (
+                        <small>{t("pr.unavailable")}</small>
+                      )}
+                    </div>
+                  </td>
+                  <td>
+                    <div className="cb-process-actions">
+                      <IconAction
+                        icon="arrow-up"
+                        disabled={busy || index === 0}
+                        label={t("ur.up")}
+                        onClick={() => move(index, -1)}
+                      />
+                      <IconAction
+                        icon="arrow-down"
+                        disabled={busy || index === status.rules.length - 1}
+                        label={t("ur.down")}
+                        onClick={() => move(index, 1)}
+                      />
+                      <Button
+                        size="small"
+                        aria-pressed={rule.enabled}
+                        disabled={busy}
+                        onClick={() =>
+                          void change(
+                            status.rules.map((r) =>
+                              r.id === rule.id ? { ...r, enabled: !r.enabled } : r,
+                            ),
+                            status.rules,
+                          )
+                        }
+                      >
+                        {t(rule.enabled ? "ur.on" : "ur.off")}
+                      </Button>
+                      <IconAction
+                        icon="edit"
+                        label={t("pr.edit")}
+                        size="small"
+                        disabled={busy}
+                        onClick={() => openDraft({ ...rule }, status)}
+                      />
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
       <p className="cb-process-footnote">{t("ur.explain")}</p>
@@ -352,16 +368,19 @@ export default function UserRules({ preset }: { preset?: string }) {
                 onChange={(e) => setDraft({ ...draft, value: e.target.value })}
               />
             </div>
-            <label>
-              {t("pr.targetLabel")}
+            <div className="cb-process-field">
+              <span id={targetLabelId} className="cb-field-label">
+                {t("pr.targetLabel")}
+              </span>
               <Select
                 label={t("pr.targetLabel")}
+                aria-labelledby={targetLabelId}
                 value={draft.target}
                 disabled={busy}
                 options={(status?.targets ?? []).map((value) => ({ value, label: value }))}
                 onChange={(target) => setDraft({ ...draft, target })}
               />
-            </label>
+            </div>
             <p className="cb-control-note">{t("ur.editor")}</p>
           </form>
         </Modal>

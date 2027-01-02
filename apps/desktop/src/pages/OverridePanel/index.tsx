@@ -6,7 +6,7 @@ import { Input, Switch } from "@/components/Controls";
 import { Button, ButtonBase } from "@/components/Button";
 import FitItems from "@/components/FitItems";
 import { notify } from "@/notifications/service";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ipc, type OverrideDef, type OverrideKind, type Profile } from "@/services/ipc";
 import { useT } from "@/i18n/i18n";
 import "./OverridePanel.css";
@@ -26,6 +26,9 @@ export default function OverridePanel({
   onChanged: () => void;
 }) {
   const t = useT();
+  const controlId = useId();
+  const enabledLabelId = `${controlId}-enabled`;
+  const bindLabelId = `${controlId}-bind`;
   const [overrides, setOverrides] = useState<OverrideDef[]>([]);
   const [loadError, setLoadError] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -371,26 +374,26 @@ export default function OverridePanel({
                   />
                 </div>
                 <div className="cb-override-state-controls">
-                  <label>
-                    <span>{t("ov.enabled")}</span>
+                  <div className="cb-override-toggle">
+                    <span id={enabledLabelId}>{t("ov.enabled")}</span>
                     <Switch
                       size="compact"
-                      aria-label={t("ov.enabled")}
+                      aria-labelledby={enabledLabelId}
                       checked={selected.enabled}
                       disabled={busyAction !== null}
                       onChange={(value) => void toggleEnabled(selected.id, value)}
                     />
-                  </label>
-                  <label>
-                    <span>{t("ov.bind")}</span>
+                  </div>
+                  <div className="cb-override-toggle">
+                    <span id={bindLabelId}>{t("ov.bind")}</span>
                     <Switch
                       size="compact"
-                      aria-label={t("ov.bind")}
+                      aria-labelledby={bindLabelId}
                       checked={activeId ? bound(selected.id) : false}
                       disabled={!activeId || busyAction !== null}
                       onChange={(value) => void toggleBind(selected.id, value)}
                     />
-                  </label>
+                  </div>
                 </div>
               </div>
               <div className="cb-editor">
@@ -410,7 +413,7 @@ export default function OverridePanel({
                 />
               </div>
               {selected.last_error && (
-                <p className="cb-control-note" style={{ color: "var(--cb-warn)" }}>
+                <p className="cb-control-note cb-override-error" role="alert">
                   {selected.last_error}
                 </p>
               )}

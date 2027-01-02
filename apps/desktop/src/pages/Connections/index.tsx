@@ -513,10 +513,6 @@ function Row({
   return (
     <div
       className="cb-table-row cb-selectable cb-mono cb-connection-row cb-connection-columns"
-      onClick={(e) => {
-        if (!(e.target as Element).closest("button") && !window.getSelection()?.toString())
-          onInspect();
-      }}
       style={{ height: ROW_H }}
     >
       <ButtonBase

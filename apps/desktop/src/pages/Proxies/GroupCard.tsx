@@ -260,7 +260,7 @@ export function GroupCard({
         />
       ) : (
         <div className="cb-node-results">
-          <div className="cb-node-grid" role="group" aria-label={nodeNameText(group.name)}>
+          <section className="cb-node-grid" aria-label={nodeNameText(group.name)}>
             {visible.map((n) => {
               const sel = group.now === n.name;
               const key = nodeTestKey(group.name, n.name);
@@ -357,7 +357,7 @@ export function GroupCard({
                 </div>
               );
             })}
-          </div>
+          </section>
         </div>
       )}
     </section>

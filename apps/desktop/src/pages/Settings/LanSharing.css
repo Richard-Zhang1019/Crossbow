@@ -78,6 +78,10 @@
     display: flex;
     align-items: center;
     gap: var(--cb-space-4);
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
     color: var(--cb-text);
     font-weight: var(--cb-weight-medium);
   }
@@ -103,6 +107,8 @@
   .cb-lan-credentials {
     display: grid;
     gap: var(--cb-space-6);
+    margin: 0;
+    min-width: 0;
     padding: var(--cb-space-10) var(--cb-space-12);
     border: var(--cb-stroke-1) solid var(--cb-line);
     border-radius: var(--cb-radius-8);

@@ -25,19 +25,23 @@
     min-height: 0;
     background: transparent;
   }
-  .cb-rulesets-columns {
-    grid-template-columns: minmax(180px, 1.5fr) minmax(120px, 1fr) 148px 120px;
+  .cb-rulesets-col-name {
+    width: 38%;
   }
-  .cb-rulesets-columns > :last-child {
-    text-align: right;
+  .cb-rulesets-col-policy {
+    width: auto;
+  }
+  .cb-rulesets-col-cache {
+    width: 172px;
+  }
+  .cb-rulesets-col-actions {
+    width: 144px;
+  }
+  .cb-rulesets-data-table tbody td {
+    padding-block: var(--cb-space-12);
   }
   .cb-rulesets-row {
     min-height: 68px;
-    padding-block: var(--cb-space-12);
-    border-bottom: var(--cb-stroke-1) solid var(--cb-line);
-  }
-  .cb-rulesets-row:last-child {
-    border-bottom: 0;
   }
   .cb-rulesets-row:hover {
     background: var(--cb-surface);
@@ -84,12 +88,18 @@
     flex-direction: column;
     gap: var(--cb-space-14);
   }
-  .cb-rulesets-form label {
+  .cb-rulesets-form label,
+  .cb-rulesets-field {
     display: flex;
     flex-direction: column;
     gap: var(--cb-space-6);
     font-weight: var(--cb-weight-medium);
     min-width: 0;
+  }
+  .cb-rulesets-field > label,
+  .cb-rulesets-field > .cb-field-label {
+    margin: 0;
+    font-weight: var(--cb-weight-medium);
   }
   .cb-rulesets-form .cb-input,
   .cb-rulesets-form .cb-select {
@@ -110,8 +120,11 @@
     margin: 0;
   }
   @media (max-width: 960px) {
-    .cb-rulesets-columns {
-      grid-template-columns: minmax(160px, 1.4fr) minmax(100px, 1fr) 125px 116px;
+    .cb-rulesets-col-cache {
+      width: 149px;
+    }
+    .cb-rulesets-col-actions {
+      width: 140px;
     }
     .cb-rulesets-cache small {
       font-size: var(--cb-type-caption);
@@ -119,7 +132,8 @@
   }
   /* Shared dialog labels carry standalone-field margins. This grouped form uses
    its own row rhythm so the submit controls stay visible at minimum height. */
-  .cb-modal .cb-rulesets-form label {
+  .cb-modal .cb-rulesets-form label,
+  .cb-modal .cb-rulesets-form .cb-field-label {
     margin: 0;
     display: flex;
   }

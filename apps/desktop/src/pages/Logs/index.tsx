@@ -11,7 +11,15 @@ import NodeName from "@/components/NodeName";
 import { notify } from "@/notifications/service";
 import { useDesktopState } from "@/state/DesktopStateProvider";
 import { unsubscribe } from "@/lib/unlisten";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ipc, type LogEntry } from "@/services/ipc";
 import { useT } from "@/i18n/i18n";
 import "./Logs.css";
@@ -473,82 +481,108 @@ export default function LogsPage() {
             }
           />
         ) : (
-          <>
-            <div className="cb-log-grid cb-log-head">
-              <span>{t("logs.col.type")}</span>
-              <span>{t("logs.col.process")}</span>
-              <span>{t("logs.col.target")}</span>
-              <span>{t("logs.col.rule")}</span>
-              <span>{t("logs.col.outbound")}</span>
-            </div>
-            {shown.map(({ entry: l, parsed }) => {
-              const level = normalizeLogLevel(l.type);
-              if (!parsed) {
+          <table className="cb-log-table" aria-label={t("logs.title")}>
+            <colgroup>
+              <col className="cb-log-col-type" />
+              <col className="cb-log-col-process" />
+              <col className="cb-log-col-target" />
+              <col className="cb-log-col-rule" />
+              <col className="cb-log-col-outbound" />
+            </colgroup>
+            <thead>
+              <tr className="cb-log-head">
+                <th scope="col">{t("logs.col.type")}</th>
+                <th scope="col">{t("logs.col.process")}</th>
+                <th scope="col">{t("logs.col.target")}</th>
+                <th scope="col">{t("logs.col.rule")}</th>
+                <th scope="col">{t("logs.col.outbound")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map(({ entry: l, parsed }) => {
+                const level = normalizeLogLevel(l.type);
+                const rowKey = reading.current.key(l);
+                if (!parsed) {
+                  return (
+                    <tr key={rowKey} className="cb-log-raw" data-level={level}>
+                      <td className="cb-log-raw-badge-cell">
+                        <span className="cb-log-raw-badge">
+                          <span className="cb-log-tag" data-kind={level} title={l.type}>
+                            {LEVEL_LABEL[level]}
+                          </span>
+                        </span>
+                      </td>
+                      <td colSpan={4} className="cb-log-raw-cell">
+                        <span className="cb-log-raw-msg">{l.payload}</span>
+                        {copyButton(l)}
+                      </td>
+                    </tr>
+                  );
+                }
+                const rule = splitRule(parsed.rule);
+                const direct = isDirect(parsed.outbound);
+                const rowLevel: LogLevel =
+                  level === "error" ? "error" : parsed.error ? "warning" : level;
+                const tagKind =
+                  rowLevel === "error"
+                    ? "error"
+                    : rowLevel === "warning"
+                      ? "warning"
+                      : parsed.network === "UDP"
+                        ? "udp"
+                        : "tcp";
                 return (
-                  <div key={reading.current.key(l)} className="cb-log-raw" data-level={level}>
-                    <span className="cb-log-raw-badge">
-                      <span className="cb-log-tag" data-kind={level} title={l.type}>
-                        {LEVEL_LABEL[level]}
-                      </span>
-                    </span>
-                    <span className="cb-log-raw-msg">{l.payload}</span>
-                    {copyButton(l)}
-                  </div>
+                  <Fragment key={rowKey}>
+                    <tr
+                      className={`cb-log-row${parsed.error ? " has-detail" : ""}`}
+                      data-level={rowLevel}
+                    >
+                      <td>
+                        <span className="cb-log-tag" data-kind={tagKind}>
+                          {parsed.network}
+                        </span>
+                      </td>
+                      <td>
+                        <span className="cb-log-process">
+                          <span className="truncate">{parsed.process || "—"}</span>
+                          <span className="cb-log-source">{parsed.source || "—"}</span>
+                        </span>
+                      </td>
+                      <td className="cb-log-target truncate">{parsed.target}</td>
+                      <td className="cb-log-rule truncate">
+                        {rule.type || "—"}
+                        {rule.detail && (
+                          <span className="cb-log-rule-detail"> · {rule.detail}</span>
+                        )}
+                      </td>
+                      <td className="cb-log-outbound-cell">
+                        <span className="cb-log-outbound" data-direct={direct ? "true" : undefined}>
+                          <NodeName name={parsed.outbound} />
+                        </span>
+                        {copyButton(l)}
+                      </td>
+                    </tr>
+                    {parsed.error && (
+                      <tr className="cb-log-detail-row" data-level={rowLevel}>
+                        <td aria-hidden="true" />
+                        <td colSpan={4}>
+                          <div className="cb-log-detail">
+                            <span
+                              className="cb-log-detail-badge"
+                              data-level={rowLevel === "error" ? "error" : "warning"}
+                            >
+                              {rowLevel === "error" ? "ERR" : "WARN"}
+                            </span>
+                            <span className="cb-log-detail-text">{parsed.error}</span>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 );
-              }
-              const rule = splitRule(parsed.rule);
-              const direct = isDirect(parsed.outbound);
-              const rowLevel: LogLevel =
-                level === "error" ? "error" : parsed.error ? "warning" : level;
-              const tagKind =
-                rowLevel === "error"
-                  ? "error"
-                  : rowLevel === "warning"
-                    ? "warning"
-                    : parsed.network === "UDP"
-                      ? "udp"
-                      : "tcp";
-              return (
-                <div
-                  key={reading.current.key(l)}
-                  className="cb-log-grid cb-log-row"
-                  data-level={rowLevel}
-                >
-                  <span>
-                    <span className="cb-log-tag" data-kind={tagKind}>
-                      {parsed.network}
-                    </span>
-                  </span>
-                  <span className="cb-log-process">
-                    <span className="truncate">{parsed.process || "—"}</span>
-                    <span className="cb-log-source">{parsed.source || "—"}</span>
-                  </span>
-                  <span className="cb-log-target truncate">{parsed.target}</span>
-                  <span className="cb-log-rule truncate">
-                    {rule.type || "—"}
-                    {rule.detail && <span className="cb-log-rule-detail"> · {rule.detail}</span>}
-                  </span>
-                  <span>
-                    <span className="cb-log-outbound" data-direct={direct ? "true" : undefined}>
-                      <NodeName name={parsed.outbound} />
-                    </span>
-                  </span>
-                  {parsed.error && (
-                    <div className="cb-log-detail">
-                      <span
-                        className="cb-log-detail-badge"
-                        data-level={rowLevel === "error" ? "error" : "warning"}
-                      >
-                        {rowLevel === "error" ? "ERR" : "WARN"}
-                      </span>
-                      <span className="cb-log-detail-text">{parsed.error}</span>
-                    </div>
-                  )}
-                  {copyButton(l)}
-                </div>
-              );
-            })}
-          </>
+              })}
+            </tbody>
+          </table>
         )}
       </div>
       {exportPreview && (

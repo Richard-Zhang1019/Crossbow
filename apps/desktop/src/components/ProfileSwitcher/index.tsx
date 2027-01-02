@@ -83,27 +83,7 @@ export default function ProfileSwitcher({
             <b>{t("layout.quickProfiles")}</b>
             <span>{profiles.length}</span>
           </header>
-          <div
-            className="cb-profile-switch-list"
-            onKeyDown={(e) => {
-              if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) return;
-              const items = [
-                ...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"),
-              ];
-              if (!items.length) return;
-              const index = items.indexOf(document.activeElement as HTMLButtonElement);
-              const next =
-                e.key === "Home"
-                  ? 0
-                  : e.key === "End"
-                    ? items.length - 1
-                    : e.key === "ArrowDown"
-                      ? (index + 1) % items.length
-                      : (index - 1 + items.length) % items.length;
-              e.preventDefault();
-              items[next]?.focus();
-            }}
-          >
+          <div className="cb-profile-switch-list">
             {initialLoading ? (
               <p role="status">{t("workflow.loading")}</p>
             ) : failed ? (
@@ -119,6 +99,26 @@ export default function ProfileSwitcher({
                   disabled={!!busy || loading}
                   aria-busy={p.id === busy || undefined}
                   title={p.name}
+                  onKeyDown={(e) => {
+                    if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) return;
+                    const list = e.currentTarget.closest(".cb-profile-switch-list");
+                    if (!list) return;
+                    const items = [
+                      ...list.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"),
+                    ];
+                    if (!items.length) return;
+                    const index = items.indexOf(e.currentTarget);
+                    const next =
+                      e.key === "Home"
+                        ? 0
+                        : e.key === "End"
+                          ? items.length - 1
+                          : e.key === "ArrowDown"
+                            ? (index + 1) % items.length
+                            : (index - 1 + items.length) % items.length;
+                    e.preventDefault();
+                    items[next]?.focus();
+                  }}
                   onClick={() => void choose(p.id, close)}
                 >
                   <Icon name="document" size={16} />

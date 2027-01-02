@@ -535,22 +535,23 @@ export default function DiagnosticsPage({
             loading={running || repairRunning}
             onClick={() => void run()}
           >
-            <span role="status">
-              {running
-                ? t("diag.running")
-                : repairRunning
-                  ? repairLabel
-                  : t(report || runFailed ? "diag.rerun" : "diag.run")}
-            </span>
+            {running
+              ? t("diag.running")
+              : repairRunning
+                ? repairLabel
+                : t(report || runFailed ? "diag.rerun" : "diag.run")}
           </Button>
+          <span className="sr-only" role="status" aria-live="polite">
+            {running ? t("diag.running") : repairRunning ? repairLabel : ""}
+          </span>
         </div>
       </PageHead>
       {/* The header owns actions; all variable-height content shares this scroll viewport. */}
-      <div
+      <section
         ref={contentRef}
         className="cb-diag-scroll"
-        role="region"
         aria-label={t("diag.content")}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: Scrollable diagnostics region must remain keyboard-focusable (WCAG 2.1.1).
         tabIndex={0}
       >
         <section className="cb-diag-current" aria-label={t("diag.current")}>
@@ -660,17 +661,18 @@ export default function DiagnosticsPage({
           {faultCard}
           <DnsCheck revision={revision} />
         </section>
-      </div>
+      </section>
       {summaryText !== null && (
         <Modal
           open
           footer={
             <div className="actions">
               <Button variant="primary" onClick={() => void copy(summaryText, () => summaryText)}>
-                <span role="status">
-                  {t(copied === summaryText ? "workflow.copied" : "diag.summaryCopy")}
-                </span>
+                {t(copied === summaryText ? "workflow.copied" : "diag.summaryCopy")}
               </Button>
+              <span className="sr-only" role="status" aria-live="polite">
+                {copied === summaryText ? t("workflow.copied") : ""}
+              </span>
             </div>
           }
           title={t("diag.summaryPreview")}

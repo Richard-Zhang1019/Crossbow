@@ -1,5 +1,5 @@
 import { IconAction } from "@/components/IconAction";
-import { useState, useEffect, useRef, type MutableRefObject } from "react";
+import { useState, useEffect, useId, useRef, type MutableRefObject } from "react";
 import SegmentedControl from "@/components/SegmentedControl";
 import { Button, ButtonBase } from "@/components/Button";
 import { Input } from "@/components/Controls";
@@ -27,6 +27,7 @@ function probeTime(atMs: number) {
  */
 export default function DnsCheck({ revision }: { revision: MutableRefObject<number> }) {
   const t = useT();
+  const domainId = `${useId()}-domain`;
   const request = useRef(0),
     pending = useRef(false);
   useEffect(
@@ -114,9 +115,10 @@ export default function DnsCheck({ revision }: { revision: MutableRefObject<numb
             void run();
           }}
         >
-          <label className="cb-dnsprobe-field">
-            <span>{t("dnsprobe.domain")}</span>
+          <div className="cb-dnsprobe-field">
+            <label htmlFor={domainId}>{t("dnsprobe.domain")}</label>
             <Input
+              id={domainId}
               value={domain}
               onChange={(event) => setDomain(event.target.value)}
               placeholder={t("dnsprobe.domainPlaceholder")}
@@ -125,7 +127,7 @@ export default function DnsCheck({ revision }: { revision: MutableRefObject<numb
               autoCapitalize="off"
               disabled={running}
             />
-          </label>
+          </div>
           <div className="cb-dnsprobe-type">
             <span>{t("dnsprobe.type")}</span>
             <SegmentedControl

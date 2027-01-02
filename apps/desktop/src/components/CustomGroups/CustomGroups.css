@@ -44,7 +44,8 @@
     gap: var(--cb-space-12);
   }
 
-  .cb-modal .cb-custom-form label {
+  .cb-modal .cb-custom-form label,
+  .cb-modal .cb-custom-form .cb-process-field > .cb-field-label {
     margin: 0;
   }
   .cb-custom-form > .cb-control-note {

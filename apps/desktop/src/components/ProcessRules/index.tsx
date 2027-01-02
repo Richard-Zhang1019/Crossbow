@@ -1,5 +1,5 @@
 import { IconAction } from "@/components/IconAction";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Select from "@/components/Select";
 import Modal from "@/components/Modal";
 import { EmptyState } from "@/components/EmptyState";
@@ -14,6 +14,9 @@ import "./ProcessRules.css";
 type Draft = { id: string | null; process: string; target: string };
 export default function ProcessRules({ presetProcess }: { presetProcess?: string }) {
   const t = useT();
+  const fieldId = useId();
+  const processId = `${fieldId}-process`;
+  const targetLabelId = `${fieldId}-target`;
   const { subscribeProfileSwitched, subscribeProfileUpdated } = useDesktopState();
   const [status, setStatus] = useState<ProcessRuleStatus | null>(null);
   const [readError, setReadError] = useState(false);
@@ -164,63 +167,70 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
           description={t("pr.empty")}
         />
       ) : (
-        <div className="cb-card cb-process-table" role="table" aria-label={t("pr.list")}>
-          <div className="cb-table-heading" role="rowgroup">
-            <div className="cb-th cb-table-row cb-process-columns" role="row">
-              <span role="columnheader">{t("pr.processLabel")}</span>
-              <span role="columnheader">{t("pr.targetLabel")}</span>
-              <span role="columnheader">{t("pr.actions")}</span>
-            </div>
-          </div>
-          <div role="rowgroup">
-            {status.rules.map((rule) => {
-              const unavailable = !status.targets.includes(rule.target);
-              return (
-                <div
-                  key={rule.id}
-                  className="cb-table-row cb-selectable cb-mono cb-process-row"
-                  role="row"
-                >
-                  <div className="cb-process-identity" role="cell">
-                    <span title={rule.process}>{rule.process}</span>
-                  </div>
-                  <div className="cb-process-route" role="cell">
-                    <span className="cb-process-destination" title={rule.target}>
-                      {policy(rule.target)}
-                    </span>
-                    {unavailable && (
-                      <span className="cb-process-unavailable">{t("pr.unavailable")}</span>
-                    )}
-                  </div>
-                  <div className="cb-process-actions" role="cell">
-                    <IconAction
-                      icon="edit"
-                      label={t("pr.edit")}
-                      size="small"
-                      disabled={busy !== null}
-                      onClick={() => {
-                        setProcessInvalid(false);
-                        setEditing({
-                          id: rule.id,
-                          process: rule.process,
-                          target: rule.target,
-                        });
-                      }}
-                    />
-                    <Button
-                      size="small"
-                      tone="danger"
-                      loading={busy === rule.id}
-                      disabled={busy !== null}
-                      onClick={() => void remove(rule.id)}
-                    >
-                      {t("pr.remove")}
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+        <div className="cb-card cb-process-table">
+          <table className="cb-data-table cb-process-data-table" aria-label={t("pr.list")}>
+            <colgroup>
+              <col className="cb-process-col-process" />
+              <col className="cb-process-col-target" />
+              <col className="cb-process-col-actions" />
+            </colgroup>
+            <thead className="cb-table-heading">
+              <tr className="cb-th">
+                <th scope="col">{t("pr.processLabel")}</th>
+                <th scope="col">{t("pr.targetLabel")}</th>
+                <th scope="col">{t("pr.actions")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {status.rules.map((rule) => {
+                const unavailable = !status.targets.includes(rule.target);
+                return (
+                  <tr key={rule.id} className="cb-selectable cb-mono cb-process-row">
+                    <td className="cb-process-identity">
+                      <span title={rule.process}>{rule.process}</span>
+                    </td>
+                    <td>
+                      <div className="cb-process-route">
+                        <span className="cb-process-destination" title={rule.target}>
+                          {policy(rule.target)}
+                        </span>
+                        {unavailable && (
+                          <span className="cb-process-unavailable">{t("pr.unavailable")}</span>
+                        )}
+                      </div>
+                    </td>
+                    <td>
+                      <div className="cb-process-actions">
+                        <IconAction
+                          icon="edit"
+                          label={t("pr.edit")}
+                          size="small"
+                          disabled={busy !== null}
+                          onClick={() => {
+                            setProcessInvalid(false);
+                            setEditing({
+                              id: rule.id,
+                              process: rule.process,
+                              target: rule.target,
+                            });
+                          }}
+                        />
+                        <Button
+                          size="small"
+                          tone="danger"
+                          loading={busy === rule.id}
+                          disabled={busy !== null}
+                          onClick={() => void remove(rule.id)}
+                        >
+                          {t("pr.remove")}
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       )}
       <p className="cb-process-footnote">{t("pr.footnote")}</p>
@@ -271,9 +281,10 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
               void save();
             }}
           >
-            <label>
-              {t("pr.processLabel")}
+            <div className="cb-process-field">
+              <label htmlFor={processId}>{t("pr.processLabel")}</label>
               <Input
+                id={processId}
                 autoFocus
                 maxLength={128}
                 disabled={busy !== null}
@@ -286,16 +297,19 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
                 }}
                 placeholder={t("pr.processPlaceholder")}
               />
-            </label>
+            </div>
             {processInvalid && (
               <p id="process-rule-error" role="alert" className="cb-control-note cb-field-error">
                 {t("pr.processRequired")}
               </p>
             )}
-            <label>
-              {t("pr.targetLabel")}
+            <div className="cb-process-field">
+              <span id={targetLabelId} className="cb-field-label">
+                {t("pr.targetLabel")}
+              </span>
               <Select
                 label={t("pr.targetLabel")}
+                aria-labelledby={targetLabelId}
                 disabled={busy !== null}
                 value={editing.target}
                 options={(status?.targets ?? ["DIRECT", "REJECT"]).map((value) => ({
@@ -304,7 +318,7 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
                 }))}
                 onChange={(target) => setEditing({ ...editing, target })}
               />
-            </label>
+            </div>
             <p className="cb-control-note">{t("pr.editorHint")}</p>
           </form>
         </Modal>

@@ -379,8 +379,189 @@ try {
   await assertCleanRuntime(hp, homeErrors, "home-verify-native-disabled");
   await homeCtx.close();
 
+  // 4. Verify semantic tables, Select aria-labelledby, keyboard Connection details,
+  // decorative Icon aria-hidden, non-nested notification live regions, and Diagnostics a11y (#999).
+  const a11yCtx = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+  const a11yOrigin = new URL(vite.url).origin;
+  await a11yCtx.route("**/*", (route) =>
+    new URL(route.request().url()).origin === a11yOrigin ? route.continue() : route.abort(),
+  );
+  await a11yCtx.addInitScript(stubSource());
+  await a11yCtx.addInitScript(fixtureSource());
+  await a11yCtx.addInitScript(() => {
+    window.__cb.setCommands({
+      rule_sets_get: () => ({
+        sets: [
+          {
+            id: "rs1",
+            name: "CN Domains",
+            url: "https://example.invalid/cn.yaml",
+            behavior: "domain",
+            target: "DIRECT",
+            interval_secs: 86400,
+            enabled: true,
+            count: 100,
+            updated_at: 1767312000,
+            last_error: null,
+          },
+        ],
+        targets: ["DIRECT", "REJECT", "Proxy"],
+      }),
+      subscribe_logs: () => ({
+        entries: [
+          {
+            sequence: 1,
+            type: "info",
+            payload: "[TCP] 198.18.0.1:1234(curl) --> example.com:443 match Domain(example.com) using DIRECT",
+          },
+        ],
+        sequence: 1,
+        connected: true,
+        generation: 1,
+      }),
+      unsubscribe_logs: null,
+      query_connections: () => ({
+        rows: [
+          {
+            id: "c1",
+            host: "example.com:443",
+            network: "tcp",
+            kind: "HTTPS",
+            rule: "Domain(example.com)",
+            chains: "DIRECT",
+            process: "curl",
+            up: 100,
+            down: 200,
+            elapsed_ms: 1000,
+          },
+        ],
+        upload_total: 100,
+        download_total: 200,
+        memory: 1024,
+      }),
+      notification_snapshot: () => ({
+        revision: 1,
+        history: [],
+        navigateTo: null,
+        active: [
+          {
+            id: "n1",
+            kind: "error",
+            code: "test.error",
+            title: "Test error",
+            titleKey: "",
+            description: "Something failed",
+            details: null,
+            source: "test",
+            operationId: "op1",
+            dedupeKey: "op1",
+            duration: null,
+            actions: [],
+            progress: null,
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            readAt: null,
+            resolvedAt: null,
+            count: 1,
+            dismissed: false,
+          },
+        ],
+      }),
+    });
+  });
+  const ap = await a11yCtx.newPage();
+  const a11yErrors = [];
+  ap.on("pageerror", (error) => a11yErrors.push(error.message));
+  await ap.goto(vite.url, { waitUntil: "domcontentloaded" });
+  await ap.locator(".cb-system-foot", { hasText: "Crossbow v" }).waitFor({ state: "visible", timeout: 15000 });
+
+  // Notification viewport uses <section> (region) with no outer aria-live nesting card roles.
+  const notifCheck = await ap.evaluate(() => {
+    const vp = document.querySelector(".cb-notification-viewport");
+    const liveCard = document.querySelector('.cb-notification [role="alert"], .cb-notification [role="status"]');
+    return {
+      vpTag: vp?.tagName ?? null,
+      outerAriaLive: vp?.closest("[aria-live]") !== null,
+      cardAncestorAriaLive: liveCard?.parentElement?.closest("[aria-live]") !== null,
+      hasLiveCard: Boolean(liveCard),
+      decorativeIconExposed: [...document.querySelectorAll("svg:not([role='img'])")].some(
+        (svg) => svg.getAttribute("aria-hidden") !== "true" && !svg.querySelector("title"),
+      ),
+    };
+  });
+  assert.equal(notifCheck.vpTag, "SECTION", "notification viewport must be a <section> landmark");
+  assert.equal(notifCheck.outerAriaLive, false, "notification viewport must not be wrapped in outer aria-live");
+  assert.equal(notifCheck.cardAncestorAriaLive, false, "notification card live region must not be nested inside aria-live");
+  assert.equal(notifCheck.hasLiveCard, true, "notification card must expose role=alert or role=status");
+  assert.equal(notifCheck.decorativeIconExposed, false, "decorative SVGs must be aria-hidden");
+
+  // Rules tables (ProcessRules, UserRules, RuleSets) render native <table> + associated <Select> label.
+  await navigateTo(ap, "配置");
+  await ap.locator(".cb-workspace-tabs button", { hasText: "分流规则" }).click();
+  for (const [radioLabel, tableName] of [
+    ["进程规则", "进程规则"],
+    ["用户规则", "用户规则"],
+    ["规则集", "规则集"],
+  ]) {
+    await ap.getByRole("radio", { name: radioLabel, exact: true }).click();
+    const table = ap.getByRole("table", { name: tableName });
+    await table.waitFor({ state: "visible" });
+    const tableInfo = await table.evaluate((el) => ({
+      tag: el.tagName,
+      hasThead: Boolean(el.querySelector("thead th[scope='col']")),
+      hasTbody: Boolean(el.querySelector("tbody td")),
+    }));
+    assert.deepEqual(tableInfo, { tag: "TABLE", hasThead: true, hasTbody: true }, `${tableName} must be native <table>`);
+  }
+  await ap.getByRole("radio", { name: "进程规则", exact: true }).click();
+  await ap.locator(".cb-process-rules table").waitFor({ state: "visible" });
+  await ap.locator(".cb-process-toolbar button", { hasText: /新增|添加/ }).first().click();
+  const selectLabelCheck = await ap.locator('[role="dialog"] .cb-select-trigger').first().evaluate((el) => {
+    const id = el.getAttribute("aria-labelledby");
+    return Boolean(id && document.getElementById(id)?.textContent?.trim());
+  });
+  assert.equal(selectLabelCheck, true, "ProcessRules modal Select must be associated via aria-labelledby");
+  await ap.keyboard.press("Escape");
+
+  // Monitor -> Logs uses native <table>; Connections row opens modal via keyboard with no nested interactive controls.
+  await navigateTo(ap, "监测");
+  await ap.locator(".cb-workspace-tabs button", { hasText: "日志" }).click();
+  const logsTableInfo = await ap.locator(".cb-log-table").evaluate((el) => ({
+    tag: el.tagName,
+    thCount: el.querySelectorAll("thead th[scope='col']").length,
+  }));
+  assert.deepEqual(logsTableInfo, { tag: "TABLE", thCount: 5 }, "Logs must render native <table> with 5 column headers");
+
+  await ap.locator(".cb-workspace-tabs button", { hasText: "连接" }).click();
+  const connTrigger = ap.locator(".cb-connection-row-trigger").first();
+  await connTrigger.waitFor({ state: "visible" });
+  const nestedInteractive = await ap.locator(".cb-connection-row").first().evaluate((row) =>
+    Boolean(row.getAttribute("role") === "button" || row.querySelector("button button, [role='button'] button")),
+  );
+  assert.equal(nestedInteractive, false, "connection row must not nest interactive controls");
+  await connTrigger.focus();
+  await ap.keyboard.press("Enter");
+  await ap.getByRole("dialog").waitFor({ state: "visible" });
+  await ap.keyboard.press("Escape");
+
+  // Diagnostics buttons have no nested role=status and scroll container is a focusable <section>.
+  await ap.locator(".cb-workspace-tabs button", { hasText: "诊断" }).click();
+  const diagCheck = await ap.locator(".cb-diag-scroll").evaluate((el) => ({
+    tag: el.tagName,
+    tabIndex: el.getAttribute("tabindex"),
+    nestedStatusInButtons: [...document.querySelectorAll(".cb-diagnostics-page button [role='status']")].length,
+  }));
+  assert.deepEqual(
+    diagCheck,
+    { tag: "SECTION", tabIndex: "0", nestedStatusInButtons: 0 },
+    "Diagnostics scroll region must be focusable <section> and buttons must not nest role=status",
+  );
+
+  await assertCleanRuntime(ap, a11yErrors, "issue-999-a11y");
+  await a11yCtx.close();
+
   console.log(
-    `verify-a11y passed (reduced-motion clean on ${NAV_PAGES.length} pages, ${totalChecked} distinct Tab focus checks + Home verify native disabled OK)`,
+    `verify-a11y passed (reduced-motion clean on ${NAV_PAGES.length} pages, ${totalChecked} distinct Tab focus checks + Home verify native disabled + #999 semantics OK)`,
   );
 } finally {
   await browser.close();

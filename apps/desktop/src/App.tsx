@@ -295,6 +295,7 @@ export default function App() {
   };
   return (
     <div className={`cb-frame ${isWindows ? "is-windows" : isMacos ? "is-mac" : "is-linux"}`}>
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: macOS overlay titlebar supports pointer-only window dragging on empty header space. */}
       <header
         className="cb-global-nav"
         onMouseDown={

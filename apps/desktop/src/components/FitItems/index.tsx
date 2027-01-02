@@ -59,7 +59,7 @@ export default function FitItems<T>({
       ? rowHeight
       : fitRowHeight(size.height, rowHeight, maxRowHeight, rows, pages, visibleRows);
   return (
-    <div
+    <section
       ref={ref}
       className={`cb-fit-items ${maxRowHeight !== undefined ? "cb-fit-adaptive" : ""}`}
       aria-label={label}
@@ -94,6 +94,6 @@ export default function FitItems<T>({
           </ButtonBase>
         </nav>
       )}
-    </div>
+    </section>
   );
 }
