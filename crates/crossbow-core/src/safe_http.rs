@@ -537,7 +537,7 @@ fn skip_dns_name(packet: &[u8], mut offset: usize) -> io::Result<usize> {
     ))
 }
 
-fn decode_dns_response(packet: &[u8], expected_qtype: u16) -> io::Result<Vec<IpAddr>> {
+fn decode_dns_response(packet: &[u8], expected_question: &[u8]) -> io::Result<Vec<IpAddr>> {
     if packet.len() < 12 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -545,10 +545,10 @@ fn decode_dns_response(packet: &[u8], expected_qtype: u16) -> io::Result<Vec<IpA
         ));
     }
     let flags = u16::from_be_bytes([packet[2], packet[3]]);
-    if (flags & 0x8000) == 0 {
+    if (flags & 0x8000) == 0 || (flags & 0x7800) != 0 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "DNS packet is not a response",
+            "DNS packet is not a standard query response",
         ));
     }
     if (flags & 0x0200) != 0 {
@@ -557,9 +557,30 @@ fn decode_dns_response(packet: &[u8], expected_qtype: u16) -> io::Result<Vec<IpA
             "DNS response truncated",
         ));
     }
+    // This is the first name in the message, so there is no earlier name
+    // for a compression pointer. Only QNAME is case-insensitive.
+    let (expected_name, expected_type_class) = expected_question
+        .split_last_chunk::<4>()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "incomplete DNS query"))?;
+    let name_end = 12 + expected_name.len();
+    let question_end = name_end + 4;
+    if packet[4..6] != [0, 1]
+        || !packet
+            .get(12..name_end)
+            .is_some_and(|name| name.eq_ignore_ascii_case(expected_name))
+        || packet.get(name_end..question_end) != Some(expected_type_class.as_slice())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "DNS response question does not match query",
+        ));
+    }
     let rcode = flags & 0x000f;
     if rcode == 3 {
-        return Ok(Vec::new());
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "DoH reports that the domain does not exist",
+        ));
     }
     if rcode != 0 {
         return Err(io::Error::new(
@@ -567,16 +588,9 @@ fn decode_dns_response(packet: &[u8], expected_qtype: u16) -> io::Result<Vec<IpA
             format!("DNS error rcode {rcode}"),
         ));
     }
-    let qdcount = u16::from_be_bytes([packet[4], packet[5]]) as usize;
     let ancount = u16::from_be_bytes([packet[6], packet[7]]) as usize;
-    let mut offset = 12usize;
-    for _ in 0..qdcount {
-        offset = skip_dns_name(packet, offset)?;
-        offset = offset
-            .checked_add(4)
-            .filter(|&n| n <= packet.len())
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "truncated DNS question"))?;
-    }
+    let expected_qtype = u16::from_be_bytes([expected_type_class[0], expected_type_class[1]]);
+    let mut offset = question_end;
     let mut ips = Vec::new();
     for _ in 0..ancount {
         offset = skip_dns_name(packet, offset)?;
@@ -656,7 +670,7 @@ fn query_doh_record(
             "DoH response too large",
         ));
     }
-    decode_dns_response(&body, qtype)
+    decode_dns_response(&body, &query[12..])
 }
 
 fn resolve_domain_via_doh(domain: &str, deadline: Instant) -> io::Result<Vec<IpAddr>> {
@@ -673,14 +687,16 @@ fn resolve_domain_via_doh(domain: &str, deadline: Instant) -> io::Result<Vec<IpA
         if remaining_a.is_zero() {
             break;
         }
-        let Ok(mut v4) = query_doh_record(
+        let mut v4 = match query_doh_record(
             &agent,
             endpoint,
             domain,
             DNS_TYPE_A,
             remaining_a.min(DOH_PER_REQUEST_TIMEOUT),
-        ) else {
-            continue;
+        ) {
+            Ok(ips) => ips,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Err(err),
+            Err(_) => continue,
         };
         let Some(remaining_aaaa) = deadline.checked_duration_since(Instant::now()) else {
             break;
@@ -688,14 +704,16 @@ fn resolve_domain_via_doh(domain: &str, deadline: Instant) -> io::Result<Vec<IpA
         if remaining_aaaa.is_zero() {
             break;
         }
-        let Ok(v6) = query_doh_record(
+        let v6 = match query_doh_record(
             &agent,
             endpoint,
             domain,
             DNS_TYPE_AAAA,
             remaining_aaaa.min(DOH_PER_REQUEST_TIMEOUT),
-        ) else {
-            continue;
+        ) {
+            Ok(ips) => ips,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Err(err),
+            Err(_) => continue,
         };
         v4.extend(v6);
         return Ok(v4);
@@ -949,7 +967,7 @@ mod tests {
     }
 
     #[test]
-    fn dns_wire_codec_parses_a_aaaa_cname_nxdomain_and_rejects_malformed() {
+    fn dns_wire_codec_parses_a_aaaa_and_cname() {
         let query = encode_dns_query("sub.example.com", DNS_TYPE_A).unwrap();
         assert_eq!(&query[0..2], &[0, 0]);
         assert_eq!(&query[2..4], &[0x01, 0x00]);
@@ -964,18 +982,18 @@ mod tests {
             3, b's', b'u', b'b', 7, b'e', b'x', b'a', b'm', b'p', b'l', b'e', 3, b'c', b'o', b'm',
             0, 0, 1, 0, 1,
         ]);
-        // Answer 1: CNAME pointing to offset 12.
+        // Answer 1: sub.example.com CNAME x.example.com.
         resp_a.extend_from_slice(&[
             0xc0, 0x0c, 0x00, 0x05, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3c, 0x00, 0x04, 1, b'x', 0xc0,
             0x10,
         ]);
-        // Answer 2: A 93.184.216.34.
+        // Answer 2: x.example.com A 93.184.216.34, pointing to the CNAME's RDATA.
         resp_a.extend_from_slice(&[
-            0xc0, 0x0c, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3c, 0x00, 0x04, 93, 184, 216,
+            0xc0, 0x2d, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3c, 0x00, 0x04, 93, 184, 216,
             34,
         ]);
         assert_eq!(
-            decode_dns_response(&resp_a, DNS_TYPE_A).unwrap(),
+            decode_dns_response(&resp_a, &query[12..]).unwrap(),
             vec!["93.184.216.34".parse::<IpAddr>().unwrap()]
         );
 
@@ -983,36 +1001,59 @@ mod tests {
         let mut resp_aaaa = vec![
             0x00, 0x00, 0x81, 0x80, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
         ];
-        resp_aaaa.extend_from_slice(&[
-            7, b'e', b'x', b'a', b'm', b'p', b'l', b'e', 3, b'c', b'o', b'm', 0, 0, 28, 0, 1,
-        ]);
+        let query_aaaa = encode_dns_query("Example.COM", DNS_TYPE_AAAA).unwrap();
+        let question_aaaa = &query_aaaa[12..];
+        resp_aaaa.extend_from_slice(&encode_dns_query("example.com", DNS_TYPE_AAAA).unwrap()[12..]);
         let ipv6: Ipv6Addr = "2606:4700:4700::1111".parse().unwrap();
         resp_aaaa.extend_from_slice(&[
             0xc0, 0x0c, 0x00, 0x1c, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3c, 0x00, 0x10,
         ]);
         resp_aaaa.extend_from_slice(&ipv6.octets());
         assert_eq!(
-            decode_dns_response(&resp_aaaa, DNS_TYPE_AAAA).unwrap(),
+            decode_dns_response(&resp_aaaa, question_aaaa).unwrap(),
             vec![IpAddr::V6(ipv6)]
         );
+    }
 
-        // NXDOMAIN -> empty.
-        let nxdomain = [0, 0, 0x81, 0x83, 0, 0, 0, 0, 0, 0, 0, 0];
-        assert!(decode_dns_response(&nxdomain, DNS_TYPE_A)
-            .unwrap()
-            .is_empty());
+    #[test]
+    fn dns_response_requires_matching_question_and_distinguishes_negative_answers() {
+        let query = encode_dns_query("example.com", DNS_TYPE_A).unwrap();
+        let question = &query[12..];
+        let mut no_data = vec![0, 0, 0x81, 0x80, 0, 1, 0, 0, 0, 0, 0, 0];
+        no_data.extend_from_slice(question);
+        let decode = |packet: &[u8]| decode_dns_response(packet, question);
+        assert!(decode(&no_data).unwrap().is_empty());
 
-        // SERVFAIL, TC=1, QR=0, truncated -> Err.
-        assert!(
-            decode_dns_response(&[0, 0, 0x81, 0x82, 0, 0, 0, 0, 0, 0, 0, 0], DNS_TYPE_A).is_err()
+        let mut nxdomain = no_data.clone();
+        nxdomain[3] = 0x83;
+        assert_eq!(
+            decode(&nxdomain).unwrap_err().kind(),
+            io::ErrorKind::NotFound
         );
-        assert!(
-            decode_dns_response(&[0, 0, 0x83, 0x80, 0, 0, 0, 0, 0, 0, 0, 0], DNS_TYPE_A).is_err()
+
+        for (domain, qtype) in [("example.org", DNS_TYPE_A), ("example.com", DNS_TYPE_AAAA)] {
+            let mut other_question = no_data[..12].to_vec();
+            other_question.extend_from_slice(&encode_dns_query(domain, qtype).unwrap()[12..]);
+            assert!(decode(&other_question).is_err());
+        }
+        let mut other_class = no_data.clone();
+        *other_class.last_mut().unwrap() = 3;
+        assert!(decode(&other_class).is_err());
+        let mut missing_question = nxdomain;
+        missing_question[5] = 0;
+        assert_eq!(
+            decode(&missing_question).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
         );
-        assert!(
-            decode_dns_response(&[0, 0, 0x01, 0x00, 0, 0, 0, 0, 0, 0, 0, 0], DNS_TYPE_A).is_err()
-        );
-        assert!(decode_dns_response(&[0, 0, 0x81], DNS_TYPE_A).is_err());
+
+        // SERVFAIL, TC=1, QR=0, non-QUERY opcode, and truncated packets.
+        for (hi, lo) in [(0x81, 0x82), (0x83, 0x80), (0x01, 0), (0x89, 0x80)] {
+            let mut invalid = no_data.clone();
+            invalid[2..4].copy_from_slice(&[hi, lo]);
+            assert!(decode(&invalid).is_err());
+        }
+        assert!(decode(&no_data[..3]).is_err());
+        assert!(decode(&no_data[..no_data.len() - 1]).is_err());
     }
 
     #[test]

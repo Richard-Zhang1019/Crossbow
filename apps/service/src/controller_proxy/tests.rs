@@ -808,11 +808,11 @@ fn whitelists_delay_and_dns_query_parameters_and_canonicalizes_upstream_target()
     let valid_cases = [
         (
             "/proxies/jp/delay?timeout=10000&url=https%3A%2F%2Fexample.com",
-            "/proxies/jp/delay?url=https%3A%2F%2Fexample.com&timeout=10000",
+            "/proxies/jp/delay?url=https%3A%2F%2Fexample.com%2F&timeout=10000",
         ),
         (
-            "/group/g/delay?url=http%3A%2F%2Fcp.cloudflare.com&timeout=5000",
-            "/group/g/delay?url=http%3A%2F%2Fcp.cloudflare.com&timeout=5000",
+            "/group/g/delay?url=HTTP%3A%2F%2FCP.Cloudflare.COM%3A80%2Fgenerate_204&timeout=5000",
+            "/group/g/delay?url=http%3A%2F%2Fcp.cloudflare.com%2Fgenerate_204&timeout=5000",
         ),
         (
             "/dns/query?type=AAAA&name=Example.COM.",

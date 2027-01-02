@@ -1,10 +1,10 @@
 # Privacy & Telemetry Disclosure / 隐私与数据披露说明
 
-This disclosure describes Crossbow desktop builds from current `main` sources that the website is generated from. Released v0.16.3 still stores subscription URLs and node credentials as unencrypted JSON. Current `main` encrypts those local copies as described in section 4. Network fields, endpoints, and retention rules otherwise match v0.16.3, aside from an HTTP client syntax change for the same reporting request.
+This disclosure describes Crossbow desktop builds from current `main` sources that the website is generated from. Released v0.16.3 still stores subscription URLs and node credentials as unencrypted JSON and does not perform the Fake-IP DNS verification described below. Current `main` encrypts those local copies as described in section 4. The anonymous reporting fields, endpoint and retention rules have not changed.
 
 Crossbow is a local-first proxy desktop client. Subscription URLs, proxy nodes, routing rules, DNS settings, logs, and browsing traffic are stored on the device. Crossbow does not operate a user-account backend and does not upload those files to a Crossbow server.
 
-本文对照当前 `main` 源码，记录 Crossbow 的外部网络处理、传输数据、处理方、凭据保存、保留/删除和用户控制。已发布的 v0.16.3 仍把订阅链接和节点凭据存成未加密 JSON。当前 `main` 按第 4 节加密这些本机副本。其余网络字段、目的地和保留规则与 v0.16.3 一致，仅同一上报请求的 HTTP 客户端写法有变化。
+本文对照当前 `main` 源码，记录 Crossbow 的外部网络处理、传输数据、处理方、凭据保存、保留/删除和用户控制。已发布的 v0.16.3 仍把订阅链接和节点凭据存成未加密 JSON，也不会执行下文的 Fake-IP DNS 核验。当前 `main` 按第 4 节加密这些本机副本。匿名上报字段、目的地和保留规则没有变化。
 
 Crossbow 是本地优先的代理桌面客户端。订阅链接、节点、分流规则、DNS 设置、日志和访问流量保存在本机。Crossbow 没有用户账号后端，也不会把这些文件上传到 Crossbow 服务器。
 
@@ -29,6 +29,7 @@ Crossbow 自身会发出下列出站请求。与普通 HTTPS 请求一样，目�
 | Rule-set fetch / 规则集拉取 | When you save or refresh a remote rule set / 保存或刷新远程规则集时 | The rule-set URL you entered / 你填写的规则集地址 |
 | GeoIP / GeoSite and `sing-box` `.srs` downloads / 地理数据与 `sing-box` `.srs` 规则集下载 | When the core runtime is missing GeoIP/GeoSite files, or when `sing-box` uses geoip/geosite rules / 内核运行目录缺少地理数据文件，或 `sing-box` 配置使用 geoip/geosite 规则时 | `gh-proxy.com`, `cdn.jsdelivr.net`, `raw.githubusercontent.com`, and `github.com/MetaCubeX/meta-rules-dat` |
 | Core binary download / 内核二进制下载 | Only when you install a missing core (`mihomo` or `sing-box`) in Settings / 仅当你在设置中主动下载缺失内核（`mihomo` 或 `sing-box`）时 | `gh-proxy.com`, `github.com/MetaCubeX/mihomo`, and `github.com/SagerNet/sing-box` |
+| Fake-IP DNS verification / Fake-IP DNS 核验 | When protected subscription, rule-set, geo/`.srs`, or core downloads receive a Fake-IP DNS answer / 受保护的订阅、规则集、地理数据/`.srs` 或内核下载收到 Fake-IP DNS 应答时 | DNS over HTTPS to `1.1.1.1` (Cloudflare), with fallback to `8.8.8.8` (Google) or `223.5.5.5` (Alibaba Cloud DNS) on resolver failures / 通过 HTTPS 查询 DNS，解析服务出错时依次回退 |
 | Latency tests & diagnostics probes / 测速与诊断探测 | When you run node latency tests, diagnostics, or reachability checks / 进行节点测速、网络诊断或连通性探测时 | `www.gstatic.com`, `cp.cloudflare.com`, or a URL-test target you configured / 或你自定义的测速目标 URL |
 | Feedback entry / 反馈入口 | Only when you click the in-app button / 仅在你点击应用内按钮时 | Opens `https://github.com/Richard-Zhang1019/Crossbow/issues/new/choose` in the system browser / 用系统浏览器打开该页 |
 | Website download metadata / 官网下载信息 | When a visitor opens the home or download page / 访客打开首页或下载页时 | The visitor's browser requests `https://api.github.com/repos/Richard-Zhang1019/Crossbow/releases/latest` |
@@ -85,6 +86,7 @@ The report does **not** include subscription URLs, proxy addresses, credentials,
 - **Rule-set fetch / 规则集拉取**: `GET` of the URL you entered. Crossbow source passes no custom User-Agent on this call.
 - **Geo & `.srs` download / 地理数据与 `.srs` 下载**: `GET` of the public GeoIP/GeoSite and `sing-box` `.srs` files listed above. These requests do not include subscription URLs or node credentials.
 - **Core binary download / 内核下载**: `GET` of pinned `mihomo` or `sing-box` release archives only when you install a missing core in Settings, verified against hardcoded SHA-256 digests. No subscription or node data is sent.
+- **Fake-IP DNS verification / Fake-IP DNS 核验**: direct HTTPS DNS queries send only the download hostname and DNS query fields (A or AAAA); they do not include the full URL, URL path, query parameters, or credentials. The resolver also sees the connecting IP. If the hostname cannot be verified as public, the client does not connect to that destination.
 - **Latency tests & diagnostics probes / 测速与诊断探测**: lightweight `generate_204` HTTP or DNS probes to `www.gstatic.com`, `cp.cloudflare.com`, or a user-configured URL-test target. No subscription URLs, node lists, or account data are sent.
 - **Feedback / 反馈**: opening the form sends no logs or diagnostics. GitHub sees the browser request if you continue.
 
@@ -94,6 +96,7 @@ The report does **not** include subscription URLs, proxy addresses, credentials,
 - **规则集拉取**：对你填写的地址发 `GET`。Crossbow 源码在这次调用中不设置自定义 User-Agent。
 - **地理数据与 `.srs` 下载**：`GET` 上述公开 GeoIP/GeoSite 与 `sing-box` `.srs` 文件。请求不包含订阅链接或节点凭据。
 - **内核下载**：仅在设置中主动下载缺失的 `mihomo` 或 `sing-box` 时发起 `GET`，并按硬编码 SHA-256 校验。不发送订阅或节点数据。
+- **Fake-IP DNS 核验**：直连的 HTTPS DNS 请求仅包含下载目标主机名及 DNS 查询字段（A 或 AAAA），不发送完整 URL、路径、查询参数或凭据。解析服务也会看到连接 IP。无法验证目标为公网地址时，客户端不会连接该目标。
 - **测速与诊断探测**：向 `www.gstatic.com`、`cp.cloudflare.com` 或用户配置的测速目标 URL 发起轻量 `generate_204` HTTP 或 DNS 探测。不发送订阅链接、节点列表或账号数据。
 - **反馈**：打开表单时不附带日志或诊断。若你继续访问，GitHub 会看到浏览器请求。
 
@@ -120,15 +123,16 @@ Before any cookie-free website analytics is added, this document and the website
 | Your rule-set host / 你的规则集托管方 | Serves a remote rule set you added / 提供你添加的远程规则集 | The rule-set URL and connecting IP / 规则集地址和连接 IP |
 | Geo, `.srs`, and core release hosts (`gh-proxy.com`, jsDelivr, `raw.githubusercontent.com`, GitHub MetaCubeX / SagerNet) | Serve public GeoIP/GeoSite, `.srs` rule sets, and optional core archives / 提供公开地理数据、`.srs` 规则集与可选内核归档 | Connecting IP for those downloads / 这些下载的连接 IP |
 | Connectivity probe hosts (`www.gstatic.com` / Google, `cp.cloudflare.com` / Cloudflare) / 连通性探测目标 | Answer latency tests, diagnostics, and reachability probes / 响应测速、诊断与连通性探测 | Connecting IP and lightweight probe request (no subscription or account data) / 连接 IP 与轻量探测请求（不含订阅或账号数据） |
+| Cloudflare, Google and Alibaba Cloud DNS / Cloudflare、Google 与阿里云 DNS | Resolve hostnames for Fake-IP verification / 为 Fake-IP 核验解析主机名 | Queried hostname, DNS query fields and connecting IP / 查询的主机名、DNS 查询字段与连接 IP |
 | Your selected proxy nodes / 你选用的代理节点 | Carry proxied traffic when you use them / 在你使用代理时转发流量 | Traffic handled by that node under the provider's own policy / 该节点按其自身政策处理的流量 |
 
 Crossbow does not send subscription URLs, node credentials, or browsing history to the metrics Worker, GitHub feedback entry, or the website.
 
 Crossbow 不会把订阅链接、节点凭据或访问历史发给统计 Worker、GitHub 反馈入口或官网。
 
-Cloudflare, GitHub, Netlify, subscription providers, rule-set hosts, geo hosts, and proxy providers process connection data under their own policies. This repository does not set those providers' retention periods.
+These third parties process connection data under their own policies. This repository does not set their retention periods.
 
-Cloudflare、GitHub、Netlify、订阅服务商、规则集托管方、地理数据源和代理节点按各自政策处理连接数据。本仓库没有配置这些服务商自己的保留期限。
+上述第三方按各自政策处理连接数据。本仓库未设置这些服务商的数据保留期限。
 
 ---
 

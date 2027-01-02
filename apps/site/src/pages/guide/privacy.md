@@ -4,7 +4,7 @@ lang: en
 slug: privacy
 ---
 
-This page describes the current Crossbow desktop app and website. The same privacy-relevant behavior is present in the current published desktop release.
+This page describes Crossbow desktop builds from current source and the website. Older published desktop builds may not include all the behaviors below.
 
 ## Local-first principle
 
@@ -20,6 +20,7 @@ Crossbow makes these outbound requests. As with any HTTPS request, the destinati
 - **Rule sets**: saving or refreshing a remote rule set sends a `GET` to the URL you entered.
 - **GeoIP / GeoSite and `sing-box` `.srs` files**: if the core runtime is missing GeoIP/GeoSite files, or when `sing-box` uses geoip/geosite rules, Crossbow downloads them from `gh-proxy.com`, `cdn.jsdelivr.net`, `raw.githubusercontent.com`, or `github.com/MetaCubeX/meta-rules-dat` (environment proxy auto-detection disabled).
 - **Core binary downloads**: only when you install a missing core (`mihomo` or `sing-box`) in Settings, Crossbow downloads pinned archives verified against hardcoded SHA-256 digests from `gh-proxy.com`, `github.com/MetaCubeX/mihomo`, or `github.com/SagerNet/sing-box` (environment proxy auto-detection disabled). No subscription or node data is sent.
+- **Fake-IP DNS verification**: when a protected subscription, rule-set, geo/`.srs`, or core download receives a TUN Fake-IP DNS answer, Crossbow checks the target hostname with DNS over HTTPS at Cloudflare (`1.1.1.1`), with fallback to Google (`8.8.8.8`) or Alibaba Cloud DNS (`223.5.5.5`) if the resolver fails. The resolver receives the hostname, DNS query fields (A or AAAA), and connecting IP, but not the full URL, path, query parameters, or credentials.
 - **Latency tests & diagnostics probes**: node latency tests, diagnostics, and reachability checks send lightweight `generate_204` HTTP or DNS probes to `www.gstatic.com`, `cp.cloudflare.com`, or a URL-test target you configured, without subscription URLs, node lists, or account data.
 - **Feedback**: the in-app button only opens the GitHub issue template picker in your browser.
 - **This website**: the home and download pages ask your browser to read GitHub's public Releases API.
@@ -58,9 +59,10 @@ A subscription fetch sends the URL you entered to that subscription host. If the
 | Your rule-set host | Serve a remote rule set you added |
 | Geo, `.srs`, and core release hosts | Serve public GeoIP / GeoSite, `.srs` rule sets, and optional core archives (`gh-proxy.com`, jsDelivr, `raw.githubusercontent.com`, GitHub MetaCubeX / SagerNet) |
 | Connectivity probe hosts | Answer latency tests, diagnostics, and reachability probes (`www.gstatic.com` / Google, `cp.cloudflare.com` / Cloudflare) |
+| Cloudflare, Google and Alibaba Cloud DNS | Resolve hostnames for Fake-IP verification |
 | Your selected proxy nodes | Carry traffic when you use those nodes |
 
-Crossbow does not send subscription URLs, node credentials, or browsing history to the metrics Worker, the feedback entry, or this website. Cloudflare, GitHub, Netlify, subscription providers, rule-set hosts, geo hosts, and proxy providers process connection data under their own policies. This project does not set those providers' retention periods.
+Crossbow does not send subscription URLs, node credentials, or browsing history to the metrics Worker, the feedback entry, or this website. These third parties process connection data under their own policies. This project does not set their retention periods.
 
 ## Credential handling
 

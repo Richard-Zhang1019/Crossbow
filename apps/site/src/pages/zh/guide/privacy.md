@@ -4,7 +4,7 @@ lang: zh
 slug: privacy
 ---
 
-本页描述当前 Crossbow 桌面应用与官网。当前已发布的桌面版本具备相同的隐私相关行为。
+本页描述按当前源码构建的 Crossbow 桌面应用与官网。较早发布的桌面版本可能不具备下述全部行为。
 
 ## 本地优先原则
 
@@ -20,6 +20,7 @@ Crossbow 会发出下列出站请求。与普通 HTTPS 请求一样，目标服�
 - **规则集**：保存或刷新远程规则集时，向你填写的地址发送 `GET`。
 - **GeoIP / GeoSite 与 `sing-box` `.srs` 文件**：内核运行目录缺少 GeoIP/GeoSite 文件，或 `sing-box` 使用 geoip/geosite 规则时，Crossbow 会从 `gh-proxy.com`、`cdn.jsdelivr.net`、`raw.githubusercontent.com` 或 `github.com/MetaCubeX/meta-rules-dat` 下载（关闭环境代理自动探测）。
 - **内核二进制下载**：仅当你在设置中主动下载缺失内核（`mihomo` 或 `sing-box`）时，Crossbow 会从 `gh-proxy.com`、`github.com/MetaCubeX/mihomo` 或 `github.com/SagerNet/sing-box` 下载经硬编码 SHA-256 校验的固定版本归档（关闭环境代理自动探测），不发送订阅或节点数据。
+- **Fake-IP DNS 核验**：受保护的订阅、规则集、地理数据/`.srs` 或内核下载收到 TUN Fake-IP DNS 应答时，Crossbow 会通过 HTTPS 向 Cloudflare（`1.1.1.1`）核验目标主机名；解析服务出错时依次回退至 Google（`8.8.8.8`）或阿里云 DNS（`223.5.5.5`）。解析服务收到主机名、DNS 查询字段（A 或 AAAA）和连接 IP，不会收到完整 URL、路径、查询参数或凭据。
 - **测速与诊断探测**：节点测速、网络诊断与连通性探测会向 `www.gstatic.com`、`cp.cloudflare.com` 或你自定义的测速目标 URL 发起轻量 `generate_204` HTTP 或 DNS 探测，不发送订阅链接、节点列表或账号数据。
 - **反馈**：应用内按钮只会在浏览器中打开 GitHub Issue 模板选择页。
 - **本官网**：首页和下载页由你的浏览器读取 GitHub 公共 Releases API。
@@ -58,9 +59,10 @@ Crossbow 会发出下列出站请求。与普通 HTTPS 请求一样，目标服�
 | 你的规则集托管方 | 提供你添加的远程规则集 |
 | 地理数据、`.srs` 与内核发布源 | 提供公开 GeoIP / GeoSite、`.srs` 规则集与可选内核归档（`gh-proxy.com`、jsDelivr、`raw.githubusercontent.com`、GitHub MetaCubeX / SagerNet） |
 | 连通性探测目标 | 响应测速、诊断与连通性探测（`www.gstatic.com` / Google、`cp.cloudflare.com` / Cloudflare） |
+| Cloudflare、Google 与阿里云 DNS | 为 Fake-IP 核验解析主机名 |
 | 你选用的代理节点 | 在你使用这些节点时转发流量 |
 
-Crossbow 不会把订阅链接、节点凭据或访问历史发给统计 Worker、反馈入口或本官网。Cloudflare、GitHub、Netlify、订阅服务商、规则集托管方、地理数据源和代理节点按各自政策处理连接数据。本项目没有配置这些服务商自己的保留期限。
+Crossbow 不会把订阅链接、节点凭据或访问历史发给统计 Worker、反馈入口或本官网。上述第三方按各自政策处理连接数据。本项目未设置这些服务商的数据保留期限。
 
 ## 凭据处理
 

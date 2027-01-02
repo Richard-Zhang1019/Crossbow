@@ -647,11 +647,13 @@ fn validate_delay_query(query_pairs: &[(String, String)]) -> Result<String, Http
         }
     }
     let url = probe_url
-        .filter(|u| u.len() <= MAX_DELAY_URL_BYTES && crate::net_policy::is_public_url(u, true))
+        .filter(|u| u.len() <= MAX_DELAY_URL_BYTES)
+        .and_then(|u| crate::net_policy::validate_public_url(u, true).ok())
+        .filter(|u| u.as_str().len() <= MAX_DELAY_URL_BYTES)
         .ok_or_else(|| HttpRejection::bad_request("invalid delay probe url"))?;
     let timeout = timeout_ms.ok_or_else(|| HttpRejection::bad_request("missing delay timeout"))?;
     Ok(url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("url", url)
+        .append_pair("url", url.as_str())
         .append_pair("timeout", &timeout.to_string())
         .finish())
 }
