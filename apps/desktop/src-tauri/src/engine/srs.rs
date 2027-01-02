@@ -43,6 +43,12 @@ const SRS_REFRESH_BACKOFF_SECS: u64 = 5 * 60;
 const RULE_SETS_DIR: &str = "rule-sets";
 const CACHE_INDEX_FILE: &str = "cache-index.json";
 const PINNED_CHECKSUMS_FILE: &str = "checksums.json";
+const SRS_DOWNLOAD_ALLOWED_HOSTS: &[&str] = &[
+    "gh-proxy.com",
+    "github.com",
+    ".githubusercontent.com",
+    ".jsdelivr.net",
+];
 
 /// 可扩展的内置固定 SHA-256 表（`relative_path -> 64-hex lowercase sha256`）。
 /// 说明：上游 `MetaCubeX/meta-rules-dat@sing` 为每日滚动分支且未发布官方签名清单，
@@ -288,19 +294,27 @@ fn verify_cached_file(
 }
 
 fn download_srs_http(url: &str, timeout: Duration) -> Result<Vec<u8>, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .proxy(None)
-        .timeout_global(Some(timeout))
-        .build()
-        .into();
-    let resp = agent.get(url).call().map_err(|e| e.to_string())?;
-    if resp.status().as_u16() >= 400 {
-        return Err(format!("HTTP {}", resp.status()));
-    }
-    if let Some(len) = resp
-        .headers()
-        .get("content-length")
-        .and_then(|v| v.to_str().ok())
+    download_srs_http_with_options(
+        url,
+        timeout,
+        crossbow_core::safe_http::FetchOptions::tun_aware_https_allowlisted(
+            SRS_DOWNLOAD_ALLOWED_HOSTS,
+        ),
+    )
+}
+
+fn download_srs_http_with_options(
+    url: &str,
+    timeout: Duration,
+    opts: crossbow_core::safe_http::FetchOptions<'_>,
+) -> Result<Vec<u8>, String> {
+    let resp = crossbow_core::safe_http::get_checked_with_options(url, timeout, None, opts)
+        .map_err(|e| match e {
+            crossbow_core::safe_http::FetchError::Policy(msg) => msg,
+            crossbow_core::safe_http::FetchError::HttpStatus(code) => format!("HTTP {code}"),
+            crossbow_core::safe_http::FetchError::Transport(kind) => format!("{kind:?}"),
+        })?;
+    if let Some(len) = crossbow_core::safe_http::response_header(&resp, "content-length")
         .and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|&len| len > MAX_SRS_FILE_BYTES)
     {
@@ -817,6 +831,62 @@ rules:
         let deadline = Instant::now() - Duration::from_secs(1);
         let err = download_srs_http_until("https://127.0.0.1:1/unused.srs", deadline).unwrap_err();
         assert!(err.contains("deadline"), "{err}");
+    }
+
+    #[test]
+    fn redirect_to_internal_mirror_fails_and_falls_back_to_next_mirror() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let srs = make_valid_srs(2, &[0x01, 0x00, 0xff, 0x00]);
+        let pinned = sha256_hex_bytes(&srs);
+        let spawn = |resp: Vec<u8>| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let handle = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(&resp);
+            });
+            (format!("http://127.0.0.1:{port}/geoip-cn.srs"), handle)
+        };
+        let (m1, h1) = spawn(
+            b"HTTP/1.1 302 Found\r\nLocation: http://169.254.169.254/latest\r\nConnection: close\r\n\r\n".to_vec(),
+        );
+        let mut ok_resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            srs.len()
+        )
+        .into_bytes();
+        ok_resp.extend_from_slice(&srs);
+        let (m2, h2) = spawn(ok_resp);
+
+        let cfg = sample_converted_config();
+        let mut rs = extract_managed_srs_rule_sets(&cfg).unwrap().remove(0);
+        rs.sources.truncate(2);
+        rs.sources[0].1 = m1;
+        rs.sources[1].1 = m2;
+        let expected_source = rs.sources[1].0.name;
+        let test_opts = crossbow_core::safe_http::FetchOptions {
+            policy: crossbow_core::safe_http::HostPolicy::AllowLoopbackForTests,
+            require_https: false,
+            allowed_hosts: Some(&["127.0.0.1"]),
+        };
+        let verified = fetch_and_verify_with(
+            &rs,
+            Some(&pinned),
+            |url| download_srs_http_with_options(url, Duration::from_secs(3), test_opts),
+            |_| {},
+        )
+        .unwrap();
+        h1.join().unwrap();
+        h2.join().unwrap();
+        assert_eq!(verified.bytes, srs);
+        assert_eq!(verified.source_name, expected_source);
+
+        assert!(download_srs_http("http://github.com/a.srs", Duration::from_secs(2)).is_err());
+        assert!(download_srs_http("https://127.0.0.1/a.srs", Duration::from_secs(2)).is_err());
     }
 
     #[test]

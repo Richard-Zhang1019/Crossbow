@@ -12,6 +12,9 @@ mod linux;
 #[cfg(any(target_os = "linux", test))]
 mod linux_peer;
 #[cfg(any(windows, target_os = "linux", test))]
+#[path = "../../../crates/crossbow-core/src/net_policy.rs"]
+mod net_policy;
+#[cfg(any(windows, target_os = "linux", test))]
 mod policy;
 #[cfg(windows)]
 mod windows;

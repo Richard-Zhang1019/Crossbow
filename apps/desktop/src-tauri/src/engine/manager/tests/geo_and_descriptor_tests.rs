@@ -190,10 +190,73 @@ fn fetch_first_ok_installs_a_complete_file() {
         stream.write_all(&body).unwrap();
     });
     let url = format!("http://127.0.0.1:{port}/geoip.metadb");
-    fetch_first_ok("geoip.metadb", &[&url], &dest, 10_000, &|| 0).unwrap();
+    let test_opts = crossbow_core::safe_http::FetchOptions {
+        policy: crossbow_core::safe_http::HostPolicy::AllowLoopbackForTests,
+        require_https: false,
+        allowed_hosts: Some(&["127.0.0.1"]),
+    };
+    fetch_first_ok_with_options("geoip.metadb", &[&url], &dest, 10_000, &|| 0, test_opts).unwrap();
     server.join().unwrap();
     assert_eq!(std::fs::metadata(&dest).unwrap().len(), total as u64);
     assert!(geo_file_ok("geoip.metadb", &dest, 10_000));
+}
+
+#[test]
+fn fetch_first_ok_rejects_internal_redirect_and_falls_back_to_next_mirror() {
+    use std::io::{Read, Write};
+
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("geoip.metadb");
+    let mut body = vec![0_u8; 16_000];
+    body.extend_from_slice(b"\xab\xcd\xefMaxMind.com");
+    let total = body.len();
+
+    let spawn = |resp: Vec<u8>| {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0; 2048];
+            let _ = stream.read(&mut buffer);
+            let _ = stream.write_all(&resp);
+        });
+        (format!("http://127.0.0.1:{port}/geoip.metadb"), handle)
+    };
+    let (m1, h1) = spawn(
+        b"HTTP/1.1 302 Found\r\nLocation: http://169.254.169.254/latest\r\nConnection: close\r\n\r\n"
+            .to_vec(),
+    );
+    let mut ok_resp = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    )
+    .into_bytes();
+    ok_resp.extend_from_slice(&body);
+    let (m2, h2) = spawn(ok_resp);
+
+    let test_opts = crossbow_core::safe_http::FetchOptions {
+        policy: crossbow_core::safe_http::HostPolicy::AllowLoopbackForTests,
+        require_https: false,
+        allowed_hosts: Some(&["127.0.0.1"]),
+    };
+    fetch_first_ok_with_options("geoip.metadb", &[&m1, &m2], &dest, 10_000, &|| 0, test_opts)
+        .unwrap();
+    h1.join().unwrap();
+    h2.join().unwrap();
+    assert_eq!(std::fs::metadata(&dest).unwrap().len(), total as u64);
+    assert!(geo_file_ok("geoip.metadb", &dest, 10_000));
+
+    assert!(fetch_first_ok(
+        "geoip.metadb",
+        &[
+            "http://github.com/geoip.metadb",
+            "https://127.0.0.1/geoip.metadb"
+        ],
+        &dest,
+        10_000,
+        &|| 0
+    )
+    .is_err());
 }
 
 /// 供其他模块的真内核测试取空闲混合端口（默认 7897 真机上常被占）。
