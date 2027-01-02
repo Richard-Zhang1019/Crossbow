@@ -29,7 +29,7 @@ _PR_U = {"N": 0.85, "L": 0.62, "H": 0.27}
 _PR_C = {"N": 0.85, "L": 0.68, "H": 0.5}
 _UI = {"N": 0.85, "R": 0.62}
 _CIA = {"N": 0.0, "L": 0.22, "H": 0.56}
-_CVSS3_RE = re.compile(r"^CVSS:3\.[01]/(.+)$")
+_CVSS3_RE = re.compile(r"^CVSS:(3\.[01])/(.+)$")
 
 
 def _roundup(value: float) -> float:
@@ -47,10 +47,12 @@ def cvss3_base_score(vector: str | None) -> float | None:
     if not match:
         return None
     metrics: dict[str, str] = {}
-    for part in match.group(1).split("/"):
+    for part in match.group(2).split("/"):
         if ":" not in part:
             return None
         key, val = part.split(":", 1)
+        if key in metrics:
+            return None
         metrics[key] = val
     required = ("AV", "AC", "PR", "UI", "S", "C", "I", "A")
     if any(k not in metrics for k in required):
@@ -67,6 +69,8 @@ def cvss3_base_score(vector: str | None) -> float | None:
         )
         if scope == "U":
             impact = 6.42 * iss
+        elif match.group(1) == "3.1":
+            impact = 7.52 * (iss - 0.029) - 3.25 * ((iss * 0.9731 - 0.02) ** 13)
         else:
             impact = 7.52 * (iss - 0.029) - 3.25 * ((iss - 0.02) ** 15)
         if impact <= 0:
@@ -103,7 +107,7 @@ def load_allowlist(path: str | Path, today: date | None = None) -> dict[str, dic
         if not isinstance(adv_id, str) or not adv_id.strip():
             errors.append(f"entries[{idx}].id must be a non-empty string")
             continue
-        if eco not in VALID_ECOSYSTEMS:
+        if not isinstance(eco, str) or eco not in VALID_ECOSYSTEMS:
             errors.append(f"entries[{idx}].ecosystem must be one of {sorted(VALID_ECOSYSTEMS)}")
             continue
         if not isinstance(reason, str) or not reason.strip():
@@ -121,6 +125,9 @@ def load_allowlist(path: str | Path, today: date | None = None) -> dict[str, dic
             errors.append(
                 f"entries[{idx}] ({eco}:{adv_id}) expired on {expires_raw} (today {current.isoformat()})"
             )
+            continue
+        if adv_id.strip() in by_eco[eco]:
+            errors.append(f"entries[{idx}] has a duplicate advisory ID for {eco}")
             continue
         by_eco[eco][adv_id.strip()] = entry
     if errors:
@@ -142,16 +149,22 @@ def _append_summary(summary_path: str | None, lines: list[str]) -> None:
 
 
 def eval_cargo(data: dict, allow: dict[str, dict]) -> tuple[list[str], list[str], list[str]]:
-    if not isinstance(data, dict) or "vulnerabilities" not in data:
+    if not isinstance(data, dict) or not isinstance(data.get("vulnerabilities"), dict):
         raise ValueError("Invalid cargo audit JSON: missing 'vulnerabilities'")
     vulns = data["vulnerabilities"].get("list")
     if not isinstance(vulns, list):
         raise ValueError("Invalid cargo audit JSON: 'vulnerabilities.list' must be a list")
     blocking, ignored, non_blocking = [], [], []
     for item in vulns:
+        if not isinstance(item, dict):
+            raise ValueError("Invalid cargo audit advisory entry")
         adv = item.get("advisory", {})
         pkg = item.get("package", {})
-        adv_id = str(adv.get("id", "unknown"))
+        if not isinstance(adv, dict) or not isinstance(pkg, dict):
+            raise ValueError("Invalid cargo audit advisory or package")
+        adv_id = adv.get("id")
+        if not isinstance(adv_id, str) or not adv_id:
+            raise ValueError("Invalid cargo audit advisory ID")
         score = cvss3_base_score(adv.get("cvss"))
         label = f"{adv_id} {pkg.get('name', '?')} {pkg.get('version', '?')} (CVSS {score if score is not None else 'unrated'})"
         if score is not None and score < HIGH_CVSS_THRESHOLD:
@@ -164,53 +177,32 @@ def eval_cargo(data: dict, allow: dict[str, dict]) -> tuple[list[str], list[str]
 
 
 def eval_pnpm(data: dict, allow: dict[str, dict]) -> tuple[list[str], list[str], list[str]]:
-    if not isinstance(data, dict):
-        raise ValueError("Invalid pnpm audit JSON: expected object")
+    if not isinstance(data, dict) or not isinstance(data.get("advisories"), dict):
+        raise ValueError("Invalid pnpm audit JSON: missing 'advisories' object")
     blocking, ignored, non_blocking = [], [], []
-    advisories = data.get("advisories")
-    if isinstance(advisories, dict):
-        for key, adv in advisories.items():
-            if not isinstance(adv, dict):
-                continue
-            severity = str(adv.get("severity", "unknown")).lower()
-            candidates = [
-                str(x)
-                for x in (
-                    adv.get("github_advisory_id"),
-                    *(adv.get("cves") or []),
-                    adv.get("id"),
-                    key,
-                )
-                if x
-            ]
-            primary = candidates[0] if candidates else str(key)
-            matched = next((c for c in candidates if c in allow), None)
-            label = f"{primary} {adv.get('module_name', '?')} ({severity})"
-            if severity not in ("high", "critical"):
-                non_blocking.append(label)
-            elif matched:
-                ignored.append(f"{label} [allowlisted until {allow[matched]['expires']}]")
-            else:
-                blocking.append(label)
-        return blocking, ignored, non_blocking
-    vulns = data.get("vulnerabilities")
-    if isinstance(vulns, dict):
-        for name, info in vulns.items():
-            if not isinstance(info, dict):
-                continue
-            severity = str(info.get("severity", "unknown")).lower()
-            label = f"{name} ({severity})"
-            if severity not in ("high", "critical"):
-                non_blocking.append(label)
-            elif name in allow:
-                ignored.append(f"{label} [allowlisted until {allow[name]['expires']}]")
-            else:
-                blocking.append(label)
-        return blocking, ignored, non_blocking
-    # Empty/clean audit output with metadata but no advisories/vulnerabilities maps.
-    if "metadata" in data:
-        return blocking, ignored, non_blocking
-    raise ValueError("Invalid pnpm audit JSON: missing 'advisories' or 'vulnerabilities'")
+    for key, adv in data["advisories"].items():
+        if not isinstance(adv, dict):
+            raise ValueError("Invalid pnpm audit advisory entry")
+        severity = str(adv.get("severity", "")).lower()
+        if severity not in ("info", "low", "moderate", "high", "critical"):
+            raise ValueError("Invalid pnpm audit severity")
+        cves = adv.get("cves") or []
+        if not isinstance(cves, list):
+            raise ValueError("Invalid pnpm audit CVE list")
+        candidates = [
+            str(x)
+            for x in (adv.get("github_advisory_id"), *cves, adv.get("id"), key)
+            if x
+        ]
+        matched = next((c for c in candidates if c in allow), None)
+        label = f"{candidates[0] if candidates else key} {adv.get('module_name', '?')} ({severity})"
+        if severity not in ("high", "critical"):
+            non_blocking.append(label)
+        elif matched:
+            ignored.append(f"{label} [allowlisted until {allow[matched]['expires']}]")
+        else:
+            blocking.append(label)
+    return blocking, ignored, non_blocking
 
 
 def eval_go(raw: str, allow: dict[str, dict]) -> tuple[list[str], list[str], list[str]]:
@@ -219,6 +211,7 @@ def eval_go(raw: str, allow: dict[str, dict]) -> tuple[list[str], list[str], lis
     length = len(raw)
     found_ids: set[str] = set()
     osv_meta: dict[str, dict] = {}
+    seen_config = False
     while pos < length:
         while pos < length and raw[pos].isspace():
             pos += 1
@@ -227,14 +220,32 @@ def eval_go(raw: str, allow: dict[str, dict]) -> tuple[list[str], list[str], lis
         obj, next_pos = decoder.raw_decode(raw, pos)
         pos = next_pos
         if not isinstance(obj, dict):
-            continue
+            raise ValueError("Invalid govulncheck JSON message")
+        if not seen_config:
+            config = obj.get("config")
+            if (
+                not isinstance(config, dict)
+                or not config.get("protocol_version")
+                or config.get("scan_level") != "symbol"
+                or config.get("scan_mode") != "source"
+            ):
+                raise ValueError("Expected a govulncheck source/symbol scan")
+            seen_config = True
         if isinstance(obj.get("osv"), dict) and obj["osv"].get("id"):
             osv_meta[str(obj["osv"]["id"])] = obj["osv"]
-        finding = obj.get("finding")
-        if isinstance(finding, dict) and finding.get("osv"):
-            trace = finding.get("trace")
-            if isinstance(trace, list) and len(trace) > 0:
+        if "finding" in obj:
+            finding = obj["finding"]
+            trace = finding.get("trace") if isinstance(finding, dict) else None
+            if (
+                not isinstance(trace, list) or not trace
+                or not isinstance(trace[0], dict) or not finding.get("osv")
+            ):
+                raise ValueError("Invalid govulncheck finding")
+            # Module/package findings also have a nonempty trace, but no vulnerable symbol.
+            if trace[0].get("function"):
                 found_ids.add(str(finding["osv"]))
+    if not seen_config:
+        raise ValueError("Empty govulncheck report")
     blocking, ignored, non_blocking = [], [], []
     for vuln_id in sorted(found_ids):
         summary = osv_meta.get(vuln_id, {}).get("summary", "")
@@ -258,18 +269,21 @@ def _report(
         print(f"::error::{eco} audit found {len(blocking)} blocking vulnerabilities:")
         lines.append(f"- Blocking ({len(blocking)}):")
         for item in blocking:
+            item = " ".join(item.splitlines())
             print(f"  BLOCKING: {item}")
             lines.append(f"  - `{item}`")
     if ignored:
         print(f"{eco} audit allowlisted ({len(ignored)}):")
         lines.append(f"- Allowlisted ({len(ignored)}):")
         for item in ignored:
+            item = " ".join(item.splitlines())
             print(f"  IGNORED: {item}")
             lines.append(f"  - `{item}`")
     if non_blocking:
         print(f"{eco} audit non-blocking (< High) ({len(non_blocking)}):")
         lines.append(f"- Non-blocking < High ({len(non_blocking)}):")
         for item in non_blocking:
+            item = " ".join(item.splitlines())
             print(f"  INFO: {item}")
             lines.append(f"  - `{item}`")
     if not blocking and not ignored and not non_blocking:
@@ -291,6 +305,8 @@ def main(argv: list[str] | None = None) -> int:
         p_eco.add_argument("--input", required=True, help="JSON report file or '-' for stdin")
         p_eco.add_argument("--allowlist", required=True)
         p_eco.add_argument("--summary", default=None)
+        if eco in ("cargo", "pnpm"):
+            p_eco.add_argument("--scanner-status", type=int, default=0)
 
     args = parser.parse_args(argv)
     try:
@@ -299,6 +315,8 @@ def main(argv: list[str] | None = None) -> int:
             total = sum(len(v) for v in allowlists.values())
             print(f"Allowlist valid ({total} active exception(s))")
             return 0
+        if getattr(args, "scanner_status", 0) not in (0, 1):
+            raise ValueError(f"{args.cmd} audit failed (exit {args.scanner_status}); see scanner output")
         raw = _read_text(args.input)
         if not raw.strip():
             raise ValueError(f"Empty {args.cmd} audit report")
@@ -308,9 +326,12 @@ def main(argv: list[str] | None = None) -> int:
             blocking, ignored, non_blocking = eval_pnpm(json.loads(raw), allowlists["pnpm"])
         else:
             blocking, ignored, non_blocking = eval_go(raw, allowlists["go"])
+        if getattr(args, "scanner_status", 0) == 1 and not (blocking or ignored or non_blocking):
+            raise ValueError(f"{args.cmd} audit exited 1 without a valid finding; see scanner output")
         return _report(args.cmd, blocking, ignored, non_blocking, args.summary)
-    except (ValueError, OSError, json.JSONDecodeError) as error:
-        print(f"::error::{error}", file=sys.stderr)
+    except (ValueError, OSError) as error:
+        message = " ".join(str(error).splitlines())
+        print(f"::error::{message}", file=sys.stderr)
         return 1
 
 

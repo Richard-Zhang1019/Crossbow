@@ -735,7 +735,7 @@ class WorkflowEfficiencyGuardsTest(unittest.TestCase):
         macos_block = release_text.split('  release-macos:\n', 1)[1].split('\n  publish:\n', 1)[0]
         publish_block = release_text.split('\n  publish:\n', 1)[1]
 
-        self.assertIn('needs: [preflight, checks]', macos_block)
+        self.assertIn('needs: [preflight, checks, security-audit]', macos_block)
         self.assertNotIn('release-windows', macos_block)
         self.assertNotIn('release-linux', macos_block)
         self.assertIn('contents: read', macos_block)
@@ -840,14 +840,33 @@ class WorkflowEfficiencyGuardsTest(unittest.TestCase):
         self.assertIn('govulncheck@v1.11.0', audit_text)
         self.assertNotIn('govulncheck@latest', audit_text)
         self.assertIn('scripts/ios/build-core.sh', audit_text)
-        self.assertIn('GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 govulncheck -tags "$tags" ./...', audit_text)
-        self.assertIn('if [ "$status" -eq 3 ]; then', audit_text)
-        self.assertIn('elif [ "$status" -ne 0 ]; then', audit_text)
+        self.assertIn('GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 govulncheck -tags "$tags" -json ./...', audit_text)
+        self.assertIn('if [ "$status" -ne 0 ]; then', audit_text)
         self.assertIn('echo "::remove-matcher owner=go::"', audit_text)
+
+        trigger = audit_text.split('  schedule:', 1)[0]
+        self.assertIn('apps/ios/TunnelCore/**', trigger)
+        self.assertIn('scripts/ios/build-core.sh', trigger)
+        self.assertIn('  workflow_call:\n', audit_text)
+        self.assertIn('ref: ${{ inputs.ref || github.sha }}', audit_text)
+        self.assertIn('persist-credentials: false', audit_text)
+        self.assertEqual(audit_text.count('--scanner-status "$status"'), 2)
 
         site_deploy = (root / '.github/workflows/site-deploy.yml').read_text(encoding='utf-8')
         for expected in ('"pnpm-lock.yaml"', '"pnpm-workspace.yaml"', '"package.json"', 'timeout-minutes: 15'):
             self.assertIn(expected, site_deploy)
+
+    def test_release_gates_each_platform_on_audit_of_tag_commit(self):
+        release_text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+        audit = release_text.split("\n  security-audit:\n", 1)[1].split("\n  # Windows", 1)[0]
+        self.assertIn("needs: preflight", audit)
+        self.assertIn("uses: ./.github/workflows/security-audit.yml", audit)
+        self.assertIn("ref: ${{ needs.preflight.outputs.commit }}", audit)
+        for platform in ("windows", "linux", "macos"):
+            self.assertRegex(
+                release_text,
+                rf"\n  release-{platform}:\n(?:    name: .*\n)?    needs: \[preflight, checks, security-audit\]\n",
+            )
 
 
 if __name__ == '__main__':

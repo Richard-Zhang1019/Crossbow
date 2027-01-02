@@ -1,5 +1,7 @@
 import datetime as dt
+from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
+import io
 import json
 from pathlib import Path
 import sys
@@ -29,9 +31,12 @@ class SecurityAdvisoriesTest(unittest.TestCase):
             9.8,
         )
         self.assertEqual(
-            MOD.cvss3_base_score("CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H"),
+            MOD.cvss3_base_score("CVSS:3.0/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H"),
             9.9,
         )
+        scope_changed = "/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:H/A:H"
+        self.assertEqual(MOD.cvss3_base_score("CVSS:3.0" + scope_changed), 9.6)
+        self.assertEqual(MOD.cvss3_base_score("CVSS:3.1" + scope_changed), 9.7)
         self.assertIsNone(MOD.cvss3_base_score(None))
         self.assertIsNone(MOD.cvss3_base_score("invalid"))
 
@@ -56,6 +61,10 @@ class SecurityAdvisoriesTest(unittest.TestCase):
             )
             loaded = MOD.load_allowlist(p, today=today)
             self.assertIn("RUSTSEC-2027-0001", loaded["cargo"])
+            entry = loaded["cargo"]["RUSTSEC-2027-0001"]
+            p.write_text(json.dumps({"entries": [entry, entry]}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                MOD.load_allowlist(p, today=today)
 
             p.write_text(
                 json.dumps(
@@ -159,11 +168,18 @@ class SecurityAdvisoriesTest(unittest.TestCase):
         self.assertEqual(len(ignored), 2)
 
     def test_go_gate_blocks_reachable_findings_only(self):
+        config = json.dumps({
+            "config": {"protocol_version": "v1.0.0", "scan_level": "symbol", "scan_mode": "source"}
+        })
+        unreachable = json.dumps(
+            {"finding": {"osv": "GO-2027-0002", "trace": [{"module": "example.test", "package": "example.test/p"}]}}
+        )
         raw = "\n".join(
             [
+                config,
                 json.dumps({"osv": {"id": "GO-2027-0001", "summary": "Sample issue"}}),
-                json.dumps({"finding": {"osv": "GO-2027-0001", "trace": []}}),
                 json.dumps({"finding": {"osv": "GO-2027-0001", "trace": [{"function": "F"}]}}),
+                unreachable,
             ]
         )
         blocking, ignored, _ = MOD.eval_go(raw, {})
@@ -174,9 +190,36 @@ class SecurityAdvisoriesTest(unittest.TestCase):
         self.assertEqual(len(blocking), 0)
         self.assertEqual(len(ignored), 1)
 
-        empty_raw = json.dumps({"osv": {"id": "GO-2027-0002", "summary": "Unreachable"}})
-        blocking, ignored, _ = MOD.eval_go(empty_raw, {})
+        blocking, ignored, _ = MOD.eval_go(config + "\n" + unreachable, {})
         self.assertEqual(blocking, [])
+        self.assertEqual(ignored, [])
+        with self.assertRaisesRegex(ValueError, "source/symbol scan"):
+            MOD.eval_go(unreachable, {})
+
+    def test_scanner_errors_and_incomplete_reports_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            allowlist = Path(tmp) / "allow.json"
+            allowlist.write_text('{"entries":[]}', encoding="utf-8")
+            report = Path(tmp) / "report.json"
+            cases = (
+                ("cargo", 2, {"vulnerabilities": {"list": []}}, 1),
+                ("cargo", 1, {"vulnerabilities": {"list": []}}, 1),
+                ("pnpm", 1, {"metadata": {}}, 1),
+                ("pnpm", 0, {"advisories": {"1": None}}, 1),
+                ("pnpm", 0, {"advisories": {"1": {"severity": "unknown"}}}, 1),
+                ("pnpm", 1, {"advisories": {"1": {"severity": "high"}}}, 1),
+                ("pnpm", 1, {"advisories": {"1": {"severity": "low"}}}, 0),
+                ("pnpm", 0, {"advisories": {}}, 0),
+            )
+            for ecosystem, status, data, expected in cases:
+                with self.subTest(ecosystem=ecosystem, status=status, data=data):
+                    report.write_text(json.dumps(data), encoding="utf-8")
+                    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                        result = MOD.main([
+                            ecosystem, "--allowlist", str(allowlist), "--input", str(report),
+                            "--scanner-status", str(status),
+                        ])
+                    self.assertEqual(result, expected)
 
 
 if __name__ == "__main__":
