@@ -198,15 +198,15 @@ export default function SiteConnectivity({ contextKey }: { contextKey: string })
                     ? `HTTP ${result.http_status}`
                     : (translate(`sites.error.${result.error ?? "network"}`) ??
                       t("sites.error.network"));
-            const color = pending
-              ? "var(--cb-accent)"
-              : result?.status === "ok"
-                ? "var(--cb-ok)"
-                : result?.status === "restricted" || result?.status === "http_error"
-                  ? "var(--cb-warn)"
-                  : result
-                    ? "var(--cb-bad)"
-                    : "var(--cb-faint)";
+            const state = pending
+              ? "pending"
+              : !result
+                ? "idle"
+                : result.status === "ok"
+                  ? "ok"
+                  : result.status === "restricted" || result.status === "http_error"
+                    ? "warn"
+                    : "bad";
             return (
               <ButtonBase
                 key={site.id}
@@ -222,15 +222,8 @@ export default function SiteConnectivity({ contextKey }: { contextKey: string })
                       : undefined
                 }
               >
-                <span className="cb-legacy-text-xs font-[var(--cb-weight-medium)]">
-                  {site.name}
-                </span>
-                <span
-                  className="text-[var(--cb-type-compat-10)]"
-                  style={{ color: "var(--cb-faint)" }}
-                >
-                  {site.host}
-                </span>
+                <span className="cb-site-name">{site.name}</span>
+                <span className="cb-site-host">{site.host}</span>
                 {!pending && result && (
                   <span className="cb-site-context">
                     <span>
@@ -243,11 +236,11 @@ export default function SiteConnectivity({ contextKey }: { contextKey: string })
                     </span>
                   </span>
                 )}
-                <span className="cb-site-status" style={{ color }}>
+                <span className="cb-site-status" data-state={state}>
                   {pending ? (
                     <ProgressRing value={null} label={t("sites.testing")} size={12} />
                   ) : (
-                    <span className="cb-site-dot" style={{ backgroundColor: color }} />
+                    <span className="cb-site-dot" />
                   )}
                   <span
                     title={
@@ -260,7 +253,7 @@ export default function SiteConnectivity({ contextKey }: { contextKey: string })
                   >
                     {text}
                   </span>
-                  <span className="cb-site-latency tabular-nums">
+                  <span className="cb-site-latency">
                     {!pending && result?.latency_ms !== null && result?.latency_ms !== undefined
                       ? `${result.latency_ms} ms`
                       : ""}
