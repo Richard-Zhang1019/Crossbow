@@ -1,6 +1,22 @@
 /* Override list/editor geometry and the visible editor focus ring. */
 @layer components {
   /* Reuse the configuration-source list item exactly; no extra accent stripe. */
+  .cb-override-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: var(--cb-radius-circle);
+    flex: none;
+    background: var(--cb-line-strong);
+  }
+  .cb-override-dot.is-enabled {
+    background: var(--cb-ok);
+  }
+  .cb-override-item-tags {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cb-space-6);
+    min-width: 0;
+  }
   .cb-override-title {
     display: flex;
     align-items: center;

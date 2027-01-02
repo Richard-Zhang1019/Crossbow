@@ -19,14 +19,26 @@
     align-items: center;
   }
   .cb-rulesets-table.cb-card {
-    overflow: auto;
-    overscroll-behavior: contain;
-    scrollbar-gutter: stable;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
     min-height: 0;
     background: transparent;
   }
+  .cb-rulesets-table > .cb-table-heading {
+    flex: none;
+    overflow-y: hidden;
+    scrollbar-gutter: stable;
+  }
+  .cb-rulesets-table > .cb-rule-table-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+  }
   .cb-rulesets-columns {
-    grid-template-columns: minmax(180px, 1.5fr) minmax(120px, 1fr) 148px 120px;
+    grid-template-columns: minmax(180px, 1.5fr) minmax(120px, 1fr) 148px 128px;
   }
   .cb-rulesets-columns > :last-child {
     text-align: right;
@@ -55,6 +67,8 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .cb-rulesets-identity strong {
     font-weight: var(--cb-weight-medium);
   }
   .cb-rulesets-identity > span,
@@ -64,11 +78,15 @@
     font-size: var(--cb-type-secondary);
     overflow-wrap: anywhere;
   }
+  .cb-rulesets-cache small.cb-rule-warning,
+  .cb-rulesets-policy small.cb-rule-warning {
+    color: var(--cb-warn);
+  }
   .cb-rulesets-actions {
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    gap: var(--cb-space-12);
+    gap: var(--cb-space-control);
   }
   .cb-rulesets-menu {
     display: flex;
@@ -111,7 +129,7 @@
   }
   @media (max-width: 960px) {
     .cb-rulesets-columns {
-      grid-template-columns: minmax(160px, 1.4fr) minmax(100px, 1fr) 125px 116px;
+      grid-template-columns: minmax(160px, 1.4fr) minmax(100px, 1fr) 125px 120px;
     }
     .cb-rulesets-cache small {
       font-size: var(--cb-type-caption);

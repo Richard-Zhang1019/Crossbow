@@ -3,8 +3,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Select from "@/components/Select";
 import Modal from "@/components/Modal";
 import { EmptyState } from "@/components/EmptyState";
-import { Button } from "@/components/Button";
+import { Button, ButtonBase } from "@/components/Button";
 import { Input } from "@/components/Controls";
+import PopoverPanel from "@/components/PopoverPanel";
+import { useScrollFade } from "@/hooks/useScrollFade";
 import { notify } from "@/notifications/service";
 import { ipc, type ProcessRuleStatus } from "@/services/ipc";
 import { useT } from "@/i18n/i18n";
@@ -68,6 +70,7 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
   }, [presetProcess]);
   const policy = (value: string) =>
     value === "DIRECT" ? t("pr.direct") : value === "REJECT" ? t("pr.reject") : value;
+  const tableScrollRef = useScrollFade<HTMLDivElement>();
   const save = async () => {
     if (!editing || pending.current || readError) return;
     const draft = editing,
@@ -140,7 +143,6 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
             setEditing({ id: null, process: "", target: "DIRECT" });
           }}
         >
-          <span aria-hidden="true">＋</span>
           {t("pr.add")}
         </Button>
       </div>
@@ -172,15 +174,11 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
               <span role="columnheader">{t("pr.actions")}</span>
             </div>
           </div>
-          <div role="rowgroup">
+          <div className="cb-rule-table-body cb-scroll-fade" ref={tableScrollRef} role="rowgroup">
             {status.rules.map((rule) => {
               const unavailable = !status.targets.includes(rule.target);
               return (
-                <div
-                  key={rule.id}
-                  className="cb-table-row cb-selectable cb-mono cb-process-row"
-                  role="row"
-                >
+                <div key={rule.id} className="cb-table-row cb-selectable cb-process-row" role="row">
                   <div className="cb-process-identity" role="cell">
                     <span title={rule.process}>{rule.process}</span>
                   </div>
@@ -188,9 +186,7 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
                     <span className="cb-process-destination" title={rule.target}>
                       {policy(rule.target)}
                     </span>
-                    {unavailable && (
-                      <span className="cb-process-unavailable">{t("pr.unavailable")}</span>
-                    )}
+                    {unavailable && <span className="cb-rule-warning">{t("pr.unavailable")}</span>}
                   </div>
                   <div className="cb-process-actions" role="cell">
                     <IconAction
@@ -207,15 +203,30 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
                         });
                       }}
                     />
-                    <Button
-                      size="small"
-                      tone="danger"
-                      loading={busy === rule.id}
-                      disabled={busy !== null}
-                      onClick={() => void remove(rule.id)}
+                    <PopoverPanel
+                      label={`${t("pr.actions")} ${rule.process}`}
+                      className="cb-row-menu-panel"
+                      trigger={
+                        <ButtonBase className="cb-row-actions-trigger" disabled={busy !== null}>
+                          ⋯
+                        </ButtonBase>
+                      }
                     >
-                      {t("pr.remove")}
-                    </Button>
+                      {(close) => (
+                        <div className="cb-row-menu">
+                          <ButtonBase
+                            className="cb-row-menu-item cb-row-menu-item-danger"
+                            disabled={busy !== null}
+                            onClick={() => {
+                              close();
+                              void remove(rule.id);
+                            }}
+                          >
+                            {t("pr.remove")}
+                          </ButtonBase>
+                        </div>
+                      )}
+                    </PopoverPanel>
                   </div>
                 </div>
               );

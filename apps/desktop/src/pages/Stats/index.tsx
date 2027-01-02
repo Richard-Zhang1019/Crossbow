@@ -6,6 +6,7 @@ import { Icon } from "@/components/Icon";
 import Modal from "@/components/Modal";
 import NodeName from "@/components/NodeName";
 import { useAsyncGuard, useLatest } from "@/hooks/useAsyncGuard";
+import { useScrollFade } from "@/hooks/useScrollFade";
 import { notify } from "@/notifications/service";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fmtBytes } from "@/lib/format";
@@ -31,13 +32,14 @@ function Ranking({
   nodes?: boolean;
 }) {
   const t = useT();
+  const scrollFadeRef = useScrollFade<HTMLDivElement>();
   return (
     <section className="cb-stats-ranking">
       <header>
         <h2>{t(nodes ? "stats.topNodes" : "stats.topDomains")}</h2>
         <span>{t("stats.share")}</span>
       </header>
-      <div className="cb-stats-ranking-list">
+      <div className="cb-stats-ranking-list cb-scroll-fade" ref={scrollFadeRef}>
         {!rows.length ? (
           <EmptyState
             variant="inline"

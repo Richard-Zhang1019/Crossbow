@@ -1,6 +1,6 @@
 @layer components {
   .cb-user-row {
-    grid-template-columns: minmax(170px, 1.5fr) minmax(110px, 1fr) 260px;
+    grid-template-columns: minmax(170px, 1.5fr) minmax(110px, 1fr) 128px;
   }
   .cb-th.cb-user-row > :last-child {
     text-align: right;
@@ -13,12 +13,15 @@
     color: var(--cb-text-dim);
     font-size: var(--cb-type-caption);
   }
+  .cb-user-row small.cb-rule-warning {
+    color: var(--cb-warn);
+  }
   @media (max-width: 960px) {
     .cb-user-row {
-      grid-template-columns: minmax(130px, 1fr) minmax(90px, 0.7fr) 220px;
+      grid-template-columns: minmax(130px, 1fr) minmax(90px, 0.7fr) 120px;
     }
     .cb-user-row .cb-process-actions {
-      gap: var(--cb-space-4);
+      gap: var(--cb-space-6);
     }
   }
 }

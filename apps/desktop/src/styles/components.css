@@ -9,6 +9,69 @@
     box-shadow: none;
   }
 
+  /* Scrollable overflow cue shared across lists, tables, and Settings views. */
+  .cb-scroll-fade[data-scroll-fade-bottom="true"] {
+    -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 34px), transparent 100%);
+    mask-image: linear-gradient(to bottom, black calc(100% - 34px), transparent 100%);
+  }
+
+  /* Unified warning text across rule subpages and override list statuses. */
+  .cb-rule-warning {
+    color: var(--cb-warn);
+    font-size: var(--cb-type-caption);
+  }
+
+  /* Shared row overflow menu (⋯ trigger + PopoverPanel portal). */
+  .cb-row-actions-trigger {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border: var(--cb-stroke-1) solid var(--cb-line-strong);
+    border-radius: var(--cb-radius-8);
+    color: var(--cb-text-dim);
+    font-size: var(--cb-type-body);
+    letter-spacing: var(--cb-tracking-8);
+  }
+  .cb-row-actions-trigger:not(:disabled):hover {
+    background: var(--cb-surface-2);
+    color: var(--cb-text);
+  }
+  .cb-row-actions-trigger:disabled {
+    opacity: var(--cb-opacity-disabled);
+    cursor: default;
+  }
+  .cb-row-menu {
+    display: flex;
+    flex-direction: column;
+    min-width: 128px;
+    gap: var(--cb-space-2);
+  }
+  .cb-row-menu-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: var(--cb-space-7) var(--cb-space-12);
+    border-radius: var(--cb-radius-8);
+    font-size: var(--cb-type-secondary);
+    color: var(--cb-text);
+  }
+  .cb-row-menu-item:not(:disabled):hover {
+    background: var(--cb-surface-2);
+  }
+  .cb-row-menu-item:disabled {
+    opacity: var(--cb-opacity-disabled);
+    cursor: default;
+  }
+  .cb-row-menu-item-danger {
+    color: var(--cb-bad);
+  }
+  /* Tighten menu popover: default 320px width is sized for help prose. */
+  .cb-popover-panel.cb-row-menu-panel {
+    width: auto;
+    min-width: 128px;
+  }
+
   .cb-update-icon {
     display: grid;
     place-items: center;
@@ -25,12 +88,12 @@
     font-size: var(--cb-type-caption);
     font-variant-numeric: tabular-nums;
   }
+  .cb-update-entry {
+    flex: none;
+  }
   @media (max-width: 1260px) {
     .cb-update-entry .cb-update-title {
       display: none;
-    }
-    .cb-global-tools:has(> .cb-update-entry) .cb-source-pick {
-      max-width: 108px;
     }
     .cb-global-nav:has(.cb-update-entry) {
       gap: var(--cb-space-20);

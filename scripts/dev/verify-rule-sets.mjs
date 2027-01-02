@@ -108,9 +108,8 @@ try {
     await rows.first().getByText("国际媒体", { exact: true }).waitFor();
     await rows
       .first()
-      .getByRole("button", { name: /^操作 / })
+      .getByRole("button", { name: "编辑", exact: true })
       .click();
-    await page.getByRole("button", { name: "编辑", exact: true }).click();
     await page.getByLabel("名称", { exact: true }).fill("国际媒体 · 已编辑");
     await page.evaluate(() => {
       window.__failSave = true;

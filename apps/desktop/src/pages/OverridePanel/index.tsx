@@ -320,9 +320,28 @@ export default function OverridePanel({
                     setDraft(null);
                   }}
                 >
-                  <span className="cb-profile-item-name">{override.name}</span>
-                  <small>
-                    {override.kind === "script" ? t("ov.kindScript") : t("ov.kindMerge")}
+                  <span className="cb-profile-item-head">
+                    <span
+                      className={`cb-override-dot ${override.enabled ? "is-enabled" : "is-disabled"}`}
+                      aria-hidden="true"
+                    />
+                    <span className="cb-profile-item-name">{override.name}</span>
+                  </span>
+                  <small className="cb-profile-item-meta">
+                    <span className="cb-override-item-tags">
+                      <span>
+                        {override.kind === "script" ? t("ov.kindScript") : t("ov.kindMerge")}
+                      </span>
+                      {activeId && bound(override.id) && (
+                        <span className="cb-profile-active-pill">{t("ov.boundBadge")}</span>
+                      )}
+                    </span>
+                    <span
+                      className={override.last_error ? "cb-rule-warning" : undefined}
+                      title={override.last_error ?? undefined}
+                    >
+                      {override.enabled ? t("ov.enabled") : t("ov.disabled")}
+                    </span>
                   </small>
                 </ButtonBase>
               )}

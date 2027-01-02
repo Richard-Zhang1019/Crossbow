@@ -43,3 +43,30 @@ export async function readProfileSnapshot<P = Profile, S = ProfileStatus>(
   if (statuses.status === "rejected") errors.push(`statuses: ${String(statuses.reason)}`);
   return { ok: false, errors };
 }
+
+const AUTO_UPDATE_PRESETS = [0, 360, 720, 1440] as const;
+
+export type AutoUpdateOption = { value: number; label: string };
+
+/**
+ * Builds Select options for profile auto-update intervals, inserting a labeled
+ * entry whenever a stored non-zero interval is not one of the default presets.
+ */
+export function buildAutoUpdateOptions(
+  currentMinutes: number,
+  labels: {
+    off: string;
+    hours: (n: number) => string;
+    minutes: (n: number) => string;
+  },
+): AutoUpdateOption[] {
+  const values: number[] = [...AUTO_UPDATE_PRESETS];
+  if (Number.isFinite(currentMinutes) && currentMinutes > 0 && !values.includes(currentMinutes)) {
+    values.push(currentMinutes);
+    values.sort((a, b) => a - b);
+  }
+  return values.map((min) => ({
+    value: min,
+    label: min === 0 ? labels.off : min % 60 === 0 ? labels.hours(min / 60) : labels.minutes(min),
+  }));
+}

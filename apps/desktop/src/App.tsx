@@ -20,6 +20,7 @@ import { asLang, initLang, setLang, useT } from "@/i18n/i18n";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ipc, type UiSettings, type PlatformCapabilities } from "@/services/ipc";
 import { useDesktopState } from "@/state/DesktopStateProvider";
+import { useScrollFade } from "@/hooks/useScrollFade";
 import {
   NotificationHistory,
   useNotificationNavigation,
@@ -88,6 +89,7 @@ function applyTheme(theme: UiSettings["theme"]) {
 
 export default function App() {
   const t = useT();
+  const settingsScrollFadeRef = useScrollFade<HTMLDivElement>();
   const isWindows = navigator.userAgent.includes("Windows");
   const isMacos = navigator.userAgent.includes("Macintosh");
   const [destination, setDestination] = useState<NavigationTarget | null>(null);
@@ -420,7 +422,14 @@ export default function App() {
             }}
           />
         )}
-        <div className={`cb-page-content cb-view-${page}`}>
+        <div
+          ref={page === "settings" ? settingsScrollFadeRef : undefined}
+          className={
+            page === "settings"
+              ? "cb-page-content cb-view-settings cb-scroll-fade"
+              : `cb-page-content cb-view-${page}`
+          }
+        >
           <PageErrorBoundary page={page} resetKey={`${page}:${settingSection}:${configTab}`}>
             {page === "home" && (
               <HomePage

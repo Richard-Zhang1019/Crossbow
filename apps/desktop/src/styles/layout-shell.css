@@ -48,6 +48,7 @@
     align-items: stretch;
     gap: var(--cb-space-28);
     height: 100%;
+    flex: none;
   }
   .cb-primary-nav button {
     position: relative;
@@ -75,7 +76,9 @@
   }
   .cb-global-tools {
     margin-left: auto;
-    flex: none;
+    flex: 1 1 auto;
+    min-width: 0;
+    justify-content: flex-end;
   }
   .cb-paper {
     background: var(--cb-bg);
@@ -515,7 +518,9 @@
     gap: var(--cb-space-12);
   }
   .cb-source-pick {
-    max-width: 180px;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 220px;
   }
   .cb-source-pick .cb-button-label {
     justify-content: space-between;
