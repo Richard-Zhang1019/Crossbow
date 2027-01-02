@@ -54,7 +54,8 @@
     min-width: 896px;
   }
   .cb-connection-table[data-view="apps"] .cb-table-viewport > div {
-    min-width: 600px;
+    /* Five tracks (580px), four gaps and both sides of the row padding. */
+    min-width: calc(580px + 4 * var(--cb-space-10) + 2 * var(--cb-space-12));
   }
   .cb-table-row.cb-connection-columns {
     grid-template-columns:

@@ -319,6 +319,26 @@ try {
   await page.keyboard.press("Escape");
   await page.locator(".cb-row-menu").waitFor({ state: "hidden" });
 
+  const viewport = page.locator(".cb-table-viewport");
+  await viewport.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+  await page.waitForFunction(
+    () => {
+      const el = document.querySelector(".cb-table-viewport");
+      return el.scrollLeft > 0 && !el.hasAttribute("data-scroll-right");
+    },
+    null,
+    { timeout: 3000 },
+  );
+  assert.equal(
+    await page.locator(".cb-connection-row .cb-conn-actions-col").first().evaluate(
+      (el) => getComputedStyle(el).boxShadow,
+    ),
+    "none",
+    "640×560: shadow must disappear once all columns have been revealed",
+  );
+  await viewport.evaluate((el) => { el.scrollLeft = 0; });
+  await page.locator(".cb-table-viewport[data-scroll-right]").waitFor();
+
   // 4) 按进程聚合视图（880×560）
   await page.setViewportSize({ width: 880, height: 560 });
   await page.locator(".cb-connection-toolbar").getByRole("radio", { name: "按进程" }).click();
@@ -342,7 +362,21 @@ try {
   assert.equal(appsCheck.textOverflow, "ellipsis");
   assert(appsCheck.hasTruncateClass, "Apps view: expected .cb-truncate on process name");
 
+  await page.setViewportSize({ width: 640, height: 560 });
+  await waitFrames(3);
+  const appTrackOverflow = await page.evaluate(() =>
+    [...document.querySelectorAll(".cb-app-columns")].map((row) =>
+      row.lastElementChild.getBoundingClientRect().right - row.getBoundingClientRect().right),
+  );
+  assert(appTrackOverflow.length > 1, "640×560: expected app header and rows");
+  assert(
+    appTrackOverflow.every((overflow) => overflow <= 1),
+    `640×560: app tracks must fit the table width, overflow: ${appTrackOverflow.join(", ")}`,
+  );
+  assert.equal(await viewport.getAttribute("data-scroll-right"), null, "apps view has no sticky column");
+
   // 5) 节点页 SiteConnectivity 弹窗（880×560，浅色 + 深色）
+  await page.setViewportSize({ width: 880, height: 560 });
   await page.locator(".cb-primary-nav button").nth(1).click();
   await page.getByRole("button", { name: "站点连通性", exact: true }).click();
   await page.locator(".cb-modal .cb-site-section").waitFor({ state: "visible" });

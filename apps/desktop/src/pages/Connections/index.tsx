@@ -91,6 +91,7 @@ export default function ConnectionsPage() {
   };
   const [paused, setPaused] = useState(false);
   const [view, setView] = useState<"list" | "apps">("list");
+  const actionsHeading = useRef<HTMLSpanElement>(null);
   const latest = useRef<ConnSnapshot>(snapshot);
   const queryRev = useRef(0);
   const queryErrored = useRef(false);
@@ -298,6 +299,7 @@ export default function ConnectionsPage() {
           <VirtualList
             items={rows}
             rowHeight={ROW_H}
+            stickyEnd={actionsHeading}
             header={
               <div className="cb-th cb-table-row cb-connection-columns">
                 <span>{t("col.target")}</span>
@@ -307,7 +309,9 @@ export default function ConnectionsPage() {
                 <span className="cb-conn-metric cb-conn-col-secondary">{t("col.up")}</span>
                 <span className="cb-conn-metric">{t("col.down")}</span>
                 <span className="cb-conn-metric cb-conn-col-secondary">{t("col.elapsed")}</span>
-                <span className="cb-conn-actions-col">{t("col.actions")}</span>
+                <span className="cb-conn-actions-col" ref={actionsHeading}>
+                  {t("col.actions")}
+                </span>
               </div>
             }
             empty={

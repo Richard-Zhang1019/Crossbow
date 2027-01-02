@@ -1,4 +1,11 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
 /** One measured viewport owns both axes and the sticky header. */
 export default function VirtualList<T>({
@@ -8,6 +15,7 @@ export default function VirtualList<T>({
   header,
   empty,
   minWidth = 0,
+  stickyEnd,
 }: {
   items: T[];
   rowHeight: number;
@@ -15,12 +23,27 @@ export default function VirtualList<T>({
   header?: ReactNode;
   empty?: ReactNode;
   minWidth?: number;
+  /** Last header cell, when the table pins its final column to the right. */
+  stickyEnd?: RefObject<HTMLElement | null>;
 }) {
   const viewport = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ height: 0, header: 0 });
   const [scrollTop, setScrollTop] = useState(0);
   const [scrollRight, setScrollRight] = useState(false);
+  const lastScrollLeft = useRef(0);
+  const measureStickyEnd = useCallback(() => {
+    lastScrollLeft.current = viewport.current?.scrollLeft ?? 0;
+    const header = heading.current;
+    const cell = stickyEnd?.current;
+    // Measure the actual pinning displacement. A reserved scrollbar gutter
+    // can make scrollWidth - clientWidth larger than the maximum scrollLeft.
+    setScrollRight(
+      !!header &&
+        !!cell &&
+        header.getBoundingClientRect().right - cell.getBoundingClientRect().right > 1,
+    );
+  }, [stickyEnd]);
   useLayoutEffect(() => {
     const measure = () => {
       const el = viewport.current;
@@ -28,14 +51,14 @@ export default function VirtualList<T>({
         height: el?.clientHeight ?? 0,
         header: heading.current?.offsetHeight ?? 0,
       });
-      setScrollRight(el ? el.scrollWidth - el.clientWidth - el.scrollLeft > 1 : false);
+      measureStickyEnd();
     };
     const observer = new ResizeObserver(measure);
     if (viewport.current) observer.observe(viewport.current);
     if (heading.current) observer.observe(heading.current);
     measure();
     return () => observer.disconnect();
-  }, []);
+  }, [measureStickyEnd]);
   // A shorter filtered result must not keep a blank, stale virtual window.
   const maximum = Math.max(0, items.length * rowHeight - Math.max(0, size.height - size.header));
   const effectiveScroll = Math.min(scrollTop, maximum);
@@ -49,7 +72,7 @@ export default function VirtualList<T>({
       onScroll={(e) => {
         const el = e.currentTarget;
         setScrollTop(el.scrollTop);
-        setScrollRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 1);
+        if (stickyEnd && el.scrollLeft !== lastScrollLeft.current) measureStickyEnd();
       }}
     >
       <div style={minWidth > 0 ? { minWidth, minHeight: "100%" } : { minHeight: "100%" }}>
