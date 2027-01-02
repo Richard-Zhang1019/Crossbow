@@ -61,21 +61,12 @@ export function buildAutoUpdateOptions(
   },
 ): AutoUpdateOption[] {
   const values: number[] = [...AUTO_UPDATE_PRESETS];
-  if (
-    Number.isFinite(currentMinutes) &&
-    currentMinutes > 0 &&
-    !values.includes(currentMinutes)
-  ) {
+  if (Number.isFinite(currentMinutes) && currentMinutes > 0 && !values.includes(currentMinutes)) {
     values.push(currentMinutes);
     values.sort((a, b) => a - b);
   }
   return values.map((min) => ({
     value: min,
-    label:
-      min === 0
-        ? labels.off
-        : min % 60 === 0
-          ? labels.hours(min / 60)
-          : labels.minutes(min),
+    label: min === 0 ? labels.off : min % 60 === 0 ? labels.hours(min / 60) : labels.minutes(min),
   }));
 }

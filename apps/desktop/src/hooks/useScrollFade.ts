@@ -7,7 +7,11 @@ export type ScrollMetrics = {
 };
 
 /** Returns true when content extends more than 2px below the visible viewport. */
-export function hasBottomOverflow({ scrollHeight, scrollTop, clientHeight }: ScrollMetrics): boolean {
+export function hasBottomOverflow({
+  scrollHeight,
+  scrollTop,
+  clientHeight,
+}: ScrollMetrics): boolean {
   return scrollHeight - scrollTop - clientHeight > 2;
 }
 

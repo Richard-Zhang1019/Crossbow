@@ -37,9 +37,15 @@ export function AppSection() {
   const loadSnapshots = useCallback(async () => {
     try {
       const rows = await ipc.configSnapshots();
-      if (isAlive()) setSnapshots(rows);
-    } catch {
-      if (isAlive()) setSnapshots(null);
+      if (isAlive()) {
+        setSnapshots(rows);
+        void notify.resolve("snapshot-list");
+      }
+    } catch (e) {
+      if (isAlive()) {
+        setSnapshots(null);
+        notify.error(e, "snapshot-list");
+      }
     }
   }, [isAlive]);
   useEffect(() => {

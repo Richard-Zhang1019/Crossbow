@@ -195,10 +195,7 @@ export default function RuleSets() {
                     label={`${t("pr.actions")} ${set.name}`}
                     className="cb-row-menu-panel"
                     trigger={
-                      <ButtonBase
-                        className="cb-row-actions-trigger"
-                        disabled={busy !== null}
-                      >
+                      <ButtonBase className="cb-row-actions-trigger" disabled={busy !== null}>
                         ⋯
                       </ButtonBase>
                     }

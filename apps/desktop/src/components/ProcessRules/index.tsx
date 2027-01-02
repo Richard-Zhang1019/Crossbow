@@ -186,9 +186,7 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
                     <span className="cb-process-destination" title={rule.target}>
                       {policy(rule.target)}
                     </span>
-                    {unavailable && (
-                      <span className="cb-rule-warning">{t("pr.unavailable")}</span>
-                    )}
+                    {unavailable && <span className="cb-rule-warning">{t("pr.unavailable")}</span>}
                   </div>
                   <div className="cb-process-actions" role="cell">
                     <IconAction
@@ -209,10 +207,7 @@ export default function ProcessRules({ presetProcess }: { presetProcess?: string
                       label={`${t("pr.actions")} ${rule.process}`}
                       className="cb-row-menu-panel"
                       trigger={
-                        <ButtonBase
-                          className="cb-row-actions-trigger"
-                          disabled={busy !== null}
-                        >
+                        <ButtonBase className="cb-row-actions-trigger" disabled={busy !== null}>
                           ⋯
                         </ButtonBase>
                       }
