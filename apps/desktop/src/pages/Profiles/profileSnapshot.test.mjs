@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readProfileSnapshot } from "./profileSnapshot.ts";
+import { buildAutoUpdateOptions, readProfileSnapshot } from "./profileSnapshot.ts";
 
 test("commits all three profile fields together when every read succeeds", async () => {
   const profiles = [{ id: "p-a", name: "Alpha" }];
@@ -131,4 +131,32 @@ test("returns an aligned snapshot when retried after a partial failure", async (
       statuses: [{ id: "p-c", failure: null }],
     },
   });
+});
+
+test("buildAutoUpdateOptions inserts labeled custom intervals in sorted order", () => {
+  const labels = {
+    off: "Off",
+    hours: (n) => `Every ${n} h`,
+    minutes: (n) => `Every ${n} min`,
+  };
+  assert.deepEqual(buildAutoUpdateOptions(360, labels), [
+    { value: 0, label: "Off" },
+    { value: 360, label: "Every 6 h" },
+    { value: 720, label: "Every 12 h" },
+    { value: 1440, label: "Every 24 h" },
+  ]);
+  assert.deepEqual(buildAutoUpdateOptions(180, labels), [
+    { value: 0, label: "Off" },
+    { value: 180, label: "Every 3 h" },
+    { value: 360, label: "Every 6 h" },
+    { value: 720, label: "Every 12 h" },
+    { value: 1440, label: "Every 24 h" },
+  ]);
+  assert.deepEqual(buildAutoUpdateOptions(45, labels), [
+    { value: 0, label: "Off" },
+    { value: 45, label: "Every 45 min" },
+    { value: 360, label: "Every 6 h" },
+    { value: 720, label: "Every 12 h" },
+    { value: 1440, label: "Every 24 h" },
+  ]);
 });

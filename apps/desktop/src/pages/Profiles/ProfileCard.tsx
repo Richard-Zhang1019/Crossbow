@@ -7,6 +7,7 @@ import Select from "@/components/Select";
 import { useT } from "@/i18n/i18n";
 import { useClipboardFeedback } from "@/hooks/useClipboardFeedback";
 import { fmtBytes } from "@/lib/format";
+import { buildAutoUpdateOptions } from "./profileSnapshot";
 
 export function fmtTime(
   ts: number | null | undefined,
@@ -105,7 +106,12 @@ export function ProfileCard({
             {" · "}
             {t("profiles.updatedAt", { time: fmtTime(profile.last_updated, t) })}
             {profile.override_ids.length > 0
-              ? ` · ${profile.override_ids.length} ${t("studio.overrides")}`
+              ? ` · ${t(
+                  profile.override_ids.length === 1
+                    ? "profiles.overrideCountOne"
+                    : "profiles.overrideCount",
+                  { n: profile.override_ids.length },
+                )}`
               : ""}
           </p>
         </div>
@@ -183,13 +189,11 @@ export function ProfileCard({
               <Select
                 label={t("profiles.autoUpdate")}
                 value={profile.update_interval_min}
-                options={[
-                  { value: 0, label: t("profiles.autoOff") },
-                  ...[360, 720, 1440].map((min) => ({
-                    value: min,
-                    label: t("profiles.autoH", { n: min / 60 }),
-                  })),
-                ]}
+                options={buildAutoUpdateOptions(profile.update_interval_min, {
+                  off: t("profiles.autoOff"),
+                  hours: (n) => t("profiles.autoH", { n }),
+                  minutes: (n) => t("profiles.autoMin", { n }),
+                })}
                 onChange={(value) => onSetInterval(Number(value))}
               />
             </div>

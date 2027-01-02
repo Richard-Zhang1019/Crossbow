@@ -6,7 +6,7 @@
     width: auto;
   }
   .cb-user-col-actions {
-    width: 284px;
+    width: 128px;
   }
   .cb-user-row .cb-process-identity {
     overflow-wrap: anywhere;
@@ -16,12 +16,15 @@
     color: var(--cb-text-dim);
     font-size: var(--cb-type-caption);
   }
+  .cb-user-row small.cb-rule-warning {
+    color: var(--cb-warn);
+  }
   @media (max-width: 960px) {
     .cb-user-col-actions {
-      width: 244px;
+      width: 120px;
     }
     .cb-user-row .cb-process-actions {
-      gap: var(--cb-space-4);
+      gap: var(--cb-space-6);
     }
   }
 }

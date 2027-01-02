@@ -19,11 +19,43 @@
     align-items: center;
   }
   .cb-rulesets-table.cb-card {
+    display: flex;
+    flex-direction: column;
     overflow: auto;
     overscroll-behavior: contain;
     scrollbar-gutter: stable;
     min-height: 0;
     background: transparent;
+  }
+  .cb-data-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    table-layout: fixed;
+  }
+  .cb-data-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: var(--z-content);
+    height: 36px;
+    padding: 0 var(--cb-space-12);
+    background: var(--cb-bg);
+    border-bottom: var(--cb-stroke-1) solid var(--cb-line);
+    text-align: left;
+    vertical-align: middle;
+    white-space: nowrap;
+  }
+  .cb-data-table thead th:last-child {
+    text-align: right;
+  }
+  .cb-data-table tbody td {
+    padding: var(--cb-space-8) var(--cb-space-12);
+    vertical-align: middle;
+    border-bottom: var(--cb-stroke-1) solid var(--cb-line);
+    min-width: 0;
+  }
+  .cb-data-table tbody tr:last-child td {
+    border-bottom: 0;
   }
   .cb-rulesets-col-name {
     width: 38%;
@@ -35,7 +67,7 @@
     width: 172px;
   }
   .cb-rulesets-col-actions {
-    width: 144px;
+    width: 128px;
   }
   .cb-rulesets-data-table tbody td {
     padding-block: var(--cb-space-12);
@@ -59,6 +91,8 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .cb-rulesets-identity strong {
     font-weight: var(--cb-weight-medium);
   }
   .cb-rulesets-identity > span,
@@ -68,11 +102,15 @@
     font-size: var(--cb-type-secondary);
     overflow-wrap: anywhere;
   }
+  .cb-rulesets-cache small.cb-rule-warning,
+  .cb-rulesets-policy small.cb-rule-warning {
+    color: var(--cb-warn);
+  }
   .cb-rulesets-actions {
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    gap: var(--cb-space-12);
+    gap: var(--cb-space-control);
   }
   .cb-rulesets-menu {
     display: flex;
@@ -124,7 +162,7 @@
       width: 149px;
     }
     .cb-rulesets-col-actions {
-      width: 140px;
+      width: 120px;
     }
     .cb-rulesets-cache small {
       font-size: var(--cb-type-caption);

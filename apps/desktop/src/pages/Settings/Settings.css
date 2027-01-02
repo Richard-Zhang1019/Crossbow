@@ -80,4 +80,16 @@
     align-items: center;
     gap: var(--cb-space-control);
   }
+  .cb-snapshot-row-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: var(--cb-space-control);
+  }
+  .cb-snapshot-meta {
+    color: var(--cb-text-dim);
+    font-size: var(--cb-type-secondary);
+    font-variant-numeric: tabular-nums;
+  }
 }

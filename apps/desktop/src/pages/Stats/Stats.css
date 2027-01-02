@@ -183,7 +183,8 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-rows: minmax(0, 1fr);
     gap: var(--cb-space-32);
-    min-height: 110px;
+    min-height: 120px;
+    overflow: hidden;
     flex: 1;
   }
   .cb-stats-ranking {
@@ -202,9 +203,11 @@
     color: var(--cb-text-dim);
   }
   .cb-stats-ranking-list {
+    flex: 1;
     min-height: 0;
-    overflow: auto;
+    overflow-y: auto;
     scrollbar-gutter: stable;
+    padding-bottom: var(--cb-space-16);
   }
   .cb-stats-entry {
     padding: var(--cb-space-12) 0 var(--cb-space-13);
@@ -256,7 +259,9 @@
     font-size: var(--cb-type-caption);
     color: var(--cb-text-dim);
     flex: none;
-    margin: 0;
+    margin: var(--cb-space-4) 0 0;
+    padding-top: var(--cb-space-10);
+    border-top: var(--cb-stroke-1) solid var(--cb-line);
   }
   .cb-stats-read-state {
     display: flex;

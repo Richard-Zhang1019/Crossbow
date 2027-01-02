@@ -12,8 +12,8 @@ try{
  await page.locator('.cb-primary-nav button',{hasText:'配置'}).click();
  if(process.env.CB_USER_BEFORE){await page.screenshot({path:out+'/before.png'});}else{
  await page.locator('.cb-workspace-tabs button',{hasText:'分流规则'}).click();await page.getByRole('radio',{name:'用户规则',exact:true}).click();await page.getByRole('table',{name:'用户规则'}).waitFor();await page.waitForTimeout(250);await page.screenshot({path:out+'/light.png'});
- await page.getByRole('button',{name:'下移',exact:true}).first().click();await page.waitForFunction(()=>window.__cb.userFixture.rules[0].id==='b');
- await page.getByRole('button',{name:'已停用',exact:true}).click();await page.waitForFunction(()=>window.__cb.userFixture.rules[0].enabled);
+ await page.getByRole('button',{name:/^操作 /}).first().click();await page.getByRole('button',{name:'下移',exact:true}).click();await page.waitForFunction(()=>window.__cb.userFixture.rules[0].id==='b');
+ await page.getByRole('switch',{name:/2001:db8::\/64/}).click();await page.waitForFunction(()=>window.__cb.userFixture.rules[0].enabled);
  await page.getByRole('button',{name:'编辑',exact:true}).first().click();const dialog=page.getByRole('dialog');await dialog.getByRole('textbox').fill('2001:db8:1234::/48');
  await page.evaluate(()=>window.__cb.userFixture.fail=true);await dialog.getByRole('button',{name:'保存',exact:true}).click();await page.waitForFunction(()=>window.__cb.userFixture.fail);await page.waitForTimeout(300);assert(await dialog.isVisible());assert.equal(await dialog.getByRole('textbox').inputValue(),'2001:db8:1234::/48');await page.screenshot({path:out+'/failed.png'});
  await page.evaluate(()=>window.__cb.userFixture.fail=false);await dialog.getByRole('button',{name:'保存',exact:true}).click();await page.waitForFunction(()=>window.__cb.userFixture.rules[0].value==='2001:db8:1234::/48');
@@ -23,7 +23,7 @@ try{
  // and warns when a draft is open so saving triggers backend conflict instead of silent overwrite.
  await page.getByRole('dialog').getByRole('button',{name:'Cancel',exact:true}).click();
  await page.evaluate(()=>{const f=window.__cb.userFixture;f.fail=false;f.saves=0;f.staleNoticesBefore=(window.__cb.payloadLog.notification_publish||[]).filter(p=>(p.notice??p.input??p).source==='user-rules-stale').length;f.rules=[{id:'u-base',kind:'DOMAIN_SUFFIX',value:'base.example.com',target:'DIRECT',enabled:true}];window.__cb.setCommands({user_rules_set:({rules,expected})=>{f.saves++;f.lastExpected=structuredClone(expected);if(JSON.stringify(expected)!==JSON.stringify(f.rules))throw Error('Synthetic stale rules');f.rules=structuredClone(rules);}});window.__cb.emit('profile://updated','p');});
- await page.getByRole('cell',{name:/base\.example\.com/}).waitFor();
+ await page.getByRole('cell',{name:/base\.example\.com/}).first().waitFor();
  assert.equal(await page.evaluate(()=>(window.__cb.payloadLog.notification_publish||[]).filter(p=>(p.notice??p.input??p).source==='user-rules-stale').length),await page.evaluate(()=>window.__cb.userFixture.staleNoticesBefore),'idle background refresh must not emit stale warning');
  await page.getByRole('button',{name:'Edit',exact:true}).first().click();
  const urDialog=page.getByRole('dialog');
@@ -46,7 +46,7 @@ try{
  await page.evaluate(()=>{const f=window.__cb.userFixture;f.rules=[...f.rules,{id:'u-remote-2',kind:'DOMAIN',value:'remote2.example.net',target:'REJECT',enabled:true}];window.__cb.emit('profile://updated','p');});
  await urDialog.locator('.cb-draft-stale').waitFor();
  await urDialog.getByRole('button',{name:'Discard & reload',exact:true}).click();
- await page.getByRole('cell',{name:/remote2\.example\.net/}).waitFor();
+ await page.getByRole('cell',{name:/remote2\.example\.net/}).first().waitFor();
  assert.deepEqual(errors,[]);assert.deepEqual(await page.evaluate(()=>window.__cb.unknown),[],'unregistered IPC commands');console.log('User-rule production component checks passed');
  }
 }finally{await browser.close();await vite.close();}
