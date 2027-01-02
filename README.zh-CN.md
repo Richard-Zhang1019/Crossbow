@@ -20,7 +20,7 @@ Crossbow 使用 **Tauri 2**、**React** 与 **Rust** 构建，支持 **mihomo** 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./apps/site/public/app-overview-zh-dark.png" />
-  <img alt="Crossbow 概览工作台" src="./apps/site/public/app-overview-zh-light.png" />
+  <img style="border-radius: 8px" alt="Crossbow 概览工作台" src="./apps/site/public/app-overview-zh-light.png" />
 </picture>
 
 **当前版本：** [v0.16.4](https://github.com/Richard-Zhang1019/Crossbow/releases/tag/v0.16.4)。
@@ -42,19 +42,19 @@ Crossbow 使用 **Tauri 2**、**React** 与 **Rust** 构建，支持 **mihomo** 
 **节点选择与站点探测**
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./apps/site/public/app-nodes-zh-dark.png" />
-  <img alt="Crossbow 节点页面" src="./apps/site/public/app-nodes-zh-light.png" />
+  <img style="border-radius: 8px" alt="Crossbow 节点页面" src="./apps/site/public/app-nodes-zh-light.png" />
 </picture>
 
 **7 步依赖诊断**
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./apps/site/public/app-diagnostics-zh-dark.png" />
-  <img alt="Crossbow 诊断页面" src="./apps/site/public/app-diagnostics-zh-light.png" />
+  <img style="border-radius: 8px" alt="Crossbow 诊断页面" src="./apps/site/public/app-diagnostics-zh-light.png" />
 </picture>
 
 **JS 覆写沙盒**
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./apps/site/public/app-override-zh-dark.png" />
-  <img alt="Crossbow 配置覆写页面" src="./apps/site/public/app-override-zh-light.png" />
+  <img style="border-radius: 8px" alt="Crossbow 配置覆写页面" src="./apps/site/public/app-override-zh-light.png" />
 </picture>
 
 </details>
