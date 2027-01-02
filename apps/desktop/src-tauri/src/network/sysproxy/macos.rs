@@ -39,15 +39,6 @@ impl NetworkSetup {
         .to_string()
     }
 
-    /// 将每个参数作为独立 shell 字面量，网卡名称和快照内容不可成为命令。
-    pub(super) fn command(args: &[&str]) -> String {
-        std::iter::once("/usr/sbin/networksetup")
-            .chain(args.iter().copied())
-            .map(|arg| format!("'{}'", arg.replace('\'', "'\\''")))
-            .collect::<Vec<_>>()
-            .join(" ")
-    }
-
     /// 原始 Enabled 位与端点都一致才可跳过恢复，避免漏掉已开启但端口无效的槽位。
     pub(super) fn slot_matches(output: &str, expected: &Option<ProxyEndpoint>) -> bool {
         parse_proxy_enabled(output) == expected.is_some() && parse_endpoint(output) == *expected
@@ -89,72 +80,87 @@ impl NetworkSetup {
         Ok(matches)
     }
 
-    /// 一次原生授权执行整批写入；恢复时尽力处理所有命令。
-    pub(super) fn batch_script(commands: &[String], restoring: bool) -> String {
-        let mut script = String::from("exec 1>&2\n");
-        if restoring {
-            script.push_str("status=0\n");
-            for command in commands {
-                script.push_str(&format!("{command} || status=$?\n"));
-            }
-            script.push_str("exit \"$status\"");
-        } else {
-            script.push_str("set -e\n");
-            script.push_str(&commands.join("\n"));
-        }
-        script
-    }
-
-    /// 使用当前进程已有权限，不调用 osascript、不提示授权。
-    pub(super) fn run_unattended(commands: &[String], restoring: bool) -> Result<(), String> {
+    /// 使用当前进程已有权限直接执行 `/usr/sbin/networksetup`，不调用 shell 或 osascript。
+    pub(super) fn run_unattended(commands: &[Vec<String>], restoring: bool) -> Result<(), String> {
         Self::run_unattended_until(commands, restoring, std::time::Duration::from_secs(10))
     }
 
     pub(super) fn run_unattended_until(
-        commands: &[String],
+        commands: &[Vec<String>],
+        restoring: bool,
+        timeout: std::time::Duration,
+    ) -> Result<(), String> {
+        let batch: Vec<(&str, &[String])> = commands
+            .iter()
+            .map(|args| ("/usr/sbin/networksetup", args.as_slice()))
+            .collect();
+        Self::run_commands_until(&batch, restoring, timeout)
+    }
+
+    pub(super) fn run_commands_until(
+        commands: &[(&str, &[String])],
         restoring: bool,
         timeout: std::time::Duration,
     ) -> Result<(), String> {
         use std::io::{Read, Seek, SeekFrom};
         use std::os::unix::process::CommandExt;
+        if commands.is_empty() {
+            return Ok(());
+        }
         let output = tempfile::tempfile().map_err(|e| e.to_string())?;
         let mut reader = output.try_clone().map_err(|e| e.to_string())?;
-        let mut child = std::process::Command::new("/bin/sh")
-            .args(["-c", &Self::batch_script(commands, restoring)])
-            .process_group(0)
-            .stdout(output.try_clone().map_err(|e| e.to_string())?)
-            .stderr(output)
-            .spawn()
-            .map_err(|error| {
-                crate::trf!(
-                    "后台系统代理恢复失败：{error}",
-                    "Background system proxy recovery failed: {error}"
-                )
-            })?;
         let deadline = std::time::Instant::now() + timeout;
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break Some(status),
-                Err(_) => break None,
-                _ if std::time::Instant::now() >= deadline => break None,
-                _ => std::thread::sleep(std::time::Duration::from_millis(10)),
+        let mut last_failure: Option<std::process::ExitStatus> = None;
+        for (program, args) in commands {
+            if std::time::Instant::now() >= deadline {
+                return Err(crate::tr_msg(
+                    "后台系统代理恢复超时，请手动重新开启系统代理",
+                    "Background system proxy recovery timed out; re-enable system proxy manually",
+                )
+                .into());
             }
-        };
-        let Some(status) = status else {
-            // SAFETY: 子进程由本函数创建独立进程组，杀死整组避免超时后迟到写入。
-            unsafe {
-                libc::kill(-(child.id() as i32), libc::SIGKILL);
+            let stdout = output.try_clone().map_err(|e| e.to_string())?;
+            let stderr = output.try_clone().map_err(|e| e.to_string())?;
+            let mut child = std::process::Command::new(program)
+                .args(*args)
+                .process_group(0)
+                .stdout(stdout)
+                .stderr(stderr)
+                .spawn()
+                .map_err(|error| {
+                    crate::trf!(
+                        "后台系统代理恢复失败：{error}",
+                        "Background system proxy recovery failed: {error}"
+                    )
+                })?;
+            let status = loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => break Some(status),
+                    Err(_) => break None,
+                    _ if std::time::Instant::now() >= deadline => break None,
+                    _ => std::thread::sleep(std::time::Duration::from_millis(10)),
+                }
+            };
+            let Some(status) = status else {
+                // SAFETY: 子进程由本函数创建独立进程组，杀死整组避免超时后迟到写入。
+                unsafe {
+                    libc::kill(-(child.id() as i32), libc::SIGKILL);
+                }
+                let _ = child.wait();
+                return Err(crate::tr_msg(
+                    "后台系统代理恢复超时，请手动重新开启系统代理",
+                    "Background system proxy recovery timed out; re-enable system proxy manually",
+                )
+                .into());
+            };
+            if !status.success() {
+                last_failure = Some(status);
+                if !restoring {
+                    break;
+                }
             }
-            let _ = child.wait();
-            return Err(crate::tr_msg(
-                "后台系统代理恢复超时，请手动重新开启系统代理",
-                "Background system proxy recovery timed out; re-enable system proxy manually",
-            )
-            .into());
-        };
-        if status.success() {
-            Ok(())
-        } else {
+        }
+        if let Some(status) = last_failure {
             reader.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
             let mut detail = String::new();
             reader
@@ -165,6 +171,8 @@ impl NetworkSetup {
                 "请手动重新开启系统代理以授权恢复：{status} {detail}",
                 "Re-enable system proxy manually to authorize recovery: {status} {detail}"
             ))
+        } else {
+            Ok(())
         }
     }
 
@@ -173,37 +181,50 @@ impl NetworkSetup {
         service: &str,
         port: u16,
         extra_bypass: &[String],
-    ) -> Vec<String> {
+    ) -> Vec<Vec<String>> {
         let port = port.to_string();
-        let mut commands: Vec<_> = [
+        let mut commands: Vec<Vec<String>> = [
             "-setwebproxy",
             "-setsecurewebproxy",
             "-setsocksfirewallproxy",
         ]
         .iter()
-        .map(|setter| Self::command(&[setter, service, "127.0.0.1", &port]))
+        .map(|setter| {
+            vec![
+                (*setter).to_string(),
+                service.to_string(),
+                "127.0.0.1".to_string(),
+                port.clone(),
+            ]
+        })
         .collect();
         let merged = crossbow_core::model::merge_bypass_domains(BYPASS_DOMAINS, extra_bypass);
-        let mut bypass = vec!["-setproxybypassdomains", service];
-        bypass.extend(merged.iter().map(String::as_str));
-        commands.push(Self::command(&bypass));
+        let mut bypass = vec!["-setproxybypassdomains".to_string(), service.to_string()];
+        bypass.extend(merged);
+        commands.push(bypass);
         commands
     }
 
     /// 生成三个代理槽位的关闭命令。
-    fn disable_commands(service: &str) -> Vec<String> {
+    fn disable_commands(service: &str) -> Vec<Vec<String>> {
         [
             "-setwebproxystate",
             "-setsecurewebproxystate",
             "-setsocksfirewallproxystate",
         ]
         .iter()
-        .map(|setter| Self::command(&[setter, service, "off"]))
+        .map(|setter| {
+            vec![
+                (*setter).to_string(),
+                service.to_string(),
+                "off".to_string(),
+            ]
+        })
         .collect()
     }
 
     /// 按快照生成恢复命令，保留原代理端点与绕过列表。
-    fn restore_commands(service: &str, snapshot: &ServiceSnapshot) -> Vec<String> {
+    fn restore_commands(service: &str, snapshot: &ServiceSnapshot) -> Vec<Vec<String>> {
         let mut commands = Vec::new();
         for (setter, state_setter, endpoint) in [
             ("-setwebproxy", "-setwebproxystate", &snapshot.web),
@@ -219,19 +240,26 @@ impl NetworkSetup {
             ),
         ] {
             commands.push(match endpoint {
-                Some(endpoint) => {
-                    Self::command(&[setter, service, &endpoint.host, &endpoint.port.to_string()])
-                }
-                None => Self::command(&[state_setter, service, "off"]),
+                Some(endpoint) => vec![
+                    setter.to_string(),
+                    service.to_string(),
+                    endpoint.host.clone(),
+                    endpoint.port.to_string(),
+                ],
+                None => vec![
+                    state_setter.to_string(),
+                    service.to_string(),
+                    "off".to_string(),
+                ],
             });
         }
         if let Some(bypass) = &snapshot.bypass {
-            let mut args = vec!["-setproxybypassdomains", service];
-            args.extend(bypass.lines());
+            let mut args = vec!["-setproxybypassdomains".to_string(), service.to_string()];
+            args.extend(bypass.lines().map(str::to_string));
             if args.len() == 2 {
-                args.push("Empty");
+                args.push("Empty".to_string());
             }
-            commands.push(Self::command(&args));
+            commands.push(args);
         }
         commands
     }

@@ -980,6 +980,7 @@ dependencies = [
  "chrono",
  "core-foundation 0.10.1",
  "crossbow-core",
+ "crossbow-http",
  "crossbow-service",
  "dbus",
  "dispatch2",
@@ -1019,9 +1020,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "crossbow-http"
+version = "0.16.4"
+
+[[package]]
 name = "crossbow-service"
 version = "0.16.4"
 dependencies = [
+ "crossbow-http",
  "libc",
  "serde_json",
  "serde_yaml",

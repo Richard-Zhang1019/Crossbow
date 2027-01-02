@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/crossbow-core",
+    "crates/crossbow-http",
     "apps/desktop/src-tauri",
     "apps/service",
 ]
