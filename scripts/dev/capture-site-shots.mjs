@@ -8,9 +8,10 @@
 // 须在 macOS 上出图：界面用系统字体（PingFang / SF），并按 macOS 窗口补画标题条红绿灯；
 // 其它平台字体度量不同，出的图不能入库。界面改动后重跑即可；选择器失效会直接报错。
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import sharp from "sharp";
 import { startVite, stubSource, launchBrowser, sleep, REPO_ROOT } from "./verify-lib.mjs";
 
 const args = process.argv.slice(2);
@@ -23,6 +24,9 @@ const only = new Set((option("--only") ?? "").split(",").filter(Boolean));
 
 // 1166×720 @2x = 2332×1440，与官网 <img width/height> 和 .v4-window 的宽高比一致。
 const VIEWPORT = { width: 1166, height: 720 };
+// 透明抗锯齿圆角（图像像素 22px）：GitHub README 栏宽约 860px 时视觉约 8px，
+// 且严格小于官网 .v4-window 14px 裁剪半径（>= 33.3px），不影响官网展示。
+const CORNER_RADIUS = 22;
 // macOS 用户代理：界面按 is-mac 布局，连接路径第一张卡显示「macOS」。
 const USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 // 钉住时钟：诊断页的「检查于 …」不随出图时间变化。
@@ -196,6 +200,17 @@ async function settle(page) {
   await sleep(150);
 }
 
+async function roundCorners(buffer, width, height, radius = CORNER_RADIUS) {
+  const mask = Buffer.from(
+    `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg"><rect x="0" y="0" width="${width}" height="${height}" rx="${radius}" ry="${radius}" fill="#fff"/></svg>`,
+  );
+  return sharp(buffer)
+    .ensureAlpha()
+    .composite([{ input: mask, blend: "dest-in" }])
+    .png({ compressionLevel: 9, adaptiveFiltering: true })
+    .toBuffer();
+}
+
 const pngSize = (file) => {
   const header = readFileSync(file).subarray(0, 24);
   assert.equal(header.toString("latin1", 1, 4), "PNG", `${file} 不是 PNG`);
@@ -231,7 +246,9 @@ try {
       if (only.size && !only.has(id)) return;
       await settle(page);
       const file = path.join(out, `app-${id}.png`);
-      await page.screenshot({ path: file });
+      const raw = await page.screenshot();
+      const rounded = await roundCorners(raw, VIEWPORT.width * 2, VIEWPORT.height * 2);
+      writeFileSync(file, rounded);
       assert.deepEqual(pngSize(file), { width: VIEWPORT.width * 2, height: VIEWPORT.height * 2 }, `${id}: 尺寸`);
       assert.equal((await page.locator(".cb-system-foot span").last().innerText()).trim(), "Crossbow", `${id}: 页脚不带版本号`);
       manifest.push({ id, bytes: statSync(file).size });

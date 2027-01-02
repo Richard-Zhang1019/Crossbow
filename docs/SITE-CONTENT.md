@@ -50,7 +50,7 @@
 - 重出：`node scripts/dev/capture-site-shots.mjs`，须在 macOS 上运行（系统字体与标题条红绿灯）。`--out <dir>` 先出到别处核对，`--only overview-zh-light,…` 只出指定几张；合并后由 `site-deploy` 自动部署。
 - 界面改动涉及概览、节点、诊断、覆写链四页时，在同一 PR 内重出。脚本渲染生产组件并注入合成 IPC（`scripts/dev/verify-lib.mjs`），选择器失效会直接报错。
 - 演示数据都在脚本的 `demo()`：订阅、节点、诊断报告、覆写脚本均为编造，须与首页状态文案（「这台电脑 → 规则分流 → 演示 · 东京 01 · 84 ms」）一致；不得写入真实订阅、节点名或凭据。
-- 页脚不带应用版本号（版本由下载卡片负责）。视口 1166×720 @2x = 2332×1440，与 `HomeBody.astro` 的 `width/height` 和 `.v4-window` 宽高比一致，改尺寸需同步。
+- 页脚不带应用版本号（版本由下载卡片负责）。视口 1166×720 @2x = 2332×1440，与 `HomeBody.astro` 的 `width/height` 和 `.v4-window` 宽高比一致，改尺寸需同步。导出时烘焙透明抗锯齿圆角（`r=22px`，在 GitHub README ~860px 栏宽下视觉约 8px，且严格小于官网 `.v4-window` `14px` 裁剪半径，不影响官网展示）。
 
 ## 历史记录：v0.13 系列官网补充
 
