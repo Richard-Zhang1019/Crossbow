@@ -1,11 +1,12 @@
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAsyncGuard } from "@/hooks/useAsyncGuard";
 import { Button } from "@/components/Button";
+import ConfigRecovery from "@/components/ConfigRecovery";
 import { ControlRow as Row, Switch } from "@/components/Controls";
 import Select from "@/components/Select";
 import { useT } from "@/i18n/i18n";
 import { notify } from "@/notifications/service";
-import { ipc } from "@/services/ipc";
+import { ipc, type ConfigSnapshot } from "@/services/ipc";
 import { useSettingsContext } from "./SettingsContext";
 import { SettingsGroup } from "./SettingsGroup";
 
@@ -31,6 +32,20 @@ export function AppSection() {
   const { isAlive } = useAsyncGuard();
   const downloadInFlight = useRef(false);
   const [downloadStarting, setDownloadStarting] = useState(false);
+  const [snapshots, setSnapshots] = useState<ConfigSnapshot[] | null>(null);
+  const [recovering, setRecovering] = useState(false);
+  const loadSnapshots = useCallback(async () => {
+    try {
+      const rows = await ipc.configSnapshots();
+      if (isAlive()) setSnapshots(rows);
+    } catch {
+      if (isAlive()) setSnapshots(null);
+    }
+  }, [isAlive]);
+  useEffect(() => {
+    void loadSnapshots();
+  }, [loadSnapshots]);
+  const latestSnapshot = snapshots?.[0] ?? null;
   const startDownload = async () => {
     if (downloadInFlight.current) return;
     downloadInFlight.current = true;
@@ -93,7 +108,26 @@ export function AppSection() {
         </Row>
       </SettingsGroup>
       <SettingsGroup title={t("layout.maintenance")}>
-        <Row label={t("settings.snapshot")} hint={t("settings.snapshotAuto")} />
+        <Row label={t("settings.snapshot")} hint={t("settings.snapshotHint")}>
+          <div className="cb-snapshot-row-actions">
+            <span className="cb-snapshot-meta">
+              {latestSnapshot
+                ? t("settings.snapshotLatest", {
+                    time: new Date(latestSnapshot.at * 1000).toLocaleString(),
+                  })
+                : snapshots
+                  ? t("settings.snapshotNone")
+                  : "—"}
+            </span>
+            <Button onClick={() => setRecovering(true)}>{t("backup.title")}</Button>
+          </div>
+        </Row>
+        {recovering && (
+          <ConfigRecovery
+            onClose={() => setRecovering(false)}
+            onRestored={() => void loadSnapshots()}
+          />
+        )}
         <Row label={t("feedback.entry")} hint={t("feedback.entryHint")}>
           <Button
             onClick={() =>

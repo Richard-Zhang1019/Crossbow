@@ -15,10 +15,12 @@ import {
 } from "@/lib/draftBaseline";
 import { notify } from "@/notifications/service";
 import { EmptyState } from "@/components/EmptyState";
-import { Button } from "@/components/Button";
-import { Input } from "@/components/Controls";
+import { Button, ButtonBase } from "@/components/Button";
+import { Input, Switch } from "@/components/Controls";
 import Modal from "@/components/Modal";
+import PopoverPanel from "@/components/PopoverPanel";
 import Select from "@/components/Select";
+import { useScrollFade } from "@/hooks/useScrollFade";
 import "../ProcessRules/ProcessRules.css";
 import "./UserRules.css";
 export default function UserRules({ preset }: { preset?: string }) {
@@ -164,6 +166,9 @@ export default function UserRules({ preset }: { preset?: string }) {
     [rules[index], rules[index + offset]] = [rules[index + offset], rules[index]];
     void change(rules, status.rules);
   };
+  const policy = (value: string) =>
+    value === "DIRECT" ? t("pr.direct") : value === "REJECT" ? t("pr.reject") : value;
+  const tableScrollRef = useScrollFade<HTMLDivElement>();
   return (
     <section className="cb-process-rules" aria-label={t("ur.title")}>
       <div className="cb-process-toolbar">
@@ -206,7 +211,7 @@ export default function UserRules({ preset }: { preset?: string }) {
               <span role="columnheader">{t("pr.actions")}</span>
             </div>
           </div>
-          <div role="rowgroup">
+          <div className="cb-rule-table-body cb-scroll-fade" ref={tableScrollRef} role="rowgroup">
             {status.rules.map((rule, index) => (
               <div className="cb-table-row cb-process-row cb-user-row" role="row" key={rule.id}>
                 <div className="cb-process-identity" role="cell">
@@ -214,40 +219,31 @@ export default function UserRules({ preset }: { preset?: string }) {
                     {index + 1} · {rule.kind.replaceAll("_", "-")}
                   </small>
                   {rule.value}
-                  {status.overlaps?.some(([i]) => i === index) && <small>{t("ur.overlap")}</small>}
+                  {status.overlaps?.some(([i]) => i === index) && (
+                    <small className="cb-rule-warning">{t("ur.overlap")}</small>
+                  )}
                 </div>
                 <div className="cb-process-route" role="cell">
-                  {rule.target}
-                  {!status.targets.includes(rule.target) && <small>{t("pr.unavailable")}</small>}
+                  <span className="cb-process-destination" title={rule.target}>
+                    {policy(rule.target)}
+                  </span>
+                  {!status.targets.includes(rule.target) && (
+                    <small className="cb-rule-warning">{t("pr.unavailable")}</small>
+                  )}
                 </div>
                 <div className="cb-process-actions" role="cell">
-                  <IconAction
-                    icon="arrow-up"
-                    disabled={busy || index === 0}
-                    label={t("ur.up")}
-                    onClick={() => move(index, -1)}
-                  />
-                  <IconAction
-                    icon="arrow-down"
-                    disabled={busy || index === status.rules.length - 1}
-                    label={t("ur.down")}
-                    onClick={() => move(index, 1)}
-                  />
-                  <Button
-                    size="small"
-                    aria-pressed={rule.enabled}
+                  <Switch
+                    size="compact"
+                    aria-label={`${t("rs.enabled")} ${rule.value}`}
+                    checked={rule.enabled}
                     disabled={busy}
-                    onClick={() =>
+                    onChange={(enabled) =>
                       void change(
-                        status.rules.map((r) =>
-                          r.id === rule.id ? { ...r, enabled: !r.enabled } : r,
-                        ),
+                        status.rules.map((r) => (r.id === rule.id ? { ...r, enabled } : r)),
                         status.rules,
                       )
                     }
-                  >
-                    {t(rule.enabled ? "ur.on" : "ur.off")}
-                  </Button>
+                  />
                   <IconAction
                     icon="edit"
                     label={t("pr.edit")}
@@ -255,6 +251,53 @@ export default function UserRules({ preset }: { preset?: string }) {
                     disabled={busy}
                     onClick={() => openDraft({ ...rule }, status)}
                   />
+                  <PopoverPanel
+                    label={`${t("pr.actions")} ${rule.value}`}
+                    className="cb-row-menu-panel"
+                    trigger={
+                      <ButtonBase className="cb-row-actions-trigger" disabled={busy}>
+                        ⋯
+                      </ButtonBase>
+                    }
+                  >
+                    {(close) => (
+                      <div className="cb-row-menu">
+                        <ButtonBase
+                          className="cb-row-menu-item"
+                          disabled={busy || index === 0}
+                          onClick={() => {
+                            close();
+                            move(index, -1);
+                          }}
+                        >
+                          {t("ur.up")}
+                        </ButtonBase>
+                        <ButtonBase
+                          className="cb-row-menu-item"
+                          disabled={busy || index === status.rules.length - 1}
+                          onClick={() => {
+                            close();
+                            move(index, 1);
+                          }}
+                        >
+                          {t("ur.down")}
+                        </ButtonBase>
+                        <ButtonBase
+                          className="cb-row-menu-item cb-row-menu-item-danger"
+                          disabled={busy}
+                          onClick={() => {
+                            close();
+                            void change(
+                              status.rules.filter((r) => r.id !== rule.id),
+                              status.rules,
+                            );
+                          }}
+                        >
+                          {t("pr.remove")}
+                        </ButtonBase>
+                      </div>
+                    )}
+                  </PopoverPanel>
                 </div>
               </div>
             ))}
@@ -358,7 +401,10 @@ export default function UserRules({ preset }: { preset?: string }) {
                 label={t("pr.targetLabel")}
                 value={draft.target}
                 disabled={busy}
-                options={(status?.targets ?? []).map((value) => ({ value, label: value }))}
+                options={(status?.targets ?? []).map((value) => ({
+                  value,
+                  label: policy(value),
+                }))}
                 onChange={(target) => setDraft({ ...draft, target })}
               />
             </label>

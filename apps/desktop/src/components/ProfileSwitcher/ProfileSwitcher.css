@@ -77,7 +77,6 @@
   @media (max-width: 950px) {
     .cb-global-nav .cb-source-pick {
       display: inline-flex;
-      max-width: 108px;
       padding-inline: var(--cb-space-8);
     }
   }

@@ -122,15 +122,13 @@ try {
   if (out) await page.screenshot({ path: `${out}/editor-en-small.png` });
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await page.evaluate(() => window.__cb.emit("ui://lang", "zh"));
-  await page
-    .getByRole("button", { name: "移除", exact: true })
-    .first()
-    .waitFor();
-  await page.getByRole("button", { name: "移除", exact: true }).first().click();
+  await page.getByRole("button", { name: /^操作 / }).first().click();
+  await page.getByRole("button", { name: "移除", exact: true }).click();
   await page
     .getByText("Telegram Desktop", { exact: true })
     .waitFor({ state: "hidden" });
-  await page.getByRole("button", { name: "移除", exact: true }).first().click();
+  await page.getByRole("button", { name: /^操作 / }).first().click();
+  await page.getByRole("button", { name: "移除", exact: true }).click();
   await page.getByText("为应用指定连接方式", { exact: true }).waitFor();
   await page.waitForTimeout(300);
   if (out) await page.screenshot({ path: `${out}/empty.png` });
@@ -151,7 +149,8 @@ try {
   await page.evaluate(() => {
     window.__cb.readsBeforeFailedRemove = window.__cb.readRequests;
   });
-  await page.getByRole("button", { name: "移除", exact: true }).first().click();
+  await page.getByRole("button", { name: /^操作 / }).first().click();
+  await page.getByRole("button", { name: "移除", exact: true }).click();
   await page.waitForFunction(() => window.__cb.removeRequests === 3);
   await page.waitForFunction(() => window.__cb.readRequests > window.__cb.readsBeforeFailedRemove);
   await page.getByText("SyncedApp", { exact: true }).waitFor();
