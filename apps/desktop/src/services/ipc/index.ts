@@ -7,7 +7,7 @@ import { proxiesIpc } from "./proxies";
 import { rulesIpc } from "./rules";
 
 export type * from "@/types";
-export { CORE_MODES } from "./core";
+export { CORE_MODES } from "@/types/core";
 
 export const ipc = {
   ...notificationsIpc,

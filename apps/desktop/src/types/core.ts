@@ -1,7 +1,9 @@
 /** 核心、代理、DNS、设置与平台能力相关类型（与 Rust 侧对齐）。 */
 export type CoreState = "Stopped" | "Starting" | "Running" | "Crashed";
 
-export type CoreMode = "direct" | "rule" | "global";
+// #563：这里只定义模式 ID；界面通过 mode.* 翻译显示名称。
+export const CORE_MODES = ["direct", "rule", "global"] as const;
+export type CoreMode = (typeof CORE_MODES)[number];
 
 export interface CoreStatus {
   state: CoreState;

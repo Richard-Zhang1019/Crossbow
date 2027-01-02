@@ -13,10 +13,6 @@ import type {
 } from "@/types";
 import { listenParsed } from "./events";
 
-// #563：仅保留语义 id，文案统一走 i18n（mode.*）——内置中文 label 是
-// 无人消费的死数据，误导后来者以为 label 在用。
-export const CORE_MODES = ["direct", "rule", "global"] as const satisfies readonly CoreMode[];
-
 export const coreIpc = {
   coexistDetect: () => invoke<CoexistFinding[]>("coexist_detect"),
   onEngineChanged: (cb: (engine: string) => void) =>
