@@ -59,8 +59,9 @@ body.home-page .site-footer {
   height: auto;
 }
 
-:root[data-theme="dark"] .h-shot-img--light,
-:root:not([data-theme="dark"]) .h-shot-img--dark {
+:root:not([data-theme]) .h-shot-frame,
+.h-shot-frame[data-shot-theme="dark"] .h-shot-img--light,
+.h-shot-frame:not([data-shot-theme="dark"]) .h-shot-img--dark {
   display: none;
 }
 
@@ -1165,6 +1166,7 @@ body.home-page .site-footer {
   .v4-pill-tabs {
     max-width: 100%;
     flex-wrap: nowrap;
+    justify-content: flex-start;
     overflow-x: auto;
     scrollbar-width: none;
     gap: 2px;
@@ -1177,6 +1179,13 @@ body.home-page .site-footer {
     font-size: 13px;
     white-space: nowrap;
     flex-shrink: 0;
+  }
+  /* Center when the tabs fit without hiding their start edge when they overflow. */
+  .v4-pill-tab:first-child {
+    margin-inline-start: auto;
+  }
+  .v4-pill-tab:last-child {
+    margin-inline-end: auto;
   }
   .v4-hops {
     grid-template-columns: minmax(0, 1fr);

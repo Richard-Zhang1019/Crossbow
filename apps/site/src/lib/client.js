@@ -28,13 +28,21 @@ const readTheme = () => {
 };
 
 function syncThemePictures() {
-  const dark = document.documentElement.dataset.theme === "dark";
-  const selector = dark ? ".h-shot-img--dark" : ".h-shot-img--light";
+  const root = document.documentElement;
+  const theme = root.dataset.theme === "dark" ? "dark" : "light";
   document.querySelectorAll("[data-theme-shot]").forEach((frame) => {
-    const img = frame.querySelector(selector);
-    if (img && img.dataset.src && !img.getAttribute("src")) {
-      img.setAttribute("src", img.dataset.src);
+    const img = frame.querySelector(`.h-shot-img--${theme}`);
+    if (!img?.dataset.src) return;
+    if (!frame.dataset.shotTheme || (img.complete && img.naturalWidth > 0)) {
+      frame.dataset.shotTheme = theme;
     }
+    // Keep the loaded screenshot visible until its replacement arrives.
+    // A previous request may finish after the visitor changes theme again.
+    img.onload = () => {
+      if (root.dataset.theme === theme) frame.dataset.shotTheme = theme;
+    };
+    img.onerror = () => img.removeAttribute("src");
+    if (!img.getAttribute("src")) img.setAttribute("src", img.dataset.src);
   });
 }
 
@@ -106,6 +114,7 @@ function initHeader() {
       } catch {}
       paint();
       closePreferences();
+      themePop.parentElement?.querySelector("[data-pref-button]")?.focus({ preventScroll: true });
     };
   }
   const langPop = document.querySelector("[data-lang-pop]");
@@ -312,7 +321,10 @@ function initHomePage() {
         if (active) {
           if (captionText && tab.dataset.stageCaption)
             captionText.textContent = tab.dataset.stageCaption;
-          if (focusTab) tab.focus();
+          if (focusTab) {
+            tab.focus();
+            tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+          }
         }
       });
       panels.forEach((panel) => {

@@ -280,6 +280,7 @@ const FAQS = [
           if (!theme) return;
           const selector = theme === "dark" ? ".h-shot-img--dark" : ".h-shot-img--light";
           document.querySelectorAll("[data-theme-shot]").forEach((frame) => {
+            frame.dataset.shotTheme = theme;
             const img = frame.querySelector(selector);
             if (img && img.dataset.src && !img.getAttribute("src")) {
               img.setAttribute("src", img.dataset.src);

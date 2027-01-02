@@ -95,6 +95,11 @@ try {
         "false",
         `${lang}: theme button aria-expanded resets to false`,
       );
+      assert.equal(
+        await themeBtn.evaluate((button) => button === document.activeElement),
+        true,
+        `${lang}: focus returns to the theme button after selection`,
+      );
       for (const tabId of ["overview", "nodes", "diagnostics", "overrides"]) {
         await p.locator(`#stage-tab-${tabId}`).click();
         await p.waitForFunction(
@@ -174,7 +179,68 @@ try {
 
   await desktop.close();
 
-  // 2. Mobile 390x844 checks
+  // 2. The screenshot stays visible while the next theme's image is downloading.
+  const slow = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: "light" });
+  const sp = await slow.newPage();
+  sp.on("pageerror", (e) => errors.push(e.message));
+  let releaseDark;
+  const darkCanLoad = new Promise((resolve) => { releaseDark = resolve; });
+  await slow.route("**/*", async (r) => {
+    const url = new URL(r.request().url());
+    if (url.origin !== origin) return r.abort();
+    if (url.pathname.endsWith("/app-overview-en-dark.png")) await darkCanLoad;
+    return r.continue();
+  });
+  try {
+    await sp.goto(`${origin}${base}/`, { waitUntil: "networkidle" });
+    const shot = sp.locator("#stage-panel-overview");
+    const light = shot.locator(".h-shot-img--light");
+    const dark = shot.locator(".h-shot-img--dark");
+    const button = sp.locator("[data-theme-pop]").locator("..").locator("[data-pref-button]");
+    await button.focus();
+    await button.press("Enter");
+    const darkRadio = sp.locator('[data-theme-pop] input[value="dark"]');
+    await darkRadio.focus();
+    await darkRadio.press("Space");
+    await sp.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+    assert.equal(await button.evaluate((el) => el === document.activeElement), true, "keyboard selection restores focus");
+    assert.equal(await light.isVisible(), true, "current screenshot is visible while the new image loads");
+    assert.equal(await light.evaluate((img) => img.complete && img.naturalWidth > 0), true);
+    assert.equal(await dark.isVisible(), false, "pending image does not replace the loaded screenshot");
+
+    await button.click();
+    await sp.locator('[data-theme-pop] input[value="light"]').check();
+    releaseDark();
+    await sp.waitForFunction(() => document.querySelector("#stage-panel-overview .h-shot-img--dark")?.naturalWidth > 0);
+    assert.equal(await dark.isVisible(), false, "late load cannot override the latest theme choice");
+    await button.click();
+    await sp.locator('[data-theme-pop] input[value="dark"]').check();
+    await dark.waitFor({ state: "visible" });
+    assert.equal(await light.isVisible(), false);
+  } finally {
+    releaseDark();
+    await slow.close();
+  }
+
+  // 3. With scripting off the real picture must be inside the clipped stage.
+  const noJs = await browser.newContext({ viewport: { width: 390, height: 844 }, javaScriptEnabled: false, colorScheme: "dark" });
+  const np = await noJs.newPage();
+  for (const path of ["/", "/zh"]) {
+    await np.goto(`${origin}${base}${path}`, { waitUntil: "load" });
+    const picture = np.locator("#stage-panel-overview picture img");
+    assert(
+      await picture.evaluate((img) => {
+        const bounds = img.getBoundingClientRect();
+        const window = img.closest(".v4-window").getBoundingClientRect();
+        return img.naturalWidth > 0 && img.currentSrc.endsWith("-dark.png") &&
+          bounds.height > 0 && bounds.top >= window.top && bounds.bottom <= window.bottom + 1;
+      }),
+      `${path}: no-JS screenshot is loaded and visible inside the stage`,
+    );
+  }
+  await noJs.close();
+
+  // 4. Mobile 390x844 checks
   const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: "light" });
   await mobile.route("**/*", (r) =>
     new URL(r.request().url()).origin === origin ? r.continue() : r.abort(),
@@ -201,6 +267,22 @@ try {
     `EN Hero pill tabs must stay on one row at 390px: ${JSON.stringify(tabMetrics.tabs)}`,
   );
   assert(tabMetrics.docOverflow <= 1, `EN Home has no horizontal overflow at 390px (got ${tabMetrics.docOverflow})`);
+
+  await mp.setViewportSize({ width: 320, height: 844 });
+  const firstTab = mp.locator("#stage-tab-overview");
+  assert(
+    await firstTab.evaluate((tab) => tab.getBoundingClientRect().left >= tab.parentElement.getBoundingClientRect().left),
+    "first tab is not clipped by overflowing flex layout at 320px",
+  );
+  await firstTab.focus();
+  await firstTab.press("ArrowLeft");
+  assert(
+    await mp.locator("#stage-tab-overrides").evaluate((tab) =>
+      tab === document.activeElement && tab.getBoundingClientRect().right <= tab.parentElement.getBoundingClientRect().right + 1,
+    ),
+    "keyboard focus scrolls the last tab into view at 320px",
+  );
+  await mp.setViewportSize({ width: 390, height: 844 });
 
   // Support matrix mobile horizontal scroll + hint + half-width EN parentheses
   for (const matrixPath of ["/features/support-matrix", "/zh/features/support-matrix"]) {
