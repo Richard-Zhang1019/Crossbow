@@ -6,6 +6,7 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+crossbow-http = { path = "../../crates/crossbow-http" }
 serde_json = { workspace = true }
 serde_yaml.workspace = true
 url = "2"

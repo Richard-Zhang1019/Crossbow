@@ -2,7 +2,7 @@
 //! 不切节点、不重启内核、不修改系统代理。主探针及独立复核分别留存。
 
 #[cfg(any(target_os = "macos", test))]
-use std::io::{Read, Write};
+use std::io::Read;
 #[cfg(target_os = "macos")]
 use std::net::TcpStream;
 #[cfg(any(target_os = "macos", test))]
@@ -523,9 +523,7 @@ fn save(path: &Path, history: &FaultHistory) -> Result<(), String> {
         .parent()
         .ok_or("fault evidence has no parent directory")?;
     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    file.write_all(&bytes).map_err(|e| e.to_string())?;
-    file.persist(path).map_err(|e| e.to_string())?;
+    crossbow_core::secure_write::write_private_atomic(path, &bytes).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -783,6 +781,7 @@ pub fn tick(handle: &tauri::AppHandle, ticks: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
     use std::net::TcpListener;
 
     /// 顶层剥离指定键（模拟 #494 时代文件缺新字段）。
@@ -1253,5 +1252,21 @@ mod tests {
             assert_eq!(latest.resolved_at_ms, Some(42));
             assert!(latest.recovery.is_none());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_refuses_symlink_target() {
+        let temp = tempfile::tempdir().unwrap();
+        let victim = temp.path().join("victim.json");
+        std::fs::write(&victim, b"original").unwrap();
+        let link = temp.path().join("sysproxy-fault.json");
+        std::os::unix::fs::symlink(&victim, &link).unwrap();
+        let history = FaultHistory {
+            latest: evidence(),
+            previous: None,
+        };
+        assert!(save(&link, &history).is_err());
+        assert_eq!(std::fs::read(&victim).unwrap(), b"original");
     }
 }

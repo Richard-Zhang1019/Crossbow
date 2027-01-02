@@ -438,8 +438,9 @@ fn unattended_timeout_kills_children_before_they_can_write_late() {
     let dir = tempfile::tempdir().unwrap();
     let marker = dir.path().join("late-write");
     let script = format!("sleep 0.2; touch '{}'", marker.display());
-    assert!(NetworkSetup::run_unattended_until(
-        &[script],
+    let args = vec!["-c".to_string(), script];
+    assert!(NetworkSetup::run_commands_until(
+        &[("/bin/sh", args.as_slice())],
         false,
         std::time::Duration::from_millis(20)
     )
@@ -453,6 +454,16 @@ fn unattended_timeout_kills_children_before_they_can_write_late() {
 fn unattended_shell_does_not_require_interactive_authorization() {
     let _guard = crate::lifecycle::authorization::BackgroundGuard::enter();
     assert!(crate::lifecycle::authorization::require_interactive().is_err());
-    assert!(NetworkSetup::run_unattended(&["true".into()], false).is_ok());
-    assert!(NetworkSetup::run_unattended(&["false".into()], false).is_err());
+    assert!(NetworkSetup::run_commands_until(
+        &[("/usr/bin/true", &[])],
+        false,
+        std::time::Duration::from_secs(5)
+    )
+    .is_ok());
+    assert!(NetworkSetup::run_commands_until(
+        &[("/usr/bin/false", &[])],
+        false,
+        std::time::Duration::from_secs(5)
+    )
+    .is_err());
 }

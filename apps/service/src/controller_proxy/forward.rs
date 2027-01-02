@@ -350,19 +350,12 @@ fn read_chunked_body(
     stop: &AtomicBool,
     deadline: Instant,
 ) -> Result<Vec<u8>, HttpRejection> {
-    let mut raw = initial.to_vec();
-    let mut out = Vec::new();
-    let mut pos = 0usize;
     let mut buf = [0u8; 4096];
-
-    loop {
-        let line_end = loop {
-            if let Some(rel) = raw[pos..].windows(2).position(|w| w == b"\r\n") {
-                break pos + rel;
-            }
-            if raw.len() - pos > MAX_HEADER_BYTES {
-                return Err(HttpRejection::bad_gateway("chunk header too large"));
-            }
+    crossbow_http::read_chunked(
+        initial.to_vec(),
+        MAX_RESPONSE_BYTES,
+        MAX_HEADER_BYTES,
+        |pending| {
             let n = read_upstream_poll(
                 upstream,
                 &mut buf,
@@ -371,52 +364,33 @@ fn read_chunked_body(
                 "chunk read timed out",
                 "chunk read failed",
             )?;
-            if n == 0 {
-                return Err(HttpRejection::bad_gateway("truncated chunked response"));
+            if n > 0 {
+                pending.extend_from_slice(&buf[..n]);
             }
-            raw.extend_from_slice(&buf[..n]);
-        };
-        let size_line = std::str::from_utf8(&raw[pos..line_end])
-            .map_err(|_| HttpRejection::bad_gateway("invalid chunk size encoding"))?;
-        let hex = size_line.split(';').next().unwrap_or("").trim();
-        let chunk_len = usize::from_str_radix(hex, 16)
-            .map_err(|_| HttpRejection::bad_gateway("invalid chunk hex length"))?;
-        pos = line_end + 2;
-        if chunk_len == 0 {
-            return Ok(out);
+            Ok(n)
+        },
+    )
+    .map_err(|err| match err {
+        crossbow_http::ChunkedError::Read(rej) => rej,
+        crossbow_http::ChunkedError::LineTooLong => {
+            HttpRejection::bad_gateway("chunk header too large")
         }
-        if out.len().saturating_add(chunk_len) > MAX_RESPONSE_BYTES {
-            return Err(HttpRejection::bad_gateway("chunked response too large"));
+        crossbow_http::ChunkedError::UnexpectedEof => {
+            HttpRejection::bad_gateway("truncated chunked response")
         }
-        let needed = pos
-            .checked_add(chunk_len)
-            .and_then(|n| n.checked_add(2))
-            .ok_or_else(|| HttpRejection::bad_gateway("chunk length overflow"))?;
-        while raw.len() < needed {
-            if raw.len() > MAX_RESPONSE_BYTES + MAX_HEADER_BYTES {
-                return Err(HttpRejection::bad_gateway("chunked buffer too large"));
-            }
-            let n = read_upstream_poll(
-                upstream,
-                &mut buf,
-                stop,
-                deadline,
-                "chunk payload read timed out",
-                "chunk payload read failed",
-            )?;
-            if n == 0 {
-                return Err(HttpRejection::bad_gateway("truncated chunk payload"));
-            }
-            raw.extend_from_slice(&buf[..n]);
+        crossbow_http::ChunkedError::InvalidSize => {
+            HttpRejection::bad_gateway("invalid chunk hex length")
         }
-        if &raw[pos + chunk_len..pos + chunk_len + 2] != b"\r\n" {
-            return Err(HttpRejection::bad_gateway("malformed chunk terminator"));
+        crossbow_http::ChunkedError::BodyTooLarge => {
+            HttpRejection::bad_gateway("chunked response too large")
         }
-        out.extend_from_slice(&raw[pos..pos + chunk_len]);
-        pos = needed;
-        raw.drain(..pos);
-        pos = 0;
-    }
+        crossbow_http::ChunkedError::BufferTooLarge => {
+            HttpRejection::bad_gateway("chunked buffer too large")
+        }
+        crossbow_http::ChunkedError::MalformedTerminator => {
+            HttpRejection::bad_gateway("malformed chunk terminator")
+        }
+    })
 }
 
 pub(super) fn forward_websocket(

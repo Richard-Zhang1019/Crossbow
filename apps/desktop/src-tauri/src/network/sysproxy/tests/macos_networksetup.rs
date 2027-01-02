@@ -20,46 +20,53 @@ fn networksetup_stdout_error_is_preserved() {
     assert!(error.contains("** Error:"), "{error}");
 }
 
-/// 引号、换行与 shell 元字符必须原样传递，不能形成额外命令。
+/// 引号、换行与 shell 元字符必须原样作为 argv 传递，不经由 shell 解析。
 #[test]
 fn networksetup_arguments_cannot_inject_shell_commands() {
-    let arguments = [
-        "Wi-Fi",
-        "USB LAN's \"bridge\"\n$(printf injected); `printf injected`",
-        "*.local",
-    ];
-    let command = NetworkSetup::command(&arguments).replacen(
-        "'/usr/sbin/networksetup'",
-        "/usr/bin/printf '%s\\0'",
-        1,
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("injected");
+    let injection = format!(
+        "USB LAN's \"bridge\"\n$(touch '{}'); `touch '{}'`",
+        marker.display(),
+        marker.display()
     );
-    let out = std::process::Command::new("/bin/sh")
-        .args(["-c", &command])
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    let expected = arguments
-        .iter()
-        .flat_map(|value| value.as_bytes().iter().copied().chain([0]))
-        .collect::<Vec<_>>();
-    assert_eq!(out.stdout, expected);
+    let commands = NetworkSetup::enable_commands(&injection, 7897, &["*.local".into()]);
+    assert_eq!(commands[0][1], injection);
+    assert!(commands.last().unwrap().iter().any(|arg| arg == "*.local"));
+
+    let echo_args = vec![injection.clone()];
+    NetworkSetup::run_commands_until(
+        &[("/bin/echo", echo_args.as_slice())],
+        false,
+        std::time::Duration::from_secs(5),
+    )
+    .unwrap();
+    assert!(
+        !marker.exists(),
+        "arguments must never be evaluated by shell"
+    );
 }
 
 /// 开启失败立即停止，恢复失败继续；两条路径都保留原退出码和原因。
 #[test]
 fn batch_stops_enable_but_continues_recovery_after_failure() {
-    let commands = vec![
-        "/bin/sh -c 'printf \"Command requires admin privileges\"; exit 14'".into(),
-        "printf 'next-service'".into(),
+    let first_args = vec![
+        "-c".to_string(),
+        "printf 'Command requires admin privileges'; exit 14".to_string(),
+    ];
+    let second_args = vec!["next-service".to_string()];
+    let commands = [
+        ("/bin/sh", first_args.as_slice()),
+        ("/usr/bin/printf", second_args.as_slice()),
     ];
     for restoring in [false, true] {
-        let script = NetworkSetup::batch_script(&commands, restoring);
-        let out = std::process::Command::new("/bin/sh")
-            .args(["-c", &script])
-            .output()
-            .unwrap();
-        assert_eq!(out.status.code(), Some(14));
-        let error = NetworkSetup::error_detail(&out);
+        let error = NetworkSetup::run_commands_until(
+            &commands,
+            restoring,
+            std::time::Duration::from_secs(5),
+        )
+        .expect_err("first command should fail");
+        assert!(error.contains("14"), "{error}");
         assert!(
             error.contains("Command requires admin privileges"),
             "{error}"

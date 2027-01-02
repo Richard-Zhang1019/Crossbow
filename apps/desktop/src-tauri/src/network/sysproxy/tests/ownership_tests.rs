@@ -492,9 +492,18 @@ fn networksetup_enable_commands_merges_custom_bypass() {
     let commands =
         NetworkSetup::enable_commands("Wi-Fi", 7897, &["*.corp.local".into(), "localhost".into()]);
     let bypass_cmd = commands.last().unwrap();
-    assert!(bypass_cmd.contains("-setproxybypassdomains"));
-    assert!(bypass_cmd.contains("'*.corp.local'"));
-    assert_eq!(bypass_cmd.matches("'localhost'").count(), 1);
+    assert_eq!(
+        bypass_cmd.first().map(String::as_str),
+        Some("-setproxybypassdomains")
+    );
+    assert!(bypass_cmd.iter().any(|arg| arg == "*.corp.local"));
+    assert_eq!(
+        bypass_cmd
+            .iter()
+            .filter(|arg| arg.as_str() == "localhost")
+            .count(),
+        1
+    );
 }
 
 #[test]

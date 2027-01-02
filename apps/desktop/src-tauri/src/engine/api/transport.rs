@@ -798,61 +798,32 @@ fn read_to_eof_capped(
 
 fn read_chunked(
     stream: &mut LocalStream,
-    mut pending: Vec<u8>,
+    pending: Vec<u8>,
     deadline: Instant,
     max_bytes: usize,
 ) -> Result<Vec<u8>, HttpError> {
-    let mut out = Vec::new();
-    let mut cursor = 0usize;
-    loop {
-        let line_end = loop {
-            if let Some(rel) = pending[cursor..].windows(2).position(|w| w == b"\r\n") {
-                break cursor + rel;
-            }
-            if pending.len() - cursor > 1024 {
-                return Err(HttpError::Transport("HTTP chunk header too long".into()));
-            }
-            let n = read_more(stream, &mut pending, deadline)?;
-            if n == 0 {
-                return Err(HttpError::Transport(
-                    "unexpected EOF in HTTP chunk header".into(),
-                ));
-            }
-        };
-        let size_line = std::str::from_utf8(&pending[cursor..line_end])
-            .map_err(|_| HttpError::Transport("invalid UTF-8 in HTTP chunk size".into()))?;
-        let size_hex = size_line.split(';').next().unwrap_or("").trim();
-        let chunk_len = usize::from_str_radix(size_hex, 16)
-            .map_err(|_| HttpError::Transport(format!("invalid HTTP chunk size: {size_hex}")))?;
-        cursor = line_end + 2;
-        if chunk_len == 0 {
-            // Drain trailing CRLF/trailers minimally if available; connection is closed anyway.
-            return Ok(out);
+    crossbow_http::read_chunked(pending, max_bytes, 1024, |buf| {
+        read_more(stream, buf, deadline)
+    })
+    .map_err(|err| match err {
+        crossbow_http::ChunkedError::Read(err) => err,
+        crossbow_http::ChunkedError::LineTooLong => {
+            HttpError::Transport("HTTP chunk header too long".into())
         }
-        if out.len().saturating_add(chunk_len) > max_bytes {
-            return Err(HttpError::ResponseTooLarge);
+        crossbow_http::ChunkedError::UnexpectedEof => {
+            HttpError::Transport("unexpected EOF in HTTP chunked response".into())
         }
-        let needed = cursor.saturating_add(chunk_len).saturating_add(2);
-        while pending.len() < needed {
-            let n = read_more(stream, &mut pending, deadline)?;
-            if n == 0 {
-                return Err(HttpError::Transport(
-                    "unexpected EOF in HTTP chunk body".into(),
-                ));
-            }
+        crossbow_http::ChunkedError::InvalidSize => {
+            HttpError::Transport("invalid HTTP chunk size".into())
         }
-        out.extend_from_slice(&pending[cursor..cursor + chunk_len]);
-        if &pending[cursor + chunk_len..cursor + chunk_len + 2] != b"\r\n" {
-            return Err(HttpError::Transport(
-                "missing CRLF after HTTP chunk body".into(),
-            ));
+        crossbow_http::ChunkedError::BodyTooLarge => HttpError::ResponseTooLarge,
+        crossbow_http::ChunkedError::BufferTooLarge => {
+            HttpError::Transport("HTTP chunk buffer too large".into())
         }
-        cursor = needed;
-        if cursor > 64 * 1024 {
-            pending.drain(..cursor);
-            cursor = 0;
+        crossbow_http::ChunkedError::MalformedTerminator => {
+            HttpError::Transport("missing CRLF after HTTP chunk body".into())
         }
-    }
+    })
 }
 
 #[cfg(test)]

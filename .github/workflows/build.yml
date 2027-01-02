@@ -193,6 +193,7 @@ jobs:
       - name: Clippy (workspace, all targets, deny warnings)
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked -p crossbow-core
+      - run: cargo test --locked -p crossbow-http
       - run: cargo test --locked -p crossbow-service
       - run: cargo test --locked --lib -p crossbow-desktop
       - name: Real mihomo tests (pinned sidecar)
@@ -285,6 +286,7 @@ jobs:
       - name: Clippy (crossbow-service, all targets; cfg(windows) code)
         run: cargo clippy --locked -p crossbow-service --all-targets -- -D warnings
       - run: cargo test --locked -p crossbow-core
+      - run: cargo test --locked -p crossbow-http
       - run: cargo test --locked -p crossbow-service
 
   # Release-only fallback: normal PR/main runs fold these checks into the
@@ -310,6 +312,7 @@ jobs:
       - name: Clippy (crossbow-service, all targets; cfg(macos) code)
         run: cargo clippy --locked -p crossbow-service --all-targets -- -D warnings
       - run: cargo test --locked -p crossbow-core
+      - run: cargo test --locked -p crossbow-http
       - run: cargo test --locked -p crossbow-service
 
   build:
@@ -345,6 +348,7 @@ jobs:
           cargo clippy --locked -p crossbow-core -- -D warnings
           cargo clippy --locked -p crossbow-service --all-targets -- -D warnings
           cargo test --locked -p crossbow-core
+          cargo test --locked -p crossbow-http
           cargo test --locked -p crossbow-service
 
       - name: Core/service clippy and tests (Windows)
@@ -353,6 +357,7 @@ jobs:
           cargo clippy --locked -p crossbow-core -- -D warnings
           cargo clippy --locked -p crossbow-service --all-targets -- -D warnings
           cargo test --locked -p crossbow-core
+          cargo test --locked -p crossbow-http
           cargo test --locked -p crossbow-service
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
