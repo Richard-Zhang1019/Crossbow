@@ -7,7 +7,7 @@ mod panic_hook;
 mod window_present;
 
 #[cfg(target_os = "windows")]
-pub(crate) use deelevate::{deelevate_if_needed, is_elevated};
+pub(crate) use deelevate::deelevate_if_needed;
 pub(crate) use exit::*;
 pub(crate) use menu_dispatch::*;
 pub(crate) use panic_hook::*;
