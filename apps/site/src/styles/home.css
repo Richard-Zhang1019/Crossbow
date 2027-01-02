@@ -872,7 +872,7 @@ body.home-page .site-footer {
   color: var(--dim);
 }
 
-.v4-dl-meta a {
+.v4-dl-meta a:not([hidden]) {
   display: inline-flex;
   align-items: center;
   min-height: 36px;

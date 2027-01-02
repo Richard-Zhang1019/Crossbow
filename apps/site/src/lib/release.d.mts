@@ -3,12 +3,20 @@ export interface ReleaseInfo {
   dmgUrl: string | null;
   windowsUrl: string | null;
   linuxUrl: string | null;
+  dmgSize?: number | null;
+  windowsSize?: number | null;
+  linuxSize?: number | null;
   checksumsUrl: string | null;
   date: string | null;
 }
 
 export interface CachedReleaseInfo extends ReleaseInfo {
   version: string;
+}
+
+interface ReleaseCache {
+  info: CachedReleaseInfo;
+  fresh: boolean;
 }
 
 export type DesktopOsKey = "mac" | "win" | "linux";
@@ -23,11 +31,17 @@ export function detectDesktopOs(ua?: string, maxTouchPoints?: number): DesktopOs
  */
 export function versionNewer(next: string, current: string): boolean;
 export function safeHttpsUrl(value: unknown): string | null;
+export function safeAssetSize(value: unknown): number | null;
 export function parseRelease(d: unknown): CachedReleaseInfo | null;
+export function mergeRelease(
+  base: ReleaseInfo,
+  incoming: ReleaseInfo | null | undefined,
+): ReleaseInfo;
+export function canSkipReleaseFetch(cache: ReleaseCache | null, release: ReleaseInfo): boolean;
 export function readReleaseCache(
   now?: number,
   storage?: Pick<Storage, "getItem"> | null,
-): { info: CachedReleaseInfo; fresh: boolean } | null;
+): ReleaseCache | null;
 export function writeReleaseCache(
   info: ReleaseInfo,
   now?: number,

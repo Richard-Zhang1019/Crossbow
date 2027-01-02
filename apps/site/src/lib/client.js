@@ -2,7 +2,13 @@
 // document across navigations, so every initializer below is idempotent and
 // runs again on astro:page-load after the new page is swapped in.
 
-import { detectDesktopOs, fetchLatestRelease, readReleaseCache, versionNewer } from "./release.mjs";
+import {
+  canSkipReleaseFetch,
+  detectDesktopOs,
+  fetchLatestRelease,
+  mergeRelease,
+  readReleaseCache,
+} from "./release.mjs";
 
 const THEME_KEY = "crossbow.site.theme";
 const VALID_THEMES = new Set(["system", "light", "dark"]);
@@ -397,20 +403,22 @@ function initHomePage() {
   if (!dlSection) return;
 
   let platforms;
+  let release;
   try {
     platforms = JSON.parse(dlSection.dataset.platforms || "{}");
+    release = JSON.parse(dlSection.dataset.release || "null");
   } catch {
-    platforms = null;
+    return;
   }
-  let version = dlSection.dataset.version || "";
-  let releaseDate = dlSection.dataset.releaseDate || "";
-  let checksumsUrl = dlSection.querySelector("[data-dl-checksums]")?.getAttribute("href") || "";
+  if (!release) return;
 
   const renderDownloads = () => {
     if (!dlSection.isConnected) return;
     const primaryKey = osKey ?? "mac";
     if (!platforms || !platforms[primaryKey]) return;
     const primary = platforms[primaryKey];
+    const urls = { mac: release.dmgUrl, win: release.windowsUrl, linux: release.linuxUrl };
+    const primaryUrl = urls[primaryKey] ?? primary.url;
     if (heroBtn) {
       const textEl = heroBtn.querySelector("[data-hero-dl-text]");
       const label =
@@ -423,7 +431,7 @@ function initHomePage() {
               : heroBtn.dataset.defaultLabel;
       if (textEl && label) textEl.textContent = label;
       const href = osKey
-        ? primary.url || heroBtn.dataset.fallbackUrl || "#download"
+        ? primaryUrl || heroBtn.dataset.fallbackUrl || "#download"
         : heroBtn.dataset.fallbackUrl || "#download";
       heroBtn.setAttribute("href", href);
       if (/^https?:\/\//i.test(href)) {
@@ -452,17 +460,23 @@ function initHomePage() {
       tierBadgeEl.classList.toggle("is-stable", primary.tier !== "experimental");
     }
     if (specEl) {
-      const versionPart = version ? `${version}${releaseDate ? ` (${releaseDate})` : ""}` : "";
+      const { version, date } = release;
+      const versionPart = version ? `${version}${date ? ` (${date})` : ""}` : "";
       const badgePart = osKey && primary.badge ? primary.badge : "";
       specEl.textContent = [primary.arch, versionPart, badgePart].filter(Boolean).join(" · ");
     }
     if (noteEl) noteEl.textContent = primary.note;
     if (linuxExtraEl) linuxExtraEl.hidden = primaryKey !== "linux";
-    if (btnEl) btnEl.setAttribute("href", primary.url);
+    if (btnEl) btnEl.setAttribute("href", primaryUrl);
     if (btnLabelEl) btnLabelEl.textContent = primary.cta;
-    if (checksumsEl && checksumsUrl) checksumsEl.setAttribute("href", checksumsUrl);
+    if (checksumsEl) {
+      checksumsEl.hidden = !release.checksumsUrl;
+      if (release.checksumsUrl) checksumsEl.setAttribute("href", release.checksumsUrl);
+      else checksumsEl.removeAttribute("href");
+    }
     if (versionMeta) {
       const note = versionMeta.dataset.note || "";
+      const { version } = release;
       versionMeta.textContent = version ? (note ? `${version} · ${note}` : version) : note;
     }
 
@@ -470,29 +484,15 @@ function initHomePage() {
       const key = row.dataset.dlRow;
       row.hidden = key === primaryKey;
       const link = row.querySelector("[data-dl-link]");
-      if (link && platforms[key]?.url) link.setAttribute("href", platforms[key].url);
+      const url = urls[key] ?? platforms[key]?.url;
+      if (link && url) link.setAttribute("href", url);
     });
   };
 
-  renderDownloads();
-
-  const applyRelease = (d) => {
-    if (!dlSection.isConnected || !d) return;
-    if (version && d.version !== version && !versionNewer(d.version, version)) return;
-    version = d.version;
-    if (d.date) releaseDate = d.date;
-    if (d.dmgUrl && platforms?.mac) platforms.mac.url = d.dmgUrl;
-    if (d.windowsUrl && platforms?.win) platforms.win.url = d.windowsUrl;
-    if (d.linuxUrl && platforms?.linux) platforms.linux.url = d.linuxUrl;
-    if (d.checksumsUrl) checksumsUrl = d.checksumsUrl;
-    renderDownloads();
-  };
-
   const cached = readReleaseCache();
-  if (cached && (!version || versionNewer(cached.info.version, version))) {
-    applyRelease(cached.info);
-  }
-  if (cached?.fresh) return;
+  release = mergeRelease(release, cached?.info);
+  renderDownloads();
+  if (canSkipReleaseFetch(cached, release)) return;
 
   // Silent latest-release check: never blocks or shows errors if GitHub API is rate-limited
   const apiUrl = dlSection.dataset.apiUrl;
@@ -502,7 +502,8 @@ function initHomePage() {
   fetchLatestRelease(apiUrl, { timeoutMs: 7000, signal: controller.signal })
     .then((info) => {
       if (controller.signal.aborted || !dlSection.isConnected || !info) return;
-      applyRelease(info);
+      release = mergeRelease(release, info);
+      renderDownloads();
     })
     .finally(() => {
       if (homeReleaseController === controller) homeReleaseController = null;

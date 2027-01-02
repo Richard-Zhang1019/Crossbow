@@ -2,17 +2,18 @@ import { useEffect, useState } from "react";
 import { createI18n, type Lang } from "../i18n";
 import { LATEST, LATEST_API, LINUX_KNOWN_LIMITATIONS_URL } from "../site-meta";
 import {
+  canSkipReleaseFetch,
   detectDesktopOs,
   fetchLatestRelease,
+  mergeRelease,
   readReleaseCache,
-  versionNewer,
   type ReleaseInfo,
 } from "../lib/release.mjs";
 
 export type { ReleaseInfo };
 
-/** 下载卡片岛：静态首屏不硬编码版本号（以 releases/latest 与 SHA256SUMS 兜底），
- *  挂载后在 useEffect 中探测桌面系统并优先使用 10 分钟本地缓存 / GitHub latest release。 */
+/** 下载卡片岛：静态首屏直接渲染构建期嵌入的版本号与安装包直链，
+ *  挂载后探测桌面系统并按需做增量刷新；API 限流或失败时保留构建期数据。 */
 export default function DownloadCards({
   lang,
   initial,
@@ -34,39 +35,24 @@ export default function DownloadCards({
   }, []);
 
   useEffect(() => {
-    let dead = false;
-    const controller = new AbortController();
     const cached = readReleaseCache();
-    let baseline = initial.version;
-    if (cached && (!baseline || versionNewer(cached.info.version, baseline))) {
-      setRelease(cached.info);
-      baseline = cached.info.version;
-    }
-    if (cached?.fresh) {
-      return () => {
-        dead = true;
-        controller.abort();
-      };
-    }
+    const baseline = mergeRelease(initial, cached?.info);
+    setRelease(baseline);
+    if (canSkipReleaseFetch(cached, baseline)) return;
+
+    const controller = new AbortController();
     const run = async () => {
       const info = await fetchLatestRelease(LATEST_API, {
         timeoutMs: 8000,
         signal: controller.signal,
       });
-      if (
-        !dead &&
-        info &&
-        (!baseline || info.version === baseline || versionNewer(info.version, baseline))
-      ) {
-        setRelease(info);
+      if (!controller.signal.aborted && info) {
+        setRelease((prev) => mergeRelease(prev, info));
       }
     };
     void run();
-    return () => {
-      dead = true;
-      controller.abort();
-    };
-  }, [initial.version]);
+    return () => controller.abort();
+  }, [initial]);
 
   const stablePlatforms = [
     {
