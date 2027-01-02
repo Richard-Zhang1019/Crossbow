@@ -304,6 +304,14 @@ fn read_file_bounded(file: File, meta: &fs::Metadata, max_bytes: u64) -> io::Res
     Ok(buf)
 }
 
+/// Read a primary store without applying the secondary-file size limit.
+pub(crate) fn read_regular_nofollow(path: &Path) -> io::Result<Vec<u8>> {
+    let (mut file, _) = open_regular_nofollow_read(path)?;
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf)?;
+    Ok(buf)
+}
+
 /// Read up to `max_bytes` from a regular file without following symlinks or
 /// Windows reparse points, and without blocking on FIFOs.
 pub fn read_bounded_regular_nofollow(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
@@ -337,7 +345,8 @@ pub fn read_private_file_strict(path: &Path, max_bytes: u64) -> io::Result<Vec<u
 }
 
 /// Zero-overwrite (up to 1 MiB), sync, and remove a regular file without
-/// following symlinks or Windows reparse points.
+/// following symlinks or Windows reparse points. Refuses multiply linked files
+/// on Unix so overwriting one name cannot erase data at another name.
 pub fn secure_remove_regular_nofollow(path: &Path) -> io::Result<()> {
     match path.symlink_metadata() {
         Ok(meta) => {
@@ -400,6 +409,16 @@ pub fn secure_remove_regular_nofollow(path: &Path) -> io::Result<()> {
             io::ErrorKind::InvalidInput,
             "expected a regular file",
         ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() != 1 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected a file with exactly one hard link",
+            ));
+        }
     }
     let zeros = [0u8; 4096];
     let mut remaining = meta.len().min(1024 * 1024);
@@ -664,7 +683,7 @@ mod tests {
     }
 
     #[test]
-    fn secure_remove_rejects_symlink_and_deletes_regular_file() {
+    fn secure_remove_rejects_links_and_deletes_regular_file() {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("secret.txt");
         write_private_atomic(&target, b"super-secret-bytes").unwrap();
@@ -672,6 +691,12 @@ mod tests {
         std::os::unix::fs::symlink(&target, &link).unwrap();
         assert!(secure_remove_regular_nofollow(&link).is_err());
         assert_eq!(fs::read(&target).unwrap(), b"super-secret-bytes");
+
+        let hard_link = dir.path().join("other-name.txt");
+        fs::hard_link(&target, &hard_link).unwrap();
+        assert!(secure_remove_regular_nofollow(&target).is_err());
+        assert_eq!(fs::read(&hard_link).unwrap(), b"super-secret-bytes");
+        fs::remove_file(hard_link).unwrap();
 
         secure_remove_regular_nofollow(&target).unwrap();
         assert!(!target.exists());

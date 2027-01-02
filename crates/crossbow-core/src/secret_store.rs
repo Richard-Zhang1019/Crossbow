@@ -12,6 +12,7 @@
 //! This module does not invent a cipher. A failed decrypt returns an error and
 //! never replaces the caller's bytes.
 
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -33,6 +34,7 @@ const MAGIC_V2: &[u8; 8] = b"CBXEN2\0\0";
 const NONCE_LEN: usize = 12;
 const KEY_LEN: usize = 32;
 pub(crate) const KEY_FILE: &str = "store.key";
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub(crate) const KEY_ID_FILE: &str = "store.id";
 const MAX_SEAL_FILE_BYTES: u64 = 16 * 1024 * 1024;
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
@@ -739,7 +741,7 @@ fn load_key_from_backend(
     };
     match backend.set(&stable_account_name(&id), &key) {
         Ok(()) => {
-            let _ = secure_write::secure_remove_regular_nofollow(&key_path(data_dir));
+            cleanup_matching_fallback_key(data_dir, &key);
         }
         Err(KeyringError::Unavailable(_)) => {}
         Err(KeyringError::Fatal(msg)) => {
@@ -766,7 +768,9 @@ fn store_key_to_backend(
     let id = get_or_create_store_id(data_dir)?;
     match backend.set(&stable_account_name(&id), key) {
         Ok(()) => {
-            let _ = secure_write::secure_remove_regular_nofollow(&key_path(data_dir));
+            if allow_fallback {
+                cleanup_matching_fallback_key(data_dir, key);
+            }
             Ok(())
         }
         Err(KeyringError::Unavailable(_)) if allow_fallback => {
@@ -911,6 +915,7 @@ mod tests {
     struct MockKeyring {
         entries: RefCell<HashMap<String, Vec<u8>>>,
         unavailable: Cell<bool>,
+        reject_writes: Cell<bool>,
     }
 
     impl KeyringStore for MockKeyring {
@@ -928,6 +933,9 @@ mod tests {
         fn set(&self, account: &str, secret: &[u8]) -> std::result::Result<(), KeyringError> {
             if self.unavailable.get() {
                 return Err(KeyringError::Unavailable("mock locked".into()));
+            }
+            if self.reject_writes.get() {
+                return Err(KeyringError::Fatal("mock write rejected".into()));
             }
             self.entries
                 .borrow_mut()
@@ -1166,6 +1174,44 @@ mod tests {
             mock.entries.borrow().get(&stable_account_name(&new_id)),
             Some(&key.to_vec())
         );
+    }
+
+    #[test]
+    fn failed_keyring_migration_keeps_fallback_for_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = [0x33; KEY_LEN];
+        secure_write::write_private_atomic(&key_path(dir.path()), &key).unwrap();
+        let mock = MockKeyring::default();
+        mock.reject_writes.set(true);
+
+        assert!(matches!(
+            load_key_from_backend(dir.path(), &mock, true),
+            Err(Error::Secret(msg)) if msg == "mock write rejected"
+        ));
+        assert_eq!(load_fallback_key(dir.path()).unwrap(), Some(key));
+
+        mock.reject_writes.set(false);
+        assert_eq!(
+            load_key_from_backend(dir.path(), &mock, true).unwrap(),
+            Some(key)
+        );
+        assert!(!key_path(dir.path()).exists());
+    }
+
+    #[test]
+    fn keyring_write_does_not_remove_a_different_fallback_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let disk_key = [0x11; KEY_LEN];
+        let keyring_key = [0x22; KEY_LEN];
+        secure_write::write_private_atomic(&key_path(dir.path()), &disk_key).unwrap();
+        let mock = MockKeyring::default();
+
+        store_key_to_backend(dir.path(), &mock, &keyring_key, true).unwrap();
+        assert_eq!(
+            load_key_from_backend(dir.path(), &mock, true).unwrap(),
+            Some(keyring_key)
+        );
+        assert_eq!(load_fallback_key(dir.path()).unwrap(), Some(disk_key));
     }
 
     #[cfg(target_os = "macos")]
