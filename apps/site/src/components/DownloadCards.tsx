@@ -2,11 +2,11 @@ import { useEffect, useState } from "react";
 import { createI18n, type Lang } from "../i18n";
 import { LATEST, LATEST_API, LINUX_KNOWN_LIMITATIONS_URL } from "../site-meta";
 import {
+  canSkipReleaseFetch,
   detectDesktopOs,
   fetchLatestRelease,
   mergeRelease,
   readReleaseCache,
-  versionNewer,
   type ReleaseInfo,
 } from "../lib/release.mjs";
 
@@ -35,40 +35,24 @@ export default function DownloadCards({
   }, []);
 
   useEffect(() => {
-    let dead = false;
-    const controller = new AbortController();
     const cached = readReleaseCache();
-    let baseline = initial.version;
-    if (cached && (!baseline || versionNewer(cached.info.version, baseline))) {
-      setRelease((prev) => mergeRelease(prev, cached.info));
-      baseline = cached.info.version;
-    }
-    if (
-      cached?.fresh &&
-      (!initial.version ||
-        cached.info.version === initial.version ||
-        versionNewer(cached.info.version, initial.version))
-    ) {
-      return () => {
-        dead = true;
-        controller.abort();
-      };
-    }
+    const baseline = mergeRelease(initial, cached?.info);
+    setRelease(baseline);
+    if (canSkipReleaseFetch(cached, baseline)) return;
+
+    const controller = new AbortController();
     const run = async () => {
       const info = await fetchLatestRelease(LATEST_API, {
         timeoutMs: 8000,
         signal: controller.signal,
       });
-      if (!dead && info) {
+      if (!controller.signal.aborted && info) {
         setRelease((prev) => mergeRelease(prev, info));
       }
     };
     void run();
-    return () => {
-      dead = true;
-      controller.abort();
-    };
-  }, [initial.version]);
+    return () => controller.abort();
+  }, [initial]);
 
   const stablePlatforms = [
     {

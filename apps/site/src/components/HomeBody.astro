@@ -29,7 +29,6 @@ const initialRelease = await getBuildRelease({
   checksumsUrl: LATEST_CHECKSUMS_URL,
   repoUrl: REPO,
 });
-const initialChecksumsUrl = initialRelease.checksumsUrl ?? LATEST_CHECKSUMS_URL;
 const heroVersionMeta = initialRelease.version
   ? `${initialRelease.version} · ${i18n("home.ctaNote")}`
   : i18n("home.ctaNote");
@@ -501,8 +500,7 @@ const FAQS = [
   aria-labelledby="get-heading"
   data-home-download
   data-api-url={LATEST_API}
-  data-version={initialRelease.version ?? ""}
-  data-release-date={initialRelease.date ?? ""}
+  data-release={JSON.stringify(initialRelease)}
   data-platforms={JSON.stringify(PLATFORMS)}
 >
   <div class="v4-shell">
@@ -542,7 +540,7 @@ const FAQS = [
         <div class="v4-dl-meta">
           <span>{i18n("home2.dlMetaNote")}</span>
           <a href={LATEST} target="_blank" rel="noopener noreferrer">{i18n("card.16")}</a>
-          <a href={initialChecksumsUrl} target="_blank" rel="noopener noreferrer" data-dl-checksums>SHA256SUMS ↗</a>
+          <a href={initialRelease.checksumsUrl} hidden={!initialRelease.checksumsUrl} target="_blank" rel="noopener noreferrer" data-dl-checksums>SHA256SUMS ↗</a>
         </div>
       </article>
 

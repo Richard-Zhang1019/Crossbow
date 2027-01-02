@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import {
   RELEASE_CACHE_KEY,
   RELEASE_CACHE_TTL_MS,
+  canSkipReleaseFetch,
   detectDesktopOs,
   mergeRelease,
   parseRelease,
@@ -156,6 +157,7 @@ test("mergeRelease prevents downgrades and preserves existing URLs on partial up
   assert.equal(mergedSame.dmgUrl, base.dmgUrl);
   assert.equal(mergedSame.windowsUrl, base.windowsUrl);
   assert.equal(mergedSame.linuxUrl, partialSame.linuxUrl);
+  assert.equal(mergedSame.linuxSize, null);
   assert.equal(mergedSame.checksumsUrl, base.checksumsUrl);
   assert.equal(mergedSame.date, base.date);
 
@@ -165,11 +167,18 @@ test("mergeRelease prevents downgrades and preserves existing URLs on partial up
     windowsUrl: "https://example.test/0.17.0.exe",
     linuxUrl: "https://example.test/0.17.0.tar.gz",
     checksumsUrl: null,
-    date: "2027-01-02",
+    date: null,
   };
   const mergedNewer = mergeRelease(base, newer);
   assert.equal(mergedNewer.version, "v0.17.0");
-  assert.equal(mergedNewer.checksumsUrl, base.checksumsUrl);
+  assert.equal(mergedNewer.checksumsUrl, null);
+  assert.equal(mergedNewer.date, null);
+  assert.equal(mergedNewer.dmgSize, null);
+
+  const partialNewer = { ...newer, windowsUrl: null, linuxUrl: null };
+  assert.equal(mergeRelease(base, partialNewer), base);
+  assert.equal(canSkipReleaseFetch({ fresh: true, info: partialNewer }, base), false);
+  assert.equal(canSkipReleaseFetch({ fresh: true, info: partialSame }, mergedSame), true);
 });
 
 test("resolveBuildRelease supports env overrides, authenticated API, CDN fallback, and offline fallback", async () => {
@@ -210,13 +219,19 @@ test("resolveBuildRelease supports env overrides, authenticated API, CDN fallbac
   assert.equal(injected.version, "v1.2.3");
   assert.equal(injected.dmgUrl, "https://example.test/a.dmg");
   assert.equal(injected.dmgSize, 123);
+  assert.equal(injected.checksumsUrl, null);
 
   // Tier 1: authenticated GitHub API sends Authorization header
   let authHeader = null;
+  const cdnAuthHeaders = [];
   const fromApi = await resolveBuildRelease({
     ...opts,
     env: { GITHUB_TOKEN: "test-token-123" },
-    fetchImpl: async (_url, init) => {
+    fetchImpl: async (url, init) => {
+      if (url !== opts.apiUrl) {
+        cdnAuthHeaders.push(init?.headers?.Authorization);
+        return { ok: false, status: 404 };
+      }
       authHeader = init?.headers?.Authorization ?? null;
       return {
         ok: true,
@@ -231,8 +246,10 @@ test("resolveBuildRelease supports env overrides, authenticated API, CDN fallbac
     },
   });
   assert.equal(authHeader, "Bearer test-token-123");
+  assert.deepEqual(cdnAuthHeaders, [undefined]);
   assert.equal(fromApi.version, "v0.16.4");
   assert.equal(fromApi.dmgSize, 33794508);
+  assert.equal(fromApi.checksumsUrl, null);
 
   // Tier 2: API 403 falls back to latest.json + SHA256SUMS CDN assets
   const checksumsBody = [
@@ -240,23 +257,29 @@ test("resolveBuildRelease supports env overrides, authenticated API, CDN fallbac
     `${"b".repeat(64)}  Crossbow_0.16.4_x64-setup.exe`,
     `${"c".repeat(64)}  Crossbow_0.16.4_linux_x86_64.tar.gz`,
   ].join("\n");
+  const versionedChecksumsUrl = `${opts.repoUrl}/releases/download/v0.16.4/SHA256SUMS`;
+  const requests = [];
+  const cdnResponse = (url) => {
+    if (url === opts.manifestUrl) {
+      return {
+        ok: true,
+        json: async () => ({ version: "0.16.4", pub_date: "2026-12-31T14:14:57Z" }),
+      };
+    }
+    if (url === versionedChecksumsUrl) {
+      return { ok: true, text: async () => checksumsBody };
+    }
+    return { ok: false, status: 404 };
+  };
   const fromCdn = await resolveBuildRelease({
     ...opts,
     env: {},
     fetchImpl: async (url) => {
-      if (url === opts.apiUrl) return { ok: false, status: 403 };
-      if (url === opts.manifestUrl) {
-        return {
-          ok: true,
-          json: async () => ({ version: "0.16.4", pub_date: "2026-12-31T14:14:57Z" }),
-        };
-      }
-      if (url === opts.checksumsUrl) {
-        return { ok: true, text: async () => checksumsBody };
-      }
-      return { ok: false, status: 404 };
+      requests.push(url);
+      return url === opts.apiUrl ? { ok: false, status: 403 } : cdnResponse(url);
     },
   });
+  assert.deepEqual(requests, [opts.apiUrl, opts.manifestUrl, versionedChecksumsUrl]);
   assert.equal(fromCdn.version, "v0.16.4");
   assert.equal(fromCdn.date, "2026-12-31");
   assert.equal(
@@ -275,9 +298,41 @@ test("resolveBuildRelease supports env overrides, authenticated API, CDN fallbac
     fromCdn.checksumsUrl,
     "https://github.com/Richard-Zhang1019/Crossbow/releases/download/v0.16.4/SHA256SUMS",
   );
+  const combined = await resolveBuildRelease({
+    ...opts,
+    env: {},
+    fetchImpl: async (url) => url === opts.apiUrl ? {
+      ok: true,
+      json: async () => ({
+        tag_name: fromCdn.version,
+        assets: [{
+          name: "Crossbow_0.16.4_aarch64.dmg",
+          browser_download_url: fromCdn.dmgUrl,
+          size: 123,
+        }],
+      }),
+    } : cdnResponse(url),
+  });
+  assert.deepEqual(combined, { ...fromCdn, dmgSize: 123 });
 
   // Reject unsafe manifest version tags
   assert.equal(parseManifestAndChecksums({ version: "bad/tag" }, checksumsBody, opts.repoUrl), null);
+
+  // A stale checksum list won't supply installers from another release.
+  const manifest = {
+    version: "0.16.5",
+    platforms: {
+      "windows-x86_64": {
+        url: `${opts.repoUrl}/releases/download/v0.16.5/Crossbow_0.16.5_x64-setup.exe`,
+      },
+    },
+  };
+  assert.equal(parseManifestAndChecksums({ version: "0.16.5" }, checksumsBody, opts.repoUrl), null);
+  const partial = parseManifestAndChecksums(manifest, checksumsBody, opts.repoUrl);
+  assert.equal(partial.windowsUrl, manifest.platforms["windows-x86_64"].url);
+  assert.equal(partial.dmgUrl, null);
+  assert.equal(partial.linuxUrl, null);
+  assert.equal(partial.checksumsUrl, null);
 
   // Tier 3: both API and CDN fail -> graceful empty fallback
   const fallback = await resolveBuildRelease({
@@ -287,6 +342,29 @@ test("resolveBuildRelease supports env overrides, authenticated API, CDN fallbac
   });
   assert.equal(fallback.version, null);
   assert.equal(fallback.checksumsUrl, opts.checksumsUrl);
+});
+
+test("build release lookup times out while reading a stalled response body", async () => {
+  const apiUrl = "https://example.test/api";
+  let aborted = false;
+  const info = await resolveBuildRelease({
+    apiUrl,
+    env: {},
+    timeoutMs: 20,
+    fetchImpl: async (_url, { signal }) => ({
+      ok: true,
+      json: () => new Promise((_, reject) => {
+        const timer = setTimeout(() => reject(new Error("response body was not aborted")), 500);
+        signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          aborted = true;
+          reject(signal.reason);
+        }, { once: true });
+      }),
+    }),
+  });
+  assert.equal(aborted, true);
+  assert.equal(info.version, null);
 });
 
 test("built site outputs align robots.txt, SVG attributes, pictures, tabpanel, and static CTA with SITE_BASE/SITE_URL", () => {

@@ -75,6 +75,12 @@ const release = {
     { name: "SHA256SUMS", browser_download_url: "https://example.test/SHA256SUMS" },
   ],
 };
+const partialRelease = { ...release, assets: [release.assets[0]] };
+const releaseWithoutChecksum = {
+  ...release,
+  published_at: null,
+  assets: release.assets.slice(0, 3),
+};
 const cached = (minutesAgo, version = "v99.0.1") => ({
   savedAt: new Date(Date.now() - minutesAgo * 60000).toISOString(),
   info: {
@@ -135,9 +141,11 @@ async function scenario(
     }
     if (url.host === "api.github.com") {
       apiCalls++;
+      const payload =
+        api === "partial" ? partialRelease : api === "no-checksum" ? releaseWithoutChecksum : release;
       const action =
-        api === "ok"
-          ? r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(release) })
+        api === "ok" || api === "partial" || api === "no-checksum"
+          ? r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(payload) })
           : api === "403"
             ? r.fulfill({
                 status: 403,
@@ -179,6 +187,9 @@ async function scenario(
     homeVersionMeta: document.querySelector("[data-home-version-meta]")?.textContent ?? null,
     homeHeroHref: document.querySelector("[data-home-hero-dl]")?.getAttribute("href") ?? null,
     homeDlSpec: document.querySelector("[data-dl-spec]")?.textContent ?? null,
+    homeChecksums: document.querySelector("[data-dl-checksums]")?.getAttribute("href") ?? null,
+    homeChecksumsVisible:
+      (document.querySelector("[data-dl-checksums]")?.getClientRects().length ?? 0) > 0,
     homeButtons: [
       document.querySelector("[data-dl-btn]")?.getAttribute("href"),
       document.querySelector('[data-dl-link="win"]')?.getAttribute("href"),
@@ -274,6 +285,8 @@ let home;
 let homeOsDarkSiteLight;
 let homeOsLightSiteDark;
 let homeSoftNav;
+let cachedPartial;
+const refreshCases = [];
 try {
   fresh = await scenario("fresh-cache", {
     cachedMinutes: 2,
@@ -327,6 +340,18 @@ try {
     cachedVersion: "v0.0.1",
     api: "403",
     waitReady: () => document.querySelectorAll(".download-platform.recommended").length === 1,
+  });
+  for (const [pageName, path, baseline] of [
+    ["home", "/zh", home403Zh],
+    ["download", "/zh/download", api403Zh],
+  ]) {
+    const partial = await scenario(`${pageName}-partial-refresh`, { path, api: "partial" });
+    const noChecksum = await scenario(`${pageName}-missing-checksum`, { path, api: "no-checksum" });
+    refreshCases.push({ pageName, baseline, partial, noChecksum });
+  }
+  cachedPartial = await scenario("partial-refresh-preserves-cache", {
+    api: "partial",
+    cachedMinutes: 60,
   });
   ready = await scenario("ready", {
     api: "ok",
@@ -524,6 +549,31 @@ assert(!olderCache.headline?.includes("v0.0.1"), "older cache must never downgra
 assert.match(olderCache.headline || "", /v\d+\.\d+\.\d+/, "older cache preserves build-time version on 403");
 assert(isDirectAssets(olderCache.buttons), "older cache preserves build-time direct links on 403");
 
+assert.equal(cachedPartial.apiCalls, 1);
+assert.match(cachedPartial.headline, /v99\.0\.1/);
+assert.equal(JSON.parse(cachedPartial.cachedRaw)?.info?.version, "v99.0.1");
+
+for (const { pageName, baseline, partial, noChecksum } of refreshCases) {
+  assert.equal(partial.apiCalls, 1);
+  assert.equal(noChecksum.apiCalls, 1);
+  const isHome = pageName === "home";
+  const installerLinks = isHome ? "homeButtons" : "buttons";
+  const versionLabel = isHome ? "homeVersionMeta" : "headline";
+  assert.deepEqual(partial[installerLinks], baseline[installerLinks], `${pageName} keeps baseline links after partial update`);
+  assert.equal(partial[versionLabel], baseline[versionLabel], `${pageName} keeps baseline tag after partial update`);
+  assert.match(noChecksum[versionLabel], /v99\.0\.2/);
+  assert.deepEqual(noChecksum[installerLinks], release.assets.slice(0, 3).map((a) => a.browser_download_url));
+  if (isHome) {
+    assert.equal(partial.homeChecksums, baseline.homeChecksums);
+    assert.equal(noChecksum.homeChecksums, null, "home clears the stale checksum URL");
+    assert.equal(noChecksum.homeChecksumsVisible, false, "home hides the unavailable checksum link");
+    assert.doesNotMatch(noChecksum.homeDlSpec, /\(\d{4}-\d{2}-\d{2}\)/, "home clears the stale release date");
+  } else {
+    assert.equal(partial.hasChecksums, true);
+    assert.equal(noChecksum.hasChecksums, false, "download clears the stale checksum URL");
+  }
+}
+
 assert.equal(ready.apiCalls, 1);
 assert(ready.headline?.includes("v99.0.2"), "API refresh updates version headline");
 assert.equal(ready.buttons[0], "https://example.test/a.dmg");
@@ -580,6 +630,8 @@ const allErrors = [
   ...noJsHomeZh.errors,
   ...noJsHomeEn.errors,
   ...olderCache.errors,
+  ...cachedPartial.errors,
+  ...refreshCases.flatMap(({ partial, noChecksum }) => [...partial.errors, ...noChecksum.errors]),
   ...ready.errors,
   ...linux.errors,
   ...ios.errors,

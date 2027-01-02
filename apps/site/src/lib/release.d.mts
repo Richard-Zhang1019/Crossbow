@@ -14,6 +14,11 @@ export interface CachedReleaseInfo extends ReleaseInfo {
   version: string;
 }
 
+interface ReleaseCache {
+  info: CachedReleaseInfo;
+  fresh: boolean;
+}
+
 export type DesktopOsKey = "mac" | "win" | "linux";
 
 export const RELEASE_CACHE_KEY: string;
@@ -32,10 +37,11 @@ export function mergeRelease(
   base: ReleaseInfo,
   incoming: ReleaseInfo | null | undefined,
 ): ReleaseInfo;
+export function canSkipReleaseFetch(cache: ReleaseCache | null, release: ReleaseInfo): boolean;
 export function readReleaseCache(
   now?: number,
   storage?: Pick<Storage, "getItem"> | null,
-): { info: CachedReleaseInfo; fresh: boolean } | null;
+): ReleaseCache | null;
 export function writeReleaseCache(
   info: ReleaseInfo,
   now?: number,
