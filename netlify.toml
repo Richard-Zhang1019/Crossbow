@@ -3,11 +3,26 @@
 # 这样以 main 为 base 的官网 PR 才会得到 deploy-preview-<PR>--crossbow-client.netlify.app。
 [build]
   base = "apps/site"
-  command = "cd ../.. && npx --yes pnpm@9 install --frozen-lockfile --filter @crossbow/site... && npx --yes pnpm@9 --filter @crossbow/site build"
+  command = "cd ../.. && corepack enable && pnpm install --frozen-lockfile --filter . --filter @crossbow/site... && pnpm --filter @crossbow/site build"
   publish = "dist"
 
 [build.environment]
   NODE_VERSION = "22"
+  COREPACK_ENABLE_DOWNLOAD_PROMPT = "0"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Content-Security-Policy = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.github.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Frame-Options = "DENY"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
+
+[[headers]]
+  for = "/_astro/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
 
 [[redirects]]
   from = "/zh/*"

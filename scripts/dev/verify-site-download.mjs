@@ -44,6 +44,7 @@ const server = createServer((req, res) => {
       ".svg": "image/svg+xml",
       ".png": "image/png",
       ".webp": "image/webp",
+      ".avif": "image/avif",
       ".woff2": "font/woff2",
     })[extname(file)] || "application/octet-stream",
   );
@@ -392,13 +393,13 @@ try {
         (() => {
           const img = document.querySelector(".v4-window-panel.is-active .h-shot-img--light");
           return Boolean(
-            img && img.complete && img.naturalWidth > 0 && img.currentSrc.includes("app-overview-zh-light.png"),
+            img && img.complete && img.naturalWidth > 0 && img.currentSrc.includes("app-overview-zh-light"),
           );
         })(),
       undefined,
       { timeout: 10000 },
     );
-    const requestedDarkInLight = imgReqs.some((p) => p.includes("-dark.png"));
+    const requestedDarkInLight = imgReqs.some((p) => p.includes("/app-") && p.includes("-dark"));
 
     const initialTabpanelA11y = await page.evaluate(() => ({
       engineTabindex: document.querySelector("#engine-probe-panel")?.getAttribute("tabindex"),
@@ -436,7 +437,7 @@ try {
         if (document.documentElement.dataset.theme !== "dark") return false;
         const img = document.querySelector(".v4-window-panel.is-active .h-shot-img--dark");
         return Boolean(
-          img && img.complete && img.naturalWidth > 0 && img.currentSrc.includes("app-overview-zh-dark.png"),
+          img && img.complete && img.naturalWidth > 0 && img.currentSrc.includes("app-overview-zh-dark"),
         );
       },
       undefined,
@@ -461,9 +462,9 @@ try {
   {
     const { ctx, page, imgReqs, errors } = await openHome({ colorScheme: "dark", initTheme: "light" });
     await page.goto(`${origin}${base}/zh`, { waitUntil: "networkidle" });
-    await page.waitForFunction(activeShotReady("app-overview-zh-light.png"), undefined, { timeout: 10000 });
+    await page.waitForFunction(activeShotReady("app-overview-zh-light"), undefined, { timeout: 10000 });
     const theme = await page.evaluate(() => document.documentElement.dataset.theme);
-    const requestedDark = imgReqs.some((p) => p.includes("-dark.png"));
+    const requestedDark = imgReqs.some((p) => p.includes("/app-") && p.includes("-dark"));
     await ctx.close();
     homeOsDarkSiteLight = { theme, requestedDark, errors, imgReqs: [...imgReqs] };
   }
@@ -472,9 +473,9 @@ try {
   {
     const { ctx, page, imgReqs, errors } = await openHome({ colorScheme: "light", initTheme: "dark" });
     await page.goto(`${origin}${base}/zh`, { waitUntil: "networkidle" });
-    await page.waitForFunction(activeShotReady("app-overview-zh-dark.png"), undefined, { timeout: 10000 });
+    await page.waitForFunction(activeShotReady("app-overview-zh-dark"), undefined, { timeout: 10000 });
     const theme = await page.evaluate(() => document.documentElement.dataset.theme);
-    const requestedLight = imgReqs.some((p) => p.includes("-light.png"));
+    const requestedLight = imgReqs.some((p) => p.includes("/app-") && p.includes("-light"));
     await ctx.close();
     homeOsLightSiteDark = { theme, requestedLight, errors, imgReqs: [...imgReqs] };
   }
@@ -492,9 +493,9 @@ try {
     );
     imgReqs.length = 0;
     await page.locator(".site-header .brand").click();
-    await page.waitForFunction(activeShotReady("app-overview-zh-light.png"), undefined, { timeout: 10000 });
+    await page.waitForFunction(activeShotReady("app-overview-zh-light"), undefined, { timeout: 10000 });
     const theme = await page.evaluate(() => document.documentElement.dataset.theme);
-    const requestedDarkAfterSwap = imgReqs.some((p) => p.includes("-dark.png"));
+    const requestedDarkAfterSwap = imgReqs.some((p) => p.includes("/app-") && p.includes("-dark"));
     await ctx.close();
     homeSoftNav = { theme, requestedDarkAfterSwap, errors, imgReqs: [...imgReqs] };
   }
@@ -606,7 +607,7 @@ assert.equal(home.switchedTabpanelA11y.overviewTabindex, "-1", "switched-away st
 assert.equal(home.switchedTabpanelA11y.overviewHidden, "true", "switched-away stage panel sets aria-hidden");
 assert.equal(home.switchedTabpanelA11y.nodesTabindex, "0", "selected stage panel enters tab order");
 assert.equal(home.switchedTabpanelA11y.nodesHidden, "false", "selected stage panel sets aria-hidden=false");
-assert(home.darkShot?.src.includes("app-overview-zh-dark.png"), "switching to dark activates dark screenshot");
+assert(home.darkShot?.src.includes("app-overview-zh-dark"), "switching to dark activates dark screenshot");
 assert(home.darkShot?.alt && home.darkShot.alt.length > 0, "dark screenshot retains non-empty alt text");
 
 assert.equal(homeOsDarkSiteLight.theme, "light", "OS dark + site light resolves to light theme");

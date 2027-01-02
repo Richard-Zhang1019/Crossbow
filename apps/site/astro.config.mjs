@@ -2,6 +2,7 @@ import { defineConfig } from "astro/config";
 import react from "@astrojs/react";
 import sitemap from "@astrojs/sitemap";
 import documentationLinks from "./src/docs/markdown-links.mjs";
+import { createScreenshotIntegration } from "./src/lib/screenshots.mjs";
 
 // 部署路径可配：
 // - Netlify（默认）：根路径
@@ -22,6 +23,12 @@ export default defineConfig({
   base,
   output: "static",
   trailingSlash: "never",
-  integrations: [react(), sitemap()],
+  integrations: [
+    react(),
+    sitemap({
+      filter: (page) => !/\/404\/?$/.test(new URL(page).pathname),
+    }),
+    createScreenshotIntegration(),
+  ],
   markdown: { remarkPlugins: [[documentationLinks, {base}]] },
 });

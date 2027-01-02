@@ -21,7 +21,7 @@ const server = createServer((req, res) => {
   if (!f.startsWith(dist + "/") && f !== dist) { res.writeHead(403); return res.end(); }
   const file = [f, f + ".html", f + "/index.html"].find((p) => existsSync(p) && statSync(p).isFile());
   if (!file) { res.writeHead(404); return res.end("Not found"); }
-  res.setHeader("Content-Type", ({ ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2" })[extname(file)] || "application/octet-stream");
+  res.setHeader("Content-Type", ({ ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp", ".avif": "image/avif", ".woff2": "font/woff2" })[extname(file)] || "application/octet-stream");
   res.end(readFileSync(file));
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));

@@ -161,14 +161,6 @@ export function featureData(i18n: I18n) {
     },
   ];
 
-  // 四组归类（#365）：锚点 id 保持稳定，外链不漂移
-  const GROUPS: { label: string; ids: string[] }[] = [
-    { label: i18n("features.100"), ids: ["nodes", "subscription", "preferences"] },
-    { label: i18n("features.101"), ids: ["sysproxy-guard", "tun", "engines", "js-override"] },
-    { label: i18n("features.102"), ids: ["diagnostics", "observability", "notifications"] },
-    { label: i18n("features.103"), ids: ["lightweight", "snapshots", "updates", "linux"] },
-  ];
   const byId = Object.fromEntries(FEATURES.map((f) => [f.id, f]));
-  const groupLabel = (id: string) => GROUPS.find((g) => g.ids.includes(id))?.label ?? "";
-  return { FEATURES, GROUPS, byId, groupLabel };
+  return { FEATURES, byId };
 }
