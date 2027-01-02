@@ -1,10 +1,13 @@
 import type {
   CheckResult,
+  DiagnosisSnapshot,
   DiagnosticReport,
   FaultEvidence,
   FaultEvidenceProbe,
 } from "@/services/ipc";
 import type { TKey } from "@/i18n/i18n";
+
+export type { DiagnosisSnapshot };
 
 const PROBE_CLASSES = ["ok", "timeout", "connect", "tls", "dns", "http_status", "unknown"] as const;
 
@@ -107,11 +110,6 @@ export function faultEvidenceText(fault: FaultEvidence) {
 }
 
 const MAX_AGE_MS = 60_000;
-
-export type DiagnosisSnapshot = DiagnosticReport & {
-  revision: number;
-  completedAt: number;
-};
 
 export function isStale(report: DiagnosisSnapshot, revision: number, now = Date.now()) {
   return report.revision !== revision || now - report.completedAt >= MAX_AGE_MS;

@@ -166,6 +166,12 @@ try {
     });
     await run.click();
     await root.locator(".cb-diag-summary h2", { hasText: "All applicable" }).waitFor();
+    // #988 Step 2: completed diagnosis report persists across SPA navigation via DesktopStateProvider.
+    await page.locator(".cb-primary-nav button", { hasText: "Overview" }).click();
+    await page.locator(".cb-view-home").waitFor();
+    await page.locator(".cb-primary-nav button", { hasText: "Monitor" }).click();
+    await page.locator(".cb-workspace-tabs button", { hasText: "Diagnostics" }).click();
+    await root.locator(".cb-diag-summary h2", { hasText: "All applicable" }).waitFor();
     // Check continuously changing height with results, no CSS breakpoint jumps or clipped controls.
     for (const height of [560, 588, 625, 680, 720, 800, 960]) {
       await page.setViewportSize({ width: 1120, height });

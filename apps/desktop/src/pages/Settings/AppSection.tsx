@@ -5,45 +5,28 @@ import { ControlRow as Row, Switch } from "@/components/Controls";
 import Select from "@/components/Select";
 import { useT } from "@/i18n/i18n";
 import { notify } from "@/notifications/service";
-import { ipc, type PlatformCapabilities, type UpdateState } from "@/services/ipc";
-import type { SaveSettingFn } from "./useSettingsState";
+import { ipc } from "@/services/ipc";
+import { useSettingsContext } from "./SettingsContext";
 import { SettingsGroup } from "./SettingsGroup";
 
-export interface AppSectionProps {
-  capabilities: PlatformCapabilities | null;
-  logsSave: boolean;
-  setLogsSave: (v: boolean) => void;
-  logsRetention: number;
-  setLogsRetention: (v: number) => void;
-  appVersion: string;
-  autoCheck: boolean;
-  setAutoCheck: (v: boolean) => void;
-  autoDownload: boolean;
-  setAutoDownload: (v: boolean) => void;
-  updateState: UpdateState | null;
-  updateChecked: boolean;
-  updateChecking: boolean;
-  runUpdateCheck: () => Promise<void>;
-  saveSetting: SaveSettingFn;
-}
-
-export function AppSection({
-  capabilities,
-  logsSave,
-  setLogsSave,
-  logsRetention,
-  setLogsRetention,
-  appVersion,
-  autoCheck,
-  setAutoCheck,
-  autoDownload,
-  setAutoDownload,
-  updateState,
-  updateChecked,
-  updateChecking,
-  runUpdateCheck,
-  saveSetting,
-}: AppSectionProps) {
+export function AppSection() {
+  const {
+    capabilities,
+    logsSave,
+    setLogsSave,
+    logsRetention,
+    setLogsRetention,
+    appVersion,
+    autoCheck,
+    setAutoCheck,
+    autoDownload,
+    setAutoDownload,
+    updateState,
+    updateChecked,
+    updateChecking,
+    runUpdateCheck,
+    saveSetting,
+  } = useSettingsContext();
   const t = useT();
   const { isAlive } = useAsyncGuard();
   const downloadInFlight = useRef(false);

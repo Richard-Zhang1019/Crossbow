@@ -1,4 +1,4 @@
-import { useState, type MutableRefObject, type RefObject } from "react";
+import { useState } from "react";
 import { useAsyncGuard } from "@/hooks/useAsyncGuard";
 import { Button } from "@/components/Button";
 import { ControlRow as Row, Input, Switch } from "@/components/Controls";
@@ -6,101 +6,54 @@ import Modal from "@/components/Modal";
 import Select from "@/components/Select";
 import { useT } from "@/i18n/i18n";
 import { notificationText, notify } from "@/notifications/service";
-import {
-  ipc,
-  type CoreBinaryInfo,
-  type EngineConfigView,
-  type PlatformCapabilities,
-} from "@/services/ipc";
-import type { SaveSettingFn } from "./useSettingsState";
+import { ipc } from "@/services/ipc";
 import { LanSharing } from "./LanSharing";
+import { useSettingsContext } from "./SettingsContext";
 import { SettingsGroup } from "./SettingsGroup";
 
-export interface NetworkSectionProps {
-  capabilities: PlatformCapabilities | null;
-  engine: EngineConfigView | null;
-  selectedEngine: "mihomo" | "singbox";
-  actualEngine: "mihomo" | "singbox";
-  engineLabel: string;
-  selectedMissing: boolean;
-  installBusy: boolean;
-  downloadRunning: boolean;
-  downloadStage: string;
-  engineBinFailed: boolean;
-  engineCheck: { state: "idle" | "checking" | "ok" | "error"; message?: string };
-  actualBin: CoreBinaryInfo | null;
-  version: string;
-  engineTouched: MutableRefObject<boolean>;
-  engineBinReq: MutableRefObject<number>;
-  installInFlight: MutableRefObject<boolean>;
-  setSelectedEngine: (v: "mihomo" | "singbox") => void;
-  setEngineBinFailed: (v: boolean) => void;
-  setEngineBin: (v: { engine: "mihomo" | "singbox"; info: CoreBinaryInfo } | null) => void;
-  setInstalling: (v: "downloading" | "activating" | null) => void;
-  load: () => Promise<void>;
-  saveSetting: SaveSettingFn;
-  editingPort: boolean;
-  setEditingPort: (v: boolean) => void;
-  portDraft: string;
-  setPortDraft: (v: string) => void;
-  portInvalid: boolean;
-  setPortInvalid: (v: boolean) => void;
-  portBusy: boolean;
-  dirtyPort: MutableRefObject<boolean>;
-  portEditButton: RefObject<HTMLButtonElement | null>;
-  applyPort: () => Promise<void>;
-  closePortEditor: () => void;
-  isLinux: boolean;
-  tun: { enabled: boolean; ready: boolean; canRevoke?: boolean } | null;
-  saving: MutableRefObject<Set<string>>;
-  setSavingCount: (fn: (count: number) => number) => void;
-  dnsSummary: { mode: "inherit" | "custom"; count: number };
-  setBypassDrawerOpen: (v: boolean) => void;
-  setDnsDrawerOpen: (v: boolean) => void;
-}
-
-export function NetworkSection({
-  capabilities,
-  engine,
-  selectedEngine,
-  actualEngine,
-  engineLabel,
-  selectedMissing,
-  installBusy,
-  downloadRunning,
-  downloadStage,
-  engineBinFailed,
-  engineCheck,
-  actualBin,
-  version,
-  engineTouched,
-  engineBinReq,
-  installInFlight,
-  setSelectedEngine,
-  setEngineBinFailed,
-  setEngineBin,
-  setInstalling,
-  load,
-  saveSetting,
-  editingPort,
-  setEditingPort,
-  portDraft,
-  setPortDraft,
-  portInvalid,
-  setPortInvalid,
-  portBusy,
-  dirtyPort,
-  portEditButton,
-  applyPort,
-  closePortEditor,
-  isLinux,
-  tun,
-  saving,
-  setSavingCount,
-  dnsSummary,
-  setBypassDrawerOpen,
-  setDnsDrawerOpen,
-}: NetworkSectionProps) {
+export function NetworkSection() {
+  const {
+    capabilities,
+    engine,
+    selectedEngine,
+    actualEngine,
+    engineLabel,
+    selectedMissing,
+    installBusy,
+    downloadRunning,
+    downloadStage,
+    engineBinFailed,
+    engineCheck,
+    actualBin,
+    version,
+    engineTouched,
+    engineBinReq,
+    installInFlight,
+    setSelectedEngine,
+    setEngineBinFailed,
+    setEngineBin,
+    setInstalling,
+    load,
+    saveSetting,
+    editingPort,
+    setEditingPort,
+    portDraft,
+    setPortDraft,
+    portInvalid,
+    setPortInvalid,
+    portBusy,
+    dirtyPort,
+    portEditButton,
+    applyPort,
+    closePortEditor,
+    isLinux,
+    tun,
+    saving,
+    setSavingCount,
+    dnsSummary,
+    setBypassDrawerOpen,
+    setDnsDrawerOpen,
+  } = useSettingsContext();
   const t = useT();
   const { isAlive } = useAsyncGuard();
   const [revokeModalOpen, setRevokeModalOpen] = useState(false);
