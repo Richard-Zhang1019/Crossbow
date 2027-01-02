@@ -1,6 +1,6 @@
 // 自动生成自 lib.rs 的 command 分域提取（#423）。use crate::* 引入根模块项。
 use crate::*;
-use tauri::{AppHandle, State};
+use tauri::AppHandle;
 
 #[tauri::command]
 pub(crate) async fn set_update_auto_download(app: AppHandle, enabled: bool) -> Result<(), String> {
@@ -43,7 +43,17 @@ fn set_update_auto_check_blocking(state: &AppState, enabled: bool) -> Result<(),
 }
 
 #[tauri::command]
-pub(crate) fn update_settings_get(state: State<AppState>) -> crossbow_core::model::UpdateSettings {
+pub(crate) async fn update_settings_get(
+    app: AppHandle,
+) -> Result<crossbow_core::model::UpdateSettings, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        update_settings_get_blocking(&app.state::<AppState>())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+fn update_settings_get_blocking(state: &AppState) -> crossbow_core::model::UpdateSettings {
     state
         .store
         .lock()
@@ -60,11 +70,7 @@ pub(crate) async fn update_install(app: AppHandle) -> Result<(), String> {
 }
 #[tauri::command]
 pub(crate) fn update_start_download(app: AppHandle) -> Result<(), String> {
-    std::thread::spawn(move || {
-        if let Err(e) = update_check::download_and_prepare(&app) {
-            eprintln!("update download: {}", notifications::redact(&e));
-        }
-    });
+    update_check::start_download(&app);
     Ok(())
 }
 #[tauri::command]

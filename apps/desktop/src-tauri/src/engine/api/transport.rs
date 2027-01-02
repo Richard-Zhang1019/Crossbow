@@ -62,6 +62,31 @@ pub(crate) fn verify_pipe_server_pid(actual_pid: Option<u32>, expected_pid: u32)
     }
 }
 
+pub(crate) struct StreamCancel(StreamCancelInner);
+
+enum StreamCancelInner {
+    Tcp(Option<TcpStream>),
+    #[cfg(unix)]
+    Unix(Option<std::os::unix::net::UnixStream>),
+    #[cfg(windows)]
+    Noop,
+}
+
+impl StreamCancel {
+    pub(crate) fn cancel(&self) {
+        match &self.0 {
+            StreamCancelInner::Tcp(Some(s)) => {
+                let _ = s.shutdown(std::net::Shutdown::Both);
+            }
+            #[cfg(unix)]
+            StreamCancelInner::Unix(Some(s)) => {
+                let _ = s.shutdown(std::net::Shutdown::Both);
+            }
+            _ => {}
+        }
+    }
+}
+
 #[cfg(any(unix, test))]
 pub(crate) fn verify_unix_server_pid(actual_pid: Option<u32>, expected_pid: u32) -> io::Result<()> {
     match actual_pid {
@@ -222,6 +247,16 @@ impl LocalStream {
                 s.set_write_timeout(timeout);
                 Ok(())
             }
+        }
+    }
+
+    pub(crate) fn cancel_handle(&self) -> StreamCancel {
+        match self {
+            Self::Tcp(s) => StreamCancel(StreamCancelInner::Tcp(s.try_clone().ok())),
+            #[cfg(unix)]
+            Self::Unix(s) => StreamCancel(StreamCancelInner::Unix(s.try_clone().ok())),
+            #[cfg(windows)]
+            Self::Pipe(_) => StreamCancel(StreamCancelInner::Noop),
         }
     }
 }

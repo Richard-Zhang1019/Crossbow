@@ -1,5 +1,6 @@
 use super::connections::*;
 use super::ws::*;
+use std::sync::atomic::AtomicBool;
 
 #[cfg(any(target_os = "macos", windows))]
 use crate::platform::process_resolve::SocketKey;
@@ -270,7 +271,7 @@ fn background_logs_survive_page_navigation_without_reconnecting() {
         .unwrap_or_else(|e| e.into_inner())
         .get("logs-cache")
         .unwrap()
-        .0
+        .stop
         .clone();
     hub.begin_log_view("old".into());
     hub.begin_log_view("new".into());
@@ -287,7 +288,7 @@ fn background_logs_survive_page_navigation_without_reconnecting() {
             .unwrap_or_else(|e| e.into_inner())
             .get("logs-cache")
             .unwrap()
-            .0
+            .stop
     ));
     send_log.send("on-page").unwrap();
     wait_for_logs(2);
@@ -650,7 +651,7 @@ fn shared_channel_release_only_stops_when_last_subscriber_leaves() {
             .unwrap()
             .get("connections")
             .unwrap()
-            .0
+            .stop
             .clone()
     };
     hub.release("connections", "conn-page");
@@ -659,10 +660,7 @@ fn shared_channel_release_only_stops_when_last_subscriber_leaves() {
     assert!(!wanted.contains_key("connection-processes"));
     assert!(wanted.contains_key("traffic"));
     drop(wanted);
-    assert!(
-        !conn_flag.load(Ordering::SeqCst),
-        "last release must stop the reader"
-    );
+    assert!(!conn_flag.is_active(), "last release must stop the reader");
     // 未登记过的订阅方退订是安全的 no-op（不误伤别人）
     hub.release("connections", "ghost");
     assert!(hub.any_page_channel_wanted());
@@ -726,10 +724,17 @@ fn page_reader_remains_live_through_concurrent_owner_handoff() {
         hub.want_channel("traffic", "new");
         hub.subscribe_page("traffic", |_, _| {}).unwrap();
         release.join().unwrap();
-        let flag = hub.active.lock().unwrap().get("traffic").unwrap().0.clone();
-        assert!(flag.load(Ordering::SeqCst), "old owner stopped new reader");
+        let flag = hub
+            .active
+            .lock()
+            .unwrap()
+            .get("traffic")
+            .unwrap()
+            .stop
+            .clone();
+        assert!(flag.is_active(), "old owner stopped new reader");
         hub.release("traffic", "new");
-        assert!(!flag.load(Ordering::SeqCst));
+        assert!(!flag.is_active());
     }
 }
 
@@ -802,4 +807,97 @@ fn real_core_traffic_ws_roundtrip() {
 
     hub.unsubscribe_all();
     mgr.stop();
+}
+
+#[test]
+fn rapid_resubscribe_bounds_threads_and_cancels_previous_reader_promptly() {
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (done_tx, done_rx) = mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut ws = tungstenite::accept(stream).unwrap();
+        ws.send(Message::Text(r#"{"up":42,"down":99}"#.into()))
+            .unwrap();
+        // Keep the socket open so cancellation must interrupt the blocked read.
+        let _ = done_rx.recv_timeout(Duration::from_secs(5));
+    });
+
+    let hub = WsHub::default();
+    let active_readers = Arc::new(AtomicUsize::new(0));
+    let max_active = Arc::new(AtomicUsize::new(0));
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (final_tx, final_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let release_rx = Arc::new(Mutex::new(release_rx));
+
+    // Prove 10 rapid re-subscribes coalesce into a single per-channel worker thread.
+    let active_clone = Arc::clone(&active_readers);
+    let max_clone = Arc::clone(&max_active);
+    let release_clone = Arc::clone(&release_rx);
+    hub.subscribe("bench-cap", move |stop, _last_seen| {
+        let cur = active_clone.fetch_add(1, Ordering::SeqCst) + 1;
+        max_clone.fetch_max(cur, Ordering::SeqCst);
+        entered_tx.send(()).unwrap();
+        let _ = release_clone
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(5));
+        assert!(!stop.is_active());
+        active_clone.fetch_sub(1, Ordering::SeqCst);
+    })
+    .unwrap();
+    entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    for i in 2..=10 {
+        let active_clone = Arc::clone(&active_readers);
+        let max_clone = Arc::clone(&max_active);
+        let final_tx = final_tx.clone();
+        hub.subscribe("bench-cap", move |_stop, _last_seen| {
+            let cur = active_clone.fetch_add(1, Ordering::SeqCst) + 1;
+            max_clone.fetch_max(cur, Ordering::SeqCst);
+            let _ = final_tx.send(i);
+            active_clone.fetch_sub(1, Ordering::SeqCst);
+        })
+        .unwrap();
+    }
+    release_tx.send(()).unwrap();
+    assert_eq!(final_rx.recv_timeout(Duration::from_secs(5)).unwrap(), 10);
+    assert_eq!(max_active.load(Ordering::SeqCst), 1);
+
+    // Also prove StopSignal cancels a live blocked WS read well below the old 2s timeout.
+    let (tick_tx, tick_rx) = mpsc::channel();
+    hub.subscribe_traffic_tray(&ControllerHandle::tcp(port, "", 0), move |up, down| {
+        let _ = tick_tx.send((up, down));
+    })
+    .unwrap();
+    assert_eq!(
+        tick_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+        (42, 99)
+    );
+
+    let cancel_started = Instant::now();
+    hub.unsubscribe_tray_traffic();
+    let wait_start = Instant::now();
+    while hub
+        .active
+        .lock()
+        .unwrap()
+        .get("traffic-tray")
+        .is_some_and(|e| e.running)
+    {
+        assert!(wait_start.elapsed() < Duration::from_secs(1));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        cancel_started.elapsed() < Duration::from_millis(750),
+        "WS reader took {:?} to exit after unsubscribe",
+        cancel_started.elapsed()
+    );
+    let _ = done_tx.send(());
+    server.join().unwrap();
 }

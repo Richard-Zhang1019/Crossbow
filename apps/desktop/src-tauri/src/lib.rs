@@ -498,6 +498,7 @@ pub fn run() {
                     #[cfg(target_os = "linux")]
                     notifications::shutdown(app);
                     if let Some(state) = app.try_state::<AppState>() {
+                        state.exit.notify_exiting();
                         // Tauri can launch the replacement process immediately
                         // after this callback returns, before this process exits.
                         state

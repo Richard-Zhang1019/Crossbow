@@ -110,9 +110,13 @@ impl NonZeroInterval {
 /// 唤起管理员授权窗口。刷新触发内核重启、而停内核需要提权时，操作失败并
 /// 交给用户手动处理，不会在使用者没做任何操作时弹出密码框。
 pub fn spawn(app: AppHandle) {
-    crate::lifecycle::authorization::spawn_background(move || loop {
-        std::thread::sleep(Duration::from_secs(TICK_SECS));
-        tick(&app);
+    crate::lifecycle::authorization::spawn_background(move || {
+        let state = app.state::<crate::AppState>();
+        while !state.exit.wait_or_exit(Duration::from_secs(TICK_SECS)) {
+            if state.exit.ensure_open().is_ok() {
+                tick(&app);
+            }
+        }
     });
 }
 

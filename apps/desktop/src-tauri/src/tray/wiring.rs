@@ -437,7 +437,9 @@ pub(crate) fn spawn_logs_sweeper(app: &AppHandle) {
             .retention_days;
         let dir = crate::diagnostics::log_files::logs_dir(&state.data_dir);
         crate::diagnostics::log_files::sweep(&dir, days);
-        std::thread::sleep(LOGS_SWEEP_INTERVAL);
+        if state.exit.wait_or_exit(LOGS_SWEEP_INTERVAL) {
+            break;
+        }
     });
 }
 

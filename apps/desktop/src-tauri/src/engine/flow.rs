@@ -1218,6 +1218,159 @@ fn format_outbound_unreachable_details(
     }
 }
 
+struct ProbeWorkerState<J> {
+    running: bool,
+    pending: Option<J>,
+}
+
+struct CoalescingProbeWorker<J> {
+    state: std::sync::Mutex<ProbeWorkerState<J>>,
+}
+
+struct ProbeWorkerGuard<'a, J> {
+    worker: &'a CoalescingProbeWorker<J>,
+    armed: bool,
+}
+
+impl<J> Drop for ProbeWorkerGuard<'_, J> {
+    fn drop(&mut self) {
+        if self.armed {
+            let mut state = self.worker.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.running = false;
+        }
+    }
+}
+
+impl<J: Send + 'static> CoalescingProbeWorker<J> {
+    const fn new() -> Self {
+        Self {
+            state: std::sync::Mutex::new(ProbeWorkerState {
+                running: false,
+                pending: None,
+            }),
+        }
+    }
+
+    fn submit(&'static self, job: J, mut run_job: impl FnMut(J) + Send + 'static) {
+        let should_spawn = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.pending = Some(job);
+            if state.running {
+                false
+            } else {
+                state.running = true;
+                true
+            }
+        };
+        if !should_spawn {
+            return;
+        }
+        let spawned = std::thread::Builder::new()
+            .name("outbound-probe".into())
+            .spawn(move || {
+                let mut guard = ProbeWorkerGuard {
+                    worker: self,
+                    armed: true,
+                };
+                loop {
+                    let next = {
+                        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                        match state.pending.take() {
+                            Some(job) => Some(job),
+                            None => {
+                                state.running = false;
+                                guard.armed = false;
+                                None
+                            }
+                        }
+                    };
+                    let Some(job) = next else {
+                        break;
+                    };
+                    run_job(job);
+                }
+            });
+        if spawned.is_err() {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.running = false;
+        }
+    }
+}
+
+struct ProfileSwitchProbeJob {
+    app: AppHandle,
+    expected_profile: Option<String>,
+    probe_gen: u64,
+    expected_rev: u64,
+    expected_pid: Option<u32>,
+}
+
+fn profile_switch_probe_worker() -> &'static CoalescingProbeWorker<ProfileSwitchProbeJob> {
+    static WORKER: std::sync::OnceLock<CoalescingProbeWorker<ProfileSwitchProbeJob>> =
+        std::sync::OnceLock::new();
+    WORKER.get_or_init(CoalescingProbeWorker::new)
+}
+
+fn run_profile_switch_outbound_check(job: ProfileSwitchProbeJob) {
+    let ProfileSwitchProbeJob {
+        app,
+        expected_profile,
+        probe_gen,
+        expected_rev,
+        expected_pid,
+    } = job;
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let still_current = |state: &AppState| -> bool {
+        let current_profile = state
+            .store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .data()
+            .active_profile
+            .clone();
+        profile_switch_probe_is_current(
+            probe_gen,
+            PROFILE_SWITCH_PROBE_GEN.load(std::sync::atomic::Ordering::SeqCst),
+            state.node_delay_session_current(expected_pid),
+            expected_rev,
+            state
+                .node_delay_revision
+                .load(std::sync::atomic::Ordering::SeqCst),
+            &expected_profile,
+            &current_profile,
+        )
+    };
+    if !still_current(&state) {
+        return;
+    }
+    let Ok(client) = controller_client(&state) else {
+        return;
+    };
+    let outcome = client.probe_config_outbound_detailed(CONFIG_OUTBOUND_PROBE_TARGETS);
+    if !still_current(&state) {
+        return;
+    }
+    match outcome.reachable {
+        Some(true) => notifications::resolve(&app, PROFILE_SWITCH_OUTBOUND_SOURCE),
+        Some(false) => {
+            let mut notice = notifications::Notice::new(
+                notifications::Kind::Warning,
+                "profile.outboundUnreachable",
+                PROFILE_SWITCH_OUTBOUND_SOURCE,
+            );
+            notice.details = format_outbound_unreachable_details(&outcome);
+            notice.actions = vec![
+                notifications::Action::Nodes,
+                notifications::Action::Diagnostics,
+            ];
+            notifications::publish(&app, notice);
+        }
+        None => {}
+    }
+}
+
 fn spawn_profile_switch_outbound_check(
     app: AppHandle,
     expected_profile: Option<String>,
@@ -1225,58 +1378,16 @@ fn spawn_profile_switch_outbound_check(
     expected_rev: u64,
     expected_pid: Option<u32>,
 ) {
-    std::thread::spawn(move || {
-        let Some(state) = app.try_state::<AppState>() else {
-            return;
-        };
-        let still_current = |state: &AppState| -> bool {
-            let current_profile = state
-                .store
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .data()
-                .active_profile
-                .clone();
-            profile_switch_probe_is_current(
-                probe_gen,
-                PROFILE_SWITCH_PROBE_GEN.load(std::sync::atomic::Ordering::SeqCst),
-                state.node_delay_session_current(expected_pid),
-                expected_rev,
-                state
-                    .node_delay_revision
-                    .load(std::sync::atomic::Ordering::SeqCst),
-                &expected_profile,
-                &current_profile,
-            )
-        };
-        if !still_current(&state) {
-            return;
-        }
-        let Ok(client) = controller_client(&state) else {
-            return;
-        };
-        let outcome = client.probe_config_outbound_detailed(CONFIG_OUTBOUND_PROBE_TARGETS);
-        if !still_current(&state) {
-            return;
-        }
-        match outcome.reachable {
-            Some(true) => notifications::resolve(&app, PROFILE_SWITCH_OUTBOUND_SOURCE),
-            Some(false) => {
-                let mut notice = notifications::Notice::new(
-                    notifications::Kind::Warning,
-                    "profile.outboundUnreachable",
-                    PROFILE_SWITCH_OUTBOUND_SOURCE,
-                );
-                notice.details = format_outbound_unreachable_details(&outcome);
-                notice.actions = vec![
-                    notifications::Action::Nodes,
-                    notifications::Action::Diagnostics,
-                ];
-                notifications::publish(&app, notice);
-            }
-            None => {}
-        }
-    });
+    profile_switch_probe_worker().submit(
+        ProfileSwitchProbeJob {
+            app,
+            expected_profile,
+            probe_gen,
+            expected_rev,
+            expected_pid,
+        },
+        run_profile_switch_outbound_check,
+    );
 }
 
 #[cfg(test)]
@@ -1611,5 +1722,107 @@ mod restart_window_tests {
             unchanged.overrides[0].last_error.as_deref(),
             Some("old syntax error")
         );
+    }
+
+    #[test]
+    fn coalescing_probe_worker_bounds_concurrency_and_drops_stale_jobs() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{mpsc, Arc, Mutex};
+        use std::time::Duration;
+
+        static WORKER: CoalescingProbeWorker<usize> = CoalescingProbeWorker::new();
+
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_active = Arc::new(AtomicUsize::new(0));
+        let ran = Arc::new(Mutex::new(Vec::new()));
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let release_rx = Arc::new(Mutex::new(release_rx));
+        let (done_tx, done_rx) = mpsc::channel();
+
+        let make_runner = |active: Arc<AtomicUsize>,
+                           max_active: Arc<AtomicUsize>,
+                           ran: Arc<Mutex<Vec<usize>>>,
+                           entered_tx: mpsc::Sender<usize>,
+                           release_rx: Arc<Mutex<mpsc::Receiver<()>>>,
+                           done_tx: mpsc::Sender<usize>| {
+            move |job: usize| {
+                let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+                max_active.fetch_max(now, Ordering::SeqCst);
+                ran.lock().unwrap().push(job);
+                if job == 1 {
+                    entered_tx.send(job).unwrap();
+                    release_rx
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(5))
+                        .unwrap();
+                } else {
+                    let _ = done_tx.send(job);
+                }
+                active.fetch_sub(1, Ordering::SeqCst);
+            }
+        };
+
+        WORKER.submit(
+            1,
+            make_runner(
+                Arc::clone(&active),
+                Arc::clone(&max_active),
+                Arc::clone(&ran),
+                entered_tx.clone(),
+                Arc::clone(&release_rx),
+                done_tx.clone(),
+            ),
+        );
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        for job in 2..=10 {
+            WORKER.submit(
+                job,
+                make_runner(
+                    Arc::clone(&active),
+                    Arc::clone(&max_active),
+                    Arc::clone(&ran),
+                    entered_tx.clone(),
+                    Arc::clone(&release_rx),
+                    done_tx.clone(),
+                ),
+            );
+        }
+
+        release_tx.send(()).unwrap();
+        assert_eq!(done_rx.recv_timeout(Duration::from_secs(5)).unwrap(), 10);
+
+        let wait_start = std::time::Instant::now();
+        while WORKER.state.lock().unwrap().running {
+            assert!(wait_start.elapsed() < Duration::from_secs(2));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        assert_eq!(max_active.load(Ordering::SeqCst), 1);
+        assert_eq!(*ran.lock().unwrap(), vec![1, 10]);
+
+        // Panic recovery resets running flag so subsequent jobs still execute.
+        static PANIC_WORKER: CoalescingProbeWorker<usize> = CoalescingProbeWorker::new();
+        let (panic_done_tx, panic_done_rx) = mpsc::channel();
+        PANIC_WORKER.submit(1, move |_| {
+            let _ = panic_done_tx.send(1);
+            panic!("simulated probe panic");
+        });
+        assert_eq!(
+            panic_done_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            1
+        );
+        let wait_start = std::time::Instant::now();
+        while PANIC_WORKER.state.lock().unwrap().running {
+            assert!(wait_start.elapsed() < Duration::from_secs(2));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (recover_tx, recover_rx) = mpsc::channel();
+        PANIC_WORKER.submit(2, move |job| {
+            recover_tx.send(job).unwrap();
+        });
+        assert_eq!(recover_rx.recv_timeout(Duration::from_secs(5)).unwrap(), 2);
     }
 }

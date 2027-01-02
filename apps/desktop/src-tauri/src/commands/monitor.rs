@@ -160,7 +160,15 @@ fn set_logs_save_blocking(app: &AppHandle, state: &AppState, enabled: bool) -> R
 
 /// 日志保存设置（#29）。
 #[tauri::command]
-pub(crate) fn logs_settings(state: State<AppState>) -> crossbow_core::model::LogSettings {
+pub(crate) async fn logs_settings(
+    app: AppHandle,
+) -> Result<crossbow_core::model::LogSettings, String> {
+    tauri::async_runtime::spawn_blocking(move || logs_settings_blocking(&app.state::<AppState>()))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn logs_settings_blocking(state: &AppState) -> crossbow_core::model::LogSettings {
     state
         .store
         .lock()

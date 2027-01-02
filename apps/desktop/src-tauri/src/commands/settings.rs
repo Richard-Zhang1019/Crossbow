@@ -1,7 +1,7 @@
 // 自动生成自 lib.rs 的 command 分域提取（#423）。use crate::* 引入根模块项。
 use crate::*;
 use std::{collections::BTreeSet, net::IpAddr};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(serde::Serialize)]
 pub(crate) struct LanAddress {
@@ -362,7 +362,13 @@ fn get_engine_config_blocking(state: &AppState) -> EngineView {
 }
 
 #[tauri::command]
-pub(crate) fn get_ui_settings(state: State<AppState>) -> UiSettings {
+pub(crate) async fn get_ui_settings(app: AppHandle) -> Result<UiSettings, String> {
+    tauri::async_runtime::spawn_blocking(move || get_ui_settings_blocking(&app.state::<AppState>()))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn get_ui_settings_blocking(state: &AppState) -> UiSettings {
     state
         .store
         .lock()
@@ -589,7 +595,15 @@ mod tests {
 
 /// #598：读取 DNS 设置。
 #[tauri::command]
-pub(crate) fn get_dns_settings(state: State<'_, AppState>) -> DnsSettings {
+pub(crate) async fn get_dns_settings(app: AppHandle) -> Result<DnsSettings, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        get_dns_settings_blocking(&app.state::<AppState>())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+fn get_dns_settings_blocking(state: &AppState) -> DnsSettings {
     state
         .store
         .lock()
