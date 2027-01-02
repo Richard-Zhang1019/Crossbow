@@ -20,8 +20,8 @@ pub mod imp {
     /// 服务管道单次响应等待上限。
     const RESPONSE_DEADLINE: Duration = Duration::from_secs(15);
     use windows_sys::Win32::System::Pipes::{
-        GetNamedPipeServerProcessId, SetNamedPipeHandleState, WaitNamedPipeW, PIPE_NOWAIT,
-        PIPE_READMODE_BYTE,
+        GetNamedPipeServerProcessId, PeekNamedPipe, SetNamedPipeHandleState, WaitNamedPipeW,
+        PIPE_NOWAIT, PIPE_READMODE_BYTE,
     };
     use windows_sys::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -142,25 +142,67 @@ pub mod imp {
         }
         let deadline = Instant::now() + RESPONSE_DEADLINE;
         let mut line = Vec::new();
+        let mut buf = [0u8; 4096];
+        let mut backoff_ms = 1u64;
         loop {
             if Instant::now() >= deadline {
                 return Err("service response timeout".into());
             }
-            let mut byte = 0u8;
-            let mut read = 0;
-            let ok = unsafe { ReadFile(handle.0, &mut byte, 1, &mut read, std::ptr::null_mut()) };
-            if ok != 0 && read == 1 {
-                if byte == b'\n' {
-                    break;
+            let max_peek = buf.len().min(4096usize.saturating_sub(line.len()) + 1);
+            let mut peeked = 0u32;
+            let mut avail = 0u32;
+            let ok = unsafe {
+                PeekNamedPipe(
+                    handle.0,
+                    buf.as_mut_ptr().cast(),
+                    max_peek as u32,
+                    &mut peeked,
+                    &mut avail,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok == 0 {
+                if unsafe { GetLastError() } == ERROR_NO_DATA {
+                    std::thread::sleep(Duration::from_millis(backoff_ms));
+                    backoff_ms = (backoff_ms * 2).min(5);
+                    continue;
                 }
-                if line.len() >= 4096 {
-                    return Err("service response too large".into());
-                }
-                line.push(byte);
-            } else if unsafe { GetLastError() } == ERROR_NO_DATA || (ok != 0 && read == 0) {
-                std::thread::sleep(Duration::from_millis(10));
-            } else {
                 return Err("service disconnected before completing response".into());
+            }
+            if peeked == 0 {
+                std::thread::sleep(Duration::from_millis(backoff_ms));
+                backoff_ms = (backoff_ms * 2).min(5);
+                continue;
+            }
+            backoff_ms = 1;
+            let slice = &buf[..peeked as usize];
+            let nl = slice.iter().position(|&b| b == b'\n');
+            let to_read = nl.map_or(slice.len(), |idx| idx + 1);
+            let payload_len = nl.unwrap_or(slice.len());
+            if line.len().saturating_add(payload_len) > 4096 {
+                return Err("service response too large".into());
+            }
+            let mut read = 0u32;
+            let ok = unsafe {
+                ReadFile(
+                    handle.0,
+                    buf.as_mut_ptr(),
+                    to_read as u32,
+                    &mut read,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok == 0 {
+                return Err("service disconnected before completing response".into());
+            }
+            let got = &buf[..read as usize];
+            if let Some(idx) = got.iter().position(|&b| b == b'\n') {
+                line.extend_from_slice(&got[..idx]);
+                break;
+            }
+            line.extend_from_slice(got);
+            if line.len() > 4096 {
+                return Err("service response too large".into());
             }
         }
         unsafe {

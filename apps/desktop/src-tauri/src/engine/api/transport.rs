@@ -87,6 +87,83 @@ impl StreamCancel {
     }
 }
 
+#[cfg(any(unix, test))]
+pub(crate) fn verify_unix_server_pid(actual_pid: Option<u32>, expected_pid: u32) -> io::Result<()> {
+    match actual_pid {
+        Some(pid) if pid == expected_pid => Ok(()),
+        Some(pid) => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("unix socket server pid mismatch: expected {expected_pid}, got {pid}"),
+        )),
+        None => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("unable to identify unix socket server pid (expected {expected_pid})"),
+        )),
+    }
+}
+
+#[cfg(unix)]
+fn unix_peer_pid(stream: &std::os::unix::net::UnixStream) -> io::Result<u32> {
+    use std::os::fd::AsRawFd;
+
+    #[cfg(target_os = "linux")]
+    {
+        let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+        let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        let rc = unsafe {
+            libc::getsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                (&mut cred as *mut libc::ucred).cast(),
+                &mut len,
+            )
+        };
+        if rc != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if cred.pid <= 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "invalid unix peer pid",
+            ));
+        }
+        Ok(cred.pid as u32)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut pid: libc::pid_t = 0;
+        let mut len = std::mem::size_of::<libc::pid_t>() as libc::socklen_t;
+        let rc = unsafe {
+            libc::getsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_LOCAL,
+                libc::LOCAL_PEERPID,
+                (&mut pid as *mut libc::pid_t).cast(),
+                &mut len,
+            )
+        };
+        if rc != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if pid <= 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "invalid unix peer pid",
+            ));
+        }
+        Ok(pid as u32)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = stream;
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "unix peer pid check unsupported on this platform",
+        ))
+    }
+}
+
 pub(crate) enum LocalStream {
     Tcp(TcpStream),
     #[cfg(unix)]
@@ -113,7 +190,12 @@ impl LocalStream {
             #[cfg(unix)]
             ControllerEndpoint::Unix { path } => loop {
                 match std::os::unix::net::UnixStream::connect(path) {
-                    Ok(stream) => return Ok(Self::Unix(stream)),
+                    Ok(stream) => {
+                        if let Some(expected_pid) = expected_server_pid {
+                            verify_unix_server_pid(unix_peer_pid(&stream).ok(), expected_pid)?;
+                        }
+                        return Ok(Self::Unix(stream));
+                    }
                     Err(err)
                         if matches!(
                             err.kind(),
@@ -1036,6 +1118,75 @@ mod tests {
         let missing = verify_pipe_server_pid(None, 4242).unwrap_err();
         assert_eq!(missing.kind(), io::ErrorKind::PermissionDenied);
         assert!(missing.to_string().contains("expected 4242"));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn unix_socket_accepts_matching_server_pid() {
+        use std::os::unix::net::UnixListener;
+
+        let dir = short_unix_dir();
+        let sock = dir.path().join("pid-ok.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 512];
+            let _ = stream.read(&mut buf).unwrap();
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
+        });
+
+        let endpoint = ControllerEndpoint::Unix {
+            path: sock.to_string_lossy().into_owned(),
+        };
+        let resp = http_request_verified(
+            &endpoint,
+            "",
+            "GET",
+            "/version",
+            None,
+            Duration::from_secs(2),
+            4096,
+            Some(std::process::id()),
+        )
+        .unwrap();
+        assert_eq!(resp.status, 200);
+        assert_eq!(resp.body, b"{}");
+        server.join().unwrap();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn unix_socket_rejects_mismatched_server_pid_without_sending_request() {
+        use std::os::unix::net::UnixListener;
+
+        let dir = short_unix_dir();
+        let sock = dir.path().join("pid-bad.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = [0u8; 512];
+            let n = stream.read(&mut buf).unwrap();
+            assert_eq!(n, 0, "client must not send HTTP bytes on peer PID mismatch");
+        });
+
+        let endpoint = ControllerEndpoint::Unix {
+            path: sock.to_string_lossy().into_owned(),
+        };
+        let wrong_pid = std::process::id().wrapping_add(1).max(2);
+        let err = http_request_verified(
+            &endpoint,
+            "",
+            "GET",
+            "/version",
+            None,
+            Duration::from_secs(2),
+            4096,
+            Some(wrong_pid),
+        )
+        .unwrap_err();
+        assert!(matches!(err, HttpError::PermissionDenied(_)), "{err:?}");
+        server.join().unwrap();
     }
 
     #[cfg(windows)]

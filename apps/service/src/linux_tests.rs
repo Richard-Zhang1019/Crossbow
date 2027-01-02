@@ -802,3 +802,66 @@ fn control_connection_rejects_same_uid_non_authorized_process_and_accepts_author
     assert_eq!(reply_json["ok"], false);
     assert_eq!(reply_json["error"], ERR_UNAUTHORIZED_CALLER);
 }
+
+#[test]
+fn invalid_json_returns_client_error_and_allows_subsequent_requests() {
+    use std::io::BufRead;
+
+    let my_pid = std::process::id();
+    let (_, my_starttime) = read_proc_stat(my_pid).unwrap();
+    let (my_dev, my_ino) = read_proc_exe_identity(my_pid).unwrap();
+    let self_caller = AuthorizedCaller {
+        uid: uid(),
+        pid: my_pid,
+        starttime: my_starttime,
+        exe_dev: my_dev,
+        exe_ino: my_ino,
+    };
+
+    let (server_bad, mut client_bad) = UnixStream::pair().unwrap();
+    client_bad
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    client_bad.write_all(b"{invalid-json\n").unwrap();
+    assert_eq!(
+        connection(server_bad, &self_caller).unwrap(),
+        ConnectionOutcome::ClientError
+    );
+    let mut bad_reply = String::new();
+    std::io::BufReader::new(&mut client_bad)
+        .read_line(&mut bad_reply)
+        .unwrap();
+    let bad_json: Value = serde_json::from_str(&bad_reply).unwrap();
+    assert_eq!(bad_json["ok"], false);
+
+    let (server_ok, mut client_ok) = UnixStream::pair().unwrap();
+    client_ok
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    client_ok.write_all(b"{\"cmd\":\"status\"}\n").unwrap();
+    assert_eq!(
+        connection(server_ok, &self_caller).unwrap(),
+        ConnectionOutcome::Idle
+    );
+    let mut ok_reply = String::new();
+    std::io::BufReader::new(&mut client_ok)
+        .read_line(&mut ok_reply)
+        .unwrap();
+    let ok_json: Value = serde_json::from_str(&ok_reply).unwrap();
+    assert_eq!(ok_json["ok"], true);
+}
+
+#[test]
+fn read_limited_rejects_symlink_and_fifo_without_blocking() {
+    let dir = test_dir();
+    let real = dir.join("real.yaml");
+    fs::write(&real, b"mixed-port: 7897\n").unwrap();
+    let link = dir.join("link.yaml");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    assert!(read_limited(&link, 1024).is_err());
+
+    let fifo = dir.join("pipe.yaml");
+    let c_path = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+    assert!(read_limited(&fifo, 1024).is_err());
+}
