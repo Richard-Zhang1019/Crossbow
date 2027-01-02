@@ -188,7 +188,7 @@ function LanAccess({
       </div>
 
       {authEnabled ? (
-        <div className="cb-lan-credentials" role="group" aria-label={t("settings.lanCredentials")}>
+        <fieldset className="cb-lan-credentials" aria-label={t("settings.lanCredentials")}>
           <div className="cb-lan-credential-row">
             <span className="cb-lan-credential-key">{t("settings.lanUsername")}</span>
             <span className="cb-lan-endpoint cb-selectable">{username}</span>
@@ -230,14 +230,14 @@ function LanAccess({
               {t("settings.lanRegeneratePassword")}
             </Button>
           </div>
-        </div>
+        </fieldset>
       ) : (
         <p className="cb-lan-access-warn" role="status">
           {t("settings.lanAuthDisabledWarning")}
         </p>
       )}
 
-      <div className="cb-lan-address-heading" role="group" aria-label={t("settings.lanAddresses")}>
+      <fieldset className="cb-lan-address-heading" aria-label={t("settings.lanAddresses")}>
         <span>{t("settings.lanAddresses")}</span>
         <IconAction
           icon="refresh"
@@ -245,7 +245,7 @@ function LanAccess({
           loading={loading}
           onClick={refresh}
         />
-      </div>
+      </fieldset>
       {hasAddresses && (
         <ul className="cb-lan-addresses">
           {addresses?.map(({ interface: name, address }) => {

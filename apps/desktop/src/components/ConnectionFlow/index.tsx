@@ -67,6 +67,8 @@ export function ConnectionTrack({
           height={28}
           viewBox={`0 0 ${width} 28`}
           fill="none"
+          aria-hidden="true"
+          focusable="false"
         >
           <path
             className="cb-ecg-base"

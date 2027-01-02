@@ -50,6 +50,13 @@
     font: inherit;
     text-align: left;
   }
+  .cb-connection-row-trigger::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    cursor: pointer;
+  }
   .cb-connection-table[data-view="list"] .cb-table-viewport > div {
     min-width: 896px;
   }
@@ -77,6 +84,8 @@
     border-bottom: var(--cb-stroke-1) solid var(--cb-line);
   }
   .cb-connection-row {
+    position: relative;
+    isolation: isolate;
     font-size: var(--cb-type-body);
     color: var(--cb-text-dim);
   }
@@ -87,6 +96,7 @@
   .cb-conn-actions-col {
     position: sticky;
     right: 0;
+    z-index: 1;
     display: flex;
     align-items: center;
     justify-content: flex-end;

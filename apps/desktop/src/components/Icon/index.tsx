@@ -4,11 +4,13 @@ export function Icon({
   size = 15,
   stroke = "currentColor",
   strokeWidth = 1.6,
+  title,
 }: {
   name: string;
   size?: number;
   stroke?: string;
   strokeWidth?: number;
+  title?: string;
 }) {
   const paths: Record<string, React.ReactNode> = {
     "arrow-up": <path d="M12 20V4M6 10l6-6 6 6" />,
@@ -132,18 +134,27 @@ export function Icon({
       </>
     ),
   };
+  const svgProps = {
+    width: size,
+    height: size,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke,
+    strokeWidth,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    style: { flex: "none" as const },
+  };
+  if (title) {
+    return (
+      <svg {...svgProps} role="img">
+        <title>{title}</title>
+        {paths[name] ?? null}
+      </svg>
+    );
+  }
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke={stroke}
-      strokeWidth={strokeWidth}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      style={{ flex: "none" }}
-    >
+    <svg {...svgProps} aria-hidden="true" focusable="false">
       {paths[name] ?? null}
     </svg>
   );

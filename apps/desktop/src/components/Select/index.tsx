@@ -11,6 +11,8 @@ export interface SelectOption {
 }
 
 interface SelectCommonProps {
+  id?: string;
+  "aria-labelledby"?: string;
   options: SelectOption[];
   label: string;
   className?: string;
@@ -57,8 +59,10 @@ export default function Select(props: SelectProps) {
       >
         <SelectPrimitive.Trigger
           render={<ButtonBase />}
+          id={props.id}
           className="cb-select-trigger"
-          aria-label={label}
+          aria-labelledby={props["aria-labelledby"]}
+          aria-label={props["aria-labelledby"] ? undefined : label}
           title={selectionLabel ?? current?.label}
           onPointerDown={() => setKeyboard(false)}
           onKeyDown={() => setKeyboard(true)}

@@ -1,5 +1,5 @@
 import { IconAction } from "@/components/IconAction";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Modal from "@/components/Modal";
 import Select from "@/components/Select";
 import { Input } from "@/components/Controls";
@@ -32,6 +32,7 @@ export default function CustomGroups({
   onChanged: () => void;
 }) {
   const t = useT(),
+    fieldId = useId(),
     { subscribeProfileSwitched, subscribeProfileUpdated, subscribeEngineChanged } =
       useDesktopState(),
     alive = useRef(false),
@@ -321,21 +322,25 @@ export default function CustomGroups({
             {status?.sources?.find(([id]) => id === draft.profile_id)?.[1] ??
               (draft.profile_id === status?.profile_id ? status?.profile_name : t("cg.inactive"))}
           </p>
-          <label>
-            {t("cg.name")}
+          <div className="cb-process-field">
+            <label htmlFor={`${fieldId}-name`}>{t("cg.name")}</label>
             <Input
+              id={`${fieldId}-name`}
               autoFocus
               value={draft.name}
               maxLength={80}
               disabled={busy}
               onChange={(e) => setDraft({ ...draft, name: e.target.value })}
             />
-          </label>
+          </div>
           <div className="cb-custom-pair">
-            <label>
-              {t("cg.kind")}
+            <div className="cb-process-field">
+              <span id={`${fieldId}-kind`} className="cb-field-label">
+                {t("cg.kind")}
+              </span>
               <Select
                 label={t("cg.kind")}
+                aria-labelledby={`${fieldId}-kind`}
                 value={draft.kind}
                 disabled={busy}
                 options={[
@@ -344,11 +349,14 @@ export default function CustomGroups({
                 ]}
                 onChange={(kind) => setDraft({ ...draft, kind: kind as CustomGroup["kind"] })}
               />
-            </label>
-            <label>
-              {t("cg.membership")}
+            </div>
+            <div className="cb-process-field">
+              <span id={`${fieldId}-membership`} className="cb-field-label">
+                {t("cg.membership")}
+              </span>
               <Select
                 label={t("cg.membership")}
+                aria-labelledby={`${fieldId}-membership`}
                 value={draft.membership}
                 disabled={busy}
                 options={[
@@ -359,14 +367,17 @@ export default function CustomGroups({
                   setDraft({ ...draft, membership: membership as CustomGroup["membership"] })
                 }
               />
-            </label>
+            </div>
           </div>
           {draft.membership === "explicit" ? (
-            <label>
-              {t("cg.nodes")}
+            <div className="cb-process-field">
+              <span id={`${fieldId}-nodes`} className="cb-field-label">
+                {t("cg.nodes")}
+              </span>
               <Select
                 multiple
                 label={t("cg.nodes")}
+                aria-labelledby={`${fieldId}-nodes`}
                 selectionLabel={t("cg.nodes")}
                 disabled={busy}
                 value={draft.members}
@@ -382,33 +393,36 @@ export default function CustomGroups({
                 )}
                 onChange={(members) => setDraft({ ...draft, members })}
               />
-            </label>
+            </div>
           ) : (
-            <label>
-              {t("cg.filter")}
+            <div className="cb-process-field">
+              <label htmlFor={`${fieldId}-filter`}>{t("cg.filter")}</label>
               <Input
+                id={`${fieldId}-filter`}
                 value={draft.filter}
                 disabled={busy}
                 maxLength={256}
                 onChange={(e) => setDraft({ ...draft, filter: e.target.value })}
               />
-            </label>
+            </div>
           )}
           {draft.kind === "url-test" && (
             <>
               <p className="cb-control-note">{t("cg.autoNote")}</p>
-              <label>
-                {t("cg.url")}
+              <div className="cb-process-field">
+                <label htmlFor={`${fieldId}-url`}>{t("cg.url")}</label>
                 <Input
+                  id={`${fieldId}-url`}
                   value={draft.url}
                   disabled={busy}
                   onChange={(e) => setDraft({ ...draft, url: e.target.value })}
                 />
-              </label>
+              </div>
               <div className="cb-custom-pair">
-                <label>
-                  {t("cg.interval")}
+                <div className="cb-process-field">
+                  <label htmlFor={`${fieldId}-interval`}>{t("cg.interval")}</label>
                   <Input
+                    id={`${fieldId}-interval`}
                     type="number"
                     min={30}
                     max={86400}
@@ -416,10 +430,11 @@ export default function CustomGroups({
                     disabled={busy}
                     onChange={(e) => editNumber("interval", e.target.value)}
                   />
-                </label>
-                <label>
-                  {t("cg.tolerance")}
+                </div>
+                <div className="cb-process-field">
+                  <label htmlFor={`${fieldId}-tolerance`}>{t("cg.tolerance")}</label>
                   <Input
+                    id={`${fieldId}-tolerance`}
                     type="number"
                     min={1}
                     max={65535}
@@ -427,7 +442,7 @@ export default function CustomGroups({
                     disabled={busy}
                     onChange={(e) => editNumber("tolerance", e.target.value)}
                   />
-                </label>
+                </div>
               </div>
             </>
           )}

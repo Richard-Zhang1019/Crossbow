@@ -1,9 +1,12 @@
 @layer components {
-  .cb-user-row {
-    grid-template-columns: minmax(170px, 1.5fr) minmax(110px, 1fr) 128px;
+  .cb-user-col-match {
+    width: 48%;
   }
-  .cb-th.cb-user-row > :last-child {
-    text-align: right;
+  .cb-user-col-target {
+    width: auto;
+  }
+  .cb-user-col-actions {
+    width: 128px;
   }
   .cb-user-row .cb-process-identity {
     overflow-wrap: anywhere;
@@ -17,8 +20,8 @@
     color: var(--cb-warn);
   }
   @media (max-width: 960px) {
-    .cb-user-row {
-      grid-template-columns: minmax(130px, 1fr) minmax(90px, 0.7fr) 120px;
+    .cb-user-col-actions {
+      width: 120px;
     }
     .cb-user-row .cb-process-actions {
       gap: var(--cb-space-6);

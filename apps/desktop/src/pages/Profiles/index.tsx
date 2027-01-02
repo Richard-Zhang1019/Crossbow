@@ -8,7 +8,7 @@ import { Button, ButtonBase } from "@/components/Button";
 import { PageHead } from "@/components/PageHead";
 import { notify } from "@/notifications/service";
 import { useDesktopState } from "@/state/DesktopStateProvider";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ipc, type PackagePreview, type Profile, type ProfileStatus } from "@/services/ipc";
 import OverridePanel from "@/pages/OverridePanel";
@@ -37,6 +37,10 @@ export default function ProfilesPage({
   onClearNavigation?: () => void;
 }) {
   const t = useT();
+  const fieldId = useId();
+  const exportPasswordId = `${fieldId}-export-password`;
+  const exportPasswordConfirmId = `${fieldId}-export-password-confirm`;
+  const importPasswordId = `${fieldId}-import-password`;
   const { notifyProfileSwitched, subscribeProfileUpdated } = useDesktopState();
   const [ruleKind, setRuleKind] = useState<"user" | "process" | "rulesets">("user");
   const [recovering, setRecovering] = useState(false);
@@ -490,9 +494,10 @@ export default function ProfilesPage({
           onCancel={closeExportPackage}
         >
           <p className="cb-control-note">{t("pkg.exportHint")}</p>
-          <label>
+          <label htmlFor={exportPasswordId}>
             {t("pkg.password")}
             <Input
+              id={exportPasswordId}
               type="password"
               aria-label={t("pkg.password")}
               value={exportPassword}
@@ -500,9 +505,10 @@ export default function ProfilesPage({
               onChange={(event) => setExportPassword(event.target.value)}
             />
           </label>
-          <label>
+          <label htmlFor={exportPasswordConfirmId}>
             {t("pkg.passwordConfirm")}
             <Input
+              id={exportPasswordConfirmId}
               type="password"
               aria-label={t("pkg.passwordConfirm")}
               value={exportPasswordConfirm}
@@ -539,9 +545,10 @@ export default function ProfilesPage({
           onCancel={closeImportPassword}
         >
           <p className="cb-control-note">{t("pkg.importPassword")}</p>
-          <label>
+          <label htmlFor={importPasswordId}>
             {t("pkg.password")}
             <Input
+              id={importPasswordId}
               type="password"
               aria-label={t("pkg.password")}
               value={importPassword}

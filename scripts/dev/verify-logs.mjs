@@ -100,9 +100,11 @@ try {
     const layout = await page.evaluate(() => {
       const scroll = document.querySelector(".cb-log-scroll");
       const head = document.querySelector(".cb-log-head");
-      const headCols = [...head.querySelectorAll(":scope > span")].map((el) => el.getBoundingClientRect());
-      const rows = [...document.querySelectorAll(".cb-log-scroll > .cb-log-row")];
-      const raws = [...document.querySelectorAll(".cb-log-scroll > .cb-log-raw")];
+      const headCols = [...head.querySelectorAll(":scope > th")].map((el) => ({
+        x: el.getBoundingClientRect().x + Number.parseFloat(getComputedStyle(el).paddingLeft),
+      }));
+      const rows = [...document.querySelectorAll(".cb-log-table .cb-log-row")];
+      const raws = [...document.querySelectorAll(".cb-log-table .cb-log-raw")];
 
       const nestedRow = rows[3];
       const nestedOutbound = nestedRow?.querySelector(".cb-log-outbound");
@@ -110,8 +112,8 @@ try {
 
       const fatalRow = rows[4];
       const fatalTag = fatalRow?.querySelector(".cb-log-tag")?.getAttribute("data-kind");
-      const fatalDetailBadge = fatalRow?.querySelector(".cb-log-detail-badge");
-      const detailBox = rows[2]?.querySelector(".cb-log-detail")?.getBoundingClientRect();
+      const fatalDetailBadge = fatalRow?.nextElementSibling?.querySelector(".cb-log-detail-badge");
+      const detailBox = rows[2]?.nextElementSibling?.querySelector(".cb-log-detail")?.getBoundingClientRect();
 
       const rawWarn = raws[0];
       const rawErr = raws[1];
@@ -172,11 +174,11 @@ try {
     );
 
     // 2. Hover state on structured warning row
-    const warnRow = page.locator(".cb-log-scroll > .cb-log-row").nth(2);
+    const warnRow = page.locator(".cb-log-table .cb-log-row").nth(2);
     const warnCopy = warnRow.locator(".cb-log-copy");
     await warnRow.hover();
     await page.waitForFunction(
-      () => getComputedStyle(document.querySelectorAll(".cb-log-scroll > .cb-log-row")[2].querySelector(".cb-log-copy")).opacity === "1",
+      () => getComputedStyle(document.querySelectorAll(".cb-log-table .cb-log-row")[2].querySelector(".cb-log-copy")).opacity === "1",
     );
     assert.equal(
       await warnCopy.evaluate((el) => getComputedStyle(el).opacity),
@@ -188,7 +190,7 @@ try {
     await page.mouse.move(0, 0);
     await page.keyboard.press("Tab");
     const focusInfo = await page.evaluate(() => {
-      const btn = document.querySelector(".cb-log-scroll > .cb-log-raw .cb-log-copy");
+      const btn = document.querySelector(".cb-log-table .cb-log-raw .cb-log-copy");
       btn.focus();
       const cs = getComputedStyle(btn);
       return { opacity: cs.opacity, focusVisible: btn.matches(":focus-visible"), outlineStyle: cs.outlineStyle };
@@ -198,12 +200,12 @@ try {
     assert.notEqual(focusInfo.outlineStyle, "none", `${label}: focus-visible shows outline`);
 
     // 4. Click copy button on raw error row and verify copied state + clipboard text without hover, then wait for reset
-    const rawErrCopy = page.locator(".cb-log-scroll > .cb-log-raw").nth(1).locator(".cb-log-copy");
+    const rawErrCopy = page.locator(".cb-log-table .cb-log-raw").nth(1).locator(".cb-log-copy");
     await rawErrCopy.click();
     await page.locator('.cb-log-copy[data-copied="true"]').waitFor({ state: "visible" });
     await page.mouse.move(0, 0);
     await page.waitForFunction(() => {
-      const el = document.querySelectorAll(".cb-log-scroll > .cb-log-raw")[1]?.querySelector(".cb-log-copy");
+      const el = document.querySelectorAll(".cb-log-table .cb-log-raw")[1]?.querySelector(".cb-log-copy");
       return Boolean(el && el.getAttribute("data-copied") === "true" && getComputedStyle(el).opacity === "1");
     });
     const copiedState = await rawErrCopy.evaluate((el) => ({

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { EmptyState } from "@/components/EmptyState";
 import { Button, ButtonBase } from "@/components/Button";
 import { Input, Switch } from "@/components/Controls";
@@ -15,6 +15,12 @@ import { ipc, type RuleSetDraft, type RuleSetsStatus } from "@/services/ipc";
 import "./RuleSets.css";
 export default function RuleSets() {
   const t = useT();
+  const fieldId = useId();
+  const nameId = `${fieldId}-name`;
+  const urlId = `${fieldId}-url`;
+  const behaviorLabelId = `${fieldId}-behavior`;
+  const intervalLabelId = `${fieldId}-interval`;
+  const targetLabelId = `${fieldId}-target`;
   const { subscribeProfileSwitched, subscribeProfileUpdated } = useDesktopState();
   const [status, setStatus] = useState<RuleSetsStatus | null>(null);
   const [failed, setFailed] = useState(false);
@@ -120,135 +126,147 @@ export default function RuleSets() {
           description={t("rs.emptyHint")}
         />
       ) : (
-        <div className="cb-card cb-rulesets-table" role="table" aria-label={t("rs.title")}>
-          <div className="cb-table-heading" role="rowgroup">
-            <div className="cb-th cb-table-row cb-rulesets-columns" role="row">
-              <span role="columnheader">{t("rs.name")}</span>
-              <span role="columnheader">{t("pr.targetLabel")}</span>
-              <span role="columnheader">{t("rs.cache")}</span>
-              <span role="columnheader">{t("pr.actions")}</span>
-            </div>
-          </div>
-          <div className="cb-rule-table-body cb-scroll-fade" ref={tableScrollRef} role="rowgroup">
-            {status.sets.map((set, index) => (
-              <div
-                className="cb-table-row cb-rulesets-columns cb-rulesets-row"
-                role="row"
-                key={set.id}
-              >
-                <div className="cb-rulesets-identity" role="cell">
-                  <strong title={set.name}>{set.name}</strong>
-                  <span>
-                    {host(set.url)} · {set.behavior}
-                  </span>
-                </div>
-                <div className="cb-rulesets-policy" role="cell">
-                  <span title={set.target}>
-                    {set.target === "DIRECT"
-                      ? t("pr.direct")
-                      : set.target === "REJECT"
-                        ? t("pr.reject")
-                        : set.target}
-                  </span>
-                  {!status.targets.includes(set.target) && (
-                    <small className="cb-rule-warning">{t("rs.unavailable")}</small>
-                  )}
-                </div>
-                <div className="cb-rulesets-cache" role="cell">
-                  <span>{t("rs.count", { n: set.count })}</span>
-                  <small className={set.last_error ? "cb-rule-warning" : undefined}>
-                    {set.last_error
-                      ? t("rs.cachedFailure")
-                      : new Date(set.updated_at * 1000).toLocaleString(undefined, {
-                          month: "numeric",
-                          day: "numeric",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                  </small>
-                </div>
-                <div className="cb-rulesets-actions" role="cell">
-                  <Switch
-                    size="compact"
-                    aria-label={`${t("rs.enabled")} ${set.name}`}
-                    checked={set.enabled}
-                    disabled={busy !== null}
-                    onChange={(v) => change(set.id, v ? "enable" : "disable")}
-                  />
-                  <IconAction
-                    icon="edit"
-                    label={t("pr.edit")}
-                    size="small"
-                    disabled={busy !== null}
-                    onClick={() =>
-                      setDraft({
-                        id: set.id,
-                        name: set.name,
-                        url: set.url,
-                        behavior: set.behavior,
-                        target: set.target,
-                        interval_secs: set.interval_secs,
-                      })
-                    }
-                  />
-                  <PopoverPanel
-                    label={`${t("pr.actions")} ${set.name}`}
-                    className="cb-row-menu-panel"
-                    trigger={
-                      <ButtonBase className="cb-row-actions-trigger" disabled={busy !== null}>
-                        ⋯
-                      </ButtonBase>
-                    }
-                  >
-                    {(close) => (
-                      <div className="cb-row-menu">
-                        <ButtonBase
-                          className="cb-row-menu-item"
-                          disabled={busy !== null}
-                          onClick={() => {
-                            close();
-                            void run(`update-${set.id}`, () => ipc.updateRuleSet(set.id));
-                          }}
-                        >
-                          {t("rs.update")}
-                        </ButtonBase>
-                        <ButtonBase
-                          className="cb-row-menu-item"
-                          disabled={busy !== null || index === 0}
-                          onClick={() => {
-                            close();
-                            change(set.id, "up");
-                          }}
-                        >
-                          {t("rs.up")}
-                        </ButtonBase>
-                        <ButtonBase
-                          className="cb-row-menu-item"
-                          disabled={busy !== null || index + 1 === status.sets.length}
-                          onClick={() => {
-                            close();
-                            change(set.id, "down");
-                          }}
-                        >
-                          {t("rs.down")}
-                        </ButtonBase>
-                        <ButtonBase
-                          className="cb-row-menu-item cb-row-menu-item-danger"
-                          disabled={busy !== null}
-                          onClick={() => {
-                            close();
-                            change(set.id, "remove");
-                          }}
-                        >
-                          {t("pr.remove")}
-                        </ButtonBase>
-                      </div>
-                    )}
-                  </PopoverPanel>
-                </div>
-              </div>
-            ))}
-          </div>
+        <div className="cb-card cb-rulesets-table cb-scroll-fade" ref={tableScrollRef}>
+          <table className="cb-data-table cb-rulesets-data-table" aria-label={t("rs.title")}>
+            <colgroup>
+              <col className="cb-rulesets-col-name" />
+              <col className="cb-rulesets-col-policy" />
+              <col className="cb-rulesets-col-cache" />
+              <col className="cb-rulesets-col-actions" />
+            </colgroup>
+            <thead className="cb-table-heading">
+              <tr className="cb-th">
+                <th scope="col">{t("rs.name")}</th>
+                <th scope="col">{t("pr.targetLabel")}</th>
+                <th scope="col">{t("rs.cache")}</th>
+                <th scope="col">{t("pr.actions")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {status.sets.map((set, index) => (
+                <tr className="cb-rulesets-row" key={set.id}>
+                  <td>
+                    <div className="cb-rulesets-identity">
+                      <strong title={set.name}>{set.name}</strong>
+                      <span>
+                        {host(set.url)} · {set.behavior}
+                      </span>
+                    </div>
+                  </td>
+                  <td>
+                    <div className="cb-rulesets-policy">
+                      <span title={set.target}>
+                        {set.target === "DIRECT"
+                          ? t("pr.direct")
+                          : set.target === "REJECT"
+                            ? t("pr.reject")
+                            : set.target}
+                      </span>
+                      {!status.targets.includes(set.target) && (
+                        <small className="cb-rule-warning">{t("rs.unavailable")}</small>
+                      )}
+                    </div>
+                  </td>
+                  <td>
+                    <div className="cb-rulesets-cache">
+                      <span>{t("rs.count", { n: set.count })}</span>
+                      <small className={set.last_error ? "cb-rule-warning" : undefined}>
+                        {set.last_error
+                          ? t("rs.cachedFailure")
+                          : new Date(set.updated_at * 1000).toLocaleString(undefined, {
+                              month: "numeric",
+                              day: "numeric",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                      </small>
+                    </div>
+                  </td>
+                  <td>
+                    <div className="cb-rulesets-actions">
+                      <Switch
+                        size="compact"
+                        aria-label={`${t("rs.enabled")} ${set.name}`}
+                        checked={set.enabled}
+                        disabled={busy !== null}
+                        onChange={(v) => change(set.id, v ? "enable" : "disable")}
+                      />
+                      <IconAction
+                        icon="edit"
+                        label={t("pr.edit")}
+                        size="small"
+                        disabled={busy !== null}
+                        onClick={() =>
+                          setDraft({
+                            id: set.id,
+                            name: set.name,
+                            url: set.url,
+                            behavior: set.behavior,
+                            target: set.target,
+                            interval_secs: set.interval_secs,
+                          })
+                        }
+                      />
+                      <PopoverPanel
+                        label={`${t("pr.actions")} ${set.name}`}
+                        className="cb-row-menu-panel"
+                        trigger={
+                          <ButtonBase className="cb-row-actions-trigger" disabled={busy !== null}>
+                            ⋯
+                          </ButtonBase>
+                        }
+                      >
+                        {(close) => (
+                          <div className="cb-row-menu">
+                            <ButtonBase
+                              className="cb-row-menu-item"
+                              disabled={busy !== null}
+                              onClick={() => {
+                                close();
+                                void run(`update-${set.id}`, () => ipc.updateRuleSet(set.id));
+                              }}
+                            >
+                              {t("rs.update")}
+                            </ButtonBase>
+                            <ButtonBase
+                              className="cb-row-menu-item"
+                              disabled={busy !== null || index === 0}
+                              onClick={() => {
+                                close();
+                                change(set.id, "up");
+                              }}
+                            >
+                              {t("rs.up")}
+                            </ButtonBase>
+                            <ButtonBase
+                              className="cb-row-menu-item"
+                              disabled={busy !== null || index + 1 === status.sets.length}
+                              onClick={() => {
+                                close();
+                                change(set.id, "down");
+                              }}
+                            >
+                              {t("rs.down")}
+                            </ButtonBase>
+                            <ButtonBase
+                              className="cb-row-menu-item cb-row-menu-item-danger"
+                              disabled={busy !== null}
+                              onClick={() => {
+                                close();
+                                change(set.id, "remove");
+                              }}
+                            >
+                              {t("pr.remove")}
+                            </ButtonBase>
+                          </div>
+                        )}
+                      </PopoverPanel>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
       <p className="cb-control-note">{t("rs.priority")}</p>
@@ -291,31 +309,36 @@ export default function RuleSets() {
               void run("save", () => ipc.saveRuleSet(value), true);
             }}
           >
-            <label>
-              {t("rs.name")}
+            <div className="cb-rulesets-field">
+              <label htmlFor={nameId}>{t("rs.name")}</label>
               <Input
+                id={nameId}
                 autoFocus
                 maxLength={80}
                 value={draft.name}
                 disabled={busy !== null}
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
               />
-            </label>
-            <label>
-              {t("rs.url")}
+            </div>
+            <div className="cb-rulesets-field">
+              <label htmlFor={urlId}>{t("rs.url")}</label>
               <Input
+                id={urlId}
                 type="url"
                 placeholder="https://…/rules.yaml"
                 value={draft.url}
                 disabled={busy !== null}
                 onChange={(e) => setDraft({ ...draft, url: e.target.value })}
               />
-            </label>
+            </div>
             <div className="cb-rulesets-form-pair">
-              <label>
-                {t("rs.behavior")}
+              <div className="cb-rulesets-field">
+                <span id={behaviorLabelId} className="cb-field-label">
+                  {t("rs.behavior")}
+                </span>
                 <Select
                   label={t("rs.behavior")}
+                  aria-labelledby={behaviorLabelId}
                   value={draft.behavior}
                   disabled={busy !== null}
                   options={["domain", "ipcidr", "classical"].map((value) => ({
@@ -329,11 +352,14 @@ export default function RuleSets() {
                     })
                   }
                 />
-              </label>
-              <label>
-                {t("rs.interval")}
+              </div>
+              <div className="cb-rulesets-field">
+                <span id={intervalLabelId} className="cb-field-label">
+                  {t("rs.interval")}
+                </span>
                 <Select
                   label={t("rs.interval")}
+                  aria-labelledby={intervalLabelId}
                   value={String(draft.interval_secs)}
                   disabled={busy !== null}
                   options={[...new Set([3600, 21600, 86400, 259200, draft.interval_secs])]
@@ -344,12 +370,15 @@ export default function RuleSets() {
                     }))}
                   onChange={(v) => setDraft({ ...draft, interval_secs: Number(v) })}
                 />
-              </label>
+              </div>
             </div>
-            <label>
-              {t("pr.targetLabel")}
+            <div className="cb-rulesets-field">
+              <span id={targetLabelId} className="cb-field-label">
+                {t("pr.targetLabel")}
+              </span>
               <Select
                 label={t("pr.targetLabel")}
+                aria-labelledby={targetLabelId}
                 disabled={busy !== null}
                 value={draft.target}
                 options={(status?.targets ?? []).map((value) => ({
@@ -363,7 +392,7 @@ export default function RuleSets() {
                 }))}
                 onChange={(target) => setDraft({ ...draft, target })}
               />
-            </label>
+            </div>
             <p className="cb-control-note">{t("rs.formHint")}</p>
           </form>
         </Modal>

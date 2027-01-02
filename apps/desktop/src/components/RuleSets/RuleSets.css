@@ -21,35 +21,59 @@
   .cb-rulesets-table.cb-card {
     display: flex;
     flex-direction: column;
-    overflow: hidden;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
     min-height: 0;
     background: transparent;
   }
-  .cb-rulesets-table > .cb-table-heading {
-    flex: none;
-    overflow-y: hidden;
-    scrollbar-gutter: stable;
+  .cb-data-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    table-layout: fixed;
   }
-  .cb-rulesets-table > .cb-rule-table-body {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-gutter: stable;
+  .cb-data-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: var(--z-content);
+    height: 36px;
+    padding: 0 var(--cb-space-12);
+    background: var(--cb-bg);
+    border-bottom: var(--cb-stroke-1) solid var(--cb-line);
+    text-align: left;
+    vertical-align: middle;
+    white-space: nowrap;
   }
-  .cb-rulesets-columns {
-    grid-template-columns: minmax(180px, 1.5fr) minmax(120px, 1fr) 148px 128px;
-  }
-  .cb-rulesets-columns > :last-child {
+  .cb-data-table thead th:last-child {
     text-align: right;
+  }
+  .cb-data-table tbody td {
+    padding: var(--cb-space-8) var(--cb-space-12);
+    vertical-align: middle;
+    border-bottom: var(--cb-stroke-1) solid var(--cb-line);
+    min-width: 0;
+  }
+  .cb-data-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+  .cb-rulesets-col-name {
+    width: 38%;
+  }
+  .cb-rulesets-col-policy {
+    width: auto;
+  }
+  .cb-rulesets-col-cache {
+    width: 172px;
+  }
+  .cb-rulesets-col-actions {
+    width: 128px;
+  }
+  .cb-rulesets-data-table tbody td {
+    padding-block: var(--cb-space-12);
   }
   .cb-rulesets-row {
     min-height: 68px;
-    padding-block: var(--cb-space-12);
-    border-bottom: var(--cb-stroke-1) solid var(--cb-line);
-  }
-  .cb-rulesets-row:last-child {
-    border-bottom: 0;
   }
   .cb-rulesets-row:hover {
     background: var(--cb-surface);
@@ -102,12 +126,18 @@
     flex-direction: column;
     gap: var(--cb-space-14);
   }
-  .cb-rulesets-form label {
+  .cb-rulesets-form label,
+  .cb-rulesets-field {
     display: flex;
     flex-direction: column;
     gap: var(--cb-space-6);
     font-weight: var(--cb-weight-medium);
     min-width: 0;
+  }
+  .cb-rulesets-field > label,
+  .cb-rulesets-field > .cb-field-label {
+    margin: 0;
+    font-weight: var(--cb-weight-medium);
   }
   .cb-rulesets-form .cb-input,
   .cb-rulesets-form .cb-select {
@@ -128,8 +158,11 @@
     margin: 0;
   }
   @media (max-width: 960px) {
-    .cb-rulesets-columns {
-      grid-template-columns: minmax(160px, 1.4fr) minmax(100px, 1fr) 125px 120px;
+    .cb-rulesets-col-cache {
+      width: 149px;
+    }
+    .cb-rulesets-col-actions {
+      width: 120px;
     }
     .cb-rulesets-cache small {
       font-size: var(--cb-type-caption);
@@ -137,7 +170,8 @@
   }
   /* Shared dialog labels carry standalone-field margins. This grouped form uses
    its own row rhythm so the submit controls stay visible at minimum height. */
-  .cb-modal .cb-rulesets-form label {
+  .cb-modal .cb-rulesets-form label,
+  .cb-modal .cb-rulesets-form .cb-field-label {
     margin: 0;
     display: flex;
   }
