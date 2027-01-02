@@ -36,6 +36,8 @@ const server = createServer((req, res) => {
       ".js": "text/javascript; charset=utf-8",
       ".svg": "image/svg+xml",
       ".png": "image/png",
+      ".webp": "image/webp",
+      ".avif": "image/avif",
       ".woff2": "font/woff2",
     })[extname(file)] || "application/octet-stream",
   );
@@ -111,7 +113,7 @@ try {
                 getComputedStyle(img).display !== "none" &&
                 img.complete &&
                 img.naturalWidth > 0 &&
-                img.currentSrc.includes(`-${t}.png`),
+                new RegExp(`-${t}(?:-\\d+\\.[a-f0-9]+)?\\.(avif|webp|png)$`).test(img.currentSrc),
             );
           },
           { t: targetTheme, id: tabId },
@@ -188,7 +190,9 @@ try {
   await slow.route("**/*", async (r) => {
     const url = new URL(r.request().url());
     if (url.origin !== origin) return r.abort();
-    if (url.pathname.endsWith("/app-overview-en-dark.png")) await darkCanLoad;
+    if (/\/app-overview-en-dark(?:-\d+\.[a-f0-9]+)?\.(avif|webp|png)$/.test(url.pathname)) {
+      await darkCanLoad;
+    }
     return r.continue();
   });
   try {
@@ -227,12 +231,12 @@ try {
   const np = await noJs.newPage();
   for (const path of ["/", "/zh"]) {
     await np.goto(`${origin}${base}${path}`, { waitUntil: "load" });
-    const picture = np.locator("#stage-panel-overview picture img");
+    const picture = np.locator("#stage-panel-overview picture.h-shot-picture img");
     assert(
       await picture.evaluate((img) => {
         const bounds = img.getBoundingClientRect();
         const window = img.closest(".v4-window").getBoundingClientRect();
-        return img.naturalWidth > 0 && img.currentSrc.endsWith("-dark.png") &&
+        return img.naturalWidth > 0 && /-dark(?:-\d+\.[a-f0-9]+)?\.(avif|webp|png)$/.test(img.currentSrc) &&
           bounds.height > 0 && bounds.top >= window.top && bounds.bottom <= window.bottom + 1;
       }),
       `${path}: no-JS screenshot is loaded and visible inside the stage`,
@@ -240,15 +244,34 @@ try {
   }
   await noJs.close();
 
-  // 4. Mobile 390x844 checks
+  // 4. Mobile 390x844 checks (+ responsive single-shot image transfer budget)
   const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: "light" });
+  const mobileImgResponses = [];
   await mobile.route("**/*", (r) =>
     new URL(r.request().url()).origin === origin ? r.continue() : r.abort(),
   );
   const mp = await mobile.newPage();
   mp.on("pageerror", (e) => errors.push(e.message));
+  mp.on("response", async (res) => {
+    const pathname = new URL(res.url()).pathname;
+    if (/\.(avif|webp|png)$/i.test(pathname)) {
+      const body = await res.body().catch(() => Buffer.alloc(0));
+      mobileImgResponses.push({ pathname, bytes: body.length });
+    }
+  });
 
   await mp.goto(`${origin}${base}/`, { waitUntil: "networkidle" });
+  const mobileShotReqs = mobileImgResponses.filter((r) => r.pathname.includes("/app-"));
+  const mobileImgBytes = mobileImgResponses.reduce((sum, r) => sum + r.bytes, 0);
+  assert.equal(mobileShotReqs.length, 1, `390px initial load must request exactly 1 screenshot, got ${JSON.stringify(mobileShotReqs)}`);
+  assert(
+    /\/_astro\/shots\/app-overview-en-light-640\.[a-f0-9]+\.(avif|webp)$/.test(mobileShotReqs[0].pathname),
+    `390px must load optimized 640w AVIF/WebP overview shot, got ${mobileShotReqs[0].pathname}`,
+  );
+  assert(
+    mobileImgBytes < 100 * 1024,
+    `390px total image bytes must stay under 100 KB (>70% drop vs 843 KB baseline), got ${mobileImgBytes}`,
+  );
   const mobileDlAria = await mp.locator(".nav-download").getAttribute("aria-label");
   assert(mobileDlAria && mobileDlAria.trim().length > 0, "mobile nav-download keeps accessible name");
 

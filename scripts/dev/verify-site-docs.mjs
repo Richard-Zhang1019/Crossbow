@@ -9,7 +9,7 @@ const before=process.env.CB_SITE_BEFORE==='1',base=(process.env.SITE_BASE||'').r
 const server=createServer((req,res)=>{let path=decodeURIComponent(new URL(req.url,'http://localhost').pathname);if(base){if(!path.startsWith(base+'/')){res.writeHead(404);return res.end();}path=path.slice(base.length);}
  const f=resolve(dist,'.'+path);if(!f.startsWith(dist+'/')&&f!==dist){res.writeHead(403);return res.end();}
  const file=[f,f+'.html',f+'/index.html'].find(p=>existsSync(p)&&statSync(p).isFile());if(!file){res.writeHead(404);return res.end('Not found');}
- res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2'})[extname(file)]||'application/octet-stream');res.end(readFileSync(file));});
+ res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.avif':'image/avif','.woff2':'font/woff2'})[extname(file)]||'application/octet-stream');res.end(readFileSync(file));});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin=`http://127.0.0.1:${server.address().port}`;const browser=await launchBrowser(true);
 try{
  const context=await browser.newContext({viewport:{width:1440,height:1000}});await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());

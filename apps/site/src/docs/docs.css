@@ -285,6 +285,11 @@
 .docs-onpage {
   position: sticky;
   top: calc(var(--doc-header) + 34px);
+  max-height: calc(100svh - var(--doc-header) - 64px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding-right: 4px;
   font-size: var(--doc-caption);
   color: var(--faint);
 }
@@ -298,7 +303,8 @@
   border-left: 1px solid var(--line);
   padding-left: var(--doc-space-14);
 }
-.docs-onpage a:hover {
+.docs-onpage a:hover,
+.docs-onpage nav a[aria-current="true"] {
   color: var(--text);
 }
 .docs-feedback {
@@ -637,17 +643,6 @@ body.documentation {
 }
 .docs-article::-webkit-scrollbar-thumb:hover {
   background-color: color-mix(in srgb, var(--text) 30%, transparent);
-}
-/* Long feature pages can have a taller on-page directory than the viewport. */
-.docs-onpage {
-  max-height: calc(100svh - var(--doc-header) - 64px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  padding-right: 4px;
-}
-.docs-onpage nav a[aria-current="true"] {
-  color: var(--text);
 }
 
 /* #653: routed feature pages reuse the documentation prose and shell. */

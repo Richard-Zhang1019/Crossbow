@@ -137,8 +137,6 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.ref }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
-        with:
-          version: 9
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -201,8 +199,6 @@ jobs:
         run: python3 scripts/ci/run_real_core_tests.py x86_64-unknown-linux-gnu
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         if: env.BUILD_LINUX_ARCHIVE == 'true'
-        with:
-          version: 9
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: env.BUILD_LINUX_ARCHIVE == 'true'
         with:
@@ -360,8 +356,6 @@ jobs:
           cargo test --locked -p crossbow-service
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 9
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22

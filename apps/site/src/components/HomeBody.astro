@@ -2,6 +2,7 @@
 import "../styles/home.css";
 import { createI18n, type Lang } from "../i18n";
 import { getBuildRelease } from "../lib/build-release.mjs";
+import { getScreenshotSet } from "../lib/screenshots.mjs";
 import {
   LATEST,
   LATEST_API,
@@ -41,8 +42,8 @@ const STAGE_VIEWS = [
     id: "overview",
     tab: i18n("home4.tabOverview"),
     caption: i18n("home2.stageCapOverview"),
-    light: `${base}/app-overview-${lang}-light.png`,
-    dark: `${base}/app-overview-${lang}-dark.png`,
+    light: getScreenshotSet("overview", lang, "light", base),
+    dark: getScreenshotSet("overview", lang, "dark", base),
     alt: i18n("home.44"),
     status: i18n("home4.stageStatusOverview"),
   },
@@ -50,8 +51,8 @@ const STAGE_VIEWS = [
     id: "nodes",
     tab: i18n("home4.tabNodes"),
     caption: i18n("home2.stageCapNodes"),
-    light: `${base}/app-nodes-${lang}-light.png`,
-    dark: `${base}/app-nodes-${lang}-dark.png`,
+    light: getScreenshotSet("nodes", lang, "light", base),
+    dark: getScreenshotSet("nodes", lang, "dark", base),
     alt: i18n("home2.stageAltNodes"),
     status: i18n("home4.stageStatusNodes"),
   },
@@ -59,8 +60,8 @@ const STAGE_VIEWS = [
     id: "diagnostics",
     tab: i18n("home4.tabDiagnostics"),
     caption: i18n("home2.stageCapDiagnostics"),
-    light: `${base}/app-diagnostics-${lang}-light.png`,
-    dark: `${base}/app-diagnostics-${lang}-dark.png`,
+    light: getScreenshotSet("diagnostics", lang, "light", base),
+    dark: getScreenshotSet("diagnostics", lang, "dark", base),
     alt: i18n("home2.stageAltDiagnostics"),
     status: i18n("home4.stageStatusDiagnostics"),
   },
@@ -68,8 +69,8 @@ const STAGE_VIEWS = [
     id: "overrides",
     tab: i18n("home4.tabOverrides"),
     caption: i18n("home2.stageCapOverrides"),
-    light: `${base}/app-override-${lang}-light.png`,
-    dark: `${base}/app-override-${lang}-dark.png`,
+    light: getScreenshotSet("override", lang, "light", base),
+    dark: getScreenshotSet("override", lang, "dark", base),
     alt: i18n("home2.stageAltOverrides"),
     status: i18n("home4.stageStatusOverrides"),
   },
@@ -241,28 +242,48 @@ const FAQS = [
             data-stage-panel={view.id}
           >
             <div class="h-shot-frame" data-theme-shot>
-              <img
-                class="h-shot-img h-shot-img--light"
-                data-src={view.light}
-                alt={view.alt}
-                width="2332"
-                height="1440"
-                decoding={idx === 0 ? "sync" : "async"}
-              />
-              <img
-                class="h-shot-img h-shot-img--dark"
-                data-src={view.dark}
-                alt={view.alt}
-                width="2332"
-                height="1440"
-                decoding={idx === 0 ? "sync" : "async"}
-              />
+              <picture class="h-shot-slot h-shot-slot--light">
+                <source type="image/avif" data-srcset={view.light.avifSrcset} sizes={view.light.sizes} />
+                <source type="image/webp" data-srcset={view.light.webpSrcset} sizes={view.light.sizes} />
+                <img
+                  class="h-shot-img h-shot-img--light"
+                  data-src={view.light.fallbackSrc}
+                  data-srcset={view.light.pngSrcset}
+                  sizes={view.light.sizes}
+                  alt={view.alt}
+                  width="2332"
+                  height="1440"
+                  fetchpriority={idx === 0 ? "high" : undefined}
+                  decoding={idx === 0 ? "sync" : "async"}
+                />
+              </picture>
+              <picture class="h-shot-slot h-shot-slot--dark">
+                <source type="image/avif" data-srcset={view.dark.avifSrcset} sizes={view.dark.sizes} />
+                <source type="image/webp" data-srcset={view.dark.webpSrcset} sizes={view.dark.sizes} />
+                <img
+                  class="h-shot-img h-shot-img--dark"
+                  data-src={view.dark.fallbackSrc}
+                  data-srcset={view.dark.pngSrcset}
+                  sizes={view.dark.sizes}
+                  alt={view.alt}
+                  width="2332"
+                  height="1440"
+                  fetchpriority={idx === 0 ? "high" : undefined}
+                  decoding={idx === 0 ? "sync" : "async"}
+                />
+              </picture>
             </div>
             <noscript>
               <picture class="h-shot-picture">
-                <source srcset={view.dark} media="(prefers-color-scheme: dark)" />
+                <source type="image/avif" srcset={view.dark.avifSrcset} sizes={view.dark.sizes} media="(prefers-color-scheme: dark)" />
+                <source type="image/webp" srcset={view.dark.webpSrcset} sizes={view.dark.sizes} media="(prefers-color-scheme: dark)" />
+                <source srcset={view.dark.pngSrcset} sizes={view.dark.sizes} media="(prefers-color-scheme: dark)" />
+                <source type="image/avif" srcset={view.light.avifSrcset} sizes={view.light.sizes} />
+                <source type="image/webp" srcset={view.light.webpSrcset} sizes={view.light.sizes} />
                 <img
-                  src={view.light}
+                  src={view.light.fallbackSrc}
+                  srcset={view.light.pngSrcset}
+                  sizes={view.light.sizes}
                   alt={view.alt}
                   width="2332"
                   height="1440"
@@ -278,10 +299,18 @@ const FAQS = [
         (() => {
           const theme = document.documentElement.dataset.theme;
           if (!theme) return;
-          const selector = theme === "dark" ? ".h-shot-img--dark" : ".h-shot-img--light";
-          document.querySelectorAll("[data-theme-shot]").forEach((frame) => {
+          const slotSelector = theme === "dark" ? ".h-shot-slot--dark" : ".h-shot-slot--light";
+          document.querySelectorAll(".v4-window-panel.is-active [data-theme-shot]").forEach((frame) => {
             frame.dataset.shotTheme = theme;
-            const img = frame.querySelector(selector);
+            const slot = frame.querySelector(slotSelector);
+            if (!slot) return;
+            slot.querySelectorAll("source[data-srcset]").forEach((source) => {
+              if (!source.getAttribute("srcset")) source.setAttribute("srcset", source.dataset.srcset);
+            });
+            const img = slot.querySelector("img");
+            if (img && img.dataset.srcset && !img.getAttribute("srcset")) {
+              img.setAttribute("srcset", img.dataset.srcset);
+            }
             if (img && img.dataset.src && !img.getAttribute("src")) {
               img.setAttribute("src", img.dataset.src);
             }

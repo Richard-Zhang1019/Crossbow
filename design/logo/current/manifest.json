@@ -290,10 +290,6 @@
     {
       "path": "apps/site/src/assets/logo-glyph-dark.png",
       "sha256": "9e28b2b0a6af78f6b9f97322a51130be23f8910fa4dec241de1122d5d270b383"
-    },
-    {
-      "path": "apps/site/src/assets/app-icon.png",
-      "sha256": "ff49c42a6a295ffff58fd278fbe277064fb5737452e0ad3cfff433c1dfbde00b"
     }
   ]
 }

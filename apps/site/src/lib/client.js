@@ -27,22 +27,44 @@ const readTheme = () => {
   }
 };
 
-function syncThemePictures() {
+function hydrateShotSlot(frame, theme) {
   const root = document.documentElement;
-  const theme = root.dataset.theme === "dark" ? "dark" : "light";
-  document.querySelectorAll("[data-theme-shot]").forEach((frame) => {
-    const img = frame.querySelector(`.h-shot-img--${theme}`);
-    if (!img?.dataset.src) return;
-    if (!frame.dataset.shotTheme || (img.complete && img.naturalWidth > 0)) {
-      frame.dataset.shotTheme = theme;
+  const slot = frame.querySelector(`.h-shot-slot--${theme}`);
+  const img = frame.querySelector(`.h-shot-img--${theme}`);
+  if (!img?.dataset.src) return;
+  if (!frame.dataset.shotTheme || (img.complete && img.naturalWidth > 0)) {
+    frame.dataset.shotTheme = theme;
+  }
+  // Keep the loaded screenshot visible until its replacement arrives.
+  // A previous request may finish after the visitor changes theme again.
+  img.onload = () => {
+    if (root.dataset.theme === theme) frame.dataset.shotTheme = theme;
+  };
+  img.onerror = () => {
+    slot?.querySelectorAll("source[srcset]").forEach((source) => {
+      source.removeAttribute("srcset");
+    });
+    img.removeAttribute("srcset");
+    img.removeAttribute("src");
+  };
+  // Populate <source srcset> before <img src/srcset> so AVIF/WebP wins immediately.
+  slot?.querySelectorAll("source[data-srcset]").forEach((source) => {
+    if (source.dataset.srcset && !source.getAttribute("srcset")) {
+      source.setAttribute("srcset", source.dataset.srcset);
     }
-    // Keep the loaded screenshot visible until its replacement arrives.
-    // A previous request may finish after the visitor changes theme again.
-    img.onload = () => {
-      if (root.dataset.theme === theme) frame.dataset.shotTheme = theme;
-    };
-    img.onerror = () => img.removeAttribute("src");
-    if (!img.getAttribute("src")) img.setAttribute("src", img.dataset.src);
+  });
+  if (img.dataset.srcset && !img.getAttribute("srcset")) {
+    img.setAttribute("srcset", img.dataset.srcset);
+  }
+  if (!img.getAttribute("src")) img.setAttribute("src", img.dataset.src);
+}
+
+function syncThemePictures() {
+  const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+  document.querySelectorAll("[data-theme-shot]").forEach((frame) => {
+    const panel = frame.closest(".v4-window-panel");
+    if (panel && !panel.classList.contains("is-active")) return;
+    hydrateShotSlot(frame, theme);
   });
 }
 
@@ -333,6 +355,7 @@ function initHomePage() {
         panel.tabIndex = active ? 0 : -1;
         panel.setAttribute("aria-hidden", String(!active));
       });
+      syncThemePictures();
     };
     tabs.forEach((tab, index) => {
       tab.onclick = () => activate(tab.dataset.stageTab);

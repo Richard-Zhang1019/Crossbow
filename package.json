@@ -2,6 +2,7 @@
   "name": "crossbow",
   "private": true,
   "version": "0.1.0",
+  "packageManager": "pnpm@9.15.9",
   "scripts": {
     "dev": "pnpm --filter @crossbow/desktop dev",
     "build": "pnpm --filter @crossbow/desktop build",

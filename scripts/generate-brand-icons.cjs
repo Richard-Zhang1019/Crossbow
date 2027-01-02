@@ -54,7 +54,6 @@ async function png(svg,size,to,opaque=false){let im=sharp(Buffer.from(svg)).resi
   copy('design/logo/current/tray/black-44.png','apps/desktop/src-tauri/icons/tray-icon.png');
   for(const target of ['apps/desktop/src/assets/logo-glyph.png','apps/site/src/assets/logo-glyph.png'])copy('design/logo/current/mark-512.png',target);
   copy('design/logo/current/mark-dark-512.png','apps/site/src/assets/logo-glyph-dark.png');
-  copy('design/logo/current/app/icon-512.png','apps/site/src/assets/app-icon.png');
   for(const size of [16,32,192])copy(`design/logo/current/favicon/favicon-${size}.png`,`apps/site/public/favicon-${size}.png`);
   for(const name of ['favicon.ico','favicon.svg','apple-touch-icon.png'])copy(`design/logo/current/favicon/${name}`,`apps/site/public/${name}`);
   const catalog='apps/ios/Crossbow/Resources/Assets.xcassets';
@@ -73,7 +72,7 @@ async function png(svg,size,to,opaque=false){let im=sharp(Buffer.from(svg)).resi
   const outputs=[];for(const d of ['design/logo/current','apps/desktop/src-tauri/icons','apps/site/public',catalog]){
     function walk(dir){for(const e of fs.readdirSync(path.join(root,dir),{withFileTypes:true})){const p=`${dir}/${e.name}`;if(e.isDirectory())walk(p);else if(/\.(png|ico|icns|svg|json)$/.test(p)&&!p.endsWith('/manifest.json'))outputs.push(p);}}walk(d);
   }
-  outputs.push('apps/desktop/src/assets/logo-glyph.png','apps/site/src/assets/logo-glyph.png','apps/site/src/assets/logo-glyph-dark.png','apps/site/src/assets/app-icon.png');
+  outputs.push('apps/desktop/src/assets/logo-glyph.png','apps/site/src/assets/logo-glyph.png','apps/site/src/assets/logo-glyph-dark.png');
   const crypto=require('node:crypto');
   put('design/logo/current/manifest.json',JSON.stringify({design:'B1 / original v01 arc / primary button adaptive ink',issue:301,source:'design/logo/current/mark.svg',colors:{light:brandColor,dark:darkBrandColor,standalone:brandColor,tile:'#f7f8fb'},colorSpace:'sRGB',embeddedIcc:true,files:outputs.map(p=>({path:p,sha256:crypto.createHash('sha256').update(fs.readFileSync(path.join(root,p))).digest('hex')}))},null,2)+'\n');
   cp.execFileSync(process.execPath,[path.join(__dirname,'verify-brand-icons.cjs')],{stdio:'inherit'});

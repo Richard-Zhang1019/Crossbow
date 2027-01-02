@@ -1203,7 +1203,9 @@ mod tests {
         use windows_sys::Win32::Foundation::{
             CloseHandle, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE,
         };
-        use windows_sys::Win32::Storage::FileSystem::{ReadFile, WriteFile, PIPE_ACCESS_DUPLEX};
+        use windows_sys::Win32::Storage::FileSystem::{
+            FlushFileBuffers, ReadFile, WriteFile, PIPE_ACCESS_DUPLEX,
+        };
         use windows_sys::Win32::System::Pipes::{
             ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
             PIPE_TYPE_BYTE, PIPE_WAIT,
@@ -1257,6 +1259,9 @@ mod tests {
                             &mut written,
                             std::ptr::null_mut(),
                         );
+                        // DisconnectNamedPipe drops unread bytes; wait until the client
+                        // has consumed the reply, matching lifecycle_handoff_tests.
+                        let _ = FlushFileBuffers(pipe);
                     }
                 }
                 unsafe {

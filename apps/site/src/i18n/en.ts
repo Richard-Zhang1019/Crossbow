@@ -368,10 +368,6 @@ export default {
     "Bundle subscriptions, override chains, the active profile, process rules, independent rule sets, custom groups, and custom DNS when it is enabled into a versioned JSON file; import it on another device to restore those items.",
   "features.137":
     "Export clearly warns that the package contains subscription and node credentials; import previews additions and replacements, merging conflicts. Domain/IP user rules do not travel with the package. Appearance, ports, engine, and takeover settings stay local. Inherited DNS is not exported as a separate setting.",
-  "features.100": "Manage configs",
-  "features.101": "Connection takeover",
-  "features.102": "Observability & troubleshooting",
-  "features.103": "Maintenance & recovery",
   "features.capabilities": "Capabilities and limits",
   "features.matrixHeading": "Platform capability matrix",
   "features.108": "Capability",
