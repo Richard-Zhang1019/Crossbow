@@ -240,17 +240,24 @@ const FAQS = [
             tabindex={idx === 0 ? 0 : -1}
             data-stage-panel={view.id}
           >
-            <picture class="h-shot-picture" data-theme-picture>
-              <source srcset={view.dark} media="not all" data-dark-source />
+            <div class="h-shot-frame" data-theme-shot>
               <img
-                data-light-src={view.light}
+                class="h-shot-img h-shot-img--light"
+                data-src={view.light}
                 alt={view.alt}
                 width="2332"
                 height="1440"
-                loading={idx === 0 ? "eager" : "lazy"}
                 decoding={idx === 0 ? "sync" : "async"}
               />
-            </picture>
+              <img
+                class="h-shot-img h-shot-img--dark"
+                data-src={view.dark}
+                alt={view.alt}
+                width="2332"
+                height="1440"
+                decoding={idx === 0 ? "sync" : "async"}
+              />
+            </div>
             <noscript>
               <picture class="h-shot-picture">
                 <source srcset={view.dark} media="(prefers-color-scheme: dark)" />
@@ -271,13 +278,11 @@ const FAQS = [
         (() => {
           const theme = document.documentElement.dataset.theme;
           if (!theme) return;
-          const dark = theme === "dark";
-          document.querySelectorAll("[data-theme-picture]").forEach((pic) => {
-            const source = pic.querySelector("[data-dark-source]");
-            const img = pic.querySelector("img");
-            if (source) source.media = dark ? "all" : "not all";
-            if (img && img.dataset.lightSrc && !img.getAttribute("src")) {
-              img.setAttribute("src", img.dataset.lightSrc);
+          const selector = theme === "dark" ? ".h-shot-img--dark" : ".h-shot-img--light";
+          document.querySelectorAll("[data-theme-shot]").forEach((frame) => {
+            const img = frame.querySelector(selector);
+            if (img && img.dataset.src && !img.getAttribute("src")) {
+              img.setAttribute("src", img.dataset.src);
             }
           });
         })();

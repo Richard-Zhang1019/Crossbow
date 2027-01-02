@@ -29,13 +29,11 @@ const readTheme = () => {
 
 function syncThemePictures() {
   const dark = document.documentElement.dataset.theme === "dark";
-  document.querySelectorAll("[data-theme-picture]").forEach((pic) => {
-    const source = pic.querySelector("[data-dark-source]");
-    const img = pic.querySelector("img");
-    // Assign dark <source> media before populating light fallback src so dark mode never fetches light PNGs.
-    if (source) source.media = dark ? "all" : "not all";
-    if (img && img.dataset.lightSrc && !img.getAttribute("src")) {
-      img.setAttribute("src", img.dataset.lightSrc);
+  const selector = dark ? ".h-shot-img--dark" : ".h-shot-img--light";
+  document.querySelectorAll("[data-theme-shot]").forEach((frame) => {
+    const img = frame.querySelector(selector);
+    if (img && img.dataset.src && !img.getAttribute("src")) {
+      img.setAttribute("src", img.dataset.src);
     }
   });
 }
@@ -107,6 +105,7 @@ function initHeader() {
         localStorage.setItem(THEME_KEY, value);
       } catch {}
       paint();
+      closePreferences();
     };
   }
   const langPop = document.querySelector("[data-lang-pop]");

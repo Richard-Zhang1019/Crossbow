@@ -262,7 +262,8 @@ async function openHome({ colorScheme = "light", initTheme = null } = {}) {
 
 const activeShotReady = (expectedSubstring) =>
   `(() => {
-    const img = document.querySelector(".v4-window-panel.is-active img");
+    const sel = document.documentElement.dataset.theme === "dark" ? ".h-shot-img--dark" : ".h-shot-img--light";
+    const img = document.querySelector(".v4-window-panel.is-active " + sel);
     return Boolean(img && img.complete && img.naturalWidth > 0 && img.currentSrc.includes(${JSON.stringify(expectedSubstring)}));
   })()`;
 
@@ -389,7 +390,7 @@ try {
       () =>
         Boolean(document.querySelector("[data-home-version-meta]")?.textContent?.includes("v99.0.2")) &&
         (() => {
-          const img = document.querySelector(".v4-window-panel.is-active img");
+          const img = document.querySelector(".v4-window-panel.is-active .h-shot-img--light");
           return Boolean(
             img && img.complete && img.naturalWidth > 0 && img.currentSrc.includes("app-overview-zh-light.png"),
           );
@@ -433,7 +434,7 @@ try {
     await page.waitForFunction(
       () => {
         if (document.documentElement.dataset.theme !== "dark") return false;
-        const img = document.querySelector(".v4-window-panel.is-active img");
+        const img = document.querySelector(".v4-window-panel.is-active .h-shot-img--dark");
         return Boolean(
           img && img.complete && img.naturalWidth > 0 && img.currentSrc.includes("app-overview-zh-dark.png"),
         );
@@ -442,7 +443,7 @@ try {
       { timeout: 10000 },
     );
     const darkShot = await page.evaluate(() => {
-      const img = document.querySelector(".v4-window-panel.is-active img");
+      const img = document.querySelector(".v4-window-panel.is-active .h-shot-img--dark");
       return img ? { src: img.currentSrc, alt: img.getAttribute("alt") } : null;
     });
     await ctx.close();

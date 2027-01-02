@@ -46,13 +46,21 @@ body.home-page .site-footer {
   margin-inline: auto;
 }
 
-.v4-window-panel picture {
+.v4-window-panel picture,
+.h-shot-frame {
   display: block;
   width: 100%;
   height: 100%;
 }
 
-:root:not([data-theme]) .v4-window-panel [data-theme-picture] {
+.h-shot-img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+:root[data-theme="dark"] .h-shot-img--light,
+:root:not([data-theme="dark"]) .h-shot-img--dark {
   display: none;
 }
 
@@ -1154,8 +1162,21 @@ body.home-page .site-footer {
   .v4-sim-output {
     min-height: 100px;
   }
+  .v4-pill-tabs {
+    max-width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 2px;
+  }
+  .v4-pill-tabs::-webkit-scrollbar {
+    display: none;
+  }
   .v4-pill-tab {
-    padding: 6px 14px;
+    padding: 6px 11px;
+    font-size: 13px;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
   .v4-hops {
     grid-template-columns: minmax(0, 1fr);

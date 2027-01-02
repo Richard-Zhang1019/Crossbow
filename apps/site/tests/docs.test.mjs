@@ -5,6 +5,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {runInNewContext} from 'node:vm';
 import links from '../src/docs/markdown-links.mjs';
+import {decodeHtmlEntities} from '../src/docs/html-entities.mjs';
 const docs = JSON.parse(readFileSync(new URL("../src/docs/documents.json", import.meta.url), "utf8"));
 test('every navigation entry has an independent route in both languages',()=>{
  const slugs=new Set();
@@ -52,4 +53,10 @@ test('docs pagination positions previous and next links explicitly by role',()=>
  assert(!/\.docs-pagination\s+a:last-child/.test(css),'docs.css must not rely on a:last-child for pagination alignment');
  assert(/\.docs-pagination-prev\s*\{[^}]*grid-column:\s*1;[^}]*text-align:\s*left;/.test(css),'previous link must align left in column 1');
  assert(/\.docs-pagination-next\s*\{[^}]*grid-column:\s*2;[^}]*text-align:\s*right;/.test(css),'next link must align right in column 2');
+});
+test('decodeHtmlEntities decodes hex, decimal, and named entities without double-decoding',()=>{
+ assert.equal(decodeHtmlEntities('Website privacy &#x26; analytics'),'Website privacy & analytics');
+ assert.equal(decodeHtmlEntities('It&#39;s &quot;quoted&quot; &amp; &lt;ok&gt; &apos;now&apos;'),'It\'s "quoted" & <ok> \'now\'');
+ assert.equal(decodeHtmlEntities('A&nbsp;B'),'A\u00a0B');
+ assert.equal(decodeHtmlEntities('&amp;#x26;'),'&#x26;');
 });

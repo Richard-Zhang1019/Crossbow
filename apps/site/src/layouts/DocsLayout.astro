@@ -2,6 +2,7 @@
 import Layout from './Layout.astro';
 import {documents as guideDocuments,groups as guideGroups,overview as guideOverview,docHref,type DocLang} from '../docs/navigation';
 import {featureDocuments,featureGroups,featureOverview,featureHref,featureLegacySections} from '../docs/feature-navigation';
+import {decodeHtmlEntities} from '../docs/html-entities.mjs';
 import '../docs/docs.css';
 import {createI18n} from '../i18n';
 interface Props { lang?:DocLang; slug?:string; frontmatter?:{lang:DocLang;slug:string}; nav?:'guide'|'features' }
@@ -25,9 +26,9 @@ const path=isFeatures?(slug?`/features/${slug}`:'/features'):(slug?`/guide/${slu
 const toc:{id:string;label:string}[]=[];
 const body=(await Astro.slots.render('default')).replace(/<h([23])([^>]*)>([\s\S]*?)<\/h\1>/g,(match,level,attrs,text)=>{
  const id=attrs.match(/\bid="([^"]+)"/)?.[1]??`section-${toc.length+1}`;
- toc.push({id,label:text.replace(/<[^>]*>/g,'').replace(/&amp;/g,'&').replace(/&#39;/g,"'").replace(/&quot;/g,'"')});
+ toc.push({id,label:decodeHtmlEntities(text.replace(/<[^>]*>/g,'')).trim()});
  return `<h${level}${attrs.includes('id=')?attrs:`${attrs} id="${id}"`}>${text}</h${level}>`;
-}).replace(/<table[\s\S]*?<\/table>/g, table=>`<div class="docs-table-scroll">${table}</div>`);
+}).replace(/<table[\s\S]*?<\/table>/g, table=>`<div class="docs-table-scroll" tabindex="0">${table}</div>`);
 ---
 <Layout lang={lang} path={path} title={`${page.title[lang]} · Crossbow`} description={page.description[lang]}>
  <div class="shell docs-shell">
@@ -40,12 +41,12 @@ const body=(await Astro.slots.render('default')).replace(/<h([23])([^>]*)>([\s\S
      {groups.map(g=><section data-doc-group><h2>{g[lang]}</h2><ul>{documents.filter(d=>d.group===g.id).map(d=><li data-doc-topic data-search={`${d.title[lang]} ${d.description[lang]}`}><a href={href(d.slug)} aria-current={slug===d.slug?'page':undefined}>{d.title[lang]}</a></li>)}</ul></section>)}
      <p data-doc-empty hidden>{i18n('docs.layout.filterEmpty')}</p>
     </nav>
-    <a class="docs-sidebar-download" href={`${base}${lang==='zh'?'/zh':''}/download`}>{i18n('docs.layout.download')}<span aria-hidden="true">↗</span></a>
+    <a class="docs-sidebar-download" href={`${base}${lang==='zh'?'/zh':''}/download`}>{i18n('docs.layout.download')}<span aria-hidden="true">→</span></a>
    </div>
   </details>
   <article class="docs-article" data-doc-page={slug||'overview'}>
    <header class="docs-heading">
-    <div class="docs-context"><a href={href()}>{labels.home}</a><span aria-hidden="true">/</span><span>{group[lang]}</span></div>
+    <div class="docs-context">{slug ? <><a href={href()}>{labels.home}</a><span aria-hidden="true">/</span><span>{group[lang]}</span></> : <span>{labels.home}</span>}</div>
     <h1>{page.title[lang]}</h1><p>{page.description[lang]}</p>
     <div class="docs-meta"><span>{i18n('docs.layout.metaClient')}</span><span>{i18n('docs.layout.metaLicense')}</span></div>
    </header>

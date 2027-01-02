@@ -10,18 +10,19 @@ const route = (p: string) => `${import.meta.env.BASE_URL.replace(/\/+$/, "")}${l
 {doc.matrix ? (
   <>
     <h2>{i18n("features.matrixHeading")}</h2>
+    <p class="docs-table-hint">{i18n("features.matrixScrollHint")}</p>
     <table class="docs-matrix">
       <thead><tr>
         <th scope="col">{i18n("features.108")}</th>
         <th scope="col">macOS<span class="th-sub">Apple Silicon</span></th>
         <th scope="col">Windows<span class="th-sub">x64</span></th>
-        <th scope="col">Linux<span class="th-sub">x86_64（{i18n("features.109")}）</span></th>
+        <th scope="col">Linux<span class="th-sub">{i18n("features.matrixLinuxSub")}</span></th>
         <th scope="col">iOS<span class="th-sub">{i18n("features.110")}</span></th>
       </tr></thead>
       <tbody>
         <tr><th scope="row">{i18n("features.125")}</th><td><span class="tier-badge tier-badge--stable">{i18n("tier.stable")}</span></td><td><span class="tier-badge tier-badge--stable">{i18n("tier.stable")}</span></td><td><span class="tier-badge tier-badge--experimental">{i18n("tier.experimental")}</span></td><td><span class="tier-badge tier-badge--dev">{i18n("tier.inDev")}</span></td></tr>
         <tr><th scope="row">{i18n("features.matrixSysReq")}</th><td>{i18n("features.matrixReqMac")}</td><td>{i18n("features.matrixReqWin")}</td><td>{i18n("features.matrixReqLinux")}</td><td>{i18n("features.matrixReqIos")}</td></tr>
-        <tr><th scope="row">{i18n("features.111")}</th><td>DMG（{i18n("features.112")}）</td><td>EXE（{i18n("features.113")}）</td><td>TAR.GZ（{i18n("features.114")}）</td><td>{i18n("features.115")}</td></tr>
+        <tr><th scope="row">{i18n("features.111")}</th><td>{i18n("features.matrixPkgMac")}</td><td>{i18n("features.matrixPkgWin")}</td><td>{i18n("features.matrixPkgLinux")}</td><td>{i18n("features.115")}</td></tr>
         <tr><th scope="row">{i18n("features.116")}</th><td><span class="cell-yes">✓ {i18n("features.117")}</span></td><td><span class="cell-yes">✓ {i18n("features.117")}</span></td><td><span class="cell-no">✗ {i18n("features.118")}</span></td><td><span class="cell-na">—</span></td></tr>
         <tr><th scope="row">{i18n("features.29")}</th><td><span class="cell-yes">✓ {i18n("features.119")}</span></td><td><span class="cell-yes">✓ {i18n("features.120")}</span></td><td>{i18n("features.121")}</td><td><span class="cell-na">—</span></td></tr>
         <tr><th scope="row">{i18n("features.122")}</th><td><span class="cell-yes">✓</span></td><td><span class="cell-yes">✓</span></td><td><span class="cell-yes">✓</span></td><td><span class="cell-na">—</span></td></tr>

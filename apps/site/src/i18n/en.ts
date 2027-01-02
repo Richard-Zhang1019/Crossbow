@@ -215,7 +215,7 @@ export default {
     "Profile details show the last successful update, the next update or retry, and the latest failure reason. Update summaries count added, removed, and changed nodes.",
   "features.subSecurity":
     "Remote subscriptions strip system-level keys and extra inbounds before user overrides (local profiles stay untouched); allow extra inbounds per subscription via Source security → Trust extra inbounds, with redacted warnings.",
-  "features.21": "Recovery",
+  "features.21": "Protection",
   "features.22": "System proxy protection",
   "features.23":
     "On macOS / Windows, snapshot settings before enabling the proxy and restore them on exit or crash. Recover automatically when the core fails.",
@@ -310,7 +310,7 @@ export default {
   "features.singboxPartial":
     "sing-box conversion supports single-node isolation and tiered diagnostics: unsupported nodes are skipped with empty groups pruned, imports can proceed with redacted warnings, security fields are never stripped, and top-level dns, non-empty hosts, or active sniffer/tun remain explicitly rejected.",
   "features.70": "Notifications",
-  "features.71": "Important results. Less noise.",
+  "features.71": "Notifications & feedback",
   "features.72":
     "Keep errors, actionable problems, and background progress together. Visible changes such as theme or language switches stay quiet.",
   "features.73":
@@ -363,6 +363,7 @@ export default {
   "features.103b":
     "Failed imports roll back automatically and keep a pre-write snapshot, restorable via Restore snapshot.",
   "features.135": "Config package and device migration",
+  "features.configPackageTag": "Migration",
   "features.136":
     "Bundle subscriptions, override chains, the active profile, process rules, independent rule sets, custom groups, and custom DNS when it is enabled into a versioned JSON file; import it on another device to restore those items.",
   "features.137":
@@ -381,6 +382,11 @@ export default {
   "features.113": "optional signing",
   "features.114": "community archive",
   "features.115": "not publicly distributed yet",
+  "features.matrixLinuxSub": "x86_64 (Experimental)",
+  "features.matrixPkgMac": "DMG (signed & notarized)",
+  "features.matrixPkgWin": "EXE (optional signing)",
+  "features.matrixPkgLinux": "TAR.GZ (community archive)",
+  "features.matrixScrollHint": "← Scroll horizontally to view all platforms →",
   "features.116": "System proxy",
   "features.117": "automatic snapshot & restore",
   "features.118": "manual setup",
@@ -407,7 +413,7 @@ export default {
   "features.129": ".",
   "download.1": "Download Crossbow",
   "download.2": "Past releases ↗",
-  "download.3": "Platform support matrix ↗",
+  "download.3": "Platform support matrix →",
   "download.canonicalMatrix": "Full platform support matrix (GitHub) ↗",
   "download.4":
     "iOS is being tested on physical devices and is not publicly available yet. For installation or connection help, read the ",
